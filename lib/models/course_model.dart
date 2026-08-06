@@ -1,0 +1,385 @@
+import 'package:flutter/material.dart';
+
+/// Status of a course/task, now the single source of truth for UI color —
+/// no color is ever read from the backend/JSON anymore.
+enum TaskStatus { active, archived }
+
+TaskStatus _parseTaskStatus(String? raw) {
+  switch ((raw ?? '').toLowerCase()) {
+    case 'archived':
+    case 'archive':
+      return TaskStatus.archived;
+    case 'active':
+    default:
+      return TaskStatus.active;
+  }
+}
+
+/// Single source of truth for task/course color — derived purely from
+/// status on the frontend. Add more cases here if you introduce more
+/// statuses later (e.g. TaskStatus.pending).
+Color getTaskStatusColor(TaskStatus status) {
+  switch (status) {
+    case TaskStatus.archived:
+      return Colors.green.shade700;
+    case TaskStatus.active:
+      return const Color(0xFF7D0418);
+  }
+}
+
+String taskStatusLabel(TaskStatus status) {
+  switch (status) {
+    case TaskStatus.archived:
+      return 'Archived';
+    case TaskStatus.active:
+      return 'Active';
+  }
+}
+
+class CourseData {
+  final List<CourseModel> courses;
+
+  CourseData({
+    required this.courses,
+  });
+
+  factory CourseData.fromJson(Map<String, dynamic> json) {
+    return CourseData(
+      courses: (json['courses'] as List<dynamic>? ?? [])
+          .map((e) => CourseModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class CourseModel {
+  final String id;
+  final String code;
+  final String title;
+  final String description;
+  final String department;
+  final String semester;
+  final int creditHours;
+  final TaskStatus status;
+  final String imageUrl;
+
+  final Instructor instructor;
+  final Schedule schedule;
+  final Badge badge;
+  final Footer footer;
+  final Grades grades;
+  final Attendance attendance;
+
+  final String room;
+  final int studentsCount;
+
+  final List<Assignment> assignments;
+  final List<Quiz> quizzes;
+  final List<Resource> resources;
+  final List<CourseAnnouncement> announcements;
+
+  CourseModel({
+    required this.id,
+    required this.code,
+    required this.title,
+    required this.description,
+    required this.department,
+    required this.semester,
+    required this.creditHours,
+    required this.status,
+    required this.imageUrl,
+    required this.instructor,
+    required this.schedule,
+    required this.badge,
+    required this.footer,
+    required this.grades,
+    required this.attendance,
+    required this.room,
+    required this.studentsCount,
+    required this.assignments,
+    required this.quizzes,
+    required this.resources,
+    required this.announcements,
+  });
+
+  /// Color for this course's status, computed on the frontend only.
+  Color get statusColor => getTaskStatusColor(status);
+
+  /// Human-readable label for this course's status.
+  String get statusLabel => taskStatusLabel(status);
+
+  factory CourseModel.fromJson(Map<String, dynamic> json) {
+    return CourseModel(
+      id: json['id'],
+      code: json['code'],
+      title: json['title'],
+      description: json['description'],
+      department: json['department'],
+      semester: json['semester'],
+      creditHours: json['creditHours'],
+      status: _parseTaskStatus(json['status'] as String?),
+      imageUrl: json['imageUrl'],
+
+      instructor: Instructor.fromJson(json['instructor']),
+      schedule: Schedule.fromJson(json['schedule']),
+      badge: Badge.fromJson(json['badge']),
+      footer: Footer.fromJson(json['footer']),
+      grades: Grades.fromJson(json['grades']),
+      attendance: Attendance.fromJson(json['attendance']),
+
+      room: json['room'],
+      studentsCount: json['studentsCount'],
+
+      assignments: (json['assignments'] as List<dynamic>? ?? [])
+          .map((e) => Assignment.fromJson(e as Map<String, dynamic>))
+          .toList(),
+
+      quizzes: (json['quizzes'] as List<dynamic>? ?? [])
+          .map((e) => Quiz.fromJson(e as Map<String, dynamic>))
+          .toList(),
+
+      resources: (json['resources'] as List<dynamic>? ?? [])
+          .map((e) => Resource.fromJson(e as Map<String, dynamic>))
+          .toList(),
+
+      announcements: (json['announcements'] as List<dynamic>? ?? [])
+          .map((e) => CourseAnnouncement.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class Instructor {
+  final String name;
+  final String email;
+  final String office;
+  final String officeHours;
+  final String avatar;
+
+  Instructor({
+    required this.name,
+    required this.email,
+    required this.office,
+    required this.officeHours,
+    required this.avatar,
+  });
+
+  factory Instructor.fromJson(Map<String, dynamic> json) {
+    return Instructor(
+      name: json['name'] ?? '',
+      email: json['email'] ?? '',
+      office: json['office'] ?? '',
+      officeHours: json['officeHours'] ?? '',
+      avatar: json['avatar'] ?? '',
+    );
+  }
+}
+
+class Schedule {
+  final String day;
+  final String startTime;
+  final String endTime;
+
+  Schedule({
+    required this.day,
+    required this.startTime,
+    required this.endTime,
+  });
+
+  factory Schedule.fromJson(Map<String, dynamic> json) {
+    return Schedule(
+      day: json['day'] ?? '',
+      startTime: json['startTime'] ?? '',
+      endTime: json['endTime'] ?? '',
+    );
+  }
+}
+
+/// Badge no longer carries a color — it's purely a text label now.
+/// Color for a badge tied to course status should be obtained via
+/// getTaskStatusColor(course.status) at the call site.
+class Badge {
+  final String text;
+
+  Badge({
+    required this.text,
+  });
+
+  factory Badge.fromJson(Map<String, dynamic> json) {
+    return Badge(
+      text: json['text'] ?? '',
+    );
+  }
+}
+
+class Footer {
+  final String type;
+  final String text;
+
+  Footer({
+    required this.type,
+    required this.text,
+  });
+
+  factory Footer.fromJson(Map<String, dynamic> json) {
+    return Footer(
+      type: json['type'] ?? '',
+      text: json['text'] ?? '',
+    );
+  }
+}
+
+class Quiz {
+  final String id;
+  final String title;
+  final DateTime date;
+  final bool completed;
+  final double? grade;
+  final double totalGrade;
+
+  Quiz({
+    required this.id,
+    required this.title,
+    required this.date,
+    required this.completed,
+    this.grade,
+    required this.totalGrade,
+  });
+
+  factory Quiz.fromJson(Map<String, dynamic> json) {
+    return Quiz(
+      id: json['id'] ?? '',
+      title: json['title'] ?? '',
+      date: DateTime.parse(json['date']),
+      completed: json['completed'] ?? false,
+      grade: (json['grade'] as num?)?.toDouble(),
+      totalGrade: (json['totalGrade'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+class Resource {
+  final String id;
+  final String title;
+  final String type;
+
+  Resource({
+    required this.id,
+    required this.title,
+    required this.type,
+  });
+
+  factory Resource.fromJson(Map<String, dynamic> json) {
+    return Resource(
+      id: json['id'] ?? '',
+      title: json['title'] ?? '',
+      type: json['type'] ?? '',
+    );
+  }
+}
+
+class CourseAnnouncement {
+  final String id;
+  final String title;
+  final DateTime date;
+  final String content;
+
+  CourseAnnouncement({
+    required this.id,
+    required this.title,
+    required this.date,
+    required this.content,
+  });
+
+  factory CourseAnnouncement.fromJson(Map<String, dynamic> json) {
+    return CourseAnnouncement(
+      id: json['id'] ?? '',
+      title: json['title'] ?? '',
+      date: DateTime.parse(json['date']),
+      content: json['content'] ?? '',
+    );
+  }
+}
+
+class Grades {
+  final double? assignments;
+  final double? quizzes;
+  final double? midterm;
+  final double? finalExam;
+  final double overall;
+
+  Grades({
+    this.assignments,
+    this.quizzes,
+    this.midterm,
+    this.finalExam,
+    required this.overall,
+  });
+
+  factory Grades.fromJson(Map<String, dynamic> json) {
+    return Grades(
+      assignments: (json['assignments'] as num?)?.toDouble(),
+      quizzes: (json['quizzes'] as num?)?.toDouble(),
+      midterm: (json['midterm'] as num?)?.toDouble(),
+      finalExam: (json['final'] as num?)?.toDouble(),
+      overall: (json['overall'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+class Attendance {
+  final int attended;
+  final int totalLectures;
+  final int percentage;
+
+  Attendance({
+    required this.attended,
+    required this.totalLectures,
+    required this.percentage,
+  });
+
+  factory Attendance.fromJson(Map<String, dynamic> json) {
+    return Attendance(
+      attended: json['attended'] ?? 0,
+      totalLectures: json['totalLectures'] ?? 0,
+      percentage: json['percentage'] ?? 0,
+    );
+  }
+}
+
+class Assignment {
+  final String id;
+  final String title;
+  final String description;
+  final DateTime dueDate;
+  final bool submitted;
+  final DateTime? submissionDate;
+  final double? grade;
+  final double totalGrade;
+
+  Assignment({
+    required this.id,
+    required this.title,
+    required this.description,
+    required this.dueDate,
+    required this.submitted,
+    this.submissionDate,
+    this.grade,
+    required this.totalGrade,
+  });
+
+  factory Assignment.fromJson(Map<String, dynamic> json) {
+    return Assignment(
+      id: json['id'] ?? '',
+      title: json['title'] ?? '',
+      description: json['description'] ?? '',
+      dueDate: DateTime.parse(json['dueDate']),
+      submitted: json['submitted'] ?? false,
+      submissionDate: json['submissionDate'] == null
+          ? null
+          : DateTime.parse(json['submissionDate']),
+      grade: (json['grade'] as num?)?.toDouble(),
+      totalGrade: (json['totalGrade'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}

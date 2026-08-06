@@ -1,0 +1,43 @@
+{
+  "userName": "Manal Mahmoud",
+  "avatarUrl": "assets/images/avatar.jpg",
+  "hasUnreadNotifications": true,
+
+  "upcomingDeadlines": [
+    {
+      "id": "1",
+      "title": "AI Assignment 2",
+      "dueDate": "2026-08-04T23:59:00"
+    },
+    {
+      "id": "2",
+      "title": "Flutter Project Proposal",
+      "dueDate": "2026-08-06T18:00:00"
+    },
+    {
+      "id": "3",
+      "title": "Database Lab Report",
+      "dueDate": "2026-08-08T20:00:00"
+    },
+    {
+      "id": "4",
+      "title": "Machine Learning Quiz",
+      "dueDate": "2026-08-10T09:00:00"
+    }
+  ],
+
+  "announcements": [
+    {
+      "category": "ACADEMIC",
+      "title": "Midterm Schedule Released",
+      "body": "The midterm schedule is now available on the student portal.",
+      "postedAt": "2026-08-03T08:00:00"
+    },
+    {
+      "category": "WORKSHOP",
+      "title": "Flutter Workshop",
+      "body": "Join the free Flutter workshop this Thursday in Lab 5.",
+      "postedAt": "2026-08-02T14:00:00"
+    }
+  ]
+}

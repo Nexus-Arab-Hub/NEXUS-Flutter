@@ -1,0 +1,575 @@
+{
+  "courses": [
+    {
+      "id": "AI401",
+      "code": "AI401",
+      "title": "Artificial Intelligence",
+      "description": "This course introduces the principles and techniques of Artificial Intelligence including intelligent agents, search algorithms, knowledge representation, reasoning, planning, and machine learning fundamentals.",
+      "department": "Artificial Intelligence",
+      "semester": "Fall 2026",
+      "creditHours": 3,
+      "status": "Archived",
+      "progress": 100,
+      "imageUrl": "assets/images/cours.jpeg",
+
+      "instructor": {
+        "name": "Dr. Ahmed Hassan",
+        "email": "ahmed.hassan@university.edu",
+        "office": "Building A - Office 305",
+        "officeHours": "Sunday & Tuesday 1:00 PM - 3:00 PM",
+        "avatar": "assets/images/instructors/ahmed_hassan.jpg"
+      },
+
+      "schedule": {
+        "day": "Monday",
+        "startTime": "09:00",
+        "endTime": "11:00"
+      },
+
+      "room": "Building A - Room 302",
+
+      "studentsCount": 84,
+
+      "badge": {
+        "text": "Archived",
+        "color": "green"
+      },
+
+      "assignments": [
+        {
+          "id": "AI-A1",
+          "title": "Problem Solving with Search Algorithms",
+          "description": "Implement BFS, DFS and A* Search.",
+          "dueDate": "2025-08-05T23:59:00",
+          "submitted": true,
+          "submissionDate": "2025-08-02T18:25:00",
+          "grade": 18,
+          "totalGrade": 20
+        },
+        {
+          "id": "AI-A2",
+          "title": "Constraint Satisfaction Problems",
+          "description": "Develop a Sudoku Solver using CSP.",
+          "dueDate": "2025-08-12T23:59:00",
+          "submitted": true,
+          "submissionDate": null,
+          "grade": null,
+          "totalGrade": 20
+        },
+        {
+          "id": "AI-A3",
+          "title": "Mini AI Project",
+          "description": "Create an AI Agent for a Grid World.",
+          "dueDate": "2025-08-22T23:59:00",
+          "submitted": true,
+          "submissionDate": null,
+          "grade": null,
+          "totalGrade": 30
+        }
+      ],
+
+      "quizzes": [
+        {
+          "id": "AI-Q1",
+          "title": "Search Algorithms Quiz",
+          "date": "2026-08-07T10:00:00",
+          "completed": true,
+          "grade": 9,
+          "totalGrade": 10
+        },
+        {
+          "id": "AI-Q2",
+          "title": "Knowledge Representation Quiz",
+          "date": "2026-08-18T10:00:00",
+          "completed": false,
+          "grade": null,
+          "totalGrade": 10
+        }
+      ],
+
+      "resources": [
+        {
+          "id": "R1",
+          "title": "Lecture 1 Slides",
+          "type": "pdf"
+        },
+        {
+          "id": "R2",
+          "title": "Lecture 2 Recording",
+          "type": "video"
+        },
+        {
+          "id": "R3",
+          "title": "AI Lab Notebook",
+          "type": "pdf"
+        }
+      ],
+
+      "announcements": [
+        {
+          "id": "ANN1",
+          "title": "Assignment 2 Released",
+          "date": "2026-08-03T09:00:00",
+          "content": "Assignment 2 is now available on the course portal."
+        },
+        {
+          "id": "ANN2",
+          "title": "Quiz Reminder",
+          "date": "2026-08-04T14:00:00",
+          "content": "Quiz 2 will be held next Monday."
+        }
+      ],
+
+      "grades": {
+        "assignments": 18,
+        "quizzes": 9,
+        "midterm": 83,
+        "final": null,
+        "overall": 72
+      },
+
+      "attendance": {
+        "attended": 9,
+        "totalLectures": 10,
+        "percentage": 90
+      },
+
+      "footer": {
+         "type": "completed",
+        "text": "All coursework finished"
+      }
+    },
+    {
+      "id": "MAD301",
+      "code": "MAD301",
+      "title": "Mobile Application Development",
+      "description": "This course focuses on designing and developing cross-platform mobile applications using Flutter and Dart. Students learn UI design, state management, REST APIs, local storage, and app deployment.",
+      "department": "Computer Science",
+      "semester": "Fall 2026",
+      "creditHours": 3,
+      "status": "active",
+      "progress": 46,
+      "imageUrl": "assets/images/cours.jpeg",
+
+      "instructor": {
+        "name": "Dr. Sarah Ali",
+        "email": "sarah.ali@university.edu",
+        "office": "Building C - Office 214",
+        "officeHours": "Monday & Wednesday 12:00 PM - 2:00 PM",
+        "avatar": "assets/images/instructors/sarah_ali.jpg"
+      },
+
+      "schedule": {
+        "day": "Wednesday",
+        "startTime": "01:00",
+        "endTime": "03:00"
+      },
+
+      "room": "Building C - Lab 5",
+
+      "studentsCount": 68,
+
+      "badge": {
+        "text": "Quiz Today",
+        "color": "orange"
+      },
+
+      "assignments": [
+        {
+          "id": "MAD-A1",
+          "title": "Flutter UI Clone",
+          "description": "Recreate a mobile app design using Flutter widgets.",
+          "dueDate": "2026-08-08T23:59:00",
+          "submitted": true,
+          "submissionDate": "2026-08-06T19:15:00",
+          "grade": 19,
+          "totalGrade": 20
+        },
+        {
+          "id": "MAD-A2",
+          "title": "REST API Integration",
+          "description": "Build a Flutter application connected to a REST API.",
+          "dueDate": "2026-08-15T23:59:00",
+          "submitted": false,
+          "submissionDate": null,
+          "grade": null,
+          "totalGrade": 25
+        },
+        {
+          "id": "MAD-A3",
+          "title": "Final Mobile Project",
+          "description": "Develop a complete university management application using Flutter.",
+          "dueDate": "2026-09-02T23:59:00",
+          "submitted": false,
+          "submissionDate": null,
+          "grade": null,
+          "totalGrade": 40
+        }
+      ],
+
+      "quizzes": [
+        {
+          "id": "MAD-Q1",
+          "title": "Flutter Widgets Quiz",
+          "date": "2026-08-04T13:30:00",
+          "completed": false,
+          "grade": null,
+          "totalGrade": 10
+        },
+        {
+          "id": "MAD-Q2",
+          "title": "Dart Fundamentals Quiz",
+          "date": "2026-08-20T13:00:00",
+          "completed": false,
+          "grade": null,
+          "totalGrade": 10
+        }
+      ],
+
+      "resources": [
+        {
+          "id": "R1",
+          "title": "Lecture 1 Slides",
+          "type": "pdf"
+        },
+        {
+          "id": "R2",
+          "title": "Flutter Widgets Demo",
+          "type": "video"
+        },
+        {
+          "id": "R3",
+          "title": "Dart Cheat Sheet",
+          "type": "pdf"
+        },
+        {
+          "id": "R4",
+          "title": "Flutter Lab Files",
+          "type": "zip"
+        }
+      ],
+
+      "announcements": [
+        {
+          "id": "ANN1",
+          "title": "Quiz Starts Today",
+          "date": "2026-08-03T08:00:00",
+          "content": "Flutter Widgets Quiz opens today at 1:30 PM."
+        },
+        {
+          "id": "ANN2",
+          "title": "Project Teams",
+          "date": "2026-08-02T15:00:00",
+          "content": "Students can now register their final project teams."
+        }
+      ],
+
+      "grades": {
+        "assignments": 19,
+        "quizzes": null,
+        "midterm": null,
+        "final": null,
+        "overall": 46
+      },
+
+      "attendance": {
+        "attended": 6,
+        "totalLectures": 8,
+        "percentage": 75
+      },
+
+      "footer": {
+        "type": "quiz",
+        "text": "Flutter Widgets Quiz"
+      }
+    },
+    {
+  "id": "DB305",
+  "code": "DB305",
+  "title": "Database Systems",
+  "description": "This course covers the fundamentals of database systems including relational databases, SQL, normalization, indexing, transactions, and database design. Students also learn how to build and query databases using MySQL and PostgreSQL.",
+  "department": "Computer Science",
+  "semester": "Fall 2026",
+  "creditHours": 3,
+  "status": "active",
+  "progress": 58,
+  "imageUrl": "assets/images/cours.jpeg",
+
+  "instructor": {
+    "name": "Dr. Mohamed Ibrahim",
+    "email": "m.ibrahim@university.edu",
+    "office": "Building B - Office 212",
+    "officeHours": "Monday & Thursday 11:00 AM - 1:00 PM",
+    "avatar": "assets/images/instructors/mohamed_ibrahim.jpg"
+  },
+
+  "schedule": {
+    "day": "Thursday",
+    "startTime": "10:00",
+    "endTime": "12:00"
+  },
+
+  "room": "Building C - Room 110",
+
+  "studentsCount": 95,
+
+  "badge": {
+    "text": "Lab Report Due",
+    "color": "red"
+  },
+
+  "assignments": [
+    {
+      "id": "DB-A1",
+      "title": "ER Diagram Design",
+      "description": "Design an Entity Relationship Diagram for a Hospital Management System.",
+      "dueDate": "2026-08-06T23:59:00",
+      "submitted": true,
+      "submissionDate": "2026-08-04T17:40:00",
+      "grade": 20,
+      "totalGrade": 20
+    },
+    {
+      "id": "DB-A2",
+      "title": "Normalization Assignment",
+      "description": "Normalize the provided database to Third Normal Form (3NF).",
+      "dueDate": "2026-08-14T23:59:00",
+      "submitted": false,
+      "submissionDate": null,
+      "grade": null,
+      "totalGrade": 25
+    },
+    {
+      "id": "DB-A3",
+      "title": "SQL Project",
+      "description": "Build a complete Library Management Database using SQL.",
+      "dueDate": "2026-08-28T23:59:00",
+      "submitted": false,
+      "submissionDate": null,
+      "grade": null,
+      "totalGrade": 35
+    }
+  ],
+
+  "quizzes": [
+    {
+      "id": "DB-Q1",
+      "title": "SQL Basics Quiz",
+      "date": "2026-08-08T11:00:00",
+      "completed": true,
+      "grade": 10,
+      "totalGrade": 10
+    },
+    {
+      "id": "DB-Q2",
+      "title": "Transactions & Indexing Quiz",
+      "date": "2026-08-21T10:30:00",
+      "completed": false,
+      "grade": null,
+      "totalGrade": 10
+    }
+  ],
+
+  "resources": [
+    {
+      "id": "DB-R1",
+      "title": "Lecture 1 - Database Fundamentals",
+      "type": "pdf"
+    },
+    {
+      "id": "DB-R2",
+      "title": "SQL Lab Recording",
+      "type": "video"
+    },
+    {
+      "id": "DB-R3",
+      "title": "MySQL Installation Guide",
+      "type": "pdf"
+    },
+    {
+      "id": "DB-R4",
+      "title": "Sample SQL Exercises",
+      "type": "zip"
+    }
+  ],
+
+  "announcements": [
+    {
+      "id": "DB-ANN1",
+      "title": "Lab 3 Materials Uploaded",
+      "date": "2026-08-03T09:30:00",
+      "content": "The SQL Lab 3 materials are now available on the course page."
+    },
+    {
+      "id": "DB-ANN2",
+      "title": "Assignment Deadline Extended",
+      "date": "2026-08-05T13:00:00",
+      "content": "Normalization Assignment deadline has been extended by two days."
+    }
+  ],
+
+  "grades": {
+    "assignments": 20,
+    "quizzes": 10,
+    "midterm": 79,
+    "final": null,
+    "overall": 58
+  },
+
+  "attendance": {
+    "attended": 7,
+    "totalLectures": 9,
+    "percentage": 78
+  },
+
+  "footer": {
+    "type": "assignment",
+    "text": "Normalization Assignment"
+  }
+},
+{
+  "id": "CV402",
+  "code": "CV402",
+  "title": "Computer Vision",
+  "description": "This course introduces the fundamentals of Computer Vision, including image processing, feature extraction, object detection, image segmentation, convolutional neural networks (CNNs), and deep learning techniques for visual recognition.",
+  "department": "Artificial Intelligence",
+  "semester": "Fall 2026",
+  "creditHours": 3,
+  "status": "active",
+  "progress": 100,
+  "imageUrl": "assets/images/cours.jpeg",
+
+  "instructor": {
+    "name": "Dr. Omar Khaled",
+    "email": "omar.khaled@university.edu",
+    "office": "Building D - Office 117",
+    "officeHours": "Tuesday & Thursday 2:00 PM - 4:00 PM",
+    "avatar": "assets/images/instructors/omar_khaled.jpg"
+  },
+
+  "schedule": {
+    "day": "Tuesday",
+    "startTime": "11:00",
+    "endTime": "01:00"
+  },
+
+  "room": "Building D - Vision Lab",
+
+  "studentsCount": 76,
+
+  "badge": {
+    "text": "Project Milestone",
+    "color": "blue"
+  },
+
+  "assignments": [
+    {
+      "id": "CV-A1",
+      "title": "Image Filtering",
+      "description": "Implement Gaussian and Median filters using OpenCV.",
+      "dueDate": "2026-08-07T23:59:00",
+      "submitted": true,
+      "submissionDate": "2026-08-06T20:15:00",
+      "grade": 20,
+      "totalGrade": 20
+    },
+    {
+      "id": "CV-A2",
+      "title": "Edge Detection",
+      "description": "Apply Sobel and Canny Edge Detection on sample datasets.",
+      "dueDate": "2026-08-16T23:59:00",
+      "submitted": true,
+      "submissionDate": "2026-08-15T18:00:00",
+      "grade": 18,
+      "totalGrade": 20
+    },
+    {
+      "id": "CV-A3",
+      "title": "Object Detection Project",
+      "description": "Train a YOLO model to detect road signs.",
+      "dueDate": "2026-09-05T23:59:00",
+      "submitted": false,
+      "submissionDate": null,
+      "grade": null,
+      "totalGrade": 40
+    }
+  ],
+
+  "quizzes": [
+    {
+      "id": "CV-Q1",
+      "title": "Image Processing Quiz",
+      "date": "2026-08-10T11:30:00",
+      "completed": true,
+      "grade": 8,
+      "totalGrade": 10
+    },
+    {
+      "id": "CV-Q2",
+      "title": "CNN Fundamentals",
+      "date": "2026-08-24T11:30:00",
+      "completed": false,
+      "grade": null,
+      "totalGrade": 10
+    }
+  ],
+
+  "resources": [
+    {
+      "id": "CV-R1",
+      "title": "Lecture 1 - Digital Images",
+      "type": "pdf"
+    },
+    {
+      "id": "CV-R2",
+      "title": "OpenCV Tutorial",
+      "type": "video"
+    },
+    {
+      "id": "CV-R3",
+      "title": "CNN Notes",
+      "type": "pdf"
+    },
+    {
+      "id": "CV-R4",
+      "title": "YOLO Dataset",
+      "type": "zip"
+    }
+  ],
+
+  "announcements": [
+    {
+      "id": "CV-ANN1",
+      "title": "Lab 4 Uploaded",
+      "date": "2026-08-04T10:00:00",
+      "content": "The OpenCV lab files are now available."
+    },
+    {
+      "id": "CV-ANN2",
+      "title": "Project Groups",
+      "date": "2026-08-05T09:00:00",
+      "content": "Students should register project groups before Friday."
+    }
+  ],
+
+  "grades": {
+    "assignments": 38,
+    "quizzes": 8,
+    "midterm": 88,
+    "final": null,
+    "overall": 81
+  },
+
+  "attendance": {
+    "attended": 10,
+    "totalLectures": 11,
+    "percentage": 91
+  },
+
+  "footer": {
+    "type": "project",
+    "text": "YOLO Object Detection Project"
+  }
+}
+  ]
+}
