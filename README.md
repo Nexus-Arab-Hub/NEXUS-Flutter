@@ -33,28 +33,22 @@ This project uses:
 
 ```bash
 git clone https://github.com/Nexus-Arab-Hub/NEXUS-Flutter.git
-
-
-1
-1.Move into the project directory:
-  cd .\NEXUS
-2. Install Dependencies
-  flutter pub get
-3. Check Flutter Installation
-  flutter doctor
+2. Move into the Project Directory
+cd .\NEXUS  
+3. Install Dependencies
+flutter pub get
+4. Check Flutter Installation
+flutter doctor
 
 Make sure there are no critical errors.
 
-
-
-
-4. Connect a Device or Start an Emulator
+5. Connect a Device or Start an Emulator
 
 Check available devices:
 
-  flutter devices
+flutter devices
 
 Start your Android Emulator or connect a physical device.
 
-5. Run the Application
-  flutter run
+6. Run the Application
+flutter run
