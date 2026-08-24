@@ -1,0 +1,798 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:jwt_decoder/jwt_decoder.dart';
+
+import 'token_storage.dart';
+
+class AuthServiceException implements Exception {
+  final String message;
+
+  AuthServiceException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+// ============================================================
+// AUTH TOKENS
+// ============================================================
+
+class AuthTokens {
+  final String accessToken;
+  final String refreshToken;
+  final String userId;
+
+  AuthTokens({
+    required this.accessToken,
+    required this.refreshToken,
+    required this.userId,
+  });
+}
+
+// ============================================================
+// AUTH SERVICE
+// ============================================================
+
+class AuthService {
+  // Android Emulator → Windows PC
+  static const String baseUrl = 'http://10.0.2.2:8080';
+
+  final http.Client _client;
+
+  final TokenStorage _tokenStorage = TokenStorage();
+
+  AuthService({
+    http.Client? client,
+  }) : _client = client ?? http.Client();
+
+  // ============================================================
+  // LOGIN
+  // ============================================================
+
+  Future<void> login({
+    String? email,
+    String? phone,
+  }) async {
+    if (email == null && phone == null) {
+      throw AuthServiceException(
+        'Please provide an email or phone number.',
+      );
+    }
+
+    if (email != null && phone != null) {
+      throw AuthServiceException(
+        'Provide either email or phone, not both.',
+      );
+    }
+
+    try {
+      final Map<String, dynamic> body = {};
+
+      if (email != null) {
+        body['email'] = email;
+      } else {
+        body['phone'] = phone;
+      }
+
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/auth/login'),
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(
+            const Duration(seconds: 15),
+          );
+
+      print(
+        'LOGIN STATUS: ${response.statusCode}',
+      );
+
+      print(
+        'LOGIN BODY: ${response.body}',
+      );
+
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300) {
+        return;
+      }
+
+      throw AuthServiceException(
+        _extractError(response),
+      );
+    } catch (e) {
+      if (e is AuthServiceException) {
+        rethrow;
+      }
+
+      throw AuthServiceException(
+        'Could not connect to the server.',
+      );
+    }
+  }
+
+  // ============================================================
+  // VERIFY OTP
+  //
+  // Used for:
+  // - LOGIN
+  // - REGISTER
+  //
+  // This method expects the backend to return:
+  // access_token
+  // refresh_token
+  // ============================================================
+
+  Future<AuthTokens> verifyOtp({
+    String? email,
+    String? phone,
+    required String otp,
+  }) async {
+    if (email == null && phone == null) {
+      throw AuthServiceException(
+        'Please provide an email or phone number.',
+      );
+    }
+
+    if (email != null && phone != null) {
+      throw AuthServiceException(
+        'Provide either email or phone, not both.',
+      );
+    }
+
+    try {
+      final Map<String, dynamic> body = {
+        'otp': otp,
+      };
+
+      if (email != null) {
+        body['email'] = email;
+      } else {
+        body['phone'] = phone;
+      }
+
+      final response = await _client
+          .post(
+            Uri.parse(
+              '$baseUrl/api/v1/auth/verify-otp',
+            ),
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(
+            const Duration(seconds: 15),
+          );
+
+      print(
+        'VERIFY OTP STATUS: ${response.statusCode}',
+      );
+
+      print(
+        'VERIFY OTP BODY: ${response.body}',
+      );
+
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300) {
+        throw AuthServiceException(
+          _extractError(response),
+        );
+      }
+
+      final Map<String, dynamic> data =
+          jsonDecode(response.body)
+              as Map<String, dynamic>;
+
+      final accessToken =
+          data['access_token'] as String?;
+
+      final refreshToken =
+          data['refresh_token'] as String?;
+
+      if (accessToken == null ||
+          accessToken.isEmpty ||
+          refreshToken == null ||
+          refreshToken.isEmpty) {
+        throw AuthServiceException(
+          'Server did not return authentication tokens.',
+        );
+      }
+
+      await _tokenStorage.saveTokens(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+      );
+
+      print(
+        'TOKENS SAVED SUCCESSFULLY',
+      );
+
+      final decodedToken =
+          JwtDecoder.decode(accessToken);
+
+      final userId =
+          decodedToken['sub'] as String?;
+
+      if (userId == null || userId.isEmpty) {
+        throw AuthServiceException(
+          'User ID was not found in the access token.',
+        );
+      }
+
+      print(
+        'USER ID FROM JWT: $userId',
+      );
+
+      return AuthTokens(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+        userId: userId,
+      );
+    } catch (e) {
+      if (e is AuthServiceException) {
+        rethrow;
+      }
+
+      throw AuthServiceException(
+        'Could not connect to the server.',
+      );
+    }
+  }
+    // ============================================================
+  // REFRESH TOKEN
+  //
+  // Backend:
+  //
+  // POST /api/v1/auth/refresh
+  //
+  // Uses the stored refresh token to obtain a new access +
+  // refresh token pair, without requiring the user to log in
+  // again. Called automatically at app startup (and can also be
+  // called from an HTTP interceptor later if you add one) when
+  // the current access token has expired.
+  // ============================================================
+
+  Future<AuthTokens> refreshToken() async {
+    try {
+      final storedRefreshToken = await _tokenStorage.getRefreshToken();
+
+      if (storedRefreshToken == null || storedRefreshToken.isEmpty) {
+        throw AuthServiceException('No refresh token available.');
+      }
+
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/auth/refresh'),
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({'refresh_token': storedRefreshToken}),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      print('REFRESH STATUS: ${response.statusCode}');
+      print('REFRESH BODY: ${response.body}');
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        // Refresh token itself is invalid/expired — the user must
+        // log in again. Clear whatever tokens remain.
+        await _tokenStorage.clearTokens();
+        throw AuthServiceException(_extractError(response));
+      }
+
+      final Map<String, dynamic> data =
+          jsonDecode(response.body) as Map<String, dynamic>;
+
+      final newAccessToken = data['access_token'] as String?;
+      final newRefreshToken = data['refresh_token'] as String?;
+
+      if (newAccessToken == null || newRefreshToken == null) {
+        await _tokenStorage.clearTokens();
+        throw AuthServiceException(
+          'Server did not return refreshed authentication tokens.',
+        );
+      }
+
+      await _tokenStorage.saveTokens(
+        accessToken: newAccessToken,
+        refreshToken: newRefreshToken,
+      );
+
+      final decodedToken = JwtDecoder.decode(newAccessToken);
+      final userId = decodedToken['sub'] as String?;
+
+      if (userId == null || userId.isEmpty) {
+        await _tokenStorage.clearTokens();
+        throw AuthServiceException(
+          'User ID was not found in the refreshed access token.',
+        );
+      }
+
+      print('TOKEN REFRESHED SUCCESSFULLY');
+
+      return AuthTokens(
+        accessToken: newAccessToken,
+        refreshToken: newRefreshToken,
+        userId: userId,
+      );
+    } catch (e) {
+      if (e is AuthServiceException) {
+        rethrow;
+      }
+
+      throw AuthServiceException('Could not connect to the server.');
+    }
+  }
+  // ============================================================
+  // DELETE ACCOUNT
+  //
+  // Starts the deletion process.
+  //
+  // Requires:
+  // Authorization: Bearer ACCESS_TOKEN
+  //
+  // Backend sends an OTP.
+  // The account is NOT deleted yet.
+  // ============================================================
+
+  Future<void> deleteAccount({
+    String? email,
+    String? phone,
+  }) async {
+    if (email == null && phone == null) {
+      throw AuthServiceException(
+        'Please provide an email or phone number.',
+      );
+    }
+
+    if (email != null && phone != null) {
+      throw AuthServiceException(
+        'Provide either email or phone, not both.',
+      );
+    }
+
+    try {
+      final accessToken =
+          await _tokenStorage.getAccessToken();
+
+      if (accessToken == null ||
+          accessToken.isEmpty) {
+        throw AuthServiceException(
+          'Authentication token was not found. Please login again.',
+        );
+      }
+
+      final Map<String, dynamic> body = {};
+
+      if (email != null) {
+        body['email'] = email;
+      } else {
+        body['phone'] = phone;
+      }
+
+      final request = http.Request(
+        'DELETE',
+        Uri.parse(
+          '$baseUrl/api/v1/users/',
+        ),
+      );
+
+      request.headers.addAll({
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $accessToken',
+      });
+
+      request.body = jsonEncode(body);
+
+      final streamedResponse =
+          await _client
+              .send(request)
+              .timeout(
+                const Duration(seconds: 15),
+              );
+
+      final response =
+          await http.Response.fromStream(
+        streamedResponse,
+      );
+
+      print(
+        'DELETE ACCOUNT STATUS: ${response.statusCode}',
+      );
+
+      print(
+        'DELETE ACCOUNT BODY: ${response.body}',
+      );
+
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300) {
+        throw AuthServiceException(
+          _extractError(response),
+        );
+      }
+
+      // IMPORTANT:
+      // Account is not deleted yet.
+      // Backend only sent the OTP.
+      //
+      // DO NOT clear tokens here.
+    } catch (e) {
+      if (e is AuthServiceException) {
+        rethrow;
+      }
+
+      throw AuthServiceException(
+        'Could not connect to the server.',
+      );
+    }
+  }
+
+  // ============================================================
+  // VERIFY DELETE OTP
+  //
+  // Confirms the account deletion.
+  //
+  // Backend does NOT return new tokens.
+  //
+  // After success:
+  // - Account is deleted/deactivated
+  // - Clear local tokens
+  // ============================================================
+
+  Future<void> verifyDeleteOtp({
+    String? email,
+    String? phone,
+    required String otp,
+  }) async {
+    if (email == null && phone == null) {
+      throw AuthServiceException(
+        'Please provide an email or phone number.',
+      );
+    }
+
+    if (email != null && phone != null) {
+      throw AuthServiceException(
+        'Provide either email or phone, not both.',
+      );
+    }
+
+    try {
+      final Map<String, dynamic> body = {
+        'otp': otp,
+      };
+
+      if (email != null) {
+        body['email'] = email;
+      } else {
+        body['phone'] = phone;
+      }
+
+      final response = await _client
+          .post(
+            Uri.parse(
+              '$baseUrl/api/v1/auth/verify-otp',
+            ),
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(
+            const Duration(seconds: 15),
+          );
+
+      print(
+        'VERIFY DELETE OTP STATUS: ${response.statusCode}',
+      );
+
+      print(
+        'VERIFY DELETE OTP BODY: ${response.body}',
+      );
+
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300) {
+        throw AuthServiceException(
+          _extractError(response),
+        );
+      }
+
+      await _tokenStorage.clearTokens();
+
+      print(
+        'ACCOUNT DELETED — TOKENS CLEARED',
+      );
+    } catch (e) {
+      if (e is AuthServiceException) {
+        rethrow;
+      }
+
+      throw AuthServiceException(
+        'Could not connect to the server.',
+      );
+    }
+  }
+
+  // ============================================================
+  // RESTORE ACCOUNT
+  //
+  // IMPORTANT:
+  //
+  // This endpoint MUST NOT require an access token.
+  //
+  // User has already deleted/deactivated the account,
+  // so they may not have a valid access token anymore.
+  //
+  // This request ONLY starts the restore process
+  // and asks backend to send an OTP.
+  // ============================================================
+
+  Future<void> restoreAccount({
+    String? email,
+    String? phone,
+  }) async {
+    if (email == null && phone == null) {
+      throw AuthServiceException(
+        'Please provide an email or phone number.',
+      );
+    }
+
+    if (email != null && phone != null) {
+      throw AuthServiceException(
+        'Provide either email or phone, not both.',
+      );
+    }
+
+    try {
+      final Map<String, dynamic> body = {};
+
+      if (email != null) {
+        body['email'] = email;
+      } else {
+        body['phone'] = phone;
+      }
+
+      // NO Authorization header here.
+      //
+      // Restore must be accessible while the user
+      // is logged out.
+
+      final response = await _client
+          .post(
+            Uri.parse(
+              '$baseUrl/api/v1/users/restore',
+            ),
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(
+            const Duration(seconds: 15),
+          );
+
+      print(
+        'RESTORE ACCOUNT STATUS: ${response.statusCode}',
+      );
+
+      print(
+        'RESTORE ACCOUNT BODY: ${response.body}',
+      );
+
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300) {
+        throw AuthServiceException(
+          _extractError(response),
+        );
+      }
+
+      // Backend should have sent the restore OTP.
+      //
+      // Tokens are NOT saved here because the OTP
+      // has not been verified yet.
+    } catch (e) {
+      if (e is AuthServiceException) {
+        rethrow;
+      }
+
+      throw AuthServiceException(
+        'Could not connect to the server.',
+      );
+    }
+  }
+
+  // ============================================================
+  // VERIFY RESTORE OTP
+  //
+  // This is the second step of restore.
+  //
+  // Flow:
+  //
+  // restoreAccount()
+  //       ↓
+  // backend sends OTP
+  //       ↓
+  // verifyRestoreOtp()
+  //       ↓
+  // backend restores account
+  //       ↓
+  // backend returns access + refresh tokens
+  //       ↓
+  // save tokens locally
+  // ============================================================
+
+  Future<AuthTokens> verifyRestoreOtp({
+    String? email,
+    String? phone,
+    required String otp,
+  }) async {
+    if (email == null && phone == null) {
+      throw AuthServiceException(
+        'Please provide an email or phone number.',
+      );
+    }
+
+    if (email != null && phone != null) {
+      throw AuthServiceException(
+        'Provide either email or phone, not both.',
+      );
+    }
+
+    try {
+      final Map<String, dynamic> body = {
+        'otp': otp,
+      };
+
+      if (email != null) {
+        body['email'] = email;
+      } else {
+        body['phone'] = phone;
+      }
+
+      // IMPORTANT:
+      // No Authorization header.
+      //
+      // The user is restoring an account and may have
+      // no valid access token.
+
+      final response = await _client
+          .post(
+            Uri.parse(
+              '$baseUrl/api/v1/auth/verify-otp',
+            ),
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(
+            const Duration(seconds: 15),
+          );
+
+      print(
+        'VERIFY RESTORE OTP STATUS: ${response.statusCode}',
+      );
+
+      print(
+        'VERIFY RESTORE OTP BODY: ${response.body}',
+      );
+
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300) {
+        throw AuthServiceException(
+          _extractError(response),
+        );
+      }
+
+      final Map<String, dynamic> data =
+          jsonDecode(response.body)
+              as Map<String, dynamic>;
+
+      final accessToken =
+          data['access_token'] as String?;
+
+      final refreshToken =
+          data['refresh_token'] as String?;
+
+      if (accessToken == null ||
+          accessToken.isEmpty ||
+          refreshToken == null ||
+          refreshToken.isEmpty) {
+        throw AuthServiceException(
+          'Server did not return authentication tokens after restoring the account.',
+        );
+      }
+
+      // Save the new tokens.
+      await _tokenStorage.saveTokens(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+      );
+
+      print(
+        'RESTORE TOKENS SAVED SUCCESSFULLY',
+      );
+
+      final decodedToken =
+          JwtDecoder.decode(accessToken);
+
+      final userId =
+          decodedToken['sub'] as String?;
+
+      if (userId == null || userId.isEmpty) {
+        throw AuthServiceException(
+          'User ID was not found in the access token.',
+        );
+      }
+
+      print(
+        'RESTORED USER ID: $userId',
+      );
+
+      return AuthTokens(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+        userId: userId,
+      );
+    } catch (e) {
+      if (e is AuthServiceException) {
+        rethrow;
+      }
+
+      throw AuthServiceException(
+        'Could not connect to the server.',
+      );
+    }
+  }
+
+  // ============================================================
+  // LOGOUT
+  //
+  // Purely local — there's no backend endpoint for logout since
+  // the server doesn't track sessions beyond issuing JWTs. This
+  // just clears the locally stored access/refresh tokens so the
+  // app treats the user as signed out.
+  // ============================================================
+
+  Future<void> logout() async {
+    await _tokenStorage.clearTokens();
+    print('LOGGED OUT — TOKENS CLEARED');
+  }
+
+  // ============================================================
+  // EXTRACT BACKEND ERROR
+  // ============================================================
+
+  String _extractError(
+    http.Response response,
+  ) {
+    try {
+      final data = jsonDecode(response.body);
+
+      if (data is Map<String, dynamic>) {
+        if (data['error'] != null) {
+          return data['error'].toString();
+        }
+
+        if (data['message'] != null) {
+          return data['message'].toString();
+        }
+      }
+    } catch (_) {
+      // Ignore JSON parsing errors.
+    }
+
+    return 'Request failed (${response.statusCode})';
+  }
+
+  // ============================================================
+  // DISPOSE
+  // ============================================================
+
+  void dispose() {
+    _client.close();
+  }
+}

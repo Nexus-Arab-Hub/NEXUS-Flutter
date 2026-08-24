@@ -1,11 +1,11 @@
 flutter_native_splash:
-  color: "#faf9fc"
+  color: "#f8fafc"
   image: assets/images/logo.jpeg
 
  
   android_12:
-    color: "#faf9fc"
+    color: "#f8fafc"
     image: assets/images/logo.jpeg
-    icon_background_color: "#faf9fc"
+    
 
   ios: true

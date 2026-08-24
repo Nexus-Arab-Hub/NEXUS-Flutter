@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'screens/main_layout.dart';
+import 'screens/auth_gate.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,7 +18,7 @@ class MyApp extends StatelessWidget {
         scaffoldBackgroundColor: const Color(0xFFFAF9FC),
         fontFamily: 'Inter',
       ),
-      home: const MainLayout(), 
+      home: const AuthGate(), 
     );
   }
 }

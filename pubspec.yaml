@@ -36,6 +36,13 @@ dependencies:
   audioplayers: ^6.1.0
   path_provider: ^2.1.4
   permission_handler: ^11.3.1
+  jwt_decoder: ^2.0.1
+
+  
+  grpc: ^4.0.1                     
+  protobuf: ^3.1.0                 
+  flutter_secure_storage: ^9.2.2   
+  fixnum: ^1.1.0                   
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.

@@ -1,0 +1,998 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'token_storage.dart';
+
+// ============================================================
+// USER SERVICE EXCEPTION
+// ============================================================
+
+class UserServiceException implements Exception {
+  final String message;
+
+  UserServiceException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+// ============================================================
+// USER PROFILE MODEL
+// ============================================================
+
+class UserProfile {
+  final String id;
+  final String username;
+  final String displayName;
+  final String email;
+  final String phone;
+
+  final String profileImageUrl;
+
+  final String bio;
+  final String bioStatus;
+
+  final int accountBadge;
+
+  final int friendsCount;
+  final int followersCount;
+  final int followingCount;
+  final int postsCount;
+
+  final DateTime? birthDate;
+
+  UserProfile({
+    required this.id,
+    required this.username,
+    required this.displayName,
+    required this.email,
+    required this.phone,
+    required this.profileImageUrl,
+    required this.bio,
+    required this.bioStatus,
+    required this.accountBadge,
+    required this.friendsCount,
+    required this.followersCount,
+    required this.followingCount,
+    required this.postsCount,
+    required this.birthDate,
+  });
+
+  // ==========================================================
+  // JSON -> USER PROFILE
+  // ==========================================================
+
+  factory UserProfile.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    return UserProfile(
+      id: _parseString(json['id']),
+
+      username: _parseString(
+        json['username'],
+      ),
+
+      displayName: _parseString(
+        json['display_name'],
+      ),
+
+      email: _parseString(
+        json['email'],
+      ),
+
+      phone: _parseString(
+        json['phone'],
+      ),
+
+      profileImageUrl: _parseString(
+        json['profile_image_url'],
+      ),
+
+      bio: _parseString(
+        json['bio'],
+      ),
+
+      bioStatus: _parseString(
+        json['bio_status'],
+      ),
+
+      accountBadge: _parseAccountBadge(
+        json['account_badge'],
+      ),
+
+      friendsCount: _parseInt(
+        json['friends_count'],
+      ),
+
+      followersCount: _parseInt(
+        json['followers_count'],
+      ),
+
+      followingCount: _parseInt(
+        json['following_count'],
+      ),
+
+      postsCount: _parseInt(
+        json['posts_count'],
+      ),
+
+      birthDate: _parseDateTime(
+        json['birth_date'],
+      ),
+    );
+  }
+
+  // ==========================================================
+  // HELPERS
+  // ==========================================================
+
+  static String _parseString(
+    dynamic value,
+  ) {
+    if (value == null) {
+      return '';
+    }
+
+    return value.toString();
+  }
+
+  // ==========================================================
+  // INTEGER PARSER
+  // ==========================================================
+
+  static int _parseInt(
+    dynamic value,
+  ) {
+    if (value is int) {
+      return value;
+    }
+
+    if (value is num) {
+      return value.toInt();
+    }
+
+    if (value is String) {
+      return int.tryParse(value) ?? 0;
+    }
+
+    return 0;
+  }
+
+  // ==========================================================
+  // ACCOUNT BADGE PARSER
+  // ==========================================================
+  //
+  // Proto enum:
+  //
+  // UNVERIFIED = 0
+  // BLUE_BADGE = 1
+  // GOLDEN_BADGE = 2
+  // SILVER_BADGE = 3
+  //
+  // Depending on the JSON/proto configuration, the backend
+  // may return either the enum number or enum name.
+  //
+  // We support both.
+  // ==========================================================
+
+  static int _parseAccountBadge(
+    dynamic value,
+  ) {
+    if (value is int) {
+      return value;
+    }
+
+    if (value is num) {
+      return value.toInt();
+    }
+
+    if (value is String) {
+      final numericValue = int.tryParse(value);
+
+      if (numericValue != null) {
+        return numericValue;
+      }
+
+      switch (value.toUpperCase()) {
+        case 'UNVERIFIED':
+          return 0;
+
+        case 'BLUE_BADGE':
+          return 1;
+
+        case 'GOLDEN_BADGE':
+        case 'GOLD_BADGE':
+          return 2;
+
+        case 'SILVER_BADGE':
+          return 3;
+
+        default:
+          return 0;
+      }
+    }
+
+    return 0;
+  }
+
+  // ==========================================================
+  // TIMESTAMP PARSER
+  // ==========================================================
+  //
+  // Proto field:
+  //
+  // google.protobuf.Timestamp birth_date = 14;
+  //
+  // Proto JSON normally represents Timestamp as an RFC3339
+  // string, for example:
+  //
+  // "2002-05-15T00:00:00Z"
+  // ==========================================================
+
+  static DateTime? _parseDateTime(
+    dynamic value,
+  ) {
+    if (value == null) {
+      return null;
+    }
+
+    if (value is String) {
+      if (value.isEmpty) {
+        return null;
+      }
+
+      return DateTime.tryParse(value);
+    }
+
+    return null;
+  }
+}
+
+// ============================================================
+// USER SERVICE
+// ============================================================
+
+class UserService {
+  // ==========================================================
+  // API BASE URL
+  // ==========================================================
+  //
+  // Android Emulator -> Windows host machine.
+  //
+  // If you run Flutter on a physical phone, replace this with
+  // the Windows machine LAN IP, for example:
+  //
+  // http://192.168.1.100:8080
+  // ==========================================================
+
+  static const String baseUrl =
+      'http://10.0.2.2:8080';
+
+  final http.Client _client;
+
+  final TokenStorage _tokenStorage =
+      TokenStorage();
+
+  UserService({
+    http.Client? client,
+  }) : _client = client ?? http.Client();
+
+
+
+
+   Future<void> registerContact({
+  String? phone,
+  String? email,
+}) async {
+  try {
+    if ((phone == null || phone.isEmpty) &&
+        (email == null || email.isEmpty)) {
+      throw UserServiceException(
+        'Phone or email is required.',
+      );
+    }
+
+    if (phone != null &&
+        phone.isNotEmpty &&
+        email != null &&
+        email.isNotEmpty) {
+      throw UserServiceException(
+        'Send either phone or email, not both.',
+      );
+    }
+
+    final headers = await _authHeaders();
+
+    final Map<String, dynamic> body = {};
+
+    if (phone != null && phone.isNotEmpty) {
+      body['phone'] = phone;
+    } else if (email != null && email.isNotEmpty) {
+      body['email'] = email;
+    }
+
+    final response = await _client
+        .post(
+          Uri.parse(
+            '$baseUrl/api/v1/users/contacts',
+          ),
+          headers: headers,
+          body: jsonEncode(body),
+        )
+        .timeout(
+          const Duration(seconds: 15),
+        );
+
+    _debugResponse(
+      'REGISTER CONTACT',
+      response,
+    );
+
+    _ensureSuccess(response);
+  } on UserServiceException {
+    rethrow;
+  } on http.ClientException {
+    throw UserServiceException(
+      'Could not connect to the server.',
+    );
+  } on FormatException {
+    throw UserServiceException(
+      'Invalid response received from the server.',
+    );
+  } catch (e) {
+    throw UserServiceException(
+      'Could not connect to the server.',
+    );
+  }
+}
+  // ==========================================================
+  // AUTH HEADERS
+  // ==========================================================
+
+  Future<Map<String, String>> _authHeaders() async {
+    final accessToken =
+        await _tokenStorage.getAccessToken();
+
+    if (accessToken == null ||
+        accessToken.isEmpty) {
+      throw UserServiceException(
+        'Authentication token was not found. Please login again.',
+      );
+    }
+
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': 'Bearer $accessToken',
+    };
+  }
+
+  // ==========================================================
+  // GET CURRENT USER
+  // ==========================================================
+  //
+  // Backend:
+  //
+  // GET /api/v1/users/{id}
+  //
+  // Gateway:
+  //
+  // GetUser(...)
+  //
+  // Then:
+  //
+  // respondJSON(w, fetchedUser)
+  //
+  // Therefore the HTTP response is the User object directly.
+  // ==========================================================
+
+  Future<UserProfile> getCurrentUser() async {
+    try {
+      // --------------------------------------------------------
+      // 1. Get user ID from JWT
+      // --------------------------------------------------------
+
+      final userId =
+          await _tokenStorage.getUserId();
+
+      if (userId == null || userId.isEmpty) {
+        throw UserServiceException(
+          'User ID was not found. Please login again.',
+        );
+      }
+
+      // --------------------------------------------------------
+      // 2. Get authorization headers
+      // --------------------------------------------------------
+
+      final headers =
+          await _authHeaders();
+
+      // --------------------------------------------------------
+      // 3. Call API Gateway
+      // --------------------------------------------------------
+
+      final response = await _client
+          .get(
+            Uri.parse(
+              '$baseUrl/api/v1/users/$userId',
+            ),
+            headers: headers,
+          )
+          .timeout(
+            const Duration(seconds: 15),
+          );
+
+      // --------------------------------------------------------
+      // DEBUG
+      // --------------------------------------------------------
+
+      _debugResponse(
+        'GET USER',
+        response,
+      );
+
+      // --------------------------------------------------------
+      // 4. Check response
+      // --------------------------------------------------------
+
+      _ensureSuccess(response);
+
+      // --------------------------------------------------------
+      // 5. Decode JSON
+      // --------------------------------------------------------
+
+      final decoded =
+          jsonDecode(response.body);
+
+      if (decoded
+          is! Map<String, dynamic>) {
+        throw UserServiceException(
+          'Invalid user data returned by the server.',
+        );
+      }
+
+      // --------------------------------------------------------
+      // 6. Convert JSON -> UserProfile
+      // --------------------------------------------------------
+
+      return UserProfile.fromJson(
+        decoded,
+      );
+    } on UserServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw UserServiceException(
+        'Could not connect to the server.',
+      );
+    } on FormatException {
+      throw UserServiceException(
+        'Invalid response received from the server.',
+      );
+    } catch (e) {
+      throw UserServiceException(
+        'Could not connect to the server.',
+      );
+    }
+  }
+
+
+
+  Future<UserProfile> updateCurrentUser({
+    String? username,
+    String? displayName,
+    String? bio,
+    String? profileImageUrl,
+    DateTime? birthDate,
+  }) async {
+    try {
+      // --------------------------------------------------------
+      // 1. Get authorization headers
+      //
+      // We don't need to get userId here because the backend
+      // gets it from the authenticated request context.
+      // --------------------------------------------------------
+
+      final headers = await _authHeaders();
+
+      // --------------------------------------------------------
+      // 2. Build UpdateUserRequest
+      // --------------------------------------------------------
+
+      final Map<String, dynamic> body = {};
+
+      if (username != null) {
+        body['username'] = username;
+      }
+
+      if (displayName != null) {
+        body['display_name'] = displayName;
+      }
+
+      if (bio != null) {
+        body['bio'] = bio;
+      }
+
+      if (profileImageUrl != null) {
+        body['profile_image_url'] = profileImageUrl;
+      }
+
+      if (birthDate != null) {
+        body['birth_date'] = birthDate.toIso8601String();
+      }
+
+      // --------------------------------------------------------
+      // 3. Don't send an empty PATCH
+      // --------------------------------------------------------
+
+      if (body.isEmpty) {
+        throw UserServiceException(
+          'There are no profile changes to save.',
+        );
+      }
+
+      // --------------------------------------------------------
+      // 4. Call API Gateway
+      // --------------------------------------------------------
+
+      final response = await _client
+          .patch(
+            Uri.parse('$baseUrl/api/v1/users/'),
+            headers: headers,
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      // --------------------------------------------------------
+      // DEBUG
+      // --------------------------------------------------------
+
+      _debugResponse('UPDATE USER', response);
+
+      // --------------------------------------------------------
+      // 5. Check response
+      // --------------------------------------------------------
+
+      _ensureSuccess(response);
+
+      // --------------------------------------------------------
+      // 6. UpdateUserResponse is empty.
+      //
+      // Fetch the latest user from backend.
+      // --------------------------------------------------------
+
+      return await getCurrentUser();
+    } on UserServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw UserServiceException('Could not connect to the server.');
+    } on FormatException {
+      throw UserServiceException(
+        'Invalid response received from the server.',
+      );
+    } catch (e) {
+      throw UserServiceException('Could not connect to the server.');
+    }
+  }
+
+  // ==========================================================
+  // GET PRIVACY SETTINGS
+  // ==========================================================
+  //
+  // Backend:
+  //
+  // GET /api/v1/users/privacy-settings/
+  //
+  // Gateway:
+  //
+  // GetPrivacySettings
+  // ==========================================================
+
+  Future<PrivacySettings> getPrivacySettings() async {
+    try {
+      final headers =
+          await _authHeaders();
+
+      final response = await _client
+          .get(
+            Uri.parse(
+              '$baseUrl/api/v1/users/privacy-settings/',
+            ),
+            headers: headers,
+          )
+          .timeout(
+            const Duration(seconds: 15),
+          );
+
+      _debugResponse(
+        'GET PRIVACY SETTINGS',
+        response,
+      );
+
+      _ensureSuccess(response);
+
+      final decoded =
+          jsonDecode(response.body);
+
+      if (decoded
+          is! Map<String, dynamic>) {
+        throw UserServiceException(
+          'Invalid privacy settings returned by the server.',
+        );
+      }
+
+      return PrivacySettings.fromJson(
+        decoded,
+      );
+    } on UserServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw UserServiceException(
+        'Could not connect to the server.',
+      );
+    } on FormatException {
+      throw UserServiceException(
+        'Invalid response received from the server.',
+      );
+    } catch (e) {
+      throw UserServiceException(
+        'Could not connect to the server.',
+      );
+    }
+  }
+
+  // ==========================================================
+  // UPDATE PRIVACY SETTINGS
+  // ==========================================================
+  //
+  // Backend:
+  //
+  // PATCH /api/v1/users/privacy-settings/
+  //
+  // The gateway sets:
+  //
+  // req.UserId = callerID
+  //
+  // Therefore Flutter doesn't send user_id.
+  // ==========================================================
+
+  Future<void> updatePrivacySettings({
+    int? avatarVisibility,
+    int? phoneVisibility,
+    int? emailVisibility,
+    int? lastSeenVisibility,
+    bool? readReceiptsEnabled,
+    bool? findByUsername,
+  }) async {
+    try {
+      final headers =
+          await _authHeaders();
+
+      final Map<String, dynamic> body = {};
+
+      if (avatarVisibility != null) {
+        body['avatar_visibility'] =
+            _visibilityToJson(
+          avatarVisibility,
+        );
+      }
+
+      if (phoneVisibility != null) {
+        body['phone_visibility'] =
+            _visibilityToJson(
+          phoneVisibility,
+        );
+      }
+
+      if (emailVisibility != null) {
+        body['email_visibility'] =
+            _visibilityToJson(
+          emailVisibility,
+        );
+      }
+
+      if (lastSeenVisibility != null) {
+        body['last_seen_visibility'] =
+            _visibilityToJson(
+          lastSeenVisibility,
+        );
+      }
+
+      if (readReceiptsEnabled != null) {
+        body['read_receipts_enabled'] =
+            readReceiptsEnabled;
+      }
+
+      if (findByUsername != null) {
+        body['find_by_username'] =
+            findByUsername;
+      }
+
+      if (body.isEmpty) {
+        throw UserServiceException(
+          'There are no privacy changes to save.',
+        );
+      }
+
+      final response = await _client
+          .patch(
+            Uri.parse(
+              '$baseUrl/api/v1/users/privacy-settings/',
+            ),
+            headers: headers,
+            body: jsonEncode(body),
+          )
+          .timeout(
+            const Duration(seconds: 15),
+          );
+
+      _debugResponse(
+        'UPDATE PRIVACY SETTINGS',
+        response,
+      );
+
+      _ensureSuccess(response);
+    } on UserServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw UserServiceException(
+        'Could not connect to the server.',
+      );
+    } on FormatException {
+      throw UserServiceException(
+        'Invalid response received from the server.',
+      );
+    } catch (e) {
+      throw UserServiceException(
+        'Could not connect to the server.',
+      );
+    }
+  }
+
+  // ==========================================================
+  // PRIVACY SETTINGS MODEL
+  // ==========================================================
+
+  // ==========================================================
+  // EXTRACT BACKEND ERROR
+  // ==========================================================
+
+  String _extractError(
+    http.Response response,
+  ) {
+    try {
+      if (response.body.isEmpty) {
+        return 'Request failed (${response.statusCode})';
+      }
+
+      final decoded =
+          jsonDecode(response.body);
+
+      if (decoded
+          is Map<String, dynamic>) {
+        final error =
+            decoded['error'];
+
+        if (error != null &&
+            error.toString().isNotEmpty) {
+          return error.toString();
+        }
+
+        final message =
+            decoded['message'];
+
+        if (message != null &&
+            message.toString().isNotEmpty) {
+          return message.toString();
+        }
+      }
+    } catch (_) {
+      // Ignore JSON parsing errors.
+    }
+
+    return 'Request failed (${response.statusCode})';
+  }
+
+  // ==========================================================
+  // HTTP STATUS CHECK
+  // ==========================================================
+
+  void _ensureSuccess(
+    http.Response response,
+  ) {
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300) {
+      throw UserServiceException(
+        _extractError(response),
+      );
+    }
+  }
+
+  // ==========================================================
+  // DEBUG RESPONSE
+  // ==========================================================
+
+  void _debugResponse(
+    String operation,
+    http.Response response,
+  ) {
+    print(
+      '$operation STATUS: ${response.statusCode}',
+    );
+
+    print(
+      '$operation BODY: ${response.body}',
+    );
+  }
+
+  // ==========================================================
+  // VISIBILITY ENUM
+  // ==========================================================
+  //
+  // Backend enum:
+  //
+  // EVERYONE = 0
+  // FRIENDS = 1
+  // CONTACTS = 2
+  // NOBODY = 3
+  //
+  // Proto JSON normally uses enum names.
+  // ==========================================================
+
+  String _visibilityToJson(
+    int value,
+  ) {
+    switch (value) {
+      case 0:
+        return 'EVERYONE';
+
+      case 1:
+        return 'FRIENDS';
+
+      case 2:
+        return 'CONTACTS';
+
+      case 3:
+        return 'NOBODY';
+
+      default:
+        throw UserServiceException(
+          'Invalid visibility value.',
+        );
+    }
+  }
+
+  // ==========================================================
+  // DISPOSE
+  // ==========================================================
+
+  void dispose() {
+    _client.close();
+  }
+}
+
+// ============================================================
+// PRIVACY SETTINGS MODEL
+// ============================================================
+
+class PrivacySettings {
+  final int avatarVisibility;
+  final int phoneVisibility;
+  final int emailVisibility;
+  final int lastSeenVisibility;
+
+  final bool readReceiptsEnabled;
+  final bool findByUsername;
+
+  PrivacySettings({
+    required this.avatarVisibility,
+    required this.phoneVisibility,
+    required this.emailVisibility,
+    required this.lastSeenVisibility,
+    required this.readReceiptsEnabled,
+    required this.findByUsername,
+  });
+
+  factory PrivacySettings.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    return PrivacySettings(
+      avatarVisibility:
+          _parseVisibility(
+        json['avatar_visibility'],
+      ),
+
+      phoneVisibility:
+          _parseVisibility(
+        json['phone_visibility'],
+      ),
+
+      emailVisibility:
+          _parseVisibility(
+        json['email_visibility'],
+      ),
+
+      lastSeenVisibility:
+          _parseVisibility(
+        json['last_seen_visibility'],
+      ),
+
+      readReceiptsEnabled:
+          _parseBool(
+        json['read_receipts_enabled'],
+      ),
+
+      findByUsername:
+          _parseBool(
+        json['find_by_username'],
+      ),
+    );
+  }
+
+  // ==========================================================
+  // VISIBILITY PARSER
+  // ==========================================================
+
+  static int _parseVisibility(
+    dynamic value,
+  ) {
+    if (value is int) {
+      return value;
+    }
+
+    if (value is num) {
+      return value.toInt();
+    }
+
+    if (value is String) {
+      final numericValue =
+          int.tryParse(value);
+
+      if (numericValue != null) {
+        return numericValue;
+      }
+
+      switch (value.toUpperCase()) {
+        case 'EVERYONE':
+          return 0;
+
+        case 'FRIENDS':
+          return 1;
+
+        case 'CONTACTS':
+          return 2;
+
+        case 'NOBODY':
+          return 3;
+
+        default:
+          return 0;
+      }
+    }
+
+    return 0;
+  }
+
+  // ==========================================================
+  // BOOLEAN PARSER
+  // ==========================================================
+
+  static bool _parseBool(
+    dynamic value,
+  ) {
+    if (value is bool) {
+      return value;
+    }
+
+    if (value is String) {
+      return value.toLowerCase() == 'true';
+    }
+
+    if (value is num) {
+      return value != 0;
+    }
+
+    return false;
+  }
+}

@@ -54,7 +54,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
           child: Image.asset('assets/images/logo.jpeg', fit: BoxFit.contain),
         ),
         title: const Text(
-          'Courses',
+          'Workspace',
           style: TextStyle(
             color: Color(0xFF1A1C1E),
             fontWeight: FontWeight.w600,
