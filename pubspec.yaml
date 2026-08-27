@@ -44,6 +44,11 @@ dependencies:
   flutter_secure_storage: ^9.2.2   
   fixnum: ^1.1.0                   
 
+  # --- Added for profile avatar upload/download ---
+  image_picker: ^1.1.2   # pick an image from gallery/camera
+  crypto: ^3.0.3         # MD5 checksum for the upload request
+  mime: ^1.0.5           # detect mime type from the picked file name
+
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
  
@@ -106,4 +111,3 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
-  

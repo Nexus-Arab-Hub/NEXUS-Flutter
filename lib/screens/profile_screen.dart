@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import '../services/avatar_service.dart';
 import '../services/user_service.dart';
 import 'edit_profile_screen.dart';
 import 'login_screen.dart';
@@ -20,6 +23,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   final UserService _userService = UserService();
   final AuthService _authService = AuthService();
+  final AvatarService _avatarService = AvatarService();
 
   // ============================================================
   // STATE
@@ -29,6 +33,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _errorMessage;
   UserProfile? _user;
   bool _isLoggingOut = false;
+
+  // ------------------------------------------------------------
+  // AVATAR STATE
+  //
+  // profileImageId on the user is an asset_id, not a URL.
+  // We resolve it to a signed MinIO download URL and then
+  // fetch the bytes through AvatarService.downloadAssetBytes()
+  // so the TCP connection is redirected to 10.0.2.2 while the
+  // signed Host (minio-service) is left untouched.
+  //
+  // Image.network is never used: Flutter's default HttpClient
+  // would try to DNS-resolve minio-service from the emulator
+  // and fail, which is why the placeholder icon was showing
+  // even after a successful 200 from the backend.
+  // ------------------------------------------------------------
+
+  Uint8List? _avatarBytes;
+  bool _isResolvingAvatar = false;
 
   // ============================================================
   // INIT
@@ -48,6 +70,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void dispose() {
     _userService.dispose();
     _authService.dispose();
+    _avatarService.dispose();
     super.dispose();
   }
 
@@ -72,7 +95,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _user = user;
         _isLoading = false;
         _errorMessage = null;
+        _avatarBytes = null;
       });
+
+      final assetId = user.profileImageId.trim();
+
+      if (assetId.isNotEmpty) {
+        _loadAvatarBytes(assetId);
+      }
     } catch (e) {
       debugPrint('PROFILE ERROR: $e');
 
@@ -82,6 +112,59 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _isLoading = false;
         _errorMessage = _cleanErrorMessage(e);
       });
+    }
+  }
+
+  // ============================================================
+  // LOAD AVATAR BYTES
+  // ============================================================
+
+  Future<void> _loadAvatarBytes(String assetId) async {
+    setState(() {
+      _isResolvingAvatar = true;
+    });
+
+    try {
+      final info = await _avatarService.getDownloadUrl(assetId);
+
+      if (info.downloadUrl.isEmpty) {
+        if (!mounted) return;
+
+        setState(() {
+          _avatarBytes = null;
+        });
+        return;
+      }
+
+      final bytes = await _avatarService.downloadAssetBytes(
+        info.downloadUrl,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _avatarBytes = bytes;
+      });
+    } on AvatarServiceException {
+      if (!mounted) return;
+
+      setState(() {
+        _avatarBytes = null;
+      });
+    } catch (e) {
+      debugPrint('AVATAR LOAD ERROR: $e');
+
+      if (!mounted) return;
+
+      setState(() {
+        _avatarBytes = null;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isResolvingAvatar = false;
+        });
+      }
     }
   }
 
@@ -156,46 +239,41 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ============================================================
 
   Widget _buildProfileImage() {
-    final imageUrl = _user?.profileImageUrl.trim() ?? '';
-
-    if (imageUrl.isEmpty) {
-      return const Icon(
-        Icons.person_rounded,
-        size: 58,
-        color: Color(0xFF838786),
+    if (_avatarBytes != null) {
+      return ClipOval(
+        child: Image.memory(
+          _avatarBytes!,
+          width: 110,
+          height: 110,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) {
+            return const Icon(
+              Icons.person_rounded,
+              size: 58,
+              color: Color(0xFF838786),
+            );
+          },
+        ),
       );
     }
 
-    return ClipOval(
-      child: Image.network(
-        imageUrl,
-        width: 110,
-        height: 110,
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) {
-          return const Icon(
-            Icons.person_rounded,
-            size: 58,
-            color: Color(0xFF838786),
-          );
-        },
-        loadingBuilder: (context, child, loadingProgress) {
-          if (loadingProgress == null) {
-            return child;
-          }
+    if (_isResolvingAvatar) {
+      return const Center(
+        child: SizedBox(
+          width: 26,
+          height: 26,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: Color(0xFF7D0418),
+          ),
+        ),
+      );
+    }
 
-          return const Center(
-            child: SizedBox(
-              width: 26,
-              height: 26,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Color(0xFF7D0418),
-              ),
-            ),
-          );
-        },
-      ),
+    return const Icon(
+      Icons.person_rounded,
+      size: 58,
+      color: Color(0xFF838786),
     );
   }
 

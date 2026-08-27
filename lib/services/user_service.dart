@@ -28,7 +28,7 @@ class UserProfile {
   final String email;
   final String phone;
 
-  final String profileImageUrl;
+  final String profileImageId;
 
   final String bio;
   final String bioStatus;
@@ -48,7 +48,7 @@ class UserProfile {
     required this.displayName,
     required this.email,
     required this.phone,
-    required this.profileImageUrl,
+    required this.profileImageId,
     required this.bio,
     required this.bioStatus,
     required this.accountBadge,
@@ -85,8 +85,8 @@ class UserProfile {
         json['phone'],
       ),
 
-      profileImageUrl: _parseString(
-        json['profile_image_url'],
+      profileImageId: _parseString(
+        json['profile_image_id'],
       ),
 
       bio: _parseString(
@@ -483,7 +483,7 @@ class UserService {
     String? username,
     String? displayName,
     String? bio,
-    String? profileImageUrl,
+    String? profileImageId,
     DateTime? birthDate,
   }) async {
     try {
@@ -514,8 +514,8 @@ class UserService {
         body['bio'] = bio;
       }
 
-      if (profileImageUrl != null) {
-        body['profile_image_url'] = profileImageUrl;
+      if (profileImageId != null) {
+        body['profile_image_id'] = profileImageId;
       }
 
       if (birthDate != null) {
@@ -749,10 +749,6 @@ class UserService {
       );
     }
   }
-
-  // ==========================================================
-  // PRIVACY SETTINGS MODEL
-  // ==========================================================
 
   // ==========================================================
   // EXTRACT BACKEND ERROR

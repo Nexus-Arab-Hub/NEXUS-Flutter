@@ -4,7 +4,7 @@ class UserProfile {
   final String displayName;
   final String email;
   final String phone;
-  final String profileImageUrl;
+  final String profileImageId;
   final String bio;
   final String bioStatus;
   final String birthDate;
@@ -19,7 +19,7 @@ class UserProfile {
     required this.displayName,
     required this.email,
     required this.phone,
-    required this.profileImageUrl,
+    required this.profileImageId,
     required this.bio,
     required this.bioStatus,
     required this.birthDate,
@@ -36,7 +36,7 @@ class UserProfile {
       displayName: json['display_name']?.toString() ?? '',
       email: json['email']?.toString() ?? '',
       phone: json['phone']?.toString() ?? '',
-      profileImageUrl:
+      profileImageId:
           json['profile_image_url']?.toString() ?? '',
       bio: json['bio']?.toString() ?? '',
       bioStatus:
