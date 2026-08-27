@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Status of a course/task, now the single source of truth for UI color —
+/// Status of a workspace/task, now the single source of truth for UI color —
 /// no color is ever read from the backend/JSON anymore.
 enum TaskStatus { active, archived }
 
@@ -15,7 +15,7 @@ TaskStatus _parseTaskStatus(String? raw) {
   }
 }
 
-/// Single source of truth for task/course color — derived purely from
+/// Single source of truth for task/workspace color — derived purely from
 /// status on the frontend. Add more cases here if you introduce more
 /// statuses later (e.g. TaskStatus.pending).
 Color getTaskStatusColor(TaskStatus status) {
@@ -36,23 +36,27 @@ String taskStatusLabel(TaskStatus status) {
   }
 }
 
-class CourseData {
-  final List<CourseModel> courses;
+class WorkspaceData {
+  final List<WorkspaceModel> workspaces;
 
-  CourseData({
-    required this.courses,
+  WorkspaceData({
+    required this.workspaces,
   });
 
-  factory CourseData.fromJson(Map<String, dynamic> json) {
-    return CourseData(
-      courses: (json['courses'] as List<dynamic>? ?? [])
-          .map((e) => CourseModel.fromJson(e as Map<String, dynamic>))
+  factory WorkspaceData.fromJson(Map<String, dynamic> json) {
+    final list = json['workspaces'] as List<dynamic>? ??
+        json['courses'] as List<dynamic>? ??
+        [];
+
+    return WorkspaceData(
+      workspaces: list
+          .map((e) => WorkspaceModel.fromJson(e as Map<String, dynamic>))
           .toList(),
     );
   }
 }
 
-class CourseModel {
+class WorkspaceModel {
   final String id;
   final String code;
   final String title;
@@ -76,9 +80,9 @@ class CourseModel {
   final List<Assignment> assignments;
   final List<Quiz> quizzes;
   final List<Resource> resources;
-  final List<CourseAnnouncement> announcements;
+  final List<WorkspaceAnnouncement> announcements;
 
-  CourseModel({
+  WorkspaceModel({
     required this.id,
     required this.code,
     required this.title,
@@ -102,14 +106,14 @@ class CourseModel {
     required this.announcements,
   });
 
-  /// Color for this course's status, computed on the frontend only.
+  /// Color for this workspace's status, computed on the frontend only.
   Color get statusColor => getTaskStatusColor(status);
 
-  /// Human-readable label for this course's status.
+  /// Human-readable label for this workspace's status.
   String get statusLabel => taskStatusLabel(status);
 
-  factory CourseModel.fromJson(Map<String, dynamic> json) {
-    return CourseModel(
+  factory WorkspaceModel.fromJson(Map<String, dynamic> json) {
+    return WorkspaceModel(
       id: json['id'],
       code: json['code'],
       title: json['title'],
@@ -119,31 +123,26 @@ class CourseModel {
       creditHours: json['creditHours'],
       status: _parseTaskStatus(json['status'] as String?),
       imageUrl: json['imageUrl'],
-
       instructor: Instructor.fromJson(json['instructor']),
       schedule: Schedule.fromJson(json['schedule']),
       badge: Badge.fromJson(json['badge']),
       footer: Footer.fromJson(json['footer']),
       grades: Grades.fromJson(json['grades']),
       attendance: Attendance.fromJson(json['attendance']),
-
       room: json['room'],
       studentsCount: json['studentsCount'],
-
       assignments: (json['assignments'] as List<dynamic>? ?? [])
           .map((e) => Assignment.fromJson(e as Map<String, dynamic>))
           .toList(),
-
       quizzes: (json['quizzes'] as List<dynamic>? ?? [])
           .map((e) => Quiz.fromJson(e as Map<String, dynamic>))
           .toList(),
-
       resources: (json['resources'] as List<dynamic>? ?? [])
           .map((e) => Resource.fromJson(e as Map<String, dynamic>))
           .toList(),
-
       announcements: (json['announcements'] as List<dynamic>? ?? [])
-          .map((e) => CourseAnnouncement.fromJson(e as Map<String, dynamic>))
+          .map((e) =>
+              WorkspaceAnnouncement.fromJson(e as Map<String, dynamic>))
           .toList(),
     );
   }
@@ -196,8 +195,8 @@ class Schedule {
 }
 
 /// Badge no longer carries a color — it's purely a text label now.
-/// Color for a badge tied to course status should be obtained via
-/// getTaskStatusColor(course.status) at the call site.
+/// Color for a badge tied to workspace status should be obtained via
+/// getTaskStatusColor(workspace.status) at the call site.
 class Badge {
   final String text;
 
@@ -278,21 +277,21 @@ class Resource {
   }
 }
 
-class CourseAnnouncement {
+class WorkspaceAnnouncement {
   final String id;
   final String title;
   final DateTime date;
   final String content;
 
-  CourseAnnouncement({
+  WorkspaceAnnouncement({
     required this.id,
     required this.title,
     required this.date,
     required this.content,
   });
 
-  factory CourseAnnouncement.fromJson(Map<String, dynamic> json) {
-    return CourseAnnouncement(
+  factory WorkspaceAnnouncement.fromJson(Map<String, dynamic> json) {
+    return WorkspaceAnnouncement(
       id: json['id'] ?? '',
       title: json['title'] ?? '',
       date: DateTime.parse(json['date']),

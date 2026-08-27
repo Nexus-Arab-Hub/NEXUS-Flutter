@@ -1,28 +1,29 @@
 import 'package:flutter/material.dart';
-import '../models/course_model.dart';
-import '../widgets/detailed_course_card.dart';
-import '../services/courses_service.dart';
-import '../search/course_search_delegate.dart';
+
+import '../models/workspace_model.dart';
+import '../widgets/detailed_workspace_card.dart';
+import '../services/workspace_service.dart';
+import '../search/workspace_search_delegate.dart';
 import 'profile_screen.dart';
 
-class CoursesScreen extends StatefulWidget {
-  const CoursesScreen({super.key});
+class WorkspaceScreen extends StatefulWidget {
+  const WorkspaceScreen({super.key});
 
   @override
-  State<CoursesScreen> createState() => _CoursesScreenState();
+  State<WorkspaceScreen> createState() => _WorkspaceScreenState();
 }
 
-class _CoursesScreenState extends State<CoursesScreen> {
+class _WorkspaceScreenState extends State<WorkspaceScreen> {
   int _selectedFilter = 0;
 
   final List<String> _filters = [
-    'All Courses',
+    'All Workspaces',
     'Active',
     'Archived',
   ];
 
-  late final LocalCoursesService _service;
-  late Future<CourseData> _futureCourses;
+  late final LocalWorkspaceService _service;
+  late Future<WorkspaceData> _futureWorkspaces;
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -31,8 +32,8 @@ class _CoursesScreenState extends State<CoursesScreen> {
   @override
   void initState() {
     super.initState();
-    _service = LocalCoursesService();
-    _futureCourses = _service.loadCourses();
+    _service = LocalWorkspaceService();
+    _futureWorkspaces = _service.loadWorkspaces();
   }
 
   @override
@@ -63,24 +64,24 @@ class _CoursesScreenState extends State<CoursesScreen> {
         ),
         centerTitle: true,
         actions: [
-IconButton(
-          icon: const Icon(Icons.search_rounded, color: Color(0xFF1A1C1E)),
-          onPressed: () async {
-            final data = await _futureCourses; // make sure courses are loaded first
-            if (!context.mounted) return;
-            showSearch(
-              context: context,
-              delegate: CourseSearchDelegate(
-                courses: data.courses,
-                onSearch: (value) {
-                  setState(() {
-                    _searchText = value;
-                  });
-                },
-              ),
-            );
-          },
-        ),
+          IconButton(
+            icon: const Icon(Icons.search_rounded, color: Color(0xFF1A1C1E)),
+            onPressed: () async {
+              final data = await _futureWorkspaces;
+              if (!context.mounted) return;
+              showSearch(
+                context: context,
+                delegate: WorkspaceSearchDelegate(
+                  workspaces: data.workspaces,
+                  onSearch: (value) {
+                    setState(() {
+                      _searchText = value;
+                    });
+                  },
+                ),
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.notifications_none_rounded,
                 color: Color(0xFF1A1C1E)),
@@ -150,10 +151,10 @@ IconButton(
           ),
           const SizedBox(height: 16),
 
-          // Course List
+          // Workspace List
           Expanded(
-            child: FutureBuilder<CourseData>(
-              future: _futureCourses,
+            child: FutureBuilder<WorkspaceData>(
+              future: _futureWorkspaces,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(
@@ -169,21 +170,21 @@ IconButton(
 
                 if (!snapshot.hasData) {
                   return const Center(
-                    child: Text('No courses found'),
+                    child: Text('No workspaces found'),
                   );
                 }
 
-                List<CourseModel> courses = snapshot.data!.courses;
+                List<WorkspaceModel> workspaces = snapshot.data!.workspaces;
 
                 if (_searchText.isNotEmpty) {
-                  courses = courses.where((course) {
-                    return course.title
+                  workspaces = workspaces.where((workspace) {
+                    return workspace.title
                             .toLowerCase()
                             .contains(_searchText.toLowerCase()) ||
-                        course.code
+                        workspace.code
                             .toLowerCase()
                             .contains(_searchText.toLowerCase()) ||
-                        course.instructor.name
+                        workspace.instructor.name
                             .toLowerCase()
                             .contains(_searchText.toLowerCase());
                   }).toList();
@@ -191,23 +192,25 @@ IconButton(
 
                 // Filter
                 if (_selectedFilter == 1) {
-                  courses = courses
-                      .where((course) => course.status == TaskStatus.active)
+                  workspaces = workspaces
+                      .where(
+                          (workspace) => workspace.status == TaskStatus.active)
                       .toList();
                 }
 
                 if (_selectedFilter == 2) {
-                  courses = courses
-                      .where((course) => course.status == TaskStatus.archived)
+                  workspaces = workspaces
+                      .where((workspace) =>
+                          workspace.status == TaskStatus.archived)
                       .toList();
                 }
 
                 return ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
-                  itemCount: courses.length,
+                  itemCount: workspaces.length,
                   itemBuilder: (context, index) {
-                    return DetailedCourseCard(
-                      course: courses[index],
+                    return DetailedWorkspaceCard(
+                      workspace: workspaces[index],
                     );
                   },
                 );

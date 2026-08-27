@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
-import '../models/course_model.dart';
 
-class DetailedCourseCard extends StatelessWidget {
-  final CourseModel course;
+import '../models/workspace_model.dart';
 
-  const DetailedCourseCard({super.key, required this.course});
+class DetailedWorkspaceCard extends StatelessWidget {
+  final WorkspaceModel workspace;
+
+  const DetailedWorkspaceCard({super.key, required this.workspace});
 
   IconData _badgeIcon() {
-    final text = course.badge.text.toLowerCase();
+    final text = workspace.badge.text.toLowerCase();
 
     if (text.contains('exam')) {
       return Icons.school;
@@ -21,7 +22,7 @@ class DetailedCourseCard extends StatelessWidget {
       return Icons.assignment;
     }
 
-    if (text.contains('Task')) {
+    if (text.contains('task')) {
       return Icons.task_outlined;
     }
 
@@ -32,7 +33,7 @@ class DetailedCourseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // Badge color now comes purely from the task's status, computed on the
     // frontend — never from the backend/JSON. See getTaskStatusColor().
-    final statusColor = getTaskStatusColor(course.status);
+    final statusColor = getTaskStatusColor(workspace.status);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 20),
@@ -46,9 +47,10 @@ class DetailedCourseCard extends StatelessWidget {
           Stack(
             children: [
               ClipRRect(
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(20)),
                 child: Image.asset(
-                  course.imageUrl,
+                  workspace.imageUrl,
                   height: 130,
                   width: double.infinity,
                   fit: BoxFit.cover,
@@ -58,7 +60,8 @@ class DetailedCourseCard extends StatelessWidget {
                 top: 12,
                 right: 12,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
                     color: statusColor.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(12),
@@ -73,7 +76,7 @@ class DetailedCourseCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        course.badge.text,
+                        workspace.badge.text,
                         style: TextStyle(
                           color: statusColor,
                           fontSize: 11,
@@ -86,14 +89,13 @@ class DetailedCourseCard extends StatelessWidget {
               ),
             ],
           ),
-
           Padding(
             padding: const EdgeInsets.all(16.0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  course.title,
+                  workspace.title,
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
@@ -102,12 +104,15 @@ class DetailedCourseCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  course.instructor.name,
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF556066)),
+                  workspace.instructor.name,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF556066),
+                  ),
                 ),
 
                 // (Footer)
-                if (course.footer.text.isNotEmpty) ...[
+                if (workspace.footer.text.isNotEmpty) ...[
                   const SizedBox(height: 14),
                   _buildFooterWidget(),
                 ],
@@ -120,7 +125,7 @@ class DetailedCourseCard extends StatelessWidget {
   }
 
   Widget _buildFooterWidget() {
-    if (course.footer.type == 'peers') {
+    if (workspace.footer.type == 'peers') {
       return Row(
         children: [
           SizedBox(
@@ -130,13 +135,15 @@ class DetailedCourseCard extends StatelessWidget {
               children: const [
                 CircleAvatar(
                   radius: 12,
-                  backgroundImage: NetworkImage('https://i.pravatar.cc/100?img=11'),
+                  backgroundImage:
+                      NetworkImage('https://i.pravatar.cc/100?img=11'),
                 ),
                 Positioned(
                   left: 14,
                   child: CircleAvatar(
                     radius: 12,
-                    backgroundImage: NetworkImage('https://i.pravatar.cc/100?img=12'),
+                    backgroundImage:
+                        NetworkImage('https://i.pravatar.cc/100?img=12'),
                   ),
                 ),
               ],
@@ -144,7 +151,7 @@ class DetailedCourseCard extends StatelessWidget {
           ),
           const SizedBox(width: 4),
           Text(
-            course.footer.text,
+            workspace.footer.text,
             style: const TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,
@@ -171,7 +178,9 @@ class DetailedCourseCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(
-              course.footer.type == 'reading' ? Icons.menu_book_rounded : Icons.quiz_outlined,
+              workspace.footer.type == 'reading'
+                  ? Icons.menu_book_rounded
+                  : Icons.quiz_outlined,
               color: const Color(0xFF7D0418),
               size: 18,
             ),
@@ -181,13 +190,13 @@ class DetailedCourseCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (course.footer.type == 'reading')
+                if (workspace.footer.type == 'reading')
                   const Text(
                     'Next Reading',
                     style: TextStyle(fontSize: 10, color: Color(0xFF556066)),
                   ),
                 Text(
-                  course.footer.text,
+                  workspace.footer.text,
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'home.dart';
-import 'courses_screen.dart';
-import 'chat_screen.dart';
 
+import 'home.dart';
+import 'workspace_screen.dart';
+import 'chat_screen.dart';
 
 class MainLayout extends StatefulWidget {
   const MainLayout({super.key});
@@ -16,8 +16,8 @@ class _MainLayoutState extends State<MainLayout> {
   late final PageController _pageController;
 
   final List<Widget> _screens = [
-    const _KeepAlive(child: HomeScreen()),        // 0: Home
-    const _KeepAlive(child: CoursesScreen()),     // 1: Courses
+    const _KeepAlive(child: HomeScreen()), // 0: Home
+    const _KeepAlive(child: WorkspaceScreen()), // 1: Workspaces
     const _KeepAlive(child: ChatScreen()),
   ];
 
@@ -68,7 +68,7 @@ class _MainLayoutState extends State<MainLayout> {
             BottomNavigationBarItem(
                 icon: Icon(Icons.home_filled), label: 'Home'),
             BottomNavigationBarItem(
-                icon: Icon(Icons.workspaces), label: 'workspaces'),
+                icon: Icon(Icons.workspaces), label: 'Workspaces'),
             BottomNavigationBarItem(
                 icon: Icon(Icons.chat_bubble_outline_rounded), label: 'Chat'),
           ],
