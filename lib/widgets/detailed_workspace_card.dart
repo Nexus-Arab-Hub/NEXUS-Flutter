@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
@@ -7,116 +9,91 @@ class DetailedWorkspaceCard extends StatelessWidget {
 
   const DetailedWorkspaceCard({super.key, required this.workspace});
 
-  IconData _badgeIcon() {
-    final text = workspace.badge.text.toLowerCase();
-
-    if (text.contains('exam')) {
-      return Icons.school;
-    }
-
-    if (text.contains('quiz')) {
-      return Icons.quiz;
-    }
-
-    if (text.contains('assignment')) {
-      return Icons.assignment;
-    }
-
-    if (text.contains('task')) {
-      return Icons.task_outlined;
-    }
-
-    return Icons.access_time;
-  }
-
   @override
   Widget build(BuildContext context) {
-    // Badge color now comes purely from the task's status, computed on the
-    // frontend — never from the backend/JSON. See getTaskStatusColor().
-    final statusColor = getTaskStatusColor(workspace.status);
+    final accent = workspaceAccentFor(workspace);
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 20),
+      margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: const Color(0xFFE2EBF0),
-        borderRadius: BorderRadius.circular(20),
+        color: const Color(0xFFF3F4F6),
+        borderRadius: BorderRadius.circular(24),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
         children: [
-          Stack(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(20)),
-                child: Image.asset(
-                  workspace.imageUrl,
-                  height: 130,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                ),
+              SizedBox(
+                height: 148,
+                width: double.infinity,
+                child: _buildCover(accent),
               ),
-              Positioned(
-                top: 12,
-                right: 12,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _badgeIcon(),
-                        size: 14,
-                        color: statusColor,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 32, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      workspace.title,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF1A1C1E),
+                        height: 1.25,
                       ),
-                      const SizedBox(width: 4),
-                      Text(
-                        workspace.badge.text,
-                        style: TextStyle(
-                          color: statusColor,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.groups_rounded,
+                          size: 16,
+                          color: Color(0xFF7D0418),
                         ),
-                      ),
-                    ],
-                  ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${workspace.studentsCount} '
+                          '${workspace.studentsCount == 1 ? 'Member' : 'Members'}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF7D0418),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  workspace.title,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF1A1C1E),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  workspace.instructor.name,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF556066),
-                  ),
-                ),
 
-                // (Footer)
-                if (workspace.footer.text.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  _buildFooterWidget(),
+          // Subject icon overlapping the cover / body seam
+          // (same idea as the mockup's -mt-8 negative margin).
+          Positioned(
+            left: 16,
+            top: 126,
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: accent.badge,
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
                 ],
-              ],
+              ),
+              child: Icon(
+                accent.icon,
+                size: 22,
+                color: accent.iconColor,
+              ),
             ),
           ),
         ],
@@ -124,90 +101,145 @@ class DetailedWorkspaceCard extends StatelessWidget {
     );
   }
 
-  Widget _buildFooterWidget() {
-    if (workspace.footer.type == 'peers') {
-      return Row(
-        children: [
-          SizedBox(
-            width: 50,
-            height: 24,
-            child: Stack(
-              children: const [
-                CircleAvatar(
-                  radius: 12,
-                  backgroundImage:
-                      NetworkImage('https://i.pravatar.cc/100?img=11'),
-                ),
-                Positioned(
-                  left: 14,
-                  child: CircleAvatar(
-                    radius: 12,
-                    backgroundImage:
-                        NetworkImage('https://i.pravatar.cc/100?img=12'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            workspace.footer.text,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF343D46),
-            ),
-          ),
-        ],
+  Widget _buildCover(_WorkspaceAccent accent) {
+    final url = workspace.imageUrl.trim();
+
+    Widget fallback() {
+      return Container(
+        color: accent.badge,
+        child: Icon(
+          accent.icon,
+          size: 48,
+          color: accent.iconColor.withValues(alpha: 0.35),
+        ),
       );
     }
 
-    // Reading or Quiz Pill Box
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFDAD6),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(
-              workspace.footer.type == 'reading'
-                  ? Icons.menu_book_rounded
-                  : Icons.quiz_outlined,
-              color: const Color(0xFF7D0418),
-              size: 18,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (workspace.footer.type == 'reading')
-                  const Text(
-                    'Next Reading',
-                    style: TextStyle(fontSize: 10, color: Color(0xFF556066)),
-                  ),
-                Text(
-                  workspace.footer.text,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF1A1C1E),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    if (url.isEmpty) {
+      return fallback();
+    }
+
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return Image.network(
+        url,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: 148,
+        errorBuilder: (_, __, ___) => fallback(),
+      );
+    }
+
+    if (url.startsWith('assets/')) {
+      return Image.asset(
+        url,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: 148,
+        errorBuilder: (_, __, ___) => fallback(),
+      );
+    }
+
+    return Image.file(
+      File(url),
+      fit: BoxFit.cover,
+      width: double.infinity,
+      height: 148,
+      errorBuilder: (_, __, ___) => fallback(),
     );
   }
+}
+
+class _WorkspaceAccent {
+  final Color badge;
+  final Color iconColor;
+  final IconData icon;
+
+  const _WorkspaceAccent({
+    required this.badge,
+    required this.iconColor,
+    required this.icon,
+  });
+}
+
+const _accentPalette = [
+  _WorkspaceAccent(
+    badge: Color(0xFFE4E4E7),
+    iconColor: Color(0xFF3F3F46),
+    icon: Icons.architecture,
+  ),
+  _WorkspaceAccent(
+    badge: Color(0xFFD4E8EF),
+    iconColor: Color(0xFF3E6472),
+    icon: Icons.science_outlined,
+  ),
+  _WorkspaceAccent(
+    badge: Color(0xFFFFDAD6),
+    iconColor: Color(0xFF7D0418),
+    icon: Icons.menu_book_rounded,
+  ),
+  _WorkspaceAccent(
+    badge: Color(0xFFE4EEDC),
+    iconColor: Color(0xFF3D5A3A),
+    icon: Icons.biotech_outlined,
+  ),
+  _WorkspaceAccent(
+    badge: Color(0xFFE8DFF3),
+    iconColor: Color(0xFF5B4570),
+    icon: Icons.functions,
+  ),
+];
+
+_WorkspaceAccent workspaceAccentFor(WorkspaceModel workspace) {
+  final haystack =
+      '${workspace.title} ${workspace.department} ${workspace.badge.text}'
+          .toLowerCase();
+
+  if (_matches(haystack, const [
+    'architect',
+    'design studio',
+    'draft',
+  ])) {
+    return _accentPalette[0];
+  }
+
+  if (_matches(haystack, const [
+    'chem',
+    'organic',
+    'lab',
+    'molecule',
+  ])) {
+    return _accentPalette[1];
+  }
+
+  if (_matches(haystack, const ['physics', 'exam', 'reading'])) {
+    return _accentPalette[2];
+  }
+
+  if (_matches(haystack, const ['bio', 'anatomy', 'med'])) {
+    return _accentPalette[3];
+  }
+
+  if (_matches(haystack, const ['math', 'calculus', 'algebra'])) {
+    return _accentPalette[4];
+  }
+
+  if (_matches(haystack, const ['cs', 'computer', 'code', 'program'])) {
+    return const _WorkspaceAccent(
+      badge: Color(0xFFDDE7F5),
+      iconColor: Color(0xFF2F4A6E),
+      icon: Icons.computer_rounded,
+    );
+  }
+
+  final index = workspace.id.hashCode.abs() % _accentPalette.length;
+  return _accentPalette[index];
+}
+
+bool _matches(String haystack, List<String> needles) {
+  for (final needle in needles) {
+    if (haystack.contains(needle)) {
+      return true;
+    }
+  }
+  return false;
 }

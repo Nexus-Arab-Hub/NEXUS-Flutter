@@ -112,6 +112,49 @@ class WorkspaceModel {
   /// Human-readable label for this workspace's status.
   String get statusLabel => taskStatusLabel(status);
 
+  /// Locally-created workspace (from the Create Workspace sheet).
+  /// Nested academic fields are empty until a real backend create exists.
+  factory WorkspaceModel.created({
+    required String title,
+    String description = '',
+    String imageUrl = '',
+    String? joinCode,
+  }) {
+    return WorkspaceModel(
+      id: 'local-${DateTime.now().millisecondsSinceEpoch}',
+      code: joinCode ?? '',
+      title: title,
+      description: description,
+      department: '',
+      semester: '',
+      creditHours: 0,
+      status: TaskStatus.active,
+      imageUrl: imageUrl,
+      instructor: Instructor(
+        name: '',
+        email: '',
+        office: '',
+        officeHours: '',
+        avatar: '',
+      ),
+      schedule: Schedule(day: '', startTime: '', endTime: ''),
+      badge: Badge(text: ''),
+      footer: Footer(type: '', text: ''),
+      grades: Grades(overall: 0),
+      attendance: Attendance(
+        attended: 0,
+        totalLectures: 0,
+        percentage: 0,
+      ),
+      room: '',
+      studentsCount: 1,
+      assignments: const [],
+      quizzes: const [],
+      resources: const [],
+      announcements: const [],
+    );
+  }
+
   factory WorkspaceModel.fromJson(Map<String, dynamic> json) {
     return WorkspaceModel(
       id: json['id'],
