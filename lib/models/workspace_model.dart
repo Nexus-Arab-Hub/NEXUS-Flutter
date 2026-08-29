@@ -4,6 +4,42 @@ import 'package:flutter/material.dart';
 /// no color is ever read from the backend/JSON anymore.
 enum TaskStatus { active, archived }
 
+/// Caller's membership in a workspace. Comes from
+/// GET /api/v1/workspaces/{id}/role once the API is wired.
+/// Until then we set it locally: create → admin, join → member.
+enum WorkspaceRole { admin, moderator, member }
+
+WorkspaceRole parseWorkspaceRole(String? raw) {
+  switch ((raw ?? '').toUpperCase()) {
+    case 'ADMIN':
+      return WorkspaceRole.admin;
+    case 'MODERATOR':
+    case 'MOD':
+      return WorkspaceRole.moderator;
+    default:
+      return WorkspaceRole.member;
+  }
+}
+
+extension WorkspaceRoleX on WorkspaceRole {
+  bool get isAdmin => this == WorkspaceRole.admin;
+
+  /// ADMIN or MODERATOR — can create tasks / announcements / grade.
+  bool get isStaff =>
+      this == WorkspaceRole.admin || this == WorkspaceRole.moderator;
+
+  String get apiValue {
+    switch (this) {
+      case WorkspaceRole.admin:
+        return 'ADMIN';
+      case WorkspaceRole.moderator:
+        return 'MODERATOR';
+      case WorkspaceRole.member:
+        return 'MEMBER';
+    }
+  }
+}
+
 TaskStatus _parseTaskStatus(String? raw) {
   switch ((raw ?? '').toLowerCase()) {
     case 'archived':
@@ -82,6 +118,12 @@ class WorkspaceModel {
   final List<Resource> resources;
   final List<WorkspaceAnnouncement> announcements;
 
+  /// GET /api/v1/workspaces/{id}/tasks  →  { "tasks": [ ... ] }
+  final List<WorkspaceTask> tasks;
+
+  /// The signed-in user's role in this workspace.
+  final WorkspaceRole myRole;
+
   WorkspaceModel({
     required this.id,
     required this.code,
@@ -104,6 +146,8 @@ class WorkspaceModel {
     required this.quizzes,
     required this.resources,
     required this.announcements,
+    this.tasks = const [],
+    this.myRole = WorkspaceRole.member,
   });
 
   /// Color for this workspace's status, computed on the frontend only.
@@ -152,6 +196,45 @@ class WorkspaceModel {
       quizzes: const [],
       resources: const [],
       announcements: const [],
+      tasks: const [],
+      myRole: WorkspaceRole.admin,
+    );
+  }
+
+  WorkspaceModel copyWith({
+    String? title,
+    String? description,
+    String? imageUrl,
+    TaskStatus? status,
+    int? studentsCount,
+    WorkspaceRole? myRole,
+    String? code,
+    List<WorkspaceTask>? tasks,
+  }) {
+    return WorkspaceModel(
+      id: id,
+      code: code ?? this.code,
+      title: title ?? this.title,
+      description: description ?? this.description,
+      department: department,
+      semester: semester,
+      creditHours: creditHours,
+      status: status ?? this.status,
+      imageUrl: imageUrl ?? this.imageUrl,
+      instructor: instructor,
+      schedule: schedule,
+      badge: badge,
+      footer: footer,
+      grades: grades,
+      attendance: attendance,
+      room: room,
+      studentsCount: studentsCount ?? this.studentsCount,
+      assignments: assignments,
+      quizzes: quizzes,
+      resources: resources,
+      announcements: announcements,
+      tasks: tasks ?? this.tasks,
+      myRole: myRole ?? this.myRole,
     );
   }
 
@@ -187,6 +270,101 @@ class WorkspaceModel {
           .map((e) =>
               WorkspaceAnnouncement.fromJson(e as Map<String, dynamic>))
           .toList(),
+      myRole: parseWorkspaceRole(
+        (json['role'] ?? json['myRole'] ?? json['my_role'])?.toString(),
+      ),
+    );
+  }
+}
+
+/// One item from GET /api/v1/workspaces/{id}/tasks
+/// Response shape: { "tasks": [ WorkspaceTask, ... ], "has_more": false }
+class WorkspaceTask {
+  final String id;
+  final String workspaceId;
+  final String title;
+  final String description;
+  final String createdBy;
+  final DateTime? deadline;
+  final int points;
+  final String visibility;
+  final bool isDelivered;
+  final String submissionStatus;
+  final bool submitted;
+
+  WorkspaceTask({
+    required this.id,
+    required this.workspaceId,
+    required this.title,
+    required this.description,
+    required this.createdBy,
+    this.deadline,
+    required this.points,
+    required this.visibility,
+    required this.isDelivered,
+    this.submissionStatus = '',
+    this.submitted = false,
+  });
+
+  /// Member finished this task (submitted or graded).
+  bool get isDone {
+    final status = submissionStatus.toUpperCase();
+    return submitted || status == 'SUBMITTED' || status == 'GRADED';
+  }
+
+  factory WorkspaceTask.fromJson(Map<String, dynamic> json) {
+    final nested = json['my_submission'] ?? json['submission'];
+    String submissionStatus = (json['status'] ?? '').toString();
+    bool submitted = json['submitted'] == true;
+
+    if (nested is Map) {
+      submissionStatus =
+          (nested['status'] ?? submissionStatus).toString();
+      submitted = submitted ||
+          nested['status'] != null ||
+          nested['submitted_at'] != null;
+    }
+
+    DateTime? deadline;
+    final rawDeadline = json['deadline'];
+    if (rawDeadline != null && rawDeadline.toString().isNotEmpty) {
+      deadline = DateTime.tryParse(rawDeadline.toString());
+    }
+
+    return WorkspaceTask(
+      id: (json['id'] ?? '').toString(),
+      workspaceId: (json['workspace_id'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      description: (json['description'] ?? '').toString(),
+      createdBy: (json['created_by'] ?? '').toString(),
+      deadline: deadline,
+      points: (json['points'] as num?)?.toInt() ?? 0,
+      visibility: (json['visibility'] ?? 'PUBLIC').toString(),
+      // omitempty: missing is_delivered means false (draft)
+      isDelivered: json['is_delivered'] == true,
+      submissionStatus: submissionStatus,
+      submitted: submitted,
+    );
+  }
+}
+
+class TaskListResponse {
+  final List<WorkspaceTask> tasks;
+  final bool hasMore;
+
+  TaskListResponse({
+    required this.tasks,
+    required this.hasMore,
+  });
+
+  factory TaskListResponse.fromJson(Map<String, dynamic> json) {
+    final list = json['tasks'] as List<dynamic>? ?? [];
+    return TaskListResponse(
+      tasks: list
+          .whereType<Map<String, dynamic>>()
+          .map(WorkspaceTask.fromJson)
+          .toList(),
+      hasMore: json['has_more'] == true,
     );
   }
 }

@@ -9,6 +9,7 @@ import '../widgets/join_workspace_sheet.dart';
 import '../services/workspace_service.dart';
 import '../search/workspace_search_delegate.dart';
 import 'profile_screen.dart';
+import 'workspace_overview_screen.dart';
 
 class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({super.key});
@@ -132,7 +133,41 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       return;
     }
 
-    _showMessage('Joined ${match.title}.');
+    final joined = match.copyWith(myRole: WorkspaceRole.member);
+
+    setState(() {
+      _workspaces = _workspaces.map((w) {
+        return w.id == joined.id ? joined : w;
+      }).toList();
+    });
+
+    _showMessage('Joined ${joined.title}.');
+    await _openOverview(joined);
+  }
+
+  Future<void> _openOverview(WorkspaceModel workspace) async {
+    final result = await Navigator.push<WorkspaceOverviewResult>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => WorkspaceOverviewScreen(workspace: workspace),
+      ),
+    );
+
+    if (!mounted || result == null) return;
+
+    if (result.deleted || result.left) {
+      setState(() {
+        _workspaces =
+            _workspaces.where((w) => w.id != result.workspace.id).toList();
+      });
+      return;
+    }
+
+    setState(() {
+      _workspaces = _workspaces.map((w) {
+        return w.id == result.workspace.id ? result.workspace : w;
+      }).toList();
+    });
   }
 
   Future<void> _openCreateSheet() async {
@@ -158,6 +193,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     });
 
     _showMessage('Workspace created.');
+    await _openOverview(created);
   }
 
   String _generateJoinCode() {
@@ -237,7 +273,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+            padding: const EdgeInsets.fromLTRB(20, 8,30, 4),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -249,13 +285,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     foregroundColor: const Color(0xFF1A1C1E),
                     side: const BorderSide(color: Color(0xFFC9CDD1)),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
+                      horizontal: 14,
                       vertical: 10,
                     ),
                     visualDensity: VisualDensity.compact,
                     shape: const StadiumBorder(),
                     textStyle: const TextStyle(
-                      fontSize: 16,
+                      fontSize: 13,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -273,7 +309,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       child: Icon(
                         Icons.add_rounded,
                         color: Colors.white,
-                        size: 26,
+                        size: 24,
                       ),
                     ),
                   ),
@@ -283,7 +319,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           ),
           const SizedBox(height: 12),
           SizedBox(
-            height: 38,
+            height: 32,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -293,14 +329,14 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 return GestureDetector(
                   onTap: () => setState(() => _selectedFilter = index),
                   child: Container(
-                    margin: const EdgeInsets.only(right: 40),
+                    margin: const EdgeInsets.only(right: 28),
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                     decoration: BoxDecoration(
                       color: isSelected
                           ? const Color(0xFF7D0418)
                           : const Color(0xFFD8E4EB),
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(16),
                     ),
                     child: Text(
                       _filters[index],
@@ -309,7 +345,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                             isSelected ? Colors.white : const Color(0xFF556066),
                         fontWeight:
                             isSelected ? FontWeight.bold : FontWeight.w500,
-                        fontSize: 13,
+                        fontSize: 12,
                       ),
                     ),
                   ),
@@ -372,8 +408,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
       itemCount: workspaces.length,
       itemBuilder: (context, index) {
+        final workspace = workspaces[index];
         return DetailedWorkspaceCard(
-          workspace: workspaces[index],
+          workspace: workspace,
+          onTap: () => _openOverview(workspace),
         );
       },
     );

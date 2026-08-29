@@ -6,97 +6,104 @@ import '../models/workspace_model.dart';
 
 class DetailedWorkspaceCard extends StatelessWidget {
   final WorkspaceModel workspace;
+  final VoidCallback? onTap;
 
-  const DetailedWorkspaceCard({super.key, required this.workspace});
+  const DetailedWorkspaceCard({
+    super.key,
+    required this.workspace,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
     final accent = workspaceAccentFor(workspace);
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Material(
         color: const Color(0xFFF3F4F6),
         borderRadius: BorderRadius.circular(24),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Stack(
             children: [
-              SizedBox(
-                height: 148,
-                width: double.infinity,
-                child: _buildCover(accent),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 32, 16, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      workspace.title,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF1A1C1E),
-                        height: 1.25,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    height: 148,
+                    width: double.infinity,
+                    child: IgnorePointer(child: _buildCover(accent)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 32, 16, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(
-                          Icons.groups_rounded,
-                          size: 16,
-                          color: Color(0xFF7D0418),
-                        ),
-                        const SizedBox(width: 6),
                         Text(
-                          '${workspace.studentsCount} '
-                          '${workspace.studentsCount == 1 ? 'Member' : 'Members'}',
+                          workspace.title,
                           style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: Color(0xFF7D0418),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1A1C1E),
+                            height: 1.25,
                           ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.groups_rounded,
+                              size: 16,
+                              color: Color(0xFF7D0418),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '${workspace.studentsCount} '
+                              '${workspace.studentsCount == 1 ? 'Member' : 'Members'}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF7D0418),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
+                  ),
+                ],
+              ),
+              Positioned(
+                left: 16,
+                top: 126,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: accent.badge,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Icon(
+                      accent.icon,
+                      size: 22,
+                      color: accent.iconColor,
+                    ),
+                  ),
                 ),
               ),
             ],
           ),
-
-          // Subject icon overlapping the cover / body seam
-          // (same idea as the mockup's -mt-8 negative margin).
-          Positioned(
-            left: 16,
-            top: 126,
-            child: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: accent.badge,
-                borderRadius: BorderRadius.circular(14),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Icon(
-                accent.icon,
-                size: 22,
-                color: accent.iconColor,
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
