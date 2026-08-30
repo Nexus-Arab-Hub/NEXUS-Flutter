@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
@@ -27,7 +25,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     'Archived',
   ];
 
-  late final LocalWorkspaceService _service;
+  late final WorkspaceService _service;
 
   bool _isLoading = true;
   String? _errorMessage;
@@ -38,15 +36,24 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   @override
   void initState() {
     super.initState();
-    _service = LocalWorkspaceService();
+    _service = WorkspaceService();
     _loadWorkspaces();
   }
 
+  @override
+  void dispose() {
+    _service.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadWorkspaces() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
+    // Don't setState during initState — _isLoading starts true.
+    if (mounted && !_isLoading) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
 
     try {
       final data = await _service.loadWorkspaces();
@@ -57,12 +64,19 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         _workspaces = data.workspaces;
         _isLoading = false;
       });
-    } catch (e) {
+    } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
 
       setState(() {
         _isLoading = false;
-        _errorMessage = e.toString();
+        _errorMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Could not load workspaces.';
       });
     }
   }
@@ -118,31 +132,28 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
     if (code == null || !mounted) return;
 
-    final normalized = code.trim().toUpperCase();
+    try {
+      final joined = await _service.joinWorkspace(code);
 
-    WorkspaceModel? match;
-    for (final workspace in _workspaces) {
-      if (workspace.code.trim().toUpperCase() == normalized) {
-        match = workspace;
-        break;
-      }
+      if (!mounted) return;
+
+      setState(() {
+        final exists = _workspaces.any((w) => w.id == joined.id);
+        _workspaces = exists
+            ? _workspaces.map((w) => w.id == joined.id ? joined : w).toList()
+            : [joined, ..._workspaces];
+        _selectedFilter = 0;
+      });
+
+      _showMessage('Joined ${joined.title}.');
+      await _openOverview(joined);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('Could not join the workspace.');
     }
-
-    if (match == null) {
-      _showMessage('No workspace found for that code.');
-      return;
-    }
-
-    final joined = match.copyWith(myRole: WorkspaceRole.member);
-
-    setState(() {
-      _workspaces = _workspaces.map((w) {
-        return w.id == joined.id ? joined : w;
-      }).toList();
-    });
-
-    _showMessage('Joined ${joined.title}.');
-    await _openOverview(joined);
   }
 
   Future<void> _openOverview(WorkspaceModel workspace) async {
@@ -180,26 +191,28 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
     if (result == null || !mounted) return;
 
-    final created = WorkspaceModel.created(
-      title: result.name,
-      description: result.description,
-      imageUrl: result.coverPath ?? '',
-      joinCode: _generateJoinCode(),
-    );
+    try {
+      final created = await _service.createWorkspace(
+        name: result.name,
+        description: result.description,
+      );
 
-    setState(() {
-      _workspaces = [created, ..._workspaces];
-      _selectedFilter = 0;
-    });
+      if (!mounted) return;
 
-    _showMessage('Workspace created.');
-    await _openOverview(created);
-  }
+      setState(() {
+        _workspaces = [created, ..._workspaces];
+        _selectedFilter = 0;
+      });
 
-  String _generateJoinCode() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    final random = Random();
-    return List.generate(8, (_) => chars[random.nextInt(chars.length)]).join();
+      _showMessage('Workspace created.');
+      await _openOverview(created);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('Could not create the workspace.');
+    }
   }
 
   void _showMessage(String message) {
@@ -273,7 +286,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8,30, 4),
+            padding: const EdgeInsets.fromLTRB(20, 8,10, 4),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -291,7 +304,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     visualDensity: VisualDensity.compact,
                     shape: const StadiumBorder(),
                     textStyle: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 16,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -331,7 +344,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                   child: Container(
                     margin: const EdgeInsets.only(right: 28),
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
                     decoration: BoxDecoration(
                       color: isSelected
                           ? const Color(0xFF7D0418)
@@ -405,7 +418,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+      padding: const EdgeInsets.fromLTRB(20, 0, 10, 32),
       itemCount: workspaces.length,
       itemBuilder: (context, index) {
         final workspace = workspaces[index];

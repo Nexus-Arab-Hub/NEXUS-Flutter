@@ -80,13 +80,18 @@ class WorkspaceData {
   });
 
   factory WorkspaceData.fromJson(Map<String, dynamic> json) {
-    final list = json['workspaces'] as List<dynamic>? ??
-        json['courses'] as List<dynamic>? ??
-        [];
+    dynamic raw = json['workspaces'] ?? json['courses'] ?? json['data'];
+
+    if (raw is Map<String, dynamic>) {
+      raw = raw['workspaces'] ?? raw['data'] ?? raw['items'];
+    }
+
+    final list = raw is List ? raw : const [];
 
     return WorkspaceData(
       workspaces: list
-          .map((e) => WorkspaceModel.fromJson(e as Map<String, dynamic>))
+          .whereType<Map>()
+          .map((e) => WorkspaceModel.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
     );
   }
@@ -239,37 +244,88 @@ class WorkspaceModel {
   }
 
   factory WorkspaceModel.fromJson(Map<String, dynamic> json) {
+    Map<String, dynamic>? asMap(dynamic value) {
+      if (value is Map<String, dynamic>) return value;
+      if (value is Map) return Map<String, dynamic>.from(value);
+      return null;
+    }
+
+    List<T> asList<T>(
+      dynamic value,
+      T Function(Map<String, dynamic>) parse,
+    ) {
+      if (value is! List) return const [];
+      return value
+          .whereType<Map>()
+          .map((e) => parse(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+
+    final instructorJson = asMap(json['instructor']);
+    final scheduleJson = asMap(json['schedule']);
+    final badgeJson = asMap(json['badge']);
+    final footerJson = asMap(json['footer']);
+    final gradesJson = asMap(json['grades']);
+    final attendanceJson = asMap(json['attendance']);
+
+    final archivedFlag = json['is_archived'] == true ||
+        json['isArchived'] == true ||
+        json['archived'] == true;
+
     return WorkspaceModel(
-      id: json['id'],
-      code: json['code'],
-      title: json['title'],
-      description: json['description'],
-      department: json['department'],
-      semester: json['semester'],
-      creditHours: json['creditHours'],
-      status: _parseTaskStatus(json['status'] as String?),
-      imageUrl: json['imageUrl'],
-      instructor: Instructor.fromJson(json['instructor']),
-      schedule: Schedule.fromJson(json['schedule']),
-      badge: Badge.fromJson(json['badge']),
-      footer: Footer.fromJson(json['footer']),
-      grades: Grades.fromJson(json['grades']),
-      attendance: Attendance.fromJson(json['attendance']),
-      room: json['room'],
-      studentsCount: json['studentsCount'],
-      assignments: (json['assignments'] as List<dynamic>? ?? [])
-          .map((e) => Assignment.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      quizzes: (json['quizzes'] as List<dynamic>? ?? [])
-          .map((e) => Quiz.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      resources: (json['resources'] as List<dynamic>? ?? [])
-          .map((e) => Resource.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      announcements: (json['announcements'] as List<dynamic>? ?? [])
-          .map((e) =>
-              WorkspaceAnnouncement.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      id: (json['id'] ?? '').toString(),
+      code: (json['invite_code'] ??
+              json['join_code'] ??
+              json['code'] ??
+              '')
+          .toString(),
+      title: (json['name'] ?? json['title'] ?? '').toString(),
+      description: (json['description'] ?? '').toString(),
+      department: (json['department'] ?? '').toString(),
+      semester: (json['semester'] ?? '').toString(),
+      creditHours: (json['creditHours'] as num?)?.toInt() ??
+          (json['credit_hours'] as num?)?.toInt() ??
+          0,
+      status: archivedFlag
+          ? TaskStatus.archived
+          : _parseTaskStatus(json['status']?.toString()),
+      imageUrl: (json['cover_url'] ??
+              json['coverUrl'] ??
+              json['imageUrl'] ??
+              json['cover_image_id'] ??
+              json['coverImageId'] ??
+              '')
+          .toString(),
+      instructor: instructorJson != null
+          ? Instructor.fromJson(instructorJson)
+          : Instructor(
+              name: '',
+              email: '',
+              office: '',
+              officeHours: '',
+              avatar: '',
+            ),
+      schedule: scheduleJson != null
+          ? Schedule.fromJson(scheduleJson)
+          : Schedule(day: '', startTime: '', endTime: ''),
+      badge: badgeJson != null ? Badge.fromJson(badgeJson) : Badge(text: ''),
+      footer:
+          footerJson != null ? Footer.fromJson(footerJson) : Footer(type: '', text: ''),
+      grades: gradesJson != null ? Grades.fromJson(gradesJson) : Grades(overall: 0),
+      attendance: attendanceJson != null
+          ? Attendance.fromJson(attendanceJson)
+          : Attendance(attended: 0, totalLectures: 0, percentage: 0),
+      room: (json['room'] ?? '').toString(),
+      studentsCount: (json['members_count'] as num?)?.toInt() ??
+          (json['membersCount'] as num?)?.toInt() ??
+          (json['studentsCount'] as num?)?.toInt() ??
+          0,
+      assignments: asList(json['assignments'], Assignment.fromJson),
+      quizzes: asList(json['quizzes'], Quiz.fromJson),
+      resources: asList(json['resources'], Resource.fromJson),
+      announcements:
+          asList(json['announcements'], WorkspaceAnnouncement.fromJson),
+      tasks: asList(json['tasks'], WorkspaceTask.fromJson),
       myRole: parseWorkspaceRole(
         (json['role'] ?? json['myRole'] ?? json['my_role'])?.toString(),
       ),

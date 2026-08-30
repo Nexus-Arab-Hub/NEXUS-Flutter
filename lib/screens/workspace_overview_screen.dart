@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
+import '../services/workspace_service.dart';
 import '../widgets/edit_workspace_sheet.dart';
 import 'profile_screen.dart';
 
@@ -42,23 +43,77 @@ class WorkspaceOverviewScreen extends StatefulWidget {
 
 class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   late WorkspaceModel _workspace;
+  late final WorkspaceService _service;
   _ExploreItem? _selectedExplore;
+  bool _isRefreshing = true;
 
   @override
   void initState() {
     super.initState();
     _workspace = widget.workspace;
+    _service = WorkspaceService();
+    _loadFromApi();
+  }
+
+  @override
+  void dispose() {
+    _service.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadFromApi() async {
+    try {
+      final detailed = await _service.getWorkspace(_workspace.id);
+      final role = await _service.getMyRole(_workspace.id);
+      List<WorkspaceTask> tasks = const [];
+      try {
+        tasks = await _service.listTasks(_workspace.id);
+      } catch (_) {
+        // Tasks are optional for the overview header.
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _workspace = detailed.copyWith(
+          myRole: role,
+          tasks: tasks,
+        );
+        _isRefreshing = false;
+      });
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _isRefreshing = false);
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isRefreshing = false);
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   WorkspaceRole get _role => _workspace.myRole;
 
   bool get _isAdmin => _role.isAdmin;
 
+  bool get _isStaff => _role.isStaff;
+
   /// Prefer GET /workspaces/{id}/tasks (`tasks`). Fall back to local JSON
   /// `assignments` / `quizzes` until the API is wired.
   List<WorkspaceTask> get _tasks => _workspace.tasks;
 
-  int get _todoCount {
+  /// ADMIN/MOD: unpublished drafts. MEMBER: not submitted yet.
+  int get _leftStatCount {
+    if (_isStaff) {
+      return _tasks.where((task) => !task.isDelivered).length;
+    }
+
     if (_tasks.isNotEmpty) {
       return _tasks.where((task) => !task.isDone).length;
     }
@@ -70,7 +125,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     return openAssignments + openQuizzes;
   }
 
-  int get _doneCount {
+  /// ADMIN/MOD: published tasks. MEMBER: submitted / graded.
+  int get _rightStatCount {
+    if (_isStaff) {
+      return _tasks.where((task) => task.isDelivered).length;
+    }
+
     if (_tasks.isNotEmpty) {
       return _tasks.where((task) => task.isDone).length;
     }
@@ -107,13 +167,25 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
     if (result == null || !mounted) return;
 
-    setState(() {
-      _workspace = _workspace.copyWith(
-        title: result.name,
+    try {
+      await _service.updateWorkspace(
+        id: _workspace.id,
+        name: result.name,
         description: result.description,
-        imageUrl: result.coverPath ?? _workspace.imageUrl,
       );
-    });
+
+      if (!mounted) return;
+
+      setState(() {
+        _workspace = _workspace.copyWith(
+          title: result.name,
+          description: result.description,
+        );
+      });
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    }
   }
 
   Future<void> _confirmArchive() async {
@@ -127,11 +199,24 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     );
     if (ok != true || !mounted) return;
 
-    setState(() {
-      _workspace = _workspace.copyWith(
-        status: archived ? TaskStatus.active : TaskStatus.archived,
-      );
-    });
+    try {
+      if (archived) {
+        await _service.restoreWorkspace(_workspace.id);
+      } else {
+        await _service.archiveWorkspace(_workspace.id);
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _workspace = _workspace.copyWith(
+          status: archived ? TaskStatus.active : TaskStatus.archived,
+        );
+      });
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    }
   }
 
   Future<void> _confirmDelete() async {
@@ -143,7 +228,15 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       destructive: true,
     );
     if (ok != true || !mounted) return;
-    _popWith(deleted: true);
+
+    try {
+      await _service.deleteWorkspace(_workspace.id);
+      if (!mounted) return;
+      _popWith(deleted: true);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    }
   }
 
   Future<void> _confirmLeave() async {
@@ -156,7 +249,15 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       destructive: true,
     );
     if (ok != true || !mounted) return;
-    _popWith(left: true);
+
+    try {
+      await _service.leaveWorkspace(_workspace.id);
+      if (!mounted) return;
+      _popWith(left: true);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    }
   }
 
   Future<bool?> _confirm({
@@ -236,14 +337,6 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Image.asset(
-                  'assets/images/logo.jpeg',
-                  height: 22,
-                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                ),
-              ),
               const Text(
                 'Workspace Overview',
                 style: TextStyle(
@@ -277,49 +370,61 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           ),
         ],
       ),
-      body: ListView(
-        padding: EdgeInsets.zero,
+      body: Column(
         children: [
-          _buildHero(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          if (_isRefreshing)
+            const LinearProgressIndicator(
+              minHeight: 2,
+              color: Color(0xFF7D0418),
+              backgroundColor: Color(0x00000000),
+            ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
               children: [
-                _buildAdminRow(),
-                const SizedBox(height: 16),
-                _buildStats(),
-                const SizedBox(height: 22),
-                const Text(
-                  'Explore',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF1A1C1E),
+                _buildHero(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildAdminRow(),
+                      const SizedBox(height: 16),
+                      _buildStats(),
+                      const SizedBox(height: 22),
+                      const Text(
+                        'Explore',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1A1C1E),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _exploreTile(
+                        item: _ExploreItem.tasks,
+                        icon: Icons.assignment_outlined,
+                        title: 'Tasks & Assignments',
+                        subtitle: _role.isStaff
+                            ? 'Manage deadlines and deliverables'
+                            : 'View deadlines and submit work',
+                      ),
+                      _exploreTile(
+                        item: _ExploreItem.announcements,
+                        icon: Icons.chat_bubble_outline_rounded,
+                        title: 'Announcements',
+                        subtitle: _role.isStaff
+                            ? 'Post updates for members'
+                            : 'Recent updates from instructors',
+                      ),
+                      _exploreTile(
+                        item: _ExploreItem.members,
+                        icon: Icons.groups_outlined,
+                        title: 'Members',
+                        subtitle: _membersSubtitle(),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 10),
-                _exploreTile(
-                  item: _ExploreItem.tasks,
-                  icon: Icons.assignment_outlined,
-                  title: 'Tasks & Assignments',
-                  subtitle: _role.isStaff
-                      ? 'Manage deadlines and deliverables'
-                      : 'View deadlines and submit work',
-                ),
-                _exploreTile(
-                  item: _ExploreItem.announcements,
-                  icon: Icons.chat_bubble_outline_rounded,
-                  title: 'Announcements',
-                  subtitle: _role.isStaff
-                      ? 'Post updates for members'
-                      : 'Recent updates from instructors',
-                ),
-                _exploreTile(
-                  item: _ExploreItem.members,
-                  icon: Icons.groups_outlined,
-                  title: 'Members',
-                  subtitle: _membersSubtitle(),
                 ),
               ],
             ),
@@ -401,13 +506,32 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     const fallback = ColoredBox(color: Color(0xFF4A4A4A));
 
     if (url.isEmpty) return fallback;
+
+    // API cover_image_id is a UUID, not a file path / URL.
+    final looksLikeUuid = RegExp(
+      r'^[0-9a-fA-F-]{32,36}$',
+    ).hasMatch(url);
+    if (looksLikeUuid) return fallback;
+
     if (url.startsWith('http://') || url.startsWith('https://')) {
-      return Image.network(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback);
+      return Image.network(
+        url,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => fallback,
+      );
     }
     if (url.startsWith('assets/')) {
-      return Image.asset(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback);
+      return Image.asset(
+        url,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => fallback,
+      );
     }
-    return Image.file(File(url), fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback);
+    return Image.file(
+      File(url),
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => fallback,
+    );
   }
 
   Widget _buildAdminRow() {
@@ -532,13 +656,37 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 
   Widget _buildStats() {
+    if (_isStaff) {
+      return Row(
+        children: [
+          Expanded(
+            child: _statCard(
+              icon: Icons.edit_note_rounded,
+              badge: _leftStatCount > 0 ? 'Draft' : 'Clear',
+              value: '$_leftStatCount',
+              label: 'DRAFTS',
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _statCard(
+              icon: Icons.publish_outlined,
+              badge: _rightStatCount > 0 ? 'Live' : '',
+              value: '$_rightStatCount',
+              label: 'PUBLISHED',
+            ),
+          ),
+        ],
+      );
+    }
+
     return Row(
       children: [
         Expanded(
           child: _statCard(
             icon: Icons.pending_actions_outlined,
-            badge: _todoCount > 0 ? 'Open' : 'Clear',
-            value: '$_todoCount',
+            badge: _leftStatCount > 0 ? 'Open' : 'Clear',
+            value: '$_leftStatCount',
             label: 'TO DO',
           ),
         ),
@@ -546,8 +694,8 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         Expanded(
           child: _statCard(
             icon: Icons.check_circle_outline,
-            badge: _doneCount > 0 ? 'Done' : '',
-            value: '$_doneCount',
+            badge: _rightStatCount > 0 ? 'Done' : '',
+            value: '$_rightStatCount',
             label: 'COMPLETED',
           ),
         ),
@@ -745,7 +893,7 @@ extension on _ExploreItem {
       case _ExploreItem.tasks:
         return const Color(0xFF7D0418);
       case _ExploreItem.announcements:
-        return const Color(0xFFD6EAF8);
+        return const Color(0xFF2F6F8F);
       case _ExploreItem.members:
         return const Color(0xFF777A7A);
     }
