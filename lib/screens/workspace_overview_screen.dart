@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/edit_workspace_sheet.dart';
+import 'announcements_screen.dart';
 import 'profile_screen.dart';
 
 /// Result popped back to the workspace list.
@@ -108,12 +109,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   /// `assignments` / `quizzes` until the API is wired.
   List<WorkspaceTask> get _tasks => _workspace.tasks;
 
-  /// ADMIN/MOD: unpublished drafts. MEMBER: not submitted yet.
   int get _leftStatCount {
-    if (_isStaff) {
-      return _tasks.where((task) => !task.isDelivered).length;
-    }
-
     if (_tasks.isNotEmpty) {
       return _tasks.where((task) => !task.isDone).length;
     }
@@ -125,12 +121,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     return openAssignments + openQuizzes;
   }
 
-  /// ADMIN/MOD: published tasks. MEMBER: submitted / graded.
   int get _rightStatCount {
-    if (_isStaff) {
-      return _tasks.where((task) => task.isDelivered).length;
-    }
-
     if (_tasks.isNotEmpty) {
       return _tasks.where((task) => task.isDone).length;
     }
@@ -314,9 +305,26 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     setState(() {
       _selectedExplore = item;
     });
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('${item.title} — coming next')));
+
+    switch (item) {
+      case _ExploreItem.announcements:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => AnnouncementsScreen(
+              workspaceId: _workspace.id,
+              role: _role,
+            ),
+          ),
+        );
+      case _ExploreItem.tasks:
+      case _ExploreItem.members:
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('${item.title} — coming next')),
+          );
+    }
   }
 
   @override
@@ -657,23 +665,26 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
   Widget _buildStats() {
     if (_isStaff) {
+      final draftCount = _tasks.where((task) => !task.isDelivered).length;
+      final deliveredCount = _tasks.where((task) => task.isDelivered).length;
+
       return Row(
         children: [
           Expanded(
             child: _statCard(
-              icon: Icons.edit_note_rounded,
-              badge: _leftStatCount > 0 ? 'Draft' : 'Clear',
-              value: '$_leftStatCount',
-              label: 'DRAFTS',
+              icon: Icons.drafts_outlined,
+              badge: draftCount > 0 ? 'Not published' : 'None',
+              value: '$draftCount',
+              label: 'DRAFT',
             ),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: _statCard(
-              icon: Icons.publish_outlined,
-              badge: _rightStatCount > 0 ? 'Live' : '',
-              value: '$_rightStatCount',
-              label: 'PUBLISHED',
+              icon: Icons.send_outlined,
+              badge: deliveredCount > 0 ? 'Published' : 'None',
+              value: '$deliveredCount',
+              label: 'DELIVERED',
             ),
           ),
         ],

@@ -286,7 +286,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8,10, 4),
+            padding: const EdgeInsets.fromLTRB(20, 8,15, 4),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -418,7 +418,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 0, 10, 32),
+      padding: const EdgeInsets.fromLTRB(20, 0,20, 32),
       itemCount: workspaces.length,
       itemBuilder: (context, index) {
         final workspace = workspaces[index];

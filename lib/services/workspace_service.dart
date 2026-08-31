@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
 import 'token_storage.dart';
 
@@ -293,6 +294,424 @@ class WorkspaceService {
 
   Future<void> leaveWorkspace(String id) async {
     await _postEmpty('/api/v1/workspaces/$id/leave', 'LEAVE WORKSPACE');
+  }
+
+  // ============================================================
+  // ANNOUNCEMENTS
+  // GET    /api/v1/workspaces/{id}/announcements
+  // POST   /api/v1/workspaces/{id}/announcements   ADMIN/MOD
+  // PUT    /api/v1/announcements/{id}              title/content
+  // POST   /api/v1/announcements/{id}/pin          ADMIN/MOD
+  // DELETE /api/v1/announcements/{id}              creator/ADMIN/MOD
+  // Attachments are asset UUIDs — skipped until a generic upload exists.
+  // ============================================================
+
+  Future<AnnouncementListResponse> listAnnouncements(
+    String workspaceId, {
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .get(
+            Uri.parse(
+              '$baseUrl/api/v1/workspaces/$workspaceId/announcements'
+              '?page=$page&page_size=$pageSize',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('LIST ANNOUNCEMENTS', response);
+      _ensureSuccess(response);
+
+      return AnnouncementListResponse.fromJson(_decodeMap(response));
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('LIST ANNOUNCEMENTS ERROR: $e');
+      throw WorkspaceServiceException('Could not load announcements.');
+    }
+  }
+
+  Future<AnnouncementModel> createAnnouncement({
+    required String workspaceId,
+    required String title,
+    required String content,
+    List<Map<String, dynamic>> materials = const [],
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/workspaces/$workspaceId/announcements'),
+            headers: headers,
+            body: jsonEncode({
+              'title': title.trim(),
+              'content': content.trim(),
+              if (materials.isNotEmpty) 'materials': materials,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('CREATE ANNOUNCEMENT', response);
+      _ensureSuccess(response);
+
+      return _parseAnnouncement(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('CREATE ANNOUNCEMENT ERROR: $e');
+      throw WorkspaceServiceException('Could not post the announcement.');
+    }
+  }
+
+  Future<AnnouncementModel> updateAnnouncement({
+    required String id,
+    required String title,
+    required String content,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .put(
+            Uri.parse('$baseUrl/api/v1/announcements/$id'),
+            headers: headers,
+            body: jsonEncode({
+              'title': title.trim(),
+              'content': content.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('UPDATE ANNOUNCEMENT', response);
+      _ensureSuccess(response);
+
+      if (response.body.isEmpty) {
+        return AnnouncementModel(
+          id: id,
+          workspaceId: '',
+          title: title.trim(),
+          content: content.trim(),
+          createdBy: '',
+        );
+      }
+
+      final decoded = _decodeMap(response);
+      if (decoded.isEmpty) {
+        return AnnouncementModel(
+          id: id,
+          workspaceId: '',
+          title: title.trim(),
+          content: content.trim(),
+          createdBy: '',
+        );
+      }
+
+      return _parseAnnouncement(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('UPDATE ANNOUNCEMENT ERROR: $e');
+      throw WorkspaceServiceException('Could not update the announcement.');
+    }
+  }
+
+  Future<void> pinAnnouncement(String id) async {
+    await _postEmpty('/api/v1/announcements/$id/pin', 'PIN ANNOUNCEMENT');
+  }
+
+  Future<void> unpinAnnouncement(String id) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .put(
+            Uri.parse('$baseUrl/api/v1/announcements/$id'),
+            headers: headers,
+            body: jsonEncode({'is_pinned': false}),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('UNPIN ANNOUNCEMENT', response);
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return;
+      }
+      _ensureSuccess(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('UNPIN ANNOUNCEMENT ERROR: $e');
+    }
+  }
+
+  Future<void> deleteAnnouncement(String id) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .delete(
+            Uri.parse('$baseUrl/api/v1/announcements/$id'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('DELETE ANNOUNCEMENT', response);
+      _ensureSuccess(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('DELETE ANNOUNCEMENT ERROR: $e');
+      throw WorkspaceServiceException('Could not delete the announcement.');
+    }
+  }
+
+  Future<List<AnnouncementComment>> listAnnouncementComments(
+    String announcementId,
+  ) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .get(
+            Uri.parse(
+              '$baseUrl/api/v1/announcements/$announcementId/comments',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('LIST ANNOUNCEMENT COMMENTS', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      dynamic raw = decoded['comments'] ?? decoded['data'];
+      if (raw is Map) {
+        raw = raw['comments'] ?? raw['data'];
+      }
+      final list = raw is List ? raw : const [];
+      return list
+          .whereType<Map>()
+          .map(
+            (e) => AnnouncementComment.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .toList();
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('LIST ANNOUNCEMENT COMMENTS ERROR: $e');
+      throw WorkspaceServiceException('Could not load comments.');
+    }
+  }
+
+  Future<AnnouncementComment> addAnnouncementComment({
+    required String announcementId,
+    required String content,
+    bool isPrivate = false,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .post(
+            Uri.parse(
+              '$baseUrl/api/v1/announcements/$announcementId/comments',
+            ),
+            headers: headers,
+            body: jsonEncode({
+              'content': content.trim(),
+              'is_private': isPrivate,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('ADD ANNOUNCEMENT COMMENT', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['comment'];
+      if (nested is Map) {
+        return AnnouncementComment.fromJson(Map<String, dynamic>.from(nested));
+      }
+      return AnnouncementComment.fromJson(decoded);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('ADD ANNOUNCEMENT COMMENT ERROR: $e');
+      throw WorkspaceServiceException('Could not post the comment.');
+    }
+  }
+
+  Future<AnnouncementComment> updateAnnouncementComment({
+    required String announcementId,
+    required String commentId,
+    required String content,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .put(
+            Uri.parse('$baseUrl/api/v1/comments/$commentId'),
+            headers: headers,
+            body: jsonEncode({'content': content.trim()}),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('UPDATE ANNOUNCEMENT COMMENT', response);
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return AnnouncementComment(
+          id: commentId,
+          announcementId: announcementId,
+          userId: '',
+          content: content.trim(),
+        );
+      }
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['comment'];
+      if (nested is Map) {
+        return AnnouncementComment.fromJson(Map<String, dynamic>.from(nested));
+      }
+      if (decoded.isEmpty) {
+        return AnnouncementComment(
+          id: commentId,
+          announcementId: announcementId,
+          userId: '',
+          content: content.trim(),
+        );
+      }
+      return AnnouncementComment.fromJson(decoded);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('UPDATE ANNOUNCEMENT COMMENT ERROR: $e');
+      throw WorkspaceServiceException('Could not edit the comment.');
+    }
+  }
+
+  Future<void> deleteAnnouncementComment({
+    required String announcementId,
+    required String commentId,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .delete(
+            Uri.parse('$baseUrl/api/v1/comments/$commentId'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('DELETE ANNOUNCEMENT COMMENT', response);
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return;
+      }
+      _ensureSuccess(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('DELETE ANNOUNCEMENT COMMENT ERROR: $e');
+      throw WorkspaceServiceException('Could not delete the comment.');
+    }
+  }
+
+  Future<String?> getUserDisplayName(String userId) async {
+    if (userId.trim().isEmpty) return null;
+
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/api/v1/users/${userId.trim()}'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('GET USER $userId', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['user'];
+      final map = nested is Map
+          ? Map<String, dynamic>.from(nested)
+          : decoded;
+
+      final name = map['display_name'] ??
+          map['displayName'] ??
+          map['username'] ??
+          map['name'] ??
+          map['full_name'];
+      if (name == null) return null;
+      final text = name.toString().trim();
+      return text.isEmpty ? null : text;
+    } catch (e) {
+      debugPrint('GET USER DISPLAY NAME ERROR: $e');
+      return null;
+    }
+  }
+
+  Future<String?> getCurrentUserId() async {
+    try {
+      final token = await _tokenStorage.getAccessToken();
+      if (token == null || token.isEmpty) return null;
+
+      final parts = token.split('.');
+      if (parts.length < 2) return null;
+
+      var payload = parts[1];
+      final remainder = payload.length % 4;
+      if (remainder > 0) {
+        payload += '=' * (4 - remainder);
+      }
+
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(payload)));
+      if (decoded is! Map) return null;
+
+      final id = decoded['user_id'] ??
+          decoded['userId'] ??
+          decoded['sub'] ??
+          decoded['id'] ??
+          decoded['uid'];
+      if (id == null) return null;
+      return id.toString();
+    } catch (e) {
+      debugPrint('GET CURRENT USER ID ERROR: $e');
+      return null;
+    }
+  }
+
+  AnnouncementModel _parseAnnouncement(http.Response response) {
+    final decoded = _decodeMap(response);
+    final nested = decoded['announcement'];
+    if (nested is Map) {
+      return AnnouncementModel.fromJson(Map<String, dynamic>.from(nested));
+    }
+    return AnnouncementModel.fromJson(decoded);
   }
 
   // ============================================================
