@@ -6,7 +6,9 @@ import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/edit_workspace_sheet.dart';
 import 'announcements_screen.dart';
+import 'members_screen.dart';
 import 'profile_screen.dart';
+import 'tasks_screen.dart';
 
 /// Result popped back to the workspace list.
 class WorkspaceOverviewResult {
@@ -307,6 +309,13 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     });
 
     switch (item) {
+      case _ExploreItem.tasks:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => TasksScreen(workspace: _workspace),
+          ),
+        );
       case _ExploreItem.announcements:
         Navigator.push(
           context,
@@ -317,13 +326,13 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
             ),
           ),
         );
-      case _ExploreItem.tasks:
       case _ExploreItem.members:
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text('${item.title} — coming next')),
-          );
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => MembersScreen(workspace: _workspace),
+          ),
+        );
     }
   }
 
