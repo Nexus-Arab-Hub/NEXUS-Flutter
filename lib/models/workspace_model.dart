@@ -348,6 +348,11 @@ class WorkspaceTask {
   final String submissionStatus;
   final bool submitted;
 
+  /// LOCAL-ONLY: when this task was delivered/published. Not present in the
+  /// API response and never parsed from JSON — it's stamped only when
+  /// "Mark as Delivered" is tapped in the UI. Defaults to null.
+  final DateTime? deliveredAt;
+
   WorkspaceTask({
     required this.id,
     required this.workspaceId,
@@ -360,12 +365,40 @@ class WorkspaceTask {
     required this.isDelivered,
     this.submissionStatus = '',
     this.submitted = false,
+    this.deliveredAt,
   });
 
   /// Member finished this task (submitted or graded).
   bool get isDone {
     final status = submissionStatus.toUpperCase();
     return submitted || status == 'SUBMITTED' || status == 'GRADED';
+  }
+
+  WorkspaceTask copyWith({
+    String? description,
+    DateTime? deadline,
+    int? points,
+    String? visibility,
+    bool? isDelivered,
+    bool? submitted,
+    String? submissionStatus,
+    String? title,
+    DateTime? deliveredAt,
+  }) {
+    return WorkspaceTask(
+      id: id,
+      workspaceId: workspaceId,
+      title: title ?? this.title,
+      description: description ?? this.description,
+      createdBy: createdBy,
+      deadline: deadline ?? this.deadline,
+      points: points ?? this.points,
+      visibility: visibility ?? this.visibility,
+      isDelivered: isDelivered ?? this.isDelivered,
+      submissionStatus: submissionStatus ?? this.submissionStatus,
+      submitted: submitted ?? this.submitted,
+      deliveredAt: deliveredAt ?? this.deliveredAt,
+    );
   }
 
   factory WorkspaceTask.fromJson(Map<String, dynamic> json) {

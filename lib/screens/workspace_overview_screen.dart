@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/edit_workspace_sheet.dart';
+import 'members_screen.dart';
 import 'profile_screen.dart';
+import 'tasks_screen.dart';
 
 /// Result popped back to the workspace list.
 class WorkspaceOverviewResult {
@@ -311,12 +313,34 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 
   void _onExploreTap(_ExploreItem item) {
-    setState(() {
-      _selectedExplore = item;
-    });
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('${item.title} — coming next')));
+    switch (item) {
+      case _ExploreItem.tasks:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => TasksScreen(workspace: _workspace),
+          ),
+        );
+        break;
+      case _ExploreItem.announcements:
+        setState(() {
+          _selectedExplore = item;
+        });
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('${item.title} — coming next')),
+          );
+        break;
+      case _ExploreItem.members:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => MembersScreen(workspace: _workspace),
+          ),
+        );
+        break;
+    }
   }
 
   @override
