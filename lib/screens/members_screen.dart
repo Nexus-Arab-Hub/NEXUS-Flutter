@@ -4,13 +4,12 @@ import '../models/workspace_model.dart';
 
 /// Workspace Members page.
 ///
-/// Implemented from the provided UI/UX (screenshot):
-///   - AppBar: back arrow + logo + centered "Workspace Members" + avatar
-///   - "Members" heading + "<n> members in <workspace>" subtitle
-///   - Invite / Code buttons (left) + Leave (right)
-///   - Member cards: avatar, name + email, "You" pill, role badge, 3-dot menu
-///   - Load More pill
-///   - Workspace Code dialog (big red code + Copy Code / Close)
+/// Role-aware (per the Workspace Service documentation):
+///   - ADMIN: can add members (Invite), change roles, and remove members.
+///   - MODERATOR / MEMBER: can view the member list, share the invite code,
+///     and leave. They have NO member-management controls and see no
+///     three-dot menu.
+///   - Everyone can see the workspace code (Code) and Leave.
 ///
 /// This is Flutter-only (no backend): members come from a local mock list.
 /// @note There is no `WorkspaceMember` model in workspace_model.dart and the
@@ -34,7 +33,10 @@ class _MembersScreenState extends State<MembersScreen> {
 
   bool _hasMore = true;
 
+  // Role helpers (reused from the existing model extension).
   WorkspaceRole get _role => widget.workspace.myRole;
+
+  bool get _isAdmin => _role.isAdmin;
 
   bool get _isStaff => _role.isStaff;
 
@@ -109,7 +111,9 @@ class _MembersScreenState extends State<MembersScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// Add member — ADMIN only per documentation (2.1).
   void _onInvite() {
+    if (!_isAdmin) return;
     _showMessage('Invite member — share the workspace code.');
   }
 
@@ -138,7 +142,10 @@ class _MembersScreenState extends State<MembersScreen> {
             onPressed: () => Navigator.pop(context, true),
             child: const Text(
               'Leave',
-              style: TextStyle(color: Color(0xFFB42335), fontWeight: FontWeight.w600),
+              style: TextStyle(
+                color: Color(0xFFB42335),
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -149,14 +156,18 @@ class _MembersScreenState extends State<MembersScreen> {
     }
   }
 
+  /// Remove member — ADMIN only per documentation (2.4).
   void _removeMember(_Member member) {
+    if (!_isAdmin) return;
     setState(() {
       _members.removeWhere((m) => m.id == member.id);
     });
     _showMessage('${member.name} removed.');
   }
 
+  /// Change role — ADMIN only per documentation (2.3).
   void _changeRole(_Member member, WorkspaceRole role) {
+    if (!_isAdmin) return;
     setState(() {
       final index = _members.indexWhere((m) => m.id == member.id);
       if (index != -1) {
@@ -237,7 +248,6 @@ class _MembersScreenState extends State<MembersScreen> {
     );
   }
 
-  /// Members heading + subtitle + action buttons block.
   Widget _headerBlock() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
@@ -261,7 +271,8 @@ class _MembersScreenState extends State<MembersScreen> {
           const SizedBox(height: 16),
           Row(
             children: [
-              if (_isStaff) ...[
+              // Invite (add member) is ADMIN only (2.1).
+              if (_isAdmin) ...[
                 _actionButton(
                   label: 'Invite',
                   icon: Icons.person_add_alt_1_rounded,
@@ -270,15 +281,17 @@ class _MembersScreenState extends State<MembersScreen> {
                   onTap: _onInvite,
                 ),
                 const SizedBox(width: 10),
-                _actionButton(
-                  label: 'Code',
-                  icon: Icons.key_rounded,
-                  background: const Color(0xFFEEEDEF),
-                  foreground: const Color(0xFF1A1C1E),
-                  onTap: _openCodeDialog,
-                ),
               ],
+              // Code is available to everyone.
+              _actionButton(
+                label: 'Code',
+                icon: Icons.key_rounded,
+                background: const Color(0xFFEEEDEF),
+                foreground: const Color(0xFF1A1C1E),
+                onTap: _openCodeDialog,
+              ),
               const Spacer(),
+              // Leave is available to everyone (2.5).
               _actionButton(
                 label: 'Leave',
                 icon: Icons.logout_rounded,
@@ -341,7 +354,7 @@ class _MembersScreenState extends State<MembersScreen> {
         for (final member in _members)
           _MemberCard(
             member: member,
-            isStaff: _isStaff,
+            isAdmin: _isAdmin,
             onRemove: () => _removeMember(member),
             onChangeRole: (role) => _changeRole(member, role),
           ),
@@ -416,13 +429,16 @@ class _Member {
 
 class _MemberCard extends StatelessWidget {
   final _Member member;
-  final bool isStaff;
+
+  /// Whether the viewer is ADMIN — governs the role-change/remove menu.
+  final bool isAdmin;
+
   final VoidCallback onRemove;
   final void Function(WorkspaceRole) onChangeRole;
 
   const _MemberCard({
     required this.member,
-    required this.isStaff,
+    required this.isAdmin,
     required this.onRemove,
     required this.onChangeRole,
   });
@@ -540,7 +556,10 @@ class _MemberCard extends StatelessWidget {
   Widget _roleBadge(WorkspaceRole role) {
     final (bg, fg) = switch (role) {
       WorkspaceRole.admin => (const Color(0xFF7D0418), Colors.white),
-      WorkspaceRole.moderator => (const Color(0xFFD8E4EB), const Color(0xFF556066)),
+      WorkspaceRole.moderator => (
+          const Color(0xFFD8E4EB),
+          const Color(0xFF556066)
+        ),
       WorkspaceRole.member => (const Color(0xFF4B545D), Colors.white),
     };
 
@@ -562,12 +581,11 @@ class _MemberCard extends StatelessWidget {
     );
   }
 
+  /// Only ADMIN can change roles / remove members (2.3, 2.4). For everyone
+  /// else the three-dot menu is entirely hidden (no actions available).
   Widget _menu() {
-    if (!isStaff) {
-      return const Padding(
-        padding: EdgeInsets.all(8),
-        child: Icon(Icons.more_vert, size: 20, color: Color(0xFF9CA3AF)),
-      );
+    if (!isAdmin) {
+      return const SizedBox.shrink();
     }
 
     return PopupMenuButton<String>(
