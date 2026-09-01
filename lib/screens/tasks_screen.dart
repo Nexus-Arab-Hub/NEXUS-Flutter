@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
 import '../widgets/new_task_sheet.dart';
+import 'member_submission_management_screen.dart';
+import 'submission_management_screen.dart';
 import 'task_details_screen.dart';
 
 /// Filter tabs for the Tasks page. Each is mutually exclusive (a single
@@ -155,6 +157,40 @@ class _TasksScreenState extends State<TasksScreen> {
         submissionStatus: 'GRADED',
         deliveredAt: DateTime(2026, 9, 30),
       ),
+      // Delivered, NOT yet submitted, future deadline → lets a member test the
+      // submit flow (POST /tasks/{id}/submissions) + update (PUT /submissions/{id}).
+      WorkspaceTask(
+        id: 'task-7',
+        workspaceId: widget.workspace.id,
+        title: 'Designing the Landing Page',
+        description:
+            'Design a responsive landing page concept and hand off the Figma '
+            'prototype and tokens.',
+        createdBy: '',
+        deadline: now.add(const Duration(days: 5)),
+        points: 100,
+        visibility: 'PUBLIC',
+        isDelivered: true,
+        deliveredAt: DateTime.now(),
+      ),
+      // Delivered, ALREADY SUBMITTED, NOT graded, future deadline → member can
+      // RESUBMIT / update (PUT /submissions/{id}).
+      WorkspaceTask(
+        id: 'task-8',
+        workspaceId: widget.workspace.id,
+        title: 'Database Design Proposal',
+        description:
+            'Propose a normalized schema and an ER diagram for the library '
+            'management domain.',
+        createdBy: '',
+        deadline: now.add(const Duration(days: 3)),
+        points: 80,
+        visibility: 'PUBLIC',
+        isDelivered: true,
+        submitted: true,
+        submissionStatus: 'SUBMITTED',
+        deliveredAt: now.subtract(const Duration(days: 1)),
+      ),
     ];
   }
 
@@ -263,8 +299,64 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Task Details navigation
+  // Task navigation (details vs submission management)
   // ---------------------------------------------------------------------------
+
+  /// Entry point when a task card is tapped.
+  ///
+  /// Scenarios (per the api.yml / Workspace Service documentation):
+  ///   - Staff (ADMIN / MODERATOR) + task NOT delivered → Task Details,
+  ///     which shows the **Deliver Task** action. No redirect happens before
+  ///     the task is actually delivered.
+  ///   - Staff (ADMIN / MODERATOR) + task already **delivered** → the
+  ///     Submission Management page to review / grade all students' work.
+  ///   - MEMBER + delivered task → the member's own Submission Management page
+  ///     (submit, view, update before the deadline; read-only after).
+  Future<void> _openTask(WorkspaceTask task) async {
+    if (_isStaff && task.isDelivered) {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (context) => SubmissionManagementScreen(
+            workspace: widget.workspace,
+            task: task,
+          ),
+        ),
+      );
+      return;
+    }
+    if (!_isStaff) {
+      await _openMemberSubmission(task);
+      return;
+    }
+    await _openTaskDetails(task);
+  }
+
+  /// Open the member's own submission page and sync the task's submission
+  /// state (submitted / SUBMITTED) when the member submits or updates.
+  Future<void> _openMemberSubmission(WorkspaceTask task) async {
+    final result = await Navigator.push<MemberSubmissionResult>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => MemberSubmissionManagementScreen(
+          workspace: widget.workspace,
+          task: task,
+        ),
+      ),
+    );
+
+    if (!mounted || result == null || !result.changed) return;
+
+    setState(() {
+      final index = _tasks.indexWhere((t) => t.id == task.id);
+      if (index != -1) {
+        _tasks[index] = _tasks[index].copyWith(
+          submitted: true,
+          submissionStatus: result.status,
+        );
+      }
+    });
+  }
 
   /// Open the Task Details page. For staff, delivering from there moves the
   /// task into the Delivered section; for members, submitting records a note.
@@ -361,7 +453,7 @@ class _TasksScreenState extends State<TasksScreen> {
               child: Image.asset(
                 'assets/images/logo.jpeg',
                 height: 30,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             ),
             const Text(
@@ -527,7 +619,7 @@ class _TasksScreenState extends State<TasksScreen> {
             task: task,
             isStaff: _isStaff,
             commentCount: _commentsFor(task).length,
-            onOpen: () => _openTaskDetails(task),
+            onOpen: () => _openTask(task),
             onComment: () => _openComments(task),
             onDeliver: (action) => _deliver(action, task),
           ),
@@ -743,6 +835,42 @@ class _TaskCard extends StatelessWidget {
     );
   }
 
+  /// Staff badge is always "Delivered". For members it reflects the member's
+  /// actual submission state so the Tasks list stays in sync with the
+  /// Submission page: not submitted → "Submit"; submitted → "Submitted";
+  /// graded → "Graded".
+  String _statusText() {
+    if (isStaff) return 'Delivered';
+    if (task.submissionStatus.toUpperCase() == 'GRADED') return 'Graded';
+    if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
+      return 'Submitted';
+    }
+    return 'Submit';
+  }
+
+  /// The icon shown next to the status badge, matching the text.
+  IconData _statusIcon() {
+    if (isStaff) return Icons.check_circle_rounded;
+    if (task.submissionStatus.toUpperCase() == 'GRADED') {
+      return Icons.check_circle_outline_rounded;
+    }
+    if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
+      return Icons.schedule_rounded;
+    }
+    return Icons.check_circle_rounded;
+  }
+
+  Color _statusIconColor() {
+    if (isStaff) return const Color(0xFF7D0418);
+    if (task.submissionStatus.toUpperCase() == 'GRADED') {
+      return const Color(0xFF2E7D32);
+    }
+    if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
+      return const Color(0xFF556066);
+    }
+    return const Color(0xFF7D0418);
+  }
+
   Widget _deliveredCard() {
     return _baseCard(
       color: const Color(0xFFF4F3F6),
@@ -754,10 +882,9 @@ class _TaskCard extends StatelessWidget {
               _visibilityBadge(background: const Color(0xFFE9E8EB)),
               const SizedBox(width: 8),
               _badge(
-                // MEMBER sees an actionable "Submit" label; staff keep "Delivered".
-                text: isStaff ? 'Delivered' : 'Submit',
-                icon: Icons.check_circle_rounded,
-                iconColor: const Color(0xFF7D0418),
+                text: _statusText(),
+                icon: _statusIcon(),
+                iconColor: _statusIconColor(),
                 foreground: const Color(0xFF556066),
                 background: const Color(0xFFE9E8EB),
               ),
@@ -776,6 +903,15 @@ class _TaskCard extends StatelessWidget {
   }
 
   String _deliveredText() {
+    if (!isStaff) {
+      if (task.submissionStatus.toUpperCase() == 'GRADED') {
+        return 'Graded — ${task.submitted ? 'view your feedback' : 'feedback available'}';
+      }
+      if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
+        return 'Submitted — ${task.deliveredAt != null ? _formatMonthDay(task.deliveredAt!) : 'awaiting feedback'}';
+      }
+      return 'Not submitted yet';
+    }
     if (task.deliveredAt != null) {
       return 'Completed ${_formatMonthDay(task.deliveredAt!)}';
     }
@@ -1014,7 +1150,7 @@ class _TaskCard extends StatelessWidget {
                   child: Image.asset(
                     'assets/images/avatar.jpg',
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const ColoredBox(
+                    errorBuilder: (_, _, _) => const ColoredBox(
                       color: Color(0xFFE3E2E5),
                     ),
                   ),
@@ -1233,7 +1369,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                   : ListView.separated(
                       padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                       itemCount: widget.comments.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 12),
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final comment = widget.comments[index];
                         return _commentTile(comment);
