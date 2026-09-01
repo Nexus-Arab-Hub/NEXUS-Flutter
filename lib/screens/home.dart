@@ -270,7 +270,7 @@ actions: [
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFFE3F2FD), Color(0xFFD6EAF8)],
+          colors: [Color(0xFFD8E4EB), Color(0xFFD6EAF8)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -390,7 +390,7 @@ actions: [
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color:Color.fromARGB(255, 207, 205, 207),
+        color:Color(0xFFE5E7EB),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
@@ -470,7 +470,7 @@ actions: [
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Color.fromARGB(255, 207, 205, 207),
+        color: Color(0xFFE5E7EB),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Column(

@@ -49,6 +49,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   late final WorkspaceService _service;
   _ExploreItem? _selectedExplore;
   bool _isRefreshing = true;
+  int _staffCount = 0;
 
   @override
   void initState() {
@@ -75,12 +76,24 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         // Tasks are optional for the overview header.
       }
 
+      var memberTotal = detailed.studentsCount;
+      var staffCount = 0;
+      try {
+        final listed = await _service.listMembers(_workspace.id, pageSize: 100);
+        memberTotal = listed.members.length;
+        staffCount = listed.members.where((m) => m.role.isStaff).length;
+      } catch (_) {
+        // Count is optional if members fail to load.
+      }
+
       if (!mounted) return;
 
       setState(() {
+        _staffCount = staffCount;
         _workspace = detailed.copyWith(
           myRole: role,
           tasks: tasks,
+          studentsCount: memberTotal,
         );
         _isRefreshing = false;
       });
@@ -135,8 +148,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     return doneAssignments + doneQuizzes;
   }
 
-  int get _instructorCount =>
-      _workspace.instructor.name.trim().isEmpty ? 0 : 1;
+  int get _instructorCount => _staffCount;
 
   void _popWith({bool deleted = false, bool left = false}) {
     Navigator.pop(
@@ -303,21 +315,21 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       );
   }
 
-  void _onExploreTap(_ExploreItem item) {
+  Future<void> _onExploreTap(_ExploreItem item) async {
     setState(() {
       _selectedExplore = item;
     });
 
     switch (item) {
       case _ExploreItem.tasks:
-        Navigator.push(
+        await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (context) => TasksScreen(workspace: _workspace),
           ),
         );
       case _ExploreItem.announcements:
-        Navigator.push(
+        await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (context) => AnnouncementsScreen(
@@ -327,12 +339,17 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           ),
         );
       case _ExploreItem.members:
-        Navigator.push(
+        final left = await Navigator.push<bool>(
           context,
           MaterialPageRoute(
             builder: (context) => MembersScreen(workspace: _workspace),
           ),
         );
+        if (left == true && mounted) {
+          _popWith(left: true);
+        } else if (mounted) {
+          _loadFromApi();
+        }
     }
   }
 
@@ -452,8 +469,8 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 
   String _membersSubtitle() {
-    final students = _workspace.studentsCount;
     final instructors = _instructorCount;
+    final students = (_workspace.studentsCount - instructors).clamp(0, 9999);
     if (_isAdmin) {
       return '$students Students, $instructors Instructors · manage roles';
     }
@@ -586,7 +603,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
   Widget _overflowButton() {
     return Material(
-      color: const Color(0xFFF0F1F3),
+      color: const Color(0xFFE5E7EB),
       borderRadius: BorderRadius.circular(14),
       child: PopupMenuButton<_OverviewMenu>(
         tooltip: 'More',
@@ -732,7 +749,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
       decoration: BoxDecoration(
-        color: const Color(0xFFF3F4F6),
+        color: const Color(0xFFE5E7EB),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Column(
@@ -808,7 +825,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       child: Material(
         color: selected
             ? accent.withValues(alpha: 0.12)
-            : const Color(0xFFF3F4F6),
+            : const Color(0xFFE5E7EB),
         borderRadius: BorderRadius.circular(18),
         child: InkWell(
           onTap: () => _onExploreTap(item),

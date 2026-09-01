@@ -714,6 +714,324 @@ class WorkspaceService {
     return AnnouncementModel.fromJson(decoded);
   }
 
+  Future<UserPublicInfo> getUserPublicInfo(String userId) async {
+    if (userId.trim().isEmpty) return const UserPublicInfo();
+
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/api/v1/users/${userId.trim()}'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('GET USER $userId', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['user'];
+      final map = nested is Map
+          ? Map<String, dynamic>.from(nested)
+          : decoded;
+
+      final name = map['display_name'] ??
+          map['displayName'] ??
+          map['username'] ??
+          map['name'] ??
+          map['full_name'];
+      final email = map['email'];
+
+      return UserPublicInfo(
+        name: name == null || name.toString().trim().isEmpty
+            ? null
+            : name.toString().trim(),
+        email: email == null || email.toString().trim().isEmpty
+            ? null
+            : email.toString().trim(),
+      );
+    } catch (e) {
+      debugPrint('GET USER PUBLIC INFO ERROR: $e');
+      return const UserPublicInfo();
+    }
+  }
+
+  // ============================================================
+  // MEMBERS
+  // GET    /api/v1/workspaces/{id}/members                 any member
+  // POST   /api/v1/workspaces/{id}/members                 ADMIN  { user_id, role }
+  // PUT    /api/v1/workspaces/{id}/members/{userId}        ADMIN  { role }
+  // DELETE /api/v1/workspaces/{id}/members/{userId}        ADMIN
+  // POST   /api/v1/workspaces/{id}/leave                   any member
+  // Flat PUT/DELETE /api/v1/members/{id} → 404 page not found. Do not retry.
+  // ============================================================
+
+  Future<MemberListResponse> listMembers(
+    String workspaceId, {
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .get(
+            Uri.parse(
+              '$baseUrl/api/v1/workspaces/$workspaceId/members'
+              '?page=$page&page_size=$pageSize',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('LIST MEMBERS', response);
+      _ensureSuccess(response);
+
+      return MemberListResponse.fromJson(_decodeMap(response));
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('LIST MEMBERS ERROR: $e');
+      throw WorkspaceServiceException('Could not load members.');
+    }
+  }
+
+  Future<String?> findUserIdByEmail(String email) async {
+    final query = email.trim().toLowerCase();
+    if (query.isEmpty || !query.contains('@')) return null;
+
+    try {
+      final headers = await _authHeaders();
+      final uri = Uri.parse('$baseUrl/api/v1/users').replace(
+        queryParameters: {'email': query},
+      );
+
+      final response = await _client
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('FIND USER BY EMAIL', response);
+      _ensureSuccess(response);
+
+      return _extractUserIdByEmail(_decodeMap(response), query);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('FIND USER BY EMAIL ERROR: $e');
+      throw WorkspaceServiceException('Could not find a user with that email.');
+    }
+  }
+
+  String? _extractUserIdByEmail(Map<String, dynamic> decoded, String email) {
+    String? idFrom(Map<dynamic, dynamic> map) {
+      final rawEmail = (map['email'] ?? '').toString().trim().toLowerCase();
+      if (rawEmail.isNotEmpty && rawEmail != email) return null;
+      final id = map['id'] ?? map['user_id'] ?? map['userId'];
+      if (id == null) return null;
+      final text = id.toString().trim();
+      return text.isEmpty ? null : text;
+    }
+
+    final nested = decoded['user'];
+    if (nested is Map) {
+      final id = idFrom(nested);
+      if (id != null) return id;
+    }
+
+    final direct = idFrom(decoded);
+    if (direct != null) return direct;
+
+    dynamic list = decoded['users'] ?? decoded['data'] ?? decoded['items'];
+    if (list is Map) {
+      list = list['users'] ?? list['data'] ?? list['items'];
+    }
+    if (list is List) {
+      for (final item in list.whereType<Map>()) {
+        final id = idFrom(item);
+        if (id != null) return id;
+      }
+    }
+    return null;
+  }
+
+  Future<WorkspaceMember> addMember({
+    required String workspaceId,
+    required String userId,
+    WorkspaceRole role = WorkspaceRole.member,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/workspaces/$workspaceId/members'),
+            headers: headers,
+            body: jsonEncode({
+              'user_id': userId.trim(),
+              'role': role.apiValue,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('ADD MEMBER', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['member'];
+      if (nested is Map) {
+        return WorkspaceMember.fromJson(Map<String, dynamic>.from(nested));
+      }
+      return WorkspaceMember.fromJson(decoded);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('ADD MEMBER ERROR: $e');
+      throw WorkspaceServiceException('Could not add the member.');
+    }
+  }
+
+  Future<WorkspaceMember> updateMemberRole({
+    required String workspaceId,
+    required String memberId,
+    required String userId,
+    required WorkspaceRole role,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final body = jsonEncode({'role': role.apiValue});
+      final response = await _memberMutate(
+        method: 'PUT',
+        workspaceId: workspaceId,
+        userId: userId,
+        memberId: memberId,
+        headers: headers,
+        body: body,
+        label: 'UPDATE MEMBER ROLE',
+      );
+      _ensureSuccess(response);
+
+      if (response.body.isEmpty) {
+        return WorkspaceMember(
+          id: memberId,
+          userId: userId,
+          workspaceId: workspaceId,
+          role: role,
+        );
+      }
+
+      final decoded = _decodeMap(response);
+      if (decoded.isEmpty) {
+        return WorkspaceMember(
+          id: memberId,
+          userId: userId,
+          workspaceId: workspaceId,
+          role: role,
+        );
+      }
+
+      final nested = decoded['member'];
+      if (nested is Map) {
+        return WorkspaceMember.fromJson(Map<String, dynamic>.from(nested));
+      }
+      return WorkspaceMember.fromJson(decoded);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('UPDATE MEMBER ROLE ERROR: $e');
+      throw WorkspaceServiceException('Could not change the role.');
+    }
+  }
+
+  Future<void> removeMember({
+    required String workspaceId,
+    required String memberId,
+    required String userId,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await _memberMutate(
+        method: 'DELETE',
+        workspaceId: workspaceId,
+        userId: userId,
+        memberId: memberId,
+        headers: headers,
+        label: 'REMOVE MEMBER',
+      );
+      _ensureSuccess(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('REMOVE MEMBER ERROR: $e');
+      throw WorkspaceServiceException('Could not remove the member.');
+    }
+  }
+
+  /// Nested /workspaces/{id}/members/{id} exists, but the backend lookup
+  /// key is unclear (membership id vs user_id). Try user_id first, then
+  /// membership id. Flat /api/v1/members/{id} is 404 page not found.
+  Future<http.Response> _memberMutate({
+    required String method,
+    required String workspaceId,
+    required String userId,
+    required String memberId,
+    required Map<String, String> headers,
+    required String label,
+    String? body,
+  }) async {
+    final ids = <String>[
+      if (userId.trim().isNotEmpty) userId.trim(),
+      if (memberId.trim().isNotEmpty) memberId.trim(),
+    ];
+    final unique = <String>[];
+    for (final id in ids) {
+      if (!unique.contains(id)) unique.add(id);
+    }
+    if (unique.isEmpty) {
+      throw WorkspaceServiceException('Member id is missing.');
+    }
+
+    http.Response? last;
+    for (var i = 0; i < unique.length; i++) {
+      final uri = Uri.parse(
+        '$baseUrl/api/v1/workspaces/$workspaceId/members/${unique[i]}',
+      );
+      debugPrint('$label URL: $uri');
+      final response = method == 'DELETE'
+          ? await _client
+              .delete(uri, headers: headers)
+              .timeout(const Duration(seconds: 15))
+          : await _client
+              .put(uri, headers: headers, body: body)
+              .timeout(const Duration(seconds: 15));
+      _debugResponse(label, response);
+      last = response;
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return response;
+      }
+      if (i < unique.length - 1 && _isMemberNotFound(response)) {
+        continue;
+      }
+      return response;
+    }
+    return last!;
+  }
+
+  bool _isMemberNotFound(http.Response response) {
+    if (response.statusCode != 404) return false;
+    final body = response.body.toLowerCase();
+    return body.contains('member not found') || body.contains('"error"');
+  }
+
   // ============================================================
   // LIST TASKS
   // GET /api/v1/workspaces/{id}/tasks

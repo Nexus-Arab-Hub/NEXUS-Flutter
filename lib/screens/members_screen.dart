@@ -1,22 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/workspace_model.dart';
+import '../services/workspace_service.dart';
+import 'profile_screen.dart';
 
-/// Workspace Members page.
+/// Workspace Members page — wired to:
+///   GET    /api/v1/workspaces/{id}/members
+///   POST   /api/v1/workspaces/{id}/members     ADMIN  { user_id, role }
+///   PUT    /api/v1/workspaces/{id}/members/{userId}   ADMIN  { role }
+///   DELETE /api/v1/workspaces/{id}/members/{userId}   ADMIN
+///   POST   /api/v1/workspaces/{id}/leave
 ///
-/// Role-aware (per the Workspace Service documentation):
-///   - ADMIN: can add members (Invite), change roles, and remove members.
-///   - MODERATOR / MEMBER: can view the member list, share the invite code,
-///     and leave. They have NO member-management controls and see no
-///     three-dot menu.
-///   - Everyone can see the workspace code (Code) and Leave.
-///
-/// This is Flutter-only (no backend): members come from a local mock list.
-/// @note There is no `WorkspaceMember` model in workspace_model.dart and the
-/// API's members response carries no name/email/avatar, so a small private
-/// representation is defined here purely for local/mock display.
+/// Invite types an email; Flutter looks up GET /api/v1/users?email=
+/// then sends add-member with that user's id.
+/// List payload has no name/email. Names come from GET /api/v1/users/{id}.
 class MembersScreen extends StatefulWidget {
-  /// The workspace this member page belongs to (title + invite code + role).
   final WorkspaceModel workspace;
 
   const MembersScreen({
@@ -29,80 +28,105 @@ class MembersScreen extends StatefulWidget {
 }
 
 class _MembersScreenState extends State<MembersScreen> {
-  late final List<_Member> _members;
+  late final WorkspaceService _service;
+  final List<WorkspaceMember> _members = [];
 
-  bool _hasMore = true;
+  int _page = 1;
+  bool _hasMore = false;
+  bool _loading = true;
+  bool _loadingMore = false;
+  String? _error;
+  String? _currentUserId;
 
-  // Role helpers (reused from the existing model extension).
   WorkspaceRole get _role => widget.workspace.myRole;
 
   bool get _isAdmin => _role.isAdmin;
 
-  bool get _isStaff => _role.isStaff;
-
   @override
   void initState() {
     super.initState();
-    _members = _mockMembers();
+    _service = WorkspaceService();
+    _load();
   }
 
-  // ---------------------------------------------------------------------------
-  // Mock data (Flutter-only, no backend)
-  // ---------------------------------------------------------------------------
-
-  List<_Member> _mockMembers() {
-    return [
-      // You / current user (avatar.jpg) — Manal Mahmoud.
-      _Member(
-        id: 'u-1',
-        name: 'Manal Mahmoud',
-        email: 'manal.mahmoud@nexus.edu',
-        role: WorkspaceRole.admin,
-        isYou: true,
-        avatarAsset: 'assets/images/avatar.jpg',
-      ),
-      // sandy.jpeg — Sandy Feras
-      const _Member(
-        id: 'u-2',
-        name: 'Sandy Feras',
-        email: 'sandy.feras@nexus.edu',
-        role: WorkspaceRole.moderator,
-        avatarAsset: 'assets/images/sandy.jpeg',
-      ),
-      // shahd.jpeg — Shahd Ibrahim
-      const _Member(
-        id: 'u-3',
-        name: 'Shahd Ibrahim',
-        email: 'shahd.ibrahim@nexus.edu',
-        role: WorkspaceRole.member,
-        avatarAsset: 'assets/images/shahd.jpeg',
-      ),
-      const _Member(
-        id: 'u-4',
-        name: 'James Chen',
-        email: 'j.chen@nexus.edu',
-        role: WorkspaceRole.member,
-      ),
-      // monay.jpeg — Monay Gad
-      const _Member(
-        id: 'u-5',
-        name: 'Monay Gad',
-        email: 'monay.gad@nexus.edu',
-        role: WorkspaceRole.member,
-        avatarAsset: 'assets/images/monay.jpeg',
-      ),
-      const _Member(
-        id: 'u-6',
-        name: 'Omar Hassan',
-        email: 'omar.h@nexus.edu',
-        role: WorkspaceRole.moderator,
-      ),
-    ];
+  @override
+  void dispose() {
+    _service.dispose();
+    super.dispose();
   }
 
-  // ---------------------------------------------------------------------------
-  // Actions
-  // ---------------------------------------------------------------------------
+  Future<List<WorkspaceMember>> _enrich(List<WorkspaceMember> members) async {
+    final me = _currentUserId ?? await _service.getCurrentUserId();
+    _currentUserId = me;
+
+    return Future.wait(members.map((member) async {
+      var name = member.name.trim();
+      var email = member.email.trim();
+      if (name.isEmpty || email.isEmpty) {
+        final info = await _service.getUserPublicInfo(member.userId);
+        name = name.isEmpty ? (info.name ?? '') : name;
+        email = email.isEmpty ? (info.email ?? '') : email;
+      }
+      return member.copyWith(
+        name: name,
+        email: email,
+        isYou: me != null && me == member.userId,
+      );
+    }));
+  }
+
+  Future<void> _load({bool more = false}) async {
+    if (more) {
+      if (_loadingMore || !_hasMore) return;
+      setState(() => _loadingMore = true);
+    } else {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _page = 1;
+      });
+    }
+
+    try {
+      final page = more ? _page + 1 : 1;
+      final result = await _service.listMembers(
+        widget.workspace.id,
+        page: page,
+      );
+      final enriched = await _enrich(result.members);
+
+      if (!mounted) return;
+
+      setState(() {
+        if (more) {
+          _members.addAll(enriched);
+        } else {
+          _members
+            ..clear()
+            ..addAll(enriched);
+        }
+        _page = page;
+        _hasMore = result.hasMore;
+        _loading = false;
+        _loadingMore = false;
+      });
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        if (!more) _error = e.message;
+      });
+      if (more) _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        if (!more) _error = 'Could not load members.';
+      });
+    }
+  }
 
   void _showMessage(String message) {
     if (!mounted) return;
@@ -111,10 +135,49 @@ class _MembersScreenState extends State<MembersScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Add member — ADMIN only per documentation (2.1).
-  void _onInvite() {
+  Future<void> _onInvite() async {
     if (!_isAdmin) return;
-    _showMessage('Invite member — share the workspace code.');
+
+    final result = await showDialog<_AddMemberResult>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.35),
+      builder: (context) => const _AddMemberDialog(),
+    );
+    if (result == null || !mounted) return;
+
+    try {
+      final typed = result.email.trim();
+      String userId = typed;
+      if (typed.contains('@')) {
+        final found = await _service.findUserIdByEmail(typed);
+        if (found == null || found.isEmpty) {
+          if (!mounted) return;
+          _showMessage('No user with that email.');
+          return;
+        }
+        userId = found;
+      }
+
+      var created = await _service.addMember(
+        workspaceId: widget.workspace.id,
+        userId: userId,
+        role: result.role,
+      );
+      final enriched = (await _enrich([created])).first;
+      if (!mounted) return;
+      setState(() {
+        final index = _members.indexWhere((m) => m.id == enriched.id);
+        if (index == -1) {
+          _members.add(enriched);
+        } else {
+          _members[index] = enriched;
+        }
+      });
+      _showMessage('${enriched.displayName} added.');
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    }
   }
 
   Future<void> _openCodeDialog() async {
@@ -130,8 +193,10 @@ class _MembersScreenState extends State<MembersScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Leave Workspace'),
-        content: const Text(
-          'You will lose access until you join again with the invite code.',
+        content: Text(
+          _isAdmin
+              ? 'If you are the last admin you must promote someone else before leaving.'
+              : 'You will lose access until you join again with the invite code.',
         ),
         actions: [
           TextButton(
@@ -151,42 +216,91 @@ class _MembersScreenState extends State<MembersScreen> {
         ],
       ),
     );
-    if (ok == true && mounted) {
-      _showMessage('You left the workspace.');
+    if (ok != true || !mounted) return;
+
+    try {
+      await _service.leaveWorkspace(widget.workspace.id);
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
     }
   }
 
-  /// Remove member — ADMIN only per documentation (2.4).
-  void _removeMember(_Member member) {
-    if (!_isAdmin) return;
-    setState(() {
-      _members.removeWhere((m) => m.id == member.id);
-    });
-    _showMessage('${member.name} removed.');
+  Future<void> _removeMember(WorkspaceMember member) async {
+    if (!_isAdmin || member.isYou) return;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove Member'),
+        content: Text('Remove ${member.displayName} from this workspace?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text(
+              'Remove',
+              style: TextStyle(
+                color: Color(0xFFB42335),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    try {
+      await _service.removeMember(
+        workspaceId: widget.workspace.id,
+        memberId: member.id,
+        userId: member.userId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _members.removeWhere((m) => m.id == member.id);
+      });
+      _showMessage('${member.displayName} removed.');
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    }
   }
 
-  /// Change role — ADMIN only per documentation (2.3).
-  void _changeRole(_Member member, WorkspaceRole role) {
-    if (!_isAdmin) return;
-    setState(() {
-      final index = _members.indexWhere((m) => m.id == member.id);
-      if (index != -1) {
-        _members[index] = member.copyWith(role: role);
-      }
-    });
-    _showMessage('${member.name} is now a ${role.apiValue}.');
-  }
+  Future<void> _changeRole(WorkspaceMember member, WorkspaceRole role) async {
+    if (!_isAdmin || member.isYou || member.role == role) return;
 
-  void _loadMore() {
-    setState(() {
-      _hasMore = false;
-    });
-    _showMessage('You\'ve reached the end — no more members.');
+    try {
+      final updated = await _service.updateMemberRole(
+        workspaceId: widget.workspace.id,
+        memberId: member.id,
+        userId: member.userId,
+        role: role,
+      );
+      if (!mounted) return;
+      setState(() {
+        final index = _members.indexWhere((m) => m.id == member.id);
+        if (index != -1) {
+          _members[index] = member.copyWith(
+            role: updated.role == WorkspaceRole.member &&
+                    updated.userId.isEmpty
+                ? role
+                : updated.role,
+          );
+        }
+      });
+      _showMessage('${member.displayName} is now a ${role.apiValue}.');
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    }
   }
-
-  // ---------------------------------------------------------------------------
-  // UI
-  // ---------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -205,14 +319,7 @@ class _MembersScreenState extends State<MembersScreen> {
         title: Stack(
           alignment: Alignment.center,
           children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Image.asset(
-                'assets/images/logo.jpeg',
-                height: 30,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-              ),
-            ),
+ 
             const Text(
               'Workspace Members',
               style: TextStyle(
@@ -228,7 +335,14 @@ class _MembersScreenState extends State<MembersScreen> {
             padding: const EdgeInsets.only(right: 16),
             child: ClipOval(
               child: InkWell(
-                onTap: () {},
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const ProfileScreen(),
+                    ),
+                  );
+                },
                 child: const CircleAvatar(
                   radius: 16,
                   backgroundImage: AssetImage('assets/images/avatar.jpg'),
@@ -240,6 +354,12 @@ class _MembersScreenState extends State<MembersScreen> {
       ),
       body: Column(
         children: [
+          if (_loading)
+            const LinearProgressIndicator(
+              minHeight: 2,
+              color: Color(0xFF7D0418),
+              backgroundColor: Color(0x00000000),
+            ),
           _headerBlock(),
           const SizedBox(height: 2),
           Expanded(child: _body()),
@@ -266,12 +386,11 @@ class _MembersScreenState extends State<MembersScreen> {
           const SizedBox(height: 4),
           Text(
             '${_members.length} members in ${widget.workspace.title}',
-            style: const TextStyle(fontSize: 13, color: Color(0xFF838786)),
+            style: const TextStyle(fontSize: 13, color: Color(0xFF737776)),
           ),
           const SizedBox(height: 16),
           Row(
             children: [
-              // Invite (add member) is ADMIN only (2.1).
               if (_isAdmin) ...[
                 _actionButton(
                   label: 'Invite',
@@ -282,20 +401,18 @@ class _MembersScreenState extends State<MembersScreen> {
                 ),
                 const SizedBox(width: 10),
               ],
-              // Code is available to everyone.
               _actionButton(
                 label: 'Code',
                 icon: Icons.key_rounded,
-                background: const Color(0xFFEEEDEF),
+                background: const Color(0xFFE5E7EB),
                 foreground: const Color(0xFF1A1C1E),
                 onTap: _openCodeDialog,
               ),
               const Spacer(),
-              // Leave is available to everyone (2.5).
               _actionButton(
                 label: 'Leave',
                 icon: Icons.logout_rounded,
-                background: const Color(0xFFE9E8EB),
+                background: const Color(0xFFE5E7EB),
                 foreground: const Color(0xFF1A1C1E),
                 onTap: _onLeave,
               ),
@@ -342,9 +459,39 @@ class _MembersScreenState extends State<MembersScreen> {
   }
 
   Widget _body() {
+    if (_loading && _members.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    if (_error != null && _members.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFF737776)),
+              ),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: _load,
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     if (_members.isEmpty) {
       return const Center(
-        child: Text('No members yet', style: TextStyle(color: Color(0xFF838786))),
+        child: Text(
+          'No members yet',
+          style: TextStyle(color: Color(0xFF737776)),
+        ),
       );
     }
 
@@ -367,7 +514,7 @@ class _MembersScreenState extends State<MembersScreen> {
   Widget _loadMoreButton() {
     return Center(
       child: OutlinedButton(
-        onPressed: _loadMore,
+        onPressed: _loadingMore ? null : () => _load(more: true),
         style: OutlinedButton.styleFrom(
           foregroundColor: const Color(0xFF7D0418),
           side: const BorderSide(color: Color(0xFFC9CDD1)),
@@ -375,64 +522,15 @@ class _MembersScreenState extends State<MembersScreen> {
           shape: const StadiumBorder(),
           textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
-        child: const Text('Load More'),
+        child: Text(_loadingMore ? 'Loading…' : 'Load More'),
       ),
     );
   }
 }
 
-// ---------------------------------------------------------------------------
-// Private local member representation (mock, no backend model exists)
-// ---------------------------------------------------------------------------
-
-class _Member {
-  final String id;
-  final String name;
-  final String email;
-  final WorkspaceRole role;
-  final bool isYou;
-
-  /// Optional local avatar asset. When null, an initials circle is shown.
-  final String? avatarAsset;
-
-  const _Member({
-    required this.id,
-    required this.name,
-    required this.email,
-    required this.role,
-    this.isYou = false,
-    this.avatarAsset,
-  });
-
-  String get initials {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty || parts.first.isEmpty) return '?';
-    if (parts.length == 1) return parts.first[0].toUpperCase();
-    return (parts.first[0] + parts.last[0]).toUpperCase();
-  }
-
-  _Member copyWith({WorkspaceRole? role}) {
-    return _Member(
-      id: id,
-      name: name,
-      email: email,
-      role: role ?? this.role,
-      isYou: isYou,
-      avatarAsset: avatarAsset,
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Member card
-// ---------------------------------------------------------------------------
-
 class _MemberCard extends StatelessWidget {
-  final _Member member;
-
-  /// Whether the viewer is ADMIN — governs the role-change/remove menu.
+  final WorkspaceMember member;
   final bool isAdmin;
-
   final VoidCallback onRemove;
   final void Function(WorkspaceRole) onChangeRole;
 
@@ -449,12 +547,12 @@ class _MemberCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
       decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
+        color: const Color(0xFFE5E7EB),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         children: [
-          _avatar(),
+          _initialsCircle(),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -464,7 +562,7 @@ class _MemberCard extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        member.name,
+                        member.displayName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -482,24 +580,32 @@ class _MemberCard extends StatelessWidget {
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFE9E8EB),
+                          color: const Color(0xFFE5E7EB),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: const Text(
                           'You',
-                          style: TextStyle(fontSize: 11, color: Color(0xFF6B7280)),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF6B7280),
+                          ),
                         ),
                       ),
                     ],
                   ],
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  member.email,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF838786)),
-                ),
+                if (member.email.trim().isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    member.email,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF737776),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -512,31 +618,10 @@ class _MemberCard extends StatelessWidget {
     );
   }
 
-  Widget _avatar() {
-    final asset = member.avatarAsset;
-    final size = 44.0;
-
-    if (asset != null && asset.isNotEmpty) {
-      return ClipOval(
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Image.asset(
-            asset,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => _initialsCircle(size),
-          ),
-        ),
-      );
-    }
-
-    return _initialsCircle(size);
-  }
-
-  Widget _initialsCircle(double size) {
+  Widget _initialsCircle() {
     return Container(
-      width: size,
-      height: size,
+      width: 44,
+      height: 44,
       alignment: Alignment.center,
       decoration: const BoxDecoration(
         color: Color(0xFFE3E2E5),
@@ -581,10 +666,8 @@ class _MemberCard extends StatelessWidget {
     );
   }
 
-  /// Only ADMIN can change roles / remove members (2.3, 2.4). For everyone
-  /// else the three-dot menu is entirely hidden (no actions available).
   Widget _menu() {
-    if (!isAdmin) {
+    if (!isAdmin || member.isYou) {
       return const SizedBox.shrink();
     }
 
@@ -636,9 +719,141 @@ class _MemberCard extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Workspace Code dialog
-// ---------------------------------------------------------------------------
+class _AddMemberResult {
+  final String email;
+  final WorkspaceRole role;
+
+  const _AddMemberResult({required this.email, required this.role});
+}
+
+class _AddMemberDialog extends StatefulWidget {
+  const _AddMemberDialog();
+
+  @override
+  State<_AddMemberDialog> createState() => _AddMemberDialogState();
+}
+
+class _AddMemberDialogState extends State<_AddMemberDialog> {
+  final _controller = TextEditingController();
+  WorkspaceRole _role = WorkspaceRole.member;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.white,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 32),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Center(
+              child: Text(
+                'Add Member',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1A1C1E),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _controller,
+              keyboardType: TextInputType.emailAddress,
+              decoration: InputDecoration(
+                hintText: 'Email',
+                filled: true,
+                fillColor: const Color(0xFFF4F3F6),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<WorkspaceRole>(
+              value: _role,
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: const Color(0xFFF4F3F6),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              items: WorkspaceRole.values
+                  .map(
+                    (role) => DropdownMenuItem(
+                      value: role,
+                      child: Text(role.apiValue),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                if (value == null) return;
+                setState(() => _role = value);
+              },
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        final email = _controller.text.trim();
+                        if (email.isEmpty) return;
+                        Navigator.pop(
+                          context,
+                          _AddMemberResult(email: email, role: _role),
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF7D0418),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: const Text(
+                        'Add',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF1A1C1E),
+                        side: const BorderSide(color: Color(0xFFC9CDD1)),
+                        shape: const StadiumBorder(),
+                      ),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _WorkspaceCodeDialog extends StatelessWidget {
   final String code;
@@ -647,11 +862,7 @@ class _WorkspaceCodeDialog extends StatelessWidget {
 
   String get _displayCode {
     final trimmed = code.trim();
-    if (trimmed.isEmpty) return 'NX-872K9';
-    // Pretty format 8-char code as XXXX-XXXX.
-    if (trimmed.length == 8) {
-      return '${trimmed.substring(0, 4)}-${trimmed.substring(4)}';
-    }
+    if (trimmed.isEmpty) return '—';
     return trimmed.toUpperCase();
   }
 
@@ -702,8 +913,11 @@ class _WorkspaceCodeDialog extends StatelessWidget {
                   child: SizedBox(
                     height: 46,
                     child: ElevatedButton(
-                      onPressed: () {
-                        // Mock copy — no Clipboard dependency needed.
+                      onPressed: () async {
+                        final raw =
+                            code.trim().isEmpty ? _displayCode : code.trim();
+                        await Clipboard.setData(ClipboardData(text: raw));
+                        if (!context.mounted) return;
                         Navigator.pop(context);
                         ScaffoldMessenger.of(context)
                           ..hideCurrentSnackBar()

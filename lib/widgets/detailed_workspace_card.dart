@@ -21,7 +21,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Material(
-        color: const Color(0xFFF3F4F6),
+        color: const Color(0xFFE5E7EB),
         borderRadius: BorderRadius.circular(24),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

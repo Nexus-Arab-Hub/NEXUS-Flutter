@@ -437,6 +437,108 @@ class WorkspaceTask {
   }
 }
 
+/// One item from GET /api/v1/workspaces/{id}/members
+/// Response item: { id, user_id, workspace_id, role }
+/// Name / email are not in that payload — filled from GET /api/v1/users/{id}.
+class WorkspaceMember {
+  final String id;
+  final String userId;
+  final String workspaceId;
+  final WorkspaceRole role;
+  final String name;
+  final String email;
+  final bool isYou;
+
+  WorkspaceMember({
+    required this.id,
+    required this.userId,
+    required this.workspaceId,
+    required this.role,
+    this.name = '',
+    this.email = '',
+    this.isYou = false,
+  });
+
+  String get displayName {
+    final trimmed = name.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    return 'Member';
+  }
+
+  String get initials {
+    final parts = displayName.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty || parts.first.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts.first[0] + parts.last[0]).toUpperCase();
+  }
+
+  WorkspaceMember copyWith({
+    WorkspaceRole? role,
+    String? name,
+    String? email,
+    bool? isYou,
+  }) {
+    return WorkspaceMember(
+      id: id,
+      userId: userId,
+      workspaceId: workspaceId,
+      role: role ?? this.role,
+      name: name ?? this.name,
+      email: email ?? this.email,
+      isYou: isYou ?? this.isYou,
+    );
+  }
+
+  factory WorkspaceMember.fromJson(Map<String, dynamic> json) {
+    return WorkspaceMember(
+      id: (json['id'] ?? '').toString(),
+      userId: (json['user_id'] ?? json['userId'] ?? '').toString(),
+      workspaceId:
+          (json['workspace_id'] ?? json['workspaceId'] ?? '').toString(),
+      role: parseWorkspaceRole(json['role']?.toString()),
+      name: (json['name'] ??
+              json['display_name'] ??
+              json['displayName'] ??
+              json['username'] ??
+              '')
+          .toString(),
+      email: (json['email'] ?? '').toString(),
+    );
+  }
+}
+
+class MemberListResponse {
+  final List<WorkspaceMember> members;
+  final bool hasMore;
+
+  MemberListResponse({
+    required this.members,
+    required this.hasMore,
+  });
+
+  factory MemberListResponse.fromJson(Map<String, dynamic> json) {
+    dynamic raw = json['members'] ?? json['data'];
+    if (raw is Map) {
+      raw = raw['members'] ?? raw['data'];
+    }
+    final list = raw is List ? raw : const [];
+    return MemberListResponse(
+      members: list
+          .whereType<Map>()
+          .map((e) => WorkspaceMember.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      hasMore: json['has_more'] == true || json['hasMore'] == true,
+    );
+  }
+}
+
+class UserPublicInfo {
+  final String? name;
+  final String? email;
+
+  const UserPublicInfo({this.name, this.email});
+}
+
 class TaskListResponse {
   final List<WorkspaceTask> tasks;
   final bool hasMore;

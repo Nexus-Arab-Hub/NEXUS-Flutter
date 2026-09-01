@@ -57,11 +57,23 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
     try {
       final data = await _service.loadWorkspaces();
+      final withCounts = await Future.wait(
+        data.workspaces.map((workspace) async {
+          if (workspace.studentsCount > 0) return workspace;
+          try {
+            final listed =
+                await _service.listMembers(workspace.id, pageSize: 100);
+            return workspace.copyWith(studentsCount: listed.members.length);
+          } catch (_) {
+            return workspace;
+          }
+        }),
+      );
 
       if (!mounted) return;
 
       setState(() {
-        _workspaces = data.workspaces;
+        _workspaces = withCounts;
         _isLoading = false;
       });
     } on WorkspaceServiceException catch (e) {
@@ -286,7 +298,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8,15, 4),
+            padding: const EdgeInsets.fromLTRB(20, 8, 30, 4),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -344,7 +356,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                   child: Container(
                     margin: const EdgeInsets.only(right: 28),
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal:24, vertical: 6),
                     decoration: BoxDecoration(
                       color: isSelected
                           ? const Color(0xFF7D0418)
