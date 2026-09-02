@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
+import '../widgets/edit_task_sheet.dart';
 import '../widgets/new_task_sheet.dart';
 import 'member_submission_management_screen.dart';
 import 'submission_management_screen.dart';
@@ -15,14 +16,15 @@ enum _TasksTab { all, todo, delivered }
 ///
 /// Role-aware (per the Workspace Service documentation):
 ///   - ADMIN / MODERATOR (staff): see ALL tasks incl. drafts; can create,
-///     deliver, and delete tasks.
+///     deliver, edit, and delete tasks.
 ///   - MEMBER: only sees PUBLISHED/delivered tasks (drafts are hidden);
-///     has no create/deliver/delete controls.
+///     has no create/deliver/edit/delete controls.
 ///
 /// API:
 ///   GET    /api/v1/workspaces/{id}/tasks
 ///   POST   /api/v1/workspaces/{id}/tasks     create (starts as draft)
 ///   POST   /api/v1/tasks/{id}                publish / deliver
+///   PUT    /api/v1/tasks/{taskId}            update title/description/deadline/points/visibility
 ///   DELETE /api/v1/tasks/{id}
 ///   GET/POST /api/v1/tasks/{id}/comments
 ///   DELETE /api/v1/task-comments/{id}
@@ -257,10 +259,13 @@ class _TasksScreenState extends State<TasksScreen> {
     }
   }
 
-  Future<void> _deliver(_TaskCardAction action, WorkspaceTask task) async {
+  Future<void> _handleAction(_TaskCardAction action, WorkspaceTask task) async {
     if (!_isStaff) return;
 
     switch (action) {
+      case _TaskCardAction.edit:
+        _editTask(task);
+        break;
       case _TaskCardAction.deliver:
         try {
           final published = await _service.publishTask(task.id);
@@ -310,6 +315,47 @@ class _TasksScreenState extends State<TasksScreen> {
         }
         break;
     }
+  }
+
+  /// Edit an existing task (ADMIN / MODERATOR / creator), available both
+  /// before and after delivery. Maps to `PUT /api/v1/tasks/{taskId}`.
+  ///
+  /// Editing updates only title / description / deadline / points / visibility.
+  /// It NEVER changes the delivery status: an undelivered task stays
+  /// undelivered and a delivered task stays delivered.
+  //
+  // NOTE: This mirrors the documented PUT body. When the real `updateTask`
+  // endpoint is wired into WorkspaceService, replace the local `copyWith`
+  // below with `await _service.updateTask(task.id, ...)` and rebuild from the
+  // returned task. The delivery status is intentionally left untouched here.
+  Future<void> _editTask(WorkspaceTask task) async {
+    if (!_isStaff) return;
+
+    final result = await showModalBottomSheet<EditTaskResult>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => EditTaskSheet(task: task),
+    );
+
+    if (result == null || !mounted) return;
+
+    // Keeping the update local for now (the task list already holds the data
+    // fetched via WorkspaceService). copyWith leaves isDelivered / deliveredAt
+    // untouched → delivery status is preserved through the edit.
+    setState(() {
+      final index = _tasks.indexWhere((t) => t.id == task.id);
+      if (index != -1) {
+        _tasks[index] = _tasks[index].copyWith(
+          title: result.title,
+          description: result.description,
+          deadline: result.deadline,
+          points: result.points,
+          visibility: result.visibility,
+        );
+      }
+    });
+    _showMessage('Task updated.');
   }
 
   void _showMessage(String message) {
@@ -681,7 +727,7 @@ class _TasksScreenState extends State<TasksScreen> {
               commentCount: _commentsFor(task),
               onOpen: () => _openTask(task),
               onComment: () => _openComments(task),
-              onDeliver: (action) => _deliver(action, task),
+              onAction: (action) => _handleAction(action, task),
             ),
           const SizedBox(height: 18),
           _loadMoreButton(),
@@ -800,7 +846,7 @@ class _TasksScreenState extends State<TasksScreen> {
 // Task card
 // ---------------------------------------------------------------------------
 
-enum _TaskCardAction { deliver, delete }
+enum _TaskCardAction { edit, deliver, delete }
 
 class _TaskCard extends StatelessWidget {
   final WorkspaceTask task;
@@ -808,7 +854,9 @@ class _TaskCard extends StatelessWidget {
   final int commentCount;
   final VoidCallback onOpen;
   final VoidCallback onComment;
-  final void Function(_TaskCardAction) onDeliver;
+
+  /// Handles a staff action from the 3-dot menu (edit / deliver / delete).
+  final void Function(_TaskCardAction) onAction;
 
   const _TaskCard({
     required this.task,
@@ -816,7 +864,7 @@ class _TaskCard extends StatelessWidget {
     required this.commentCount,
     required this.onOpen,
     required this.onComment,
-    required this.onDeliver,
+    required this.onAction,
   });
 
   bool get _isDelivered => task.isDelivered;
@@ -1225,12 +1273,24 @@ class _TaskCard extends StatelessWidget {
     );
   }
 
+  /// Staff get a working menu (edit / deliver / delete). For a MEMBER the
+  /// three-dot menu is entirely hidden (no actions are available to them).
   Widget _menuButton() {
     if (!isStaff) {
       return const SizedBox.shrink();
     }
 
     final items = <PopupMenuEntry<_TaskCardAction>>[
+      const PopupMenuItem(
+        value: _TaskCardAction.edit,
+        child: Row(
+          children: [
+            Icon(Icons.edit_outlined, size: 18, color: Color(0xFF1A1C1E)),
+            SizedBox(width: 12),
+            Text('Edit Task'),
+          ],
+        ),
+      ),
       if (!_isDelivered)
         const PopupMenuItem(
           value: _TaskCardAction.deliver,
@@ -1260,7 +1320,7 @@ class _TaskCard extends StatelessWidget {
       offset: const Offset(0, 44),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       color: Colors.white,
-      onSelected: onDeliver,
+      onSelected: onAction,
       itemBuilder: (context) => items,
       child: const SizedBox(
         width: 32,
