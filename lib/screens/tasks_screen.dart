@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
+import '../services/workspace_service.dart';
 import '../widgets/new_task_sheet.dart';
 import 'member_submission_management_screen.dart';
 import 'submission_management_screen.dart';
@@ -18,11 +19,14 @@ enum _TasksTab { all, todo, delivered }
 ///   - MEMBER: only sees PUBLISHED/delivered tasks (drafts are hidden);
 ///     has no create/deliver/delete controls.
 ///
-/// This is Flutter-only (no backend): tasks come from a local mock list.
+/// API:
+///   GET    /api/v1/workspaces/{id}/tasks
+///   POST   /api/v1/workspaces/{id}/tasks     create (starts as draft)
+///   POST   /api/v1/tasks/{id}                publish / deliver
+///   DELETE /api/v1/tasks/{id}
+///   GET/POST /api/v1/tasks/{id}/comments
+///   DELETE /api/v1/task-comments/{id}
 class TasksScreen extends StatefulWidget {
-  /// The workspace this task page belongs to. Used for title context, the
-  /// role (myRole) drives which controls are shown, and the task list is
-  /// local mock data until a real endpoint exists.
   final WorkspaceModel workspace;
 
   const TasksScreen({
@@ -40,164 +44,129 @@ class _TasksScreenState extends State<TasksScreen> {
     _TasksTab.todo,
     _TasksTab.delivered,
   ];
-  static const List<String> _labels = ['All Tasks', 'To Do', 'Delivered'];
 
   _TasksTab _tab = _TasksTab.all;
 
-  late final List<WorkspaceTask> _tasks;
+  late final WorkspaceService _service;
+  List<WorkspaceTask> _tasks = [];
+  bool _isLoading = true;
+  bool _isLoadingMore = false;
+  String? _errorMessage;
+  bool _hasMore = false;
+  int _page = 1;
+  String? _currentUserId;
 
-  bool _hasMore = true;
+  /// Comment counts shown on each card. Filled after the comments sheet opens.
+  final Map<String, int> _commentCounts = {};
 
-  /// Normal comments, keyed by task id. Stored locally (Flutter-only mock);
-  /// when wired, this maps to GET/POST /api/v1/tasks/{id}/comments.
-  final Map<String, List<_TaskComment>> _comments = {};
-
-  /// Own controller so we can pin the list to the top when switching tabs,
-  /// preventing the "content jumps down" problem.
   final ScrollController _scrollController = ScrollController();
 
-  /// Caller's role in this workspace (reused from the existing model).
   WorkspaceRole get _role => widget.workspace.myRole;
 
-  /// ADMIN or MODERATOR — can see drafts and manage tasks.
   bool get _isStaff => _role.isStaff;
 
-  /// Regular member — sees published tasks only, no task management.
   bool get _isMember => !_isStaff;
 
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-
-    _tasks = <WorkspaceTask>[
-      // Draft, due TODAY → highlighted variant (staff only)
-      WorkspaceTask(
-        id: 'task-1',
-        workspaceId: widget.workspace.id,
-        title: 'Q3 Financial Report Analysis',
-        description:
-            'Compile data from all regional offices and prepare the preliminary '
-            'slide deck for the board meeting.',
-        createdBy: '',
-        deadline: DateTime(now.year, now.month, now.day, 23, 59),
-        points: 150,
-        visibility: 'PUBLIC',
-        isDelivered: false,
-      ),
-      // Draft, due today → highlighted variant (staff only)
-      WorkspaceTask(
-        id: 'task-2',
-        workspaceId: widget.workspace.id,
-        title: 'Midterm Study Guide',
-        description:
-            'Outline the topics covered in modules 1–6 and draft a practice set '
-            'for the midterm review session.',
-        createdBy: '',
-        deadline: DateTime(now.year, now.month, now.day, 21, 0),
-        points: 100,
-        visibility: 'PUBLIC',
-        isDelivered: false,
-      ),
-      // Draft, due later → standard variant (staff only)
-      WorkspaceTask(
-        id: 'task-3',
-        workspaceId: widget.workspace.id,
-        title: 'Update Brand Guidelines',
-        description:
-            'Incorporate new Nexus Red color values and typography scale into '
-            'the central Figma library.',
-        createdBy: '',
-        deadline: DateTime(2026, 10, 24),
-        points: 50,
-        visibility: 'PRIVATE',
-        isDelivered: false,
-      ),
-      // Draft, due later → standard variant (staff only)
-      WorkspaceTask(
-        id: 'task-4',
-        workspaceId: widget.workspace.id,
-        title: 'QA Regression Suite',
-        description:
-            'Automate the core login and submission flows and run a full smoke '
-            'test before the release.',
-        createdBy: '',
-        deadline: DateTime(2026, 11, 5),
-        points: 75,
-        visibility: 'PUBLIC',
-        isDelivered: false,
-      ),
-      // Delivered (visible to everyone)
-      WorkspaceTask(
-        id: 'task-5',
-        workspaceId: widget.workspace.id,
-        title: 'Initial User Research Synthesis',
-        description: '',
-        createdBy: '',
-        deadline: null,
-        points: 0,
-        visibility: 'PUBLIC',
-        isDelivered: true,
-        submitted: true,
-        submissionStatus: 'GRADED',
-        deliveredAt: DateTime(2026, 10, 18),
-      ),
-      // Delivered (visible to everyone)
-      WorkspaceTask(
-        id: 'task-6',
-        workspaceId: widget.workspace.id,
-        title: 'Sprint Retro Notes',
-        description: '',
-        createdBy: '',
-        deadline: null,
-        points: 0,
-        visibility: 'PUBLIC',
-        isDelivered: true,
-        submitted: true,
-        submissionStatus: 'GRADED',
-        deliveredAt: DateTime(2026, 9, 30),
-      ),
-      // Delivered, NOT yet submitted, future deadline → lets a member test the
-      // submit flow (POST /tasks/{id}/submissions) + update (PUT /submissions/{id}).
-      WorkspaceTask(
-        id: 'task-7',
-        workspaceId: widget.workspace.id,
-        title: 'Designing the Landing Page',
-        description:
-            'Design a responsive landing page concept and hand off the Figma '
-            'prototype and tokens.',
-        createdBy: '',
-        deadline: now.add(const Duration(days: 5)),
-        points: 100,
-        visibility: 'PUBLIC',
-        isDelivered: true,
-        deliveredAt: DateTime.now(),
-      ),
-      // Delivered, ALREADY SUBMITTED, NOT graded, future deadline → member can
-      // RESUBMIT / update (PUT /submissions/{id}).
-      WorkspaceTask(
-        id: 'task-8',
-        workspaceId: widget.workspace.id,
-        title: 'Database Design Proposal',
-        description:
-            'Propose a normalized schema and an ER diagram for the library '
-            'management domain.',
-        createdBy: '',
-        deadline: now.add(const Duration(days: 3)),
-        points: 80,
-        visibility: 'PUBLIC',
-        isDelivered: true,
-        submitted: true,
-        submissionStatus: 'SUBMITTED',
-        deliveredAt: now.subtract(const Duration(days: 1)),
-      ),
-    ];
+    _service = WorkspaceService();
+    _load();
+    _service.getCurrentUserId().then((id) {
+      if (mounted) setState(() => _currentUserId = id);
+    });
   }
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _service.dispose();
     super.dispose();
+  }
+
+  // ---------------------------------------------------------------------------
+  // API
+  // ---------------------------------------------------------------------------
+
+  Future<void> _load() async {
+    if (mounted && !_isLoading) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
+
+    try {
+      final data = await _service.listTasksPage(
+        widget.workspace.id,
+        page: 1,
+      );
+      if (!mounted) return;
+      setState(() {
+        _tasks = data.tasks;
+        _hasMore = data.hasMore;
+        _page = 1;
+        _isLoading = false;
+        _errorMessage = null;
+        for (final task in data.tasks) {
+          if (task.commentsCount > 0) {
+            _commentCounts[task.id] = task.commentsCount;
+          }
+        }
+      });
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+      _hydrateCommentCounts(data.tasks);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Could not load tasks.';
+      });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_isLoadingMore || !_hasMore) return;
+    setState(() => _isLoadingMore = true);
+
+    try {
+      final data = await _service.listTasksPage(
+        widget.workspace.id,
+        page: _page + 1,
+      );
+      if (!mounted) return;
+      setState(() {
+        _page += 1;
+        _hasMore = data.hasMore;
+        _isLoadingMore = false;
+        final existing = _tasks.map((t) => t.id).toSet();
+        _tasks = [
+          ..._tasks,
+          ...data.tasks.where((t) => !existing.contains(t.id)),
+        ];
+        for (final task in data.tasks) {
+          if (task.commentsCount > 0) {
+            _commentCounts[task.id] = task.commentsCount;
+          }
+        }
+      });
+      _hydrateCommentCounts(data.tasks);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoadingMore = false);
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoadingMore = false);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -214,6 +183,10 @@ class _TasksScreenState extends State<TasksScreen> {
       case _TasksTab.all:
         return source;
       case _TasksTab.todo:
+        // Staff: drafts (not delivered). Members: not submitted yet.
+        if (_isStaff) {
+          return source.where((t) => !t.isDelivered).toList();
+        }
         return source.where((t) => !t.isDone).toList();
       case _TasksTab.delivered:
         return source.where((t) => t.isDelivered).toList();
@@ -236,59 +209,107 @@ class _TasksScreenState extends State<TasksScreen> {
 
     if (result == null || !mounted) return;
 
-    final task = WorkspaceTask(
-      id: 'task-local-${DateTime.now().millisecondsSinceEpoch}',
-      workspaceId: widget.workspace.id,
-      title: result.title,
-      description: result.description,
-      createdBy: '',
-      deadline: result.deadline,
-      points: result.points,
-      visibility: result.visibility,
-      isDelivered: false,
-    );
+    try {
+      final created = await _service.createTask(
+        workspaceId: widget.workspace.id,
+        title: result.title,
+        description: result.description,
+        deadline: result.deadline,
+        points: result.points,
+        visibility: result.visibility,
+      );
+      if (!mounted) return;
 
-    setState(() {
-      _tasks.insert(0, task);
-      _tab = _TasksTab.all;
-    });
-    if (_scrollController.hasClients) {
-      _scrollController.jumpTo(0);
+      if (created.id.isEmpty) {
+        await _load();
+        _showMessage('Task created.');
+        return;
+      }
+
+      setState(() {
+        _tasks.insert(
+          0,
+          created.copyWith(
+            isDelivered: false,
+            title: created.title.isEmpty ? result.title : created.title,
+            description: created.description.isEmpty
+                ? result.description
+                : created.description,
+            deadline: created.deadline ?? result.deadline,
+            points: created.points == 0 ? result.points : created.points,
+            visibility: created.visibility.isEmpty
+                ? result.visibility
+                : created.visibility,
+          ),
+        );
+        _tab = _TasksTab.all;
+      });
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+      _showMessage('Task created.');
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('Could not create the task.');
     }
-
-    _showMessage('Task created.');
   }
 
-  void _deliver(_TaskCardAction action, WorkspaceTask task) {
+  Future<void> _deliver(_TaskCardAction action, WorkspaceTask task) async {
     if (!_isStaff) return;
 
     switch (action) {
       case _TaskCardAction.deliver:
-        setState(() {
-          final index = _tasks.indexWhere((t) => t.id == task.id);
-          if (index != -1) {
-            _tasks[index] = _tasks[index].copyWith(
-              isDelivered: true,
-              deliveredAt: DateTime.now(),
-            );
-          }
-        });
-        _showMessage('Task delivered to members.');
+        try {
+          final published = await _service.publishTask(task.id);
+          if (!mounted) return;
+          setState(() {
+            final index = _tasks.indexWhere((t) => t.id == task.id);
+            if (index != -1) {
+              _tasks[index] = _tasks[index].copyWith(
+                isDelivered: true,
+                deliveredAt: published.deliveredAt ?? DateTime.now(),
+              );
+            }
+          });
+          _showMessage('Task delivered to members.');
+        } on WorkspaceServiceException catch (e) {
+          if (!mounted) return;
+          _showMessage(e.message);
+        } catch (_) {
+          if (!mounted) return;
+          _showMessage('Could not deliver the task.');
+        }
         break;
       case _TaskCardAction.delete:
-        setState(() {
-          _tasks.removeWhere((t) => t.id == task.id);
-        });
-        _showMessage('Task deleted.');
+        final ok = await _showDeleteConfirmDialog(
+          context,
+          title: 'Delete Task?',
+          body:
+              'This action cannot be undone. The task and its comments '
+              'will be removed.',
+        );
+        if (ok != true || !mounted) return;
+
+        try {
+          await _service.deleteTask(task.id);
+          if (!mounted) return;
+          setState(() {
+            _tasks.removeWhere((t) => t.id == task.id);
+            _commentCounts.remove(task.id);
+          });
+          _showMessage('Task deleted.');
+        } on WorkspaceServiceException catch (e) {
+          if (!mounted) return;
+          _showMessage(e.message);
+        } catch (_) {
+          if (!mounted) return;
+          _showMessage('Could not delete the task.');
+        }
         break;
     }
-  }
-
-  void _loadMore() {
-    setState(() {
-      _hasMore = false;
-    });
-    _showMessage('You\'ve reached the end — no more tasks.');
   }
 
   void _showMessage(String message) {
@@ -302,16 +323,6 @@ class _TasksScreenState extends State<TasksScreen> {
   // Task navigation (details vs submission management)
   // ---------------------------------------------------------------------------
 
-  /// Entry point when a task card is tapped.
-  ///
-  /// Scenarios (per the api.yml / Workspace Service documentation):
-  ///   - Staff (ADMIN / MODERATOR) + task NOT delivered → Task Details,
-  ///     which shows the **Deliver Task** action. No redirect happens before
-  ///     the task is actually delivered.
-  ///   - Staff (ADMIN / MODERATOR) + task already **delivered** → the
-  ///     Submission Management page to review / grade all students' work.
-  ///   - MEMBER + delivered task → the member's own Submission Management page
-  ///     (submit, view, update before the deadline; read-only after).
   Future<void> _openTask(WorkspaceTask task) async {
     if (_isStaff && task.isDelivered) {
       await Navigator.push<void>(
@@ -332,8 +343,6 @@ class _TasksScreenState extends State<TasksScreen> {
     await _openTaskDetails(task);
   }
 
-  /// Open the member's own submission page and sync the task's submission
-  /// state (submitted / SUBMITTED) when the member submits or updates.
   Future<void> _openMemberSubmission(WorkspaceTask task) async {
     final result = await Navigator.push<MemberSubmissionResult>(
       context,
@@ -358,8 +367,6 @@ class _TasksScreenState extends State<TasksScreen> {
     });
   }
 
-  /// Open the Task Details page. For staff, delivering from there moves the
-  /// task into the Delivered section; for members, submitting records a note.
   Future<void> _openTaskDetails(WorkspaceTask task) async {
     final result = await Navigator.push<TaskDetailsResult>(
       context,
@@ -375,6 +382,7 @@ class _TasksScreenState extends State<TasksScreen> {
     if (!mounted || result == null) return;
 
     if (result.delivered) {
+      if (!mounted) return;
       setState(() {
         final index = _tasks.indexWhere((t) => t.id == task.id);
         if (index != -1) {
@@ -391,11 +399,29 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Comments (kept on the main Tasks page, underneath each task)
+  // Comments
   // ---------------------------------------------------------------------------
 
-  List<_TaskComment> _commentsFor(WorkspaceTask task) =>
-      _comments[task.id] ?? const [];
+  int _commentsFor(WorkspaceTask task) =>
+      _commentCounts[task.id] ?? task.commentsCount;
+
+  Future<void> _hydrateCommentCounts(List<WorkspaceTask> tasks) async {
+    await Future.wait(tasks.map((task) async {
+      if (task.id.isEmpty) return;
+      try {
+        final items = await _service.listTaskComments(task.id);
+        if (!mounted) return;
+        final count = items.where((c) => !c.isPrivate).length;
+        setState(() {
+          _commentCounts[task.id] = count;
+          final index = _tasks.indexWhere((t) => t.id == task.id);
+          if (index != -1) {
+            _tasks[index] = _tasks[index].copyWith(commentsCount: count);
+          }
+        });
+      } catch (_) {}
+    }));
+  }
 
   Future<void> _openComments(WorkspaceTask task) async {
     await showModalBottomSheet<void>(
@@ -403,25 +429,13 @@ class _TasksScreenState extends State<TasksScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (context) => _CommentsSheet(
+        service: _service,
         task: task,
-        comments: _commentsFor(task),
         isStaff: _isStaff,
-        onAdd: (text) {
-          setState(() {
-            _comments.putIfAbsent(task.id, () => []).add(
-                  _TaskComment(
-                    author: _isStaff ? 'Staff' : 'You',
-                    text: text,
-                    isMine: true,
-                  ),
-                );
-          });
-        },
-        onDelete: (comment) {
-          setState(() {
-            _comments[task.id]?.removeWhere((c) => c == comment);
-          });
-          _showMessage('Comment deleted.');
+        currentUserId: _currentUserId,
+        onCount: (count) {
+          if (!mounted) return;
+          setState(() => _commentCounts[task.id] = count);
         },
       ),
     );
@@ -448,14 +462,6 @@ class _TasksScreenState extends State<TasksScreen> {
         title: Stack(
           alignment: Alignment.center,
           children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Image.asset(
-                'assets/images/logo.jpeg',
-                height: 30,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
-            ),
             const Text(
               'Workspace Tasks',
               style: TextStyle(
@@ -483,10 +489,11 @@ class _TasksScreenState extends State<TasksScreen> {
       ),
       body: Column(
         children: [
+          const SizedBox(height: 20),
           _headerCard(),
           const SizedBox(height: 18),
           _filterChips(),
-          const SizedBox(height: 0),
+          const SizedBox(height: 20),
           Expanded(child: _body()),
         ],
       ),
@@ -496,15 +503,15 @@ class _TasksScreenState extends State<TasksScreen> {
   Widget _headerCard() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
+        color: const Color(0xFFE5E7EB),
+        borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
             color: const Color(0xFF1D262E).withValues(alpha: 0.06),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -531,13 +538,12 @@ class _TasksScreenState extends State<TasksScreen> {
                       : 'View and submit your deliverables.',
                   style: TextStyle(
                     fontSize: 13,
-                    color: const Color(0xFF838786).withValues(alpha: 0.9),
+                    color: const Color(0xFF6B7280).withValues(alpha: 0.9),
                   ),
                 ),
               ],
             ),
           ),
-          // "New Task" is create → ADMIN / MODERATOR only.
           if (_isStaff)
             ElevatedButton.icon(
               onPressed: _openNewTask,
@@ -572,14 +578,21 @@ class _TasksScreenState extends State<TasksScreen> {
         itemBuilder: (context, index) {
           final tab = _tabs[index];
           final isSelected = _tab == tab;
-          // MEMBER sees the third tab as "Submit"; staff keep "Delivered".
-          final label =
-              index == 2 && !_isStaff ? 'Submit' : _labels[index];
+          // Staff: All Tasks / Draft / Delivered
+          // Member: All Tasks / To Do / Submit
+          final String label;
+          if (index == 1) {
+            label = _isStaff ? 'Draft' : 'To Do';
+          } else if (index == 2) {
+            label = _isStaff ? 'Delivered' : 'Submit';
+          } else {
+            label = 'All Tasks';
+          }
           return GestureDetector(
             onTap: () => setState(() => _tab = tab),
             child: Container(
               margin: const EdgeInsets.only(right: 28),
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 6),
               decoration: BoxDecoration(
                 color: isSelected
                     ? const Color(0xFF7D0418)
@@ -589,10 +602,8 @@ class _TasksScreenState extends State<TasksScreen> {
               child: Text(
                 label,
                 style: TextStyle(
-                  color:
-                      isSelected ? Colors.white : const Color(0xFF556066),
-                  fontWeight:
-                      isSelected ? FontWeight.bold : FontWeight.w500,
+                  color: isSelected ? Colors.white : const Color(0xFF556066),
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
                   fontSize: 12,
                 ),
               ),
@@ -604,28 +615,78 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 
   Widget _body() {
+    if (_isLoading) {
+      return const Center(
+        child: CircularProgressIndicator(color: Color(0xFF7D0418)),
+      );
+    }
+
+    if (_errorMessage != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFF556066)),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: _load,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF7D0418),
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final tasks = _visibleTasks;
 
     if (tasks.isEmpty) {
-      return _emptyState(_tab);
+      return RefreshIndicator(
+        color: const Color(0xFF7D0418),
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: MediaQuery.of(context).size.height * 0.45,
+              child: _emptyState(_tab),
+            ),
+          ],
+        ),
+      );
     }
 
-    return ListView(
-      controller: _scrollController,
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-      children: [
-        for (final task in tasks)
-          _TaskCard(
-            task: task,
-            isStaff: _isStaff,
-            commentCount: _commentsFor(task).length,
-            onOpen: () => _openTask(task),
-            onComment: () => _openComments(task),
-            onDeliver: (action) => _deliver(action, task),
-          ),
-        const SizedBox(height: 18),
-        _loadMoreButton(),
-      ],
+    return RefreshIndicator(
+      color: const Color(0xFF7D0418),
+      onRefresh: _load,
+      child: ListView(
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+        children: [
+          for (final task in tasks)
+            _TaskCard(
+              task: task,
+              isStaff: _isStaff,
+              commentCount: _commentsFor(task),
+              onOpen: () => _openTask(task),
+              onComment: () => _openComments(task),
+              onDeliver: (action) => _deliver(action, task),
+            ),
+          const SizedBox(height: 18),
+          _loadMoreButton(),
+        ],
+      ),
     );
   }
 
@@ -634,7 +695,7 @@ class _TasksScreenState extends State<TasksScreen> {
 
     return Center(
       child: OutlinedButton(
-        onPressed: _loadMore,
+        onPressed: _isLoadingMore ? null : _loadMore,
         style: OutlinedButton.styleFrom(
           foregroundColor: const Color(0xFF7D0418),
           side: const BorderSide(color: Color(0xFFC9CDD1)),
@@ -643,7 +704,16 @@ class _TasksScreenState extends State<TasksScreen> {
           textStyle:
               const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
-        child: const Text('Load More Tasks'),
+        child: _isLoadingMore
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Color(0xFF7D0418),
+                ),
+              )
+            : const Text('Load More Tasks'),
       ),
     );
   }
@@ -653,9 +723,9 @@ class _TasksScreenState extends State<TasksScreen> {
     final String copy;
     switch (tab) {
       case _TasksTab.todo:
-        heading = 'All caught up';
+        heading = _isStaff ? 'No drafts' : 'All caught up';
         copy = _isStaff
-            ? 'No tasks are pending. Enjoy the calm.'
+            ? 'New tasks stay here until you deliver them.'
             : 'No pending tasks for you right now.';
         break;
       case _TasksTab.delivered:
@@ -701,7 +771,6 @@ class _TasksScreenState extends State<TasksScreen> {
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 13, color: Color(0xFF838786)),
             ),
-            // Creation button is staff-only.
             if (_isStaff) ...[
               const SizedBox(height: 22),
               ElevatedButton.icon(
@@ -735,19 +804,10 @@ enum _TaskCardAction { deliver, delete }
 
 class _TaskCard extends StatelessWidget {
   final WorkspaceTask task;
-
-  /// Whether the viewer is staff (ADMIN/MODERATOR) — governs the 3-dot menu.
   final bool isStaff;
-
-  /// Number of normal comments attached to this task (shown on the card).
   final int commentCount;
-
-  /// Opens the Task Details page.
   final VoidCallback onOpen;
-
-  /// Opens the comments bottom sheet (view / add comments).
   final VoidCallback onComment;
-
   final void Function(_TaskCardAction) onDeliver;
 
   const _TaskCard({
@@ -774,71 +834,37 @@ class _TaskCard extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: GestureDetector(
+        onTap: onOpen,
+        child: card,
+      ),
+    );
+  }
+
+  Widget _commentBar() {
+    return GestureDetector(
+      onTap: onComment,
+      behavior: HitTestBehavior.opaque,
+      child: Row(
         children: [
-          // The whole card is tappable → opens the Task Details page.
-          GestureDetector(
-            onTap: onOpen,
-            child: card,
+          const Icon(
+            Icons.chat_bubble_outline_rounded,
+            size: 16,
+            color: Color(0xFF6B7280),
           ),
-          const SizedBox(height: 8),
-          _commentBar(),
+          const SizedBox(width: 6),
+          Text(
+            commentCount > 0 ? '$commentCount Comments' : 'Add Comment',
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: Color(0xFF6B7280),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  /// Normal comments live on the main Tasks page, under each task.
-  Widget _commentBar() {
-    return InkWell(
-      onTap: onComment,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-        child: Row(
-          children: [
-            const Icon(Icons.chat_bubble_outline_rounded,
-                size: 18, color: Color(0xFF556066)),
-            const SizedBox(width: 8),
-            Text(
-              commentCount == 0 ? 'Add Comment' : 'Comments ($commentCount)',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: commentCount == 0
-                    ? const Color(0xFF556066)
-                    : const Color(0xFF7D0418),
-              ),
-            ),
-            if (commentCount > 0) ...[
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF7D0418).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '$commentCount',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF7D0418),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Staff badge is always "Delivered". For members it reflects the member's
-  /// actual submission state so the Tasks list stays in sync with the
-  /// Submission page: not submitted → "Submit"; submitted → "Submitted";
-  /// graded → "Graded".
   String _statusText() {
     if (isStaff) return 'Delivered';
     if (task.submissionStatus.toUpperCase() == 'GRADED') return 'Graded';
@@ -848,7 +874,6 @@ class _TaskCard extends StatelessWidget {
     return 'Submit';
   }
 
-  /// The icon shown next to the status badge, matching the text.
   IconData _statusIcon() {
     if (isStaff) return Icons.check_circle_rounded;
     if (task.submissionStatus.toUpperCase() == 'GRADED') {
@@ -873,7 +898,7 @@ class _TaskCard extends StatelessWidget {
 
   Widget _deliveredCard() {
     return _baseCard(
-      color: const Color(0xFFF4F3F6),
+      color: const Color(0xFFF3F4F6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -897,6 +922,8 @@ class _TaskCard extends StatelessWidget {
             _deliveredText(),
             style: const TextStyle(fontSize: 13, color: Color(0xFF838786)),
           ),
+          const SizedBox(height: 12),
+          _commentBar(),
         ],
       ),
     );
@@ -920,7 +947,7 @@ class _TaskCard extends StatelessWidget {
 
   Widget _highlightedCard() {
     return _baseCard(
-      color: const Color(0xFFD8E4EB),
+      color: const Color(0xFFF3F4F6),
       leftBar: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -960,6 +987,8 @@ class _TaskCard extends StatelessWidget {
               _points(color: const Color(0xFF7D0418)),
             ],
           ),
+          const SizedBox(height: 12),
+          _commentBar(),
         ],
       ),
     );
@@ -967,7 +996,7 @@ class _TaskCard extends StatelessWidget {
 
   Widget _standardCard() {
     return _baseCard(
-      color: const Color(0xFFEEEDEF),
+      color: const Color(0xFFF3F4F6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1006,6 +1035,8 @@ class _TaskCard extends StatelessWidget {
               _points(color: const Color(0xFF838786)),
             ],
           ),
+          const SizedBox(height: 12),
+          _commentBar(),
         ],
       ),
     );
@@ -1017,10 +1048,10 @@ class _TaskCard extends StatelessWidget {
     required Widget child,
   }) {
     final cardBody = Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 14, 6, 14),
       decoration: BoxDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Stack(
         children: [
@@ -1194,8 +1225,6 @@ class _TaskCard extends StatelessWidget {
     );
   }
 
-  /// Staff get a working menu (deliver / delete). For a MEMBER the three-dot
-  /// menu is entirely hidden (no actions are available to them).
   Widget _menuButton() {
     if (!isStaff) {
       return const SizedBox.shrink();
@@ -1246,33 +1275,19 @@ class _TaskCard extends StatelessWidget {
 // Comments (main Tasks page, under each task)
 // ---------------------------------------------------------------------------
 
-/// A normal task comment. Backend mapping: GET/POST /api/v1/tasks/{id}/comments.
-class _TaskComment {
-  final String author;
-  final String text;
-  final bool isMine;
-
-  const _TaskComment({
-    required this.author,
-    required this.text,
-    required this.isMine,
-  });
-}
-
-/// Bottom sheet used to view & add comments on a task.
 class _CommentsSheet extends StatefulWidget {
+  final WorkspaceService service;
   final WorkspaceTask task;
-  final List<_TaskComment> comments;
   final bool isStaff;
-  final void Function(String text) onAdd;
-  final void Function(_TaskComment comment) onDelete;
+  final String? currentUserId;
+  final void Function(int count) onCount;
 
   const _CommentsSheet({
+    required this.service,
     required this.task,
-    required this.comments,
     required this.isStaff,
-    required this.onAdd,
-    required this.onDelete,
+    required this.onCount,
+    this.currentUserId,
   });
 
   @override
@@ -1281,160 +1296,361 @@ class _CommentsSheet extends StatefulWidget {
 
 class _CommentsSheetState extends State<_CommentsSheet> {
   final TextEditingController _controller = TextEditingController();
+  final TextEditingController _editController = TextEditingController();
+  bool _loading = true;
+  bool _sending = false;
+  String? _error;
+  String? _editingId;
+  List<WorkspaceTaskComment> _comments = [];
+  final Map<String, String> _names = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
 
   @override
   void dispose() {
     _controller.dispose();
+    _editController.dispose();
     super.dispose();
   }
 
-  void _add() {
-    final text = _controller.text.trim();
-    if (text.isEmpty) return;
-    widget.onAdd(text);
-    setState(() {
-      _controller.clear();
+  bool _isMine(WorkspaceTaskComment comment) {
+    final id = widget.currentUserId;
+    if (id == null || id.isEmpty || comment.userId.isEmpty) return false;
+    return comment.userId == id;
+  }
+
+  bool _canEdit(WorkspaceTaskComment comment) => _isMine(comment);
+
+  bool _canDelete(WorkspaceTaskComment comment) =>
+      _isMine(comment) || widget.isStaff;
+
+  List<WorkspaceTaskComment> get _visible {
+    final items = _comments.where((c) => !c.isPrivate).toList();
+    items.sort((a, b) {
+      final aDate = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bDate = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return aDate.compareTo(bDate);
     });
+    return items;
+  }
+
+  String _nameFor(WorkspaceTaskComment comment) {
+    if (comment.userName.trim().isNotEmpty) return comment.userName.trim();
+    final cached = _names[comment.userId];
+    if (cached != null && cached.trim().isNotEmpty) return cached.trim();
+    if (_isMine(comment)) return 'You';
+    return 'Member';
+  }
+
+  Future<void> _resolveNames(List<WorkspaceTaskComment> items) async {
+    final ids = <String>{};
+    for (final comment in items) {
+      if (comment.userId.isEmpty) continue;
+      if (comment.userName.trim().isNotEmpty) continue;
+      if (_names.containsKey(comment.userId)) continue;
+      ids.add(comment.userId);
+    }
+    for (final id in ids) {
+      final name = await widget.service.getUserDisplayName(id);
+      if (!mounted) return;
+      if (name == null || name.isEmpty) continue;
+      setState(() => _names[id] = name);
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final items = await widget.service.listTaskComments(widget.task.id);
+      if (!mounted) return;
+      setState(() {
+        _comments = items;
+        _loading = false;
+      });
+      widget.onCount(items.where((c) => !c.isPrivate).length);
+      _resolveNames(items);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Could not load comments.';
+      });
+    }
+  }
+
+  Future<void> _add() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty || _sending) return;
+    setState(() => _sending = true);
+
+    try {
+      var created = await widget.service.addTaskComment(
+        taskId: widget.task.id,
+        content: text,
+      );
+      created = created.copyWith(createdAt: created.createdAt ?? DateTime.now());
+      if (!mounted) return;
+      setState(() {
+        _comments = [..._comments, created];
+        _controller.clear();
+        _sending = false;
+      });
+      widget.onCount(_comments.where((c) => !c.isPrivate).length);
+      _resolveNames([created]);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+    }
+  }
+
+  void _startEdit(WorkspaceTaskComment comment) {
+    setState(() {
+      _editingId = comment.id;
+      _editController.text = comment.content;
+    });
+  }
+
+  void _cancelEdit() {
+    setState(() {
+      _editingId = null;
+      _editController.clear();
+    });
+  }
+
+  Future<void> _saveEdit(WorkspaceTaskComment comment) async {
+    final text = _editController.text.trim();
+    if (text.isEmpty || _sending) return;
+    setState(() => _sending = true);
+
+    try {
+      final updated = await widget.service.updateTaskComment(
+        commentId: comment.id,
+        content: text,
+        taskId: widget.task.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _comments = _comments
+            .map(
+              (c) => c.id == comment.id
+                  ? c.copyWith(
+                      content:
+                          updated.content.isEmpty ? text : updated.content,
+                    )
+                  : c,
+            )
+            .toList();
+        _editingId = null;
+        _sending = false;
+      });
+      _editController.clear();
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _delete(WorkspaceTaskComment comment) async {
+    final ok = await _showDeleteConfirmDialog(
+      context,
+      title: 'Delete Comment?',
+      body: 'This action cannot be undone.',
+    );
+    if (ok != true || !mounted) return;
+
+    try {
+      if (comment.id.isNotEmpty) {
+        await widget.service.deleteTaskComment(comment.id);
+      }
+      if (!mounted) return;
+      setState(() {
+        _comments = _comments.where((c) => c.id != comment.id).toList();
+      });
+      widget.onCount(_comments.where((c) => !c.isPrivate).length);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final visible = _visible;
+
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: Container(
-        decoration: const BoxDecoration(
-          color: Color(0xFFFAF9FC),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.75,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Drag handle
-            Container(
-              margin: const EdgeInsets.only(top: 12),
-              width: 44,
-              height: 4,
-              decoration: BoxDecoration(
-                color: const Color(0xFFD6D6DB),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-              child: Row(
-                children: [
-                  const Icon(Icons.chat_bubble_outline_rounded,
-                      size: 20, color: Color(0xFF7D0418)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Comments',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF1A1C1E),
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '${widget.comments.length}',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF838786),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  widget.task.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF838786)),
+          decoration: const BoxDecoration(
+            color: Color(0xFFFAF9FC),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.75,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                margin: const EdgeInsets.only(top: 12),
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD6D6DB),
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: widget.comments.isEmpty
-                  ? _emptyComments()
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                      itemCount: widget.comments.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 12),
-                      itemBuilder: (context, index) {
-                        final comment = widget.comments[index];
-                        return _commentTile(comment);
-                      },
-                    ),
-            ),
-            // Input
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _add(),
-                      decoration: InputDecoration(
-                        hintText: 'Write a comment...',
-                        hintStyle: const TextStyle(
-                            color: Color(0xFF9AA0A6), fontSize: 14),
-                        filled: true,
-                        fillColor: const Color(0xFFF3F4F6),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.chat_bubble_outline_rounded,
+                        size: 20, color: Color(0xFF7D0418)),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'Comments',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF1A1C1E),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  SizedBox(
-                    width: 46,
-                    height: 46,
-                    child: ElevatedButton(
-                      onPressed: _add,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF7D0418),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        padding: EdgeInsets.zero,
-                        shape: const CircleBorder(),
+                    Text(
+                      '${visible.length}',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF838786),
                       ),
-                      child: const Icon(Icons.send_rounded, size: 20),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    widget.task.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        const TextStyle(fontSize: 13, color: Color(0xFF838786)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: _loading
+                    ? const Center(
+                        child: CircularProgressIndicator(
+                          color: Color(0xFF7D0418),
+                        ),
+                      )
+                    : _error != null
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                _error!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Color(0xFF556066)),
+                              ),
+                            ),
+                          )
+                        : visible.isEmpty
+                            ? _emptyComments()
+                            : ListView.separated(
+                                padding:
+                                    const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                                itemCount: visible.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: 12),
+                                itemBuilder: (context, index) {
+                                  return _commentTile(visible[index]);
+                                },
+                              ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _controller,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => _add(),
+                        decoration: InputDecoration(
+                          hintText: 'Write a comment...',
+                          hintStyle: const TextStyle(
+                              color: Color(0xFF9AA0A6), fontSize: 14),
+                          filled: true,
+                          fillColor: const Color(0xFFF3F4F6),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: 46,
+                      height: 46,
+                      child: ElevatedButton(
+                        onPressed: _sending ? null : _add,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF7D0418),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: EdgeInsets.zero,
+                          shape: const CircleBorder(),
+                        ),
+                        child: const Icon(Icons.send_rounded, size: 20),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
     );
   }
 
   Widget _emptyComments() {
-    return Center(
+    return const Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.chat_bubble_outline_rounded,
+          Icon(Icons.chat_bubble_outline_rounded,
               size: 34, color: Color(0xFFC7CBD0)),
-          const SizedBox(height: 12),
-          const Text(
+          SizedBox(height: 12),
+          Text(
             'No comments yet',
             style: TextStyle(
               fontSize: 15,
@@ -1442,8 +1658,8 @@ class _CommentsSheetState extends State<_CommentsSheet> {
               color: Color(0xFF1A1C1E),
             ),
           ),
-          const SizedBox(height: 4),
-          const Text(
+          SizedBox(height: 4),
+          Text(
             'Be the first to start the conversation.',
             style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
           ),
@@ -1452,66 +1668,298 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     );
   }
 
-  Widget _commentTile(_TaskComment comment) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE8E7EB)),
-      ),
+  String _initialsFor(WorkspaceTaskComment comment) {
+    final name = _nameFor(comment);
+    if (name.isEmpty || name == 'Member') {
+      if (comment.userId.isEmpty) return '?';
+      return comment.userId
+          .substring(0, comment.userId.length >= 2 ? 2 : 1)
+          .toUpperCase();
+    }
+    final parts = name.trim().split(RegExp(r'\s+'));
+    if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+    return name.substring(0, name.length >= 2 ? 2 : 1).toUpperCase();
+  }
+
+  String _formatClock(DateTime date) {
+    final local = date.toLocal();
+    final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
+    final minute = local.minute.toString().padLeft(2, '0');
+    final period = local.hour >= 12 ? 'PM' : 'AM';
+    return '${_months[local.month - 1]} ${local.day} • $hour12:$minute $period';
+  }
+
+  String _commentTime(WorkspaceTaskComment comment) {
+    final date = comment.createdAt;
+    if (date == null) return '';
+    final local = date.toLocal();
+    final diff = DateTime.now().difference(local);
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return _formatClock(date);
+  }
+
+  Widget _commentTile(WorkspaceTaskComment comment) {
+    final editing = _editingId == comment.id;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           CircleAvatar(
             radius: 16,
-            backgroundColor: const Color(0xFF7D0418),
+            backgroundColor: const Color(0xFFD8E4EB),
             child: Text(
-              comment.author.isEmpty ? '?' : comment.author[0].toUpperCase(),
+              _initialsFor(comment),
               style: const TextStyle(
-                  color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  comment.author,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF1A1C1E),
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  comment.text,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF343D46),
-                    height: 1.4,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // Everyone can delete their own comment; staff can delete any.
-          if (comment.isMine || widget.isStaff)
-            InkWell(
-              onTap: () => widget.onDelete(comment),
-              borderRadius: BorderRadius.circular(8),
-              child: const Padding(
-                padding: EdgeInsets.all(4),
-                child: Icon(Icons.delete_outline_rounded,
-                    size: 18, color: Color(0xFFB42335)),
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF556066),
               ),
             ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
+              decoration: const BoxDecoration(
+                color: Color(0xFFF4F3F6),
+                borderRadius: BorderRadius.only(
+                  topLeft: Radius.circular(16),
+                  topRight: Radius.circular(16),
+                  bottomRight: Radius.circular(16),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _nameFor(comment),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                            color: Color(0xFF1A1C1E),
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _commentTime(comment),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          height: 1.2,
+                          color: Color(0xFF838786),
+                        ),
+                      ),
+                      if (_canEdit(comment) || _canDelete(comment))
+                        SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: PopupMenuButton<String>(
+                            padding: EdgeInsets.zero,
+                            splashRadius: 16,
+                            constraints: const BoxConstraints(
+                              minWidth: 28,
+                              minHeight: 28,
+                            ),
+                            iconSize: 18,
+                            icon: const Icon(
+                              Icons.more_vert,
+                              size: 18,
+                              color: Color(0xFF556066),
+                            ),
+                            onSelected: (value) {
+                              if (value == 'edit') {
+                                _startEdit(comment);
+                              } else if (value == 'delete') {
+                                _delete(comment);
+                              }
+                            },
+                            itemBuilder: (context) => [
+                              if (_canEdit(comment))
+                                const PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text('Edit'),
+                                ),
+                              if (_canDelete(comment))
+                                const PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text(
+                                    'Delete',
+                                    style: TextStyle(color: Color(0xFFB42335)),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        )
+                      else
+                        const SizedBox(width: 8),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  if (editing)
+                    Column(
+                      children: [
+                        TextField(
+                          controller: _editController,
+                          minLines: 1,
+                          maxLines: 4,
+                          autofocus: true,
+                          decoration: InputDecoration(
+                            filled: true,
+                            fillColor: Colors.white,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                            contentPadding: const EdgeInsets.all(10),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              onPressed: _cancelEdit,
+                              child: const Text('Cancel'),
+                            ),
+                            const SizedBox(width: 8),
+                            ElevatedButton(
+                              onPressed:
+                                  _sending ? null : () => _saveEdit(comment),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF7D0418),
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                              ),
+                              child: const Text('Save'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    )
+                  else
+                    Text(
+                      comment.content,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: Color(0xFF1A1C1E),
+                        height: 1.35,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
+}
+
+Future<bool?> _showDeleteConfirmDialog(
+  BuildContext context, {
+  required String title,
+  required String body,
+}) {
+  return showDialog<bool>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.5),
+    builder: (context) {
+      return Dialog(
+        backgroundColor: Colors.white,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 32),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFFDAD6),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.delete_forever_rounded,
+                  color: Color(0xFF93000A),
+                  size: 24,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1A1C1E),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                body,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFF556066),
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF1A1C1E),
+                        side: const BorderSide(color: Color(0xFFDDDCE0)),
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFBA1A1A),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      child: const Text(
+                        'Delete',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1526,4 +1974,5 @@ const _months = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ];
 
-String _formatMonthDay(DateTime date) => '${_months[date.month - 1]} ${date.day}';
+String _formatMonthDay(DateTime date) =>
+    '${_months[date.toLocal().month - 1]} ${date.toLocal().day}';

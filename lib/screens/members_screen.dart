@@ -285,17 +285,14 @@ class _MembersScreenState extends State<MembersScreen> {
       );
       if (!mounted) return;
       setState(() {
-        final index = _members.indexWhere((m) => m.id == member.id);
+        final index = _members.indexWhere(
+          (m) => m.id == member.id || m.userId == member.userId,
+        );
         if (index != -1) {
-          _members[index] = member.copyWith(
-            role: updated.role == WorkspaceRole.member &&
-                    updated.userId.isEmpty
-                ? role
-                : updated.role,
-          );
+          _members[index] = _members[index].copyWith(role: updated.role);
         }
       });
-      _showMessage('${member.displayName} is now a ${role.apiValue}.');
+      _showMessage('${member.displayName} is now a ${updated.role.apiValue}.');
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
@@ -319,7 +316,14 @@ class _MembersScreenState extends State<MembersScreen> {
         title: Stack(
           alignment: Alignment.center,
           children: [
- 
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Image.asset(
+                'assets/images/logo.jpeg',
+                height: 30,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            ),
             const Text(
               'Workspace Members',
               style: TextStyle(

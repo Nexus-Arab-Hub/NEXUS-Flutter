@@ -10,15 +10,27 @@ enum TaskStatus { active, archived }
 enum WorkspaceRole { admin, moderator, member }
 
 WorkspaceRole parseWorkspaceRole(String? raw) {
-  switch ((raw ?? '').toUpperCase()) {
-    case 'ADMIN':
-      return WorkspaceRole.admin;
-    case 'MODERATOR':
-    case 'MOD':
-      return WorkspaceRole.moderator;
-    default:
-      return WorkspaceRole.member;
+  final value = (raw ?? '').toUpperCase();
+  if (value.contains('ADMIN')) return WorkspaceRole.admin;
+  if (value.contains('MODERAT') || value == 'MOD') {
+    return WorkspaceRole.moderator;
   }
+  return WorkspaceRole.member;
+}
+
+dynamic _roleRaw(Map<String, dynamic> json) {
+  final direct = json['role'] ??
+      json['member_role'] ??
+      json['workspace_role'] ??
+      json['my_role'] ??
+      json['myRole'];
+  if (direct is Map) {
+    return direct['role'] ??
+        direct['name'] ??
+        direct['value'] ??
+        direct['type'];
+  }
+  return direct;
 }
 
 extension WorkspaceRoleX on WorkspaceRole {
@@ -326,9 +338,7 @@ class WorkspaceModel {
       announcements:
           asList(json['announcements'], WorkspaceAnnouncement.fromJson),
       tasks: asList(json['tasks'], WorkspaceTask.fromJson),
-      myRole: parseWorkspaceRole(
-        (json['role'] ?? json['myRole'] ?? json['my_role'])?.toString(),
-      ),
+      myRole: parseWorkspaceRole(_roleRaw(json)?.toString()),
     );
   }
 }
@@ -347,6 +357,7 @@ class WorkspaceTask {
   final bool isDelivered;
   final String submissionStatus;
   final bool submitted;
+  final int commentsCount;
 
   /// LOCAL-ONLY: when this task was delivered/published. Not present in the
   /// API response and never parsed from JSON — it's stamped only when
@@ -365,6 +376,7 @@ class WorkspaceTask {
     required this.isDelivered,
     this.submissionStatus = '',
     this.submitted = false,
+    this.commentsCount = 0,
     this.deliveredAt,
   });
 
@@ -383,6 +395,7 @@ class WorkspaceTask {
     bool? submitted,
     String? submissionStatus,
     String? title,
+    int? commentsCount,
     DateTime? deliveredAt,
   }) {
     return WorkspaceTask(
@@ -397,6 +410,7 @@ class WorkspaceTask {
       isDelivered: isDelivered ?? this.isDelivered,
       submissionStatus: submissionStatus ?? this.submissionStatus,
       submitted: submitted ?? this.submitted,
+      commentsCount: commentsCount ?? this.commentsCount,
       deliveredAt: deliveredAt ?? this.deliveredAt,
     );
   }
@@ -417,22 +431,99 @@ class WorkspaceTask {
     DateTime? deadline;
     final rawDeadline = json['deadline'];
     if (rawDeadline != null && rawDeadline.toString().isNotEmpty) {
-      deadline = DateTime.tryParse(rawDeadline.toString());
+      deadline = DateTime.tryParse(rawDeadline.toString())?.toLocal();
     }
 
     return WorkspaceTask(
       id: (json['id'] ?? '').toString(),
-      workspaceId: (json['workspace_id'] ?? '').toString(),
+      workspaceId: (json['workspace_id'] ?? json['workspaceId'] ?? '').toString(),
       title: (json['title'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
-      createdBy: (json['created_by'] ?? '').toString(),
+      createdBy: (json['created_by'] ?? json['createdBy'] ?? '').toString(),
       deadline: deadline,
       points: (json['points'] as num?)?.toInt() ?? 0,
       visibility: (json['visibility'] ?? 'PUBLIC').toString(),
       // omitempty: missing is_delivered means false (draft)
-      isDelivered: json['is_delivered'] == true,
+      isDelivered: json['is_delivered'] == true || json['isDelivered'] == true,
       submissionStatus: submissionStatus,
       submitted: submitted,
+      commentsCount: (json['comments_count'] as num?)?.toInt() ??
+          (json['commentsCount'] as num?)?.toInt() ??
+          (json['comment_count'] as num?)?.toInt() ??
+          0,
+    );
+  }
+}
+
+/// GET/POST /api/v1/tasks/{id}/comments
+/// PUT/DELETE /api/v1/task-comments/{id}
+class WorkspaceTaskComment {
+  final String id;
+  final String taskId;
+  final String userId;
+  final String content;
+  final bool isPrivate;
+  final DateTime? createdAt;
+  final String userName;
+
+  WorkspaceTaskComment({
+    required this.id,
+    required this.taskId,
+    required this.userId,
+    required this.content,
+    this.isPrivate = false,
+    this.createdAt,
+    this.userName = '',
+  });
+
+  WorkspaceTaskComment copyWith({
+    String? content,
+    DateTime? createdAt,
+    String? userName,
+  }) {
+    return WorkspaceTaskComment(
+      id: id,
+      taskId: taskId,
+      userId: userId,
+      content: content ?? this.content,
+      isPrivate: isPrivate,
+      createdAt: createdAt ?? this.createdAt,
+      userName: userName ?? this.userName,
+    );
+  }
+
+  factory WorkspaceTaskComment.fromJson(Map<String, dynamic> json) {
+    DateTime? createdAt;
+    final raw = json['created_at'] ?? json['createdAt'];
+    if (raw != null && raw.toString().isNotEmpty) {
+      createdAt = DateTime.tryParse(raw.toString())?.toLocal();
+    }
+
+    Map<String, dynamic>? asMap(dynamic value) {
+      if (value is Map<String, dynamic>) return value;
+      if (value is Map) return Map<String, dynamic>.from(value);
+      return null;
+    }
+
+    final nestedUser = asMap(json['user']);
+    return WorkspaceTaskComment(
+      id: (json['id'] ?? json['comment_id'] ?? '').toString(),
+      taskId: (json['task_id'] ?? json['taskId'] ?? '').toString(),
+      userId: (json['user_id'] ??
+              json['userId'] ??
+              nestedUser?['id'] ??
+              '')
+          .toString(),
+      content: (json['content'] ?? json['text'] ?? '').toString(),
+      isPrivate: json['is_private'] == true || json['isPrivate'] == true,
+      createdAt: createdAt,
+      userName: (json['user_name'] ??
+              json['display_name'] ??
+              json['username'] ??
+              nestedUser?['display_name'] ??
+              nestedUser?['name'] ??
+              '')
+          .toString(),
     );
   }
 }
@@ -495,7 +586,7 @@ class WorkspaceMember {
       userId: (json['user_id'] ?? json['userId'] ?? '').toString(),
       workspaceId:
           (json['workspace_id'] ?? json['workspaceId'] ?? '').toString(),
-      role: parseWorkspaceRole(json['role']?.toString()),
+      role: parseWorkspaceRole(_roleRaw(json)?.toString()),
       name: (json['name'] ??
               json['display_name'] ??
               json['displayName'] ??
@@ -549,13 +640,17 @@ class TaskListResponse {
   });
 
   factory TaskListResponse.fromJson(Map<String, dynamic> json) {
-    final list = json['tasks'] as List<dynamic>? ?? [];
+    dynamic raw = json['tasks'] ?? json['data'];
+    if (raw is Map) {
+      raw = raw['tasks'] ?? raw['data'];
+    }
+    final list = raw is List ? raw : const [];
     return TaskListResponse(
       tasks: list
-          .whereType<Map<String, dynamic>>()
-          .map(WorkspaceTask.fromJson)
+          .whereType<Map>()
+          .map((e) => WorkspaceTask.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
-      hasMore: json['has_more'] == true,
+      hasMore: json['has_more'] == true || json['hasMore'] == true,
     );
   }
 }

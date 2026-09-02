@@ -904,42 +904,58 @@ class WorkspaceService {
   }) async {
     try {
       final headers = await _authHeaders();
-      final body = jsonEncode({'role': role.apiValue});
-      final response = await _memberMutate(
-        method: 'PUT',
-        workspaceId: workspaceId,
-        userId: userId,
-        memberId: memberId,
-        headers: headers,
-        body: body,
-        label: 'UPDATE MEMBER ROLE',
+      final pathId =
+          userId.trim().isNotEmpty ? userId.trim() : memberId.trim();
+      if (pathId.isEmpty) {
+        throw WorkspaceServiceException('Member id is missing.');
+      }
+
+      // Path is user_id. Extra body fields (user_id / workspace_id) make the
+      // server look up members.id and return 404 member not found.
+      // Short "MODERATOR" is accepted (200 {}) but not stored — proto name is.
+      final roleValues = <dynamic>[
+        'WORKSPACE_ROLE_${role.apiValue}',
+        _workspaceRoleNumber(role),
+        role.apiValue,
+      ];
+
+      http.Response? last;
+      for (final roleValue in roleValues) {
+        final body = jsonEncode({'role': roleValue});
+        final uri = Uri.parse(
+          '$baseUrl/api/v1/workspaces/$workspaceId/members/$pathId',
+        );
+        debugPrint('UPDATE MEMBER ROLE URL: $uri');
+        debugPrint('UPDATE MEMBER ROLE REQUEST: $body');
+        final response = await _client
+            .put(uri, headers: headers, body: body)
+            .timeout(const Duration(seconds: 15));
+        _debugResponse('UPDATE MEMBER ROLE', response);
+        last = response;
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          if (_isMemberNotFound(response)) continue;
+          throw WorkspaceServiceException(_extractError(response));
+        }
+
+        final verified = await _findMember(
+          workspaceId: workspaceId,
+          userId: userId,
+          memberId: memberId,
+        );
+        if (verified != null && verified.role == role) {
+          return verified;
+        }
+        debugPrint(
+          'UPDATE MEMBER ROLE VERIFY: '
+          'got ${verified?.role.apiValue ?? 'missing'} '
+          'expected ${role.apiValue}',
+        );
+      }
+
+      if (last != null) _ensureSuccess(last);
+      throw WorkspaceServiceException(
+        'The server did not save the new role.',
       );
-      _ensureSuccess(response);
-
-      if (response.body.isEmpty) {
-        return WorkspaceMember(
-          id: memberId,
-          userId: userId,
-          workspaceId: workspaceId,
-          role: role,
-        );
-      }
-
-      final decoded = _decodeMap(response);
-      if (decoded.isEmpty) {
-        return WorkspaceMember(
-          id: memberId,
-          userId: userId,
-          workspaceId: workspaceId,
-          role: role,
-        );
-      }
-
-      final nested = decoded['member'];
-      if (nested is Map) {
-        return WorkspaceMember.fromJson(Map<String, dynamic>.from(nested));
-      }
-      return WorkspaceMember.fromJson(decoded);
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
@@ -948,6 +964,37 @@ class WorkspaceService {
       debugPrint('UPDATE MEMBER ROLE ERROR: $e');
       throw WorkspaceServiceException('Could not change the role.');
     }
+  }
+
+  int _workspaceRoleNumber(WorkspaceRole role) {
+    switch (role) {
+      case WorkspaceRole.admin:
+        return 1;
+      case WorkspaceRole.moderator:
+        return 2;
+      case WorkspaceRole.member:
+        return 3;
+    }
+  }
+
+  Future<WorkspaceMember?> _findMember({
+    required String workspaceId,
+    required String userId,
+    required String memberId,
+  }) async {
+    try {
+      final data = await listMembers(workspaceId, pageSize: 50);
+      for (final member in data.members) {
+        if (member.userId == userId ||
+            member.id == memberId ||
+            member.id == userId) {
+          return member;
+        }
+      }
+    } catch (e) {
+      debugPrint('FIND MEMBER AFTER ROLE UPDATE ERROR: $e');
+    }
+    return null;
   }
 
   Future<void> removeMember({
@@ -1033,11 +1080,28 @@ class WorkspaceService {
   }
 
   // ============================================================
-  // LIST TASKS
-  // GET /api/v1/workspaces/{id}/tasks
+  // TASKS
+  // GET    /api/v1/workspaces/{id}/tasks           list  { tasks, has_more }
+  // POST   /api/v1/workspaces/{id}/tasks           create (draft)
+  // POST   /api/v1/tasks/{id}                      publish / deliver
+  // DELETE /api/v1/tasks/{id}                      staff
+  // Materials / asset_id skipped — uploads are not wired.
   // ============================================================
 
   Future<List<WorkspaceTask>> listTasks(
+    String workspaceId, {
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    return (await listTasksPage(
+      workspaceId,
+      page: page,
+      pageSize: pageSize,
+    ))
+        .tasks;
+  }
+
+  Future<TaskListResponse> listTasksPage(
     String workspaceId, {
     int page = 1,
     int pageSize = 20,
@@ -1058,8 +1122,7 @@ class WorkspaceService {
       _debugResponse('LIST TASKS', response);
       _ensureSuccess(response);
 
-      final decoded = _decodeMap(response);
-      return TaskListResponse.fromJson(decoded).tasks;
+      return TaskListResponse.fromJson(_decodeMap(response));
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
@@ -1068,6 +1131,317 @@ class WorkspaceService {
       debugPrint('LIST TASKS ERROR: $e');
       throw WorkspaceServiceException('Could not load tasks.');
     }
+  }
+
+  Future<WorkspaceTask> createTask({
+    required String workspaceId,
+    required String title,
+    String description = '',
+    DateTime? deadline,
+    int points = 0,
+    String visibility = 'PUBLIC',
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final vis = visibility.toUpperCase() == 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
+
+      final body = <String, dynamic>{
+        'title': title.trim(),
+        if (description.trim().isNotEmpty) 'description': description.trim(),
+        if (deadline != null) 'deadline': deadline.toUtc().toIso8601String(),
+        'points': points,
+        'visibility': vis,
+      };
+
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/workspaces/$workspaceId/tasks'),
+            headers: headers,
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('CREATE TASK', response);
+      _ensureSuccess(response);
+
+      return _parseTask(
+        response,
+        fallback: WorkspaceTask(
+          id: '',
+          workspaceId: workspaceId,
+          title: title.trim(),
+          description: description.trim(),
+          createdBy: '',
+          deadline: deadline,
+          points: points,
+          visibility: vis,
+          isDelivered: false,
+        ),
+      );
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('CREATE TASK ERROR: $e');
+      throw WorkspaceServiceException('Could not create the task.');
+    }
+  }
+
+  Future<WorkspaceTask> publishTask(String taskId) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/tasks/$taskId'),
+            headers: headers,
+            body: jsonEncode(<String, dynamic>{}),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('PUBLISH TASK', response);
+      _ensureSuccess(response);
+
+      if (response.body.isEmpty) {
+        return WorkspaceTask(
+          id: taskId,
+          workspaceId: '',
+          title: '',
+          description: '',
+          createdBy: '',
+          points: 0,
+          visibility: 'PUBLIC',
+          isDelivered: true,
+          deliveredAt: DateTime.now(),
+        );
+      }
+
+      return _parseTask(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('PUBLISH TASK ERROR: $e');
+      throw WorkspaceServiceException('Could not deliver the task.');
+    }
+  }
+
+  Future<void> deleteTask(String taskId) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .delete(
+            Uri.parse('$baseUrl/api/v1/tasks/$taskId'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('DELETE TASK', response);
+      _ensureSuccess(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('DELETE TASK ERROR: $e');
+      throw WorkspaceServiceException('Could not delete the task.');
+    }
+  }
+
+  // ============================================================
+  // TASK COMMENTS
+  // GET    /api/v1/tasks/{id}/comments
+  // POST   /api/v1/tasks/{id}/comments          { content, is_private }
+  // PUT    /api/v1/task-comments/{id}           { content }
+  // DELETE /api/v1/task-comments/{id}
+  // Private comments are not shown in the app — always send false.
+  // ============================================================
+
+  Future<List<WorkspaceTaskComment>> listTaskComments(
+    String taskId, {
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .get(
+            Uri.parse(
+              '$baseUrl/api/v1/tasks/$taskId/comments'
+              '?page=$page&page_size=$pageSize',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('LIST TASK COMMENTS', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      dynamic raw = decoded['comments'] ??
+          decoded['task_comments'] ??
+          decoded['data'];
+      if (raw is Map) {
+        raw = raw['comments'] ?? raw['data'];
+      }
+      final list = raw is List ? raw : const [];
+      return list
+          .whereType<Map>()
+          .map(
+            (e) => WorkspaceTaskComment.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .toList();
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('LIST TASK COMMENTS ERROR: $e');
+      throw WorkspaceServiceException('Could not load comments.');
+    }
+  }
+
+  Future<WorkspaceTaskComment> addTaskComment({
+    required String taskId,
+    required String content,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/tasks/$taskId/comments'),
+            headers: headers,
+            body: jsonEncode({
+              'content': content.trim(),
+              'is_private': false,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('ADD TASK COMMENT', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['comment'] ?? decoded['task_comment'];
+      if (nested is Map) {
+        return WorkspaceTaskComment.fromJson(Map<String, dynamic>.from(nested));
+      }
+      if (decoded.isEmpty) {
+        return WorkspaceTaskComment(
+          id: '',
+          taskId: taskId,
+          userId: '',
+          content: content.trim(),
+          createdAt: DateTime.now(),
+        );
+      }
+      return WorkspaceTaskComment.fromJson(decoded);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('ADD TASK COMMENT ERROR: $e');
+      throw WorkspaceServiceException('Could not post the comment.');
+    }
+  }
+
+  Future<WorkspaceTaskComment> updateTaskComment({
+    required String commentId,
+    required String content,
+    String taskId = '',
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .put(
+            Uri.parse('$baseUrl/api/v1/task-comments/$commentId'),
+            headers: headers,
+            body: jsonEncode({'content': content.trim()}),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('UPDATE TASK COMMENT', response);
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return WorkspaceTaskComment(
+          id: commentId,
+          taskId: taskId,
+          userId: '',
+          content: content.trim(),
+        );
+      }
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['comment'] ?? decoded['task_comment'];
+      if (nested is Map) {
+        return WorkspaceTaskComment.fromJson(Map<String, dynamic>.from(nested));
+      }
+      if (decoded.isEmpty) {
+        return WorkspaceTaskComment(
+          id: commentId,
+          taskId: taskId,
+          userId: '',
+          content: content.trim(),
+        );
+      }
+      return WorkspaceTaskComment.fromJson(decoded);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('UPDATE TASK COMMENT ERROR: $e');
+      throw WorkspaceServiceException('Could not edit the comment.');
+    }
+  }
+
+  Future<void> deleteTaskComment(String commentId) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .delete(
+            Uri.parse('$baseUrl/api/v1/task-comments/$commentId'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('DELETE TASK COMMENT', response);
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return;
+      }
+      _ensureSuccess(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('DELETE TASK COMMENT ERROR: $e');
+      throw WorkspaceServiceException('Could not delete the comment.');
+    }
+  }
+
+  WorkspaceTask _parseTask(
+    http.Response response, {
+    WorkspaceTask? fallback,
+  }) {
+    final decoded = _decodeMap(response);
+    final nested = decoded['task'];
+    if (nested is Map) {
+      return WorkspaceTask.fromJson(Map<String, dynamic>.from(nested));
+    }
+    if (decoded.containsKey('id') || decoded.containsKey('title')) {
+      return WorkspaceTask.fromJson(decoded);
+    }
+    if (fallback != null) return fallback;
+    return WorkspaceTask.fromJson(decoded);
   }
 
   // ============================================================

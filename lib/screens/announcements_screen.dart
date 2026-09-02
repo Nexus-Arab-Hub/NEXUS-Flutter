@@ -94,6 +94,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         _isLoading = false;
       });
       _resolveCreatorNames(data.announcements);
+      _hydrateCommentCounts(data.announcements);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -130,6 +131,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         ];
       });
       _resolveCreatorNames(data.announcements);
+      _hydrateCommentCounts(data.announcements);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _isLoadingMore = false);
@@ -138,6 +140,29 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       if (!mounted) return;
       setState(() => _isLoadingMore = false);
     }
+  }
+
+  void _setCommentCount(String announcementId, int count) {
+    setState(() {
+      _announcements = _announcements
+          .map(
+            (a) => a.id == announcementId
+                ? a.copyWith(commentsCount: count)
+                : a,
+          )
+          .toList();
+    });
+  }
+
+  Future<void> _hydrateCommentCounts(List<AnnouncementModel> items) async {
+    await Future.wait(items.map((item) async {
+      if (item.id.isEmpty) return;
+      try {
+        final comments = await _service.listAnnouncementComments(item.id);
+        if (!mounted) return;
+        _setCommentCount(item.id, comments.length);
+      } catch (_) {}
+    }));
   }
 
   String _authorName(AnnouncementModel item) {
@@ -319,6 +344,10 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         announcement: item,
         currentUserId: _currentUserId,
         canManage: _canManage,
+        onCount: (count) {
+          if (!mounted) return;
+          _setCommentCount(item.id, count);
+        },
       ),
     );
   }
@@ -926,10 +955,12 @@ class _CommentsSheet extends StatefulWidget {
   final AnnouncementModel announcement;
   final String? currentUserId;
   final bool canManage;
+  final void Function(int count) onCount;
 
   const _CommentsSheet({
     required this.service,
     required this.announcement,
+    required this.onCount,
     this.currentUserId,
     this.canManage = false,
   });
@@ -1017,6 +1048,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
         _comments = items;
         _loading = false;
       });
+      widget.onCount(items.length);
       _resolveNames(items);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -1052,6 +1084,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
         _controller.clear();
         _sending = false;
       });
+      widget.onCount(_comments.length);
       _resolveNames([created]);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -1132,6 +1165,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       setState(() {
         _comments = _comments.where((c) => c.id != comment.id).toList();
       });
+      widget.onCount(_comments.length);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -1333,7 +1367,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Flexible(
+                      Expanded(
                         child: Text(
                           _nameFor(comment),
                           overflow: TextOverflow.ellipsis,
@@ -1345,7 +1379,6 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
                       Text(
                         _commentTime(comment),
                         style: const TextStyle(
