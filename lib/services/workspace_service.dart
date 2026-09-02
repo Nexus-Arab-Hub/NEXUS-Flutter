@@ -328,6 +328,7 @@ class WorkspaceService {
       _ensureSuccess(response);
 
       return AnnouncementListResponse.fromJson(_decodeMap(response));
+
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
@@ -760,8 +761,8 @@ class WorkspaceService {
   // MEMBERS
   // GET    /api/v1/workspaces/{id}/members                 any member
   // POST   /api/v1/workspaces/{id}/members                 ADMIN  { user_id, role }
-  // PUT    /api/v1/workspaces/{id}/members/{userId}        ADMIN  { role }
-  // DELETE /api/v1/workspaces/{id}/members/{userId}        ADMIN
+  // PUT    /api/v1/workspaces/{id}/members/{uid}           ADMIN  { new_role }
+  // DELETE /api/v1/workspaces/{id}/members/{uid}           ADMIN
   // POST   /api/v1/workspaces/{id}/leave                   any member
   // Flat PUT/DELETE /api/v1/members/{id} → 404 page not found. Do not retry.
   // ============================================================
@@ -910,49 +911,34 @@ class WorkspaceService {
         throw WorkspaceServiceException('Member id is missing.');
       }
 
-      // Path is user_id. Extra body fields (user_id / workspace_id) make the
-      // server look up members.id and return 404 member not found.
-      // Short "MODERATOR" is accepted (200 {}) but not stored — proto name is.
-      final roleValues = <dynamic>[
-        'WORKSPACE_ROLE_${role.apiValue}',
-        _workspaceRoleNumber(role),
-        role.apiValue,
-      ];
+      // PUT /workspaces/{id}/members/{uid}
+      // UpdateMemberRoleRequest JSON field is new_role, not role.
+      // MEMBER = 0 is omitted on list. Do not send user_id / workspace_id.
+      final body = jsonEncode({'new_role': role.apiValue});
+      final uri = Uri.parse(
+        '$baseUrl/api/v1/workspaces/$workspaceId/members/$pathId',
+      );
+      debugPrint('UPDATE MEMBER ROLE URL: $uri');
+      debugPrint('UPDATE MEMBER ROLE REQUEST: $body');
+      final response = await _client
+          .put(uri, headers: headers, body: body)
+          .timeout(const Duration(seconds: 15));
+      _debugResponse('UPDATE MEMBER ROLE', response);
+      _ensureSuccess(response);
 
-      http.Response? last;
-      for (final roleValue in roleValues) {
-        final body = jsonEncode({'role': roleValue});
-        final uri = Uri.parse(
-          '$baseUrl/api/v1/workspaces/$workspaceId/members/$pathId',
-        );
-        debugPrint('UPDATE MEMBER ROLE URL: $uri');
-        debugPrint('UPDATE MEMBER ROLE REQUEST: $body');
-        final response = await _client
-            .put(uri, headers: headers, body: body)
-            .timeout(const Duration(seconds: 15));
-        _debugResponse('UPDATE MEMBER ROLE', response);
-        last = response;
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          if (_isMemberNotFound(response)) continue;
-          throw WorkspaceServiceException(_extractError(response));
-        }
-
-        final verified = await _findMember(
-          workspaceId: workspaceId,
-          userId: userId,
-          memberId: memberId,
-        );
-        if (verified != null && verified.role == role) {
-          return verified;
-        }
-        debugPrint(
-          'UPDATE MEMBER ROLE VERIFY: '
-          'got ${verified?.role.apiValue ?? 'missing'} '
-          'expected ${role.apiValue}',
-        );
+      final verified = await _findMember(
+        workspaceId: workspaceId,
+        userId: userId,
+        memberId: memberId,
+      );
+      if (verified != null && verified.role == role) {
+        return verified;
       }
-
-      if (last != null) _ensureSuccess(last);
+      debugPrint(
+        'UPDATE MEMBER ROLE VERIFY: '
+        'got ${verified?.role.apiValue ?? 'missing'} '
+        'expected ${role.apiValue}',
+      );
       throw WorkspaceServiceException(
         'The server did not save the new role.',
       );
@@ -963,17 +949,6 @@ class WorkspaceService {
     } catch (e) {
       debugPrint('UPDATE MEMBER ROLE ERROR: $e');
       throw WorkspaceServiceException('Could not change the role.');
-    }
-  }
-
-  int _workspaceRoleNumber(WorkspaceRole role) {
-    switch (role) {
-      case WorkspaceRole.admin:
-        return 1;
-      case WorkspaceRole.moderator:
-        return 2;
-      case WorkspaceRole.member:
-        return 3;
     }
   }
 
