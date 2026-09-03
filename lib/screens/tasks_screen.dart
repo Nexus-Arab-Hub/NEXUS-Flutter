@@ -17,16 +17,21 @@ enum _TasksTab { all, todo, delivered }
 ///   - ADMIN / MODERATOR (staff): see ALL tasks incl. drafts; can create,
 ///     deliver, edit, and delete tasks.
 ///   - MEMBER: only sees PUBLISHED/delivered tasks (drafts are hidden);
-///     has no create/deliver/edit/delete controls.
+///     has no create/deliver/delete controls, BUT once the member has
+///     submitted a delivered task they can edit their own SUBMISSION
+///     (resubmit) via the member submission flow — never via the staff
+///     `PUT /tasks/{id}` endpoint.
 ///
 /// API:
 ///   GET    /api/v1/workspaces/{id}/tasks
 ///   POST   /api/v1/workspaces/{id}/tasks     create (starts as draft)
 ///   POST   /api/v1/tasks/{id}                publish / deliver
-///   PUT    /api/v1/tasks/{taskId}            update title/description/deadline/points/visibility
+///   PUT    /api/v1/tasks/{taskId}            update title/description/deadline/points/visibility/materials (staff)
 ///   DELETE /api/v1/tasks/{id}
 ///   GET/POST /api/v1/tasks/{id}/comments
 ///   DELETE /api/v1/task-comments/{id}
+///   Member submission edit: GET /api/v1/tasks/{id}/submissions/me,
+///                           PUT /api/v1/submissions/{id}  (on TaskDetailsScreen)
 class TasksScreen extends StatefulWidget {
   final WorkspaceModel workspace;
 
@@ -195,7 +200,7 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Actions (staff only where the docs require it)
+  // Actions (role-aware: staff vs member)
   // ---------------------------------------------------------------------------
 
   Future<void> _openNewTask() async {
@@ -263,6 +268,21 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 
   Future<void> _handleAction(_TaskCardAction action, WorkspaceTask task) async {
+    // ---------------------------------------------------------------------
+    // MEMBER action: edit their own submission (resubmit).
+    // This is the ONLY action a member may trigger from the card menu, and
+    // it goes through the member flow (GET /submissions/me + PUT /submissions/{id})
+    // on the task-details screen — NOT the staff PUT /tasks/{id}.
+    // ---------------------------------------------------------------------
+    if (action == _TaskCardAction.editSubmission) {
+      if (_isStaff) return; // staff never get this menu item
+      await _editSubmission(task);
+      return;
+    }
+
+    // ---------------------------------------------------------------------
+    // STAFF actions (edit / deliver / delete). Members never reach these.
+    // ---------------------------------------------------------------------
     if (!_isStaff) return;
 
     switch (action) {
@@ -317,15 +337,18 @@ class _TasksScreenState extends State<TasksScreen> {
           _showMessage('Could not delete the task.');
         }
         break;
+      case _TaskCardAction.editSubmission:
+        // Unreachable for staff (handled above).
+        break;
     }
   }
 
-  /// Edit an existing task (ADMIN / MODERATOR), available both
-  /// before and after delivery. Maps to `PUT /api/v1/tasks/{taskId}`.
+  /// Staff edit of a task (ADMIN / MODERATOR), available both before and
+  /// after delivery. Maps to `PUT /api/v1/tasks/{taskId}`. **Staff only.**
   ///
-  /// Editing updates only title / description / deadline / points / visibility.
-  /// It NEVER changes the delivery status: an undelivered task stays
-  /// undelivered and a delivered task stays delivered.
+  /// Editing updates only title / description / deadline / points / visibility
+  /// / materials. It NEVER changes the delivery status: an undelivered task
+  /// stays undelivered and a delivered task stays delivered.
   Future<void> _editTask(WorkspaceTask task) async {
     if (!_isStaff) return;
 
@@ -381,6 +404,35 @@ class _TasksScreenState extends State<TasksScreen> {
       _showMessage('Could not update the task.');
     }
   }
+
+  /// Member edit of their own SUBMISSION after they have submitted.
+  ///
+  /// Opens the task-details screen in member mode, where the member's
+  /// existing submission ("My Work") is editable and can be re-sent via
+  /// `PUT /api/v1/submissions/{id}`. This is the SAME flow the member used
+  /// to submit in the first place (GET /tasks/{id}/submissions/me to prefill),
+  /// and it does NOT touch the staff `PUT /tasks/{id}` endpoint.
+  ///
+  /// Restricted to: task already delivered AND member has submitted AND the
+  /// submission is not graded AND the deadline has not passed.
+  Future<void> _editSubmission(WorkspaceTask task) async {
+    if (_isStaff) return;
+    if (!task.isDelivered) return;
+    if (!_memberHasSubmitted(task)) return;
+    if (_memberSubmissionGraded(task)) return;
+    if (_deadlinePassed(task)) return;
+
+    await _openTaskDetails(task);
+  }
+
+  bool _memberHasSubmitted(WorkspaceTask task) =>
+      task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED';
+
+  bool _memberSubmissionGraded(WorkspaceTask task) =>
+      task.submissionStatus.toUpperCase() == 'GRADED';
+
+  bool _deadlinePassed(WorkspaceTask task) =>
+      task.deadline != null && task.deadline!.isBefore(DateTime.now());
 
   void _showMessage(String message) {
     if (!mounted) return;
@@ -473,7 +525,7 @@ class _TasksScreenState extends State<TasksScreen> {
         final status = resolvedStatus?.toUpperCase() ?? '';
         final submittedNow = fresh.submitted ||
             status == 'SUBMITTED' ||
-            status == 'GRADED' ;
+            status == 'GRADED';
         _tasks[index] = _tasks[index].copyWith(
           isDelivered: fresh.isDelivered,
           submitted: submittedNow,
@@ -502,8 +554,7 @@ class _TasksScreenState extends State<TasksScreen> {
         final index = _tasks.indexWhere((t) => t.id == taskId);
         if (index == -1) return;
         _tasks[index] = _tasks[index].copyWith(
-          submitted: status == 'SUBMITTED' ||
-              status == 'GRADED',
+          submitted: status == 'SUBMITTED' || status == 'GRADED',
           submissionStatus: resolvedStatus!,
         );
       });
@@ -912,7 +963,7 @@ class _TasksScreenState extends State<TasksScreen> {
 // Task card
 // ---------------------------------------------------------------------------
 
-enum _TaskCardAction { edit, deliver, delete }
+enum _TaskCardAction { edit, deliver, delete, editSubmission }
 
 class _TaskCard extends StatelessWidget {
   final WorkspaceTask task;
@@ -921,7 +972,8 @@ class _TaskCard extends StatelessWidget {
   final VoidCallback onOpen;
   final VoidCallback onComment;
 
-  /// Handles a staff action from the 3-dot menu (edit / deliver / delete).
+  /// Handles a card-menu action. Staff get edit / deliver / delete; members
+  /// get ONLY the member `editSubmission` action.
   final void Function(_TaskCardAction) onAction;
 
   const _TaskCard({
@@ -939,6 +991,23 @@ class _TaskCard extends StatelessWidget {
       !_isDelivered &&
       task.deadline != null &&
       _isSameDay(task.deadline!, DateTime.now());
+
+  /// Whether the MEMBER can edit their submission from the card menu.
+  /// Requires: delivered, member has submitted, not graded, deadline open.
+  bool get _memberCanEditSubmission {
+    if (isStaff) return false;
+    if (!_isDelivered) return false;
+    final status = task.submissionStatus.toUpperCase();
+    final hasSubmitted =
+        status == 'SUBMITTED' || task.submitted || status == 'GRADED';
+    if (!hasSubmitted) return false;
+    if (status == 'GRADED') return false; // locked once graded
+    if (task.deadline != null &&
+        task.deadline!.isBefore(DateTime.now())) {
+      return false; // locked once the deadline has passed
+    }
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1339,9 +1408,45 @@ class _TaskCard extends StatelessWidget {
     );
   }
 
+  /// Role-aware 3-dot menu.
+  ///
+  /// - **Staff** (ADMIN / MODERATOR): Edit Task (always) + Mark as Delivered
+  ///   (only while undelivered) + Delete.
+  /// - **Member**: only an "Edit Submission" item, and only after the member
+  ///   has submitted an open (delivered, not graded, within deadline) task.
+  ///   Members are never shown Edit/Deliver/Delete — those are staff actions.
   Widget _menuButton() {
     if (!isStaff) {
-      return const SizedBox.shrink();
+      // Member path: hide the menu unless the member can edit their submission.
+      if (!_memberCanEditSubmission) {
+        return const SizedBox.shrink();
+      }
+
+      return PopupMenuButton<_TaskCardAction>(
+        tooltip: 'More',
+        padding: EdgeInsets.zero,
+        offset: const Offset(0, 44),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        color: Colors.white,
+        onSelected: onAction,
+        itemBuilder: (context) => [
+          const PopupMenuItem(
+            value: _TaskCardAction.editSubmission,
+            child: Row(
+              children: [
+                Icon(Icons.edit_outlined, size: 18, color: Color(0xFF7D0418)),
+                SizedBox(width: 12),
+                Text('Edit Submission'),
+              ],
+            ),
+          ),
+        ],
+        child: const SizedBox(
+          width: 32,
+          height: 32,
+          child: Icon(Icons.more_vert, size: 20, color: Color(0xFF1A1C1E)),
+        ),
+      );
     }
 
     final items = <PopupMenuEntry<_TaskCardAction>>[
