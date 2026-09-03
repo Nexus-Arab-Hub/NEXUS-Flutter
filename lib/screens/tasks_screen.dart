@@ -4,6 +4,7 @@ import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/edit_task_sheet.dart';
 import '../widgets/new_task_sheet.dart';
+import 'member_edit_submission_screen.dart';
 import 'submission_management_screen.dart';
 import 'task_details_screen.dart';
 
@@ -31,7 +32,7 @@ enum _TasksTab { all, todo, delivered }
 ///   GET/POST /api/v1/tasks/{id}/comments
 ///   DELETE /api/v1/task-comments/{id}
 ///   Member submission edit: GET /api/v1/tasks/{id}/submissions/me,
-///                           PUT /api/v1/submissions/{id}  (on TaskDetailsScreen)
+///                           PUT /api/v1/submissions/{id}  (on MemberEditSubmissionScreen)
 class TasksScreen extends StatefulWidget {
   final WorkspaceModel workspace;
 
@@ -308,7 +309,7 @@ class _TasksScreenState extends State<TasksScreen> {
     // MEMBER action: edit their own submission (resubmit).
     // This is the ONLY action a member may trigger from the card menu, and
     // it goes through the member flow (GET /submissions/me + PUT /submissions/{id})
-    // on the task-details screen — NOT the staff PUT /tasks/{id}.
+    // on the member edit page — NOT the staff PUT /tasks/{id}.
     // ---------------------------------------------------------------------
     if (action == _TaskCardAction.editSubmission) {
       if (_isStaff) return; // staff never get this menu item
@@ -443,11 +444,12 @@ class _TasksScreenState extends State<TasksScreen> {
 
   /// Member edit of their own SUBMISSION after they have submitted.
   ///
-  /// Opens the task-details screen in member mode, where the member's
-  /// existing submission ("My Work") is editable and can be re-sent via
-  /// `PUT /api/v1/submissions/{id}`. This is the SAME flow the member used
-  /// to submit in the first place (GET /tasks/{id}/submissions/me to prefill),
-  /// and it does NOT touch the staff `PUT /tasks/{id}` endpoint.
+  /// Opens a dedicated member edit page (MemberEditSubmissionScreen) where the
+  /// member can view / add / replace / remove the attachments of their own
+  /// submission, edit their note, and re-send it via
+  /// `PUT /api/v1/submissions/{id}`. This is the member-only flow
+  /// (`GET /tasks/{id}/submissions/me` + `PUT /submissions/{id}`) and does NOT
+  /// touch the staff `PUT /tasks/{id}` endpoint.
   ///
   /// Restricted to: task already delivered AND member has submitted AND the
   /// submission is not graded AND the deadline has not passed.
@@ -458,7 +460,32 @@ class _TasksScreenState extends State<TasksScreen> {
     if (_memberSubmissionGraded(task)) return;
     if (_deadlinePassed(task)) return;
 
-    await _openTaskDetails(task);
+    final result = await Navigator.push<MemberEditSubmissionResult>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => MemberEditSubmissionScreen(
+          workspace: widget.workspace,
+          task: task,
+        ),
+      ),
+    );
+
+    if (!mounted || result == null || !result.changed) return;
+
+    // Mark the card as submitted and refresh its state so the badge reflects
+    // the backend's truth after the PUT (SUBMITTED / GRADED / RETURNED).
+    setState(() {
+      final index = _tasks.indexWhere((t) => t.id == task.id);
+      if (index != -1) {
+        _tasks[index] = _tasks[index].copyWith(
+          submitted: true,
+          submissionStatus: result.status,
+        );
+      }
+    });
+    await _refreshTaskState(task.id, fallbackStatus: result.status);
+    if (!mounted) return;
+    _showMessage('Submission updated.');
   }
 
   bool _memberHasSubmitted(WorkspaceTask task) =>
