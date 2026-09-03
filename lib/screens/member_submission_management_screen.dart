@@ -1,6 +1,13 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/workspace_model.dart';
+import '../services/workspace_service.dart';
 
 /// An attachment on the member's submission. API mapping:
 /// `submission.attachments[].file_name`; sent as `{asset_id, file_type,
@@ -17,17 +24,16 @@ class _SubmissionAttachment {
   });
 }
 
-/// The member's own submission for a task.
+/// The member's own submission for a task (UI wrapper).
 /// Backend: `GET /api/v1/tasks/{id}/submissions/me`. Grading fields
 /// (grade / feedback / graded_at) are omitted until the task is graded.
 class _MemberSubmission {
-  final String status; // 'SUBMITTED' | 'GRADED'
+  final String status; // 'SUBMITTED' | 'GRADED' | 'RETURNED' | 'DRAFT'
   final DateTime submittedAt;
   final DateTime? gradedAt;
   final double? grade;
   final double maxGrade;
   final String? feedback;
-  final String note;
   final List<_SubmissionAttachment> attachments;
 
   const _MemberSubmission({
@@ -37,11 +43,12 @@ class _MemberSubmission {
     this.grade,
     required this.maxGrade,
     this.feedback,
-    this.note = '',
     this.attachments = const [],
   });
 
   bool get isGraded => status.toUpperCase() == 'GRADED';
+  bool get isReturned => status.toUpperCase() == 'RETURNED';
+  bool get isDraft => status.toUpperCase() == 'DRAFT';
 }
 
 /// A task material/attachment shown in the "Attachments" section.
@@ -70,35 +77,63 @@ class MemberSubmissionResult {
   const MemberSubmissionResult({required this.changed, required this.status});
 }
 
-/// Member Submission Management — the member's OWN submission for a task,
-/// styled to match the reference "Task Details" member submission UI.
+/// A file the member picked but has not uploaded yet.
+class _PendingUpload {
+  final String name;
+  final String mime;
+  final Uint8List bytes;
+
+  const _PendingUpload({
+    required this.name,
+    required this.mime,
+    required this.bytes,
+  });
+}
+
+/// What the submission sheet returns: existing attachments to keep,
+/// plus the newly picked files (to be uploaded via the presigned flow).
+class _SubmissionSelection {
+  final List<SubmissionAttachment> existing;
+  final List<_PendingUpload> pending;
+
+  const _SubmissionSelection({required this.existing, required this.pending});
+}
+
+/// Member Submission Management — connected to the backend, role-aware.
 ///
-/// Layout (reference): hero badges (Delivered / No due date / Points / Public)
-/// + title, description card, Attachments, "My Work" upload box, "Note" field,
-/// and a full-width Submit Task button.
+/// MEMBER (default — or `isStaff: false`):
+///   • GET  /api/v1/tasks/{id}/submissions/me  → my submission (+ status)
+///   • POST /api/v1/tasks/{id}/submissions     → submit (≥1 attachment)
+///   • PUT  /api/v1/submissions/{id}           → update/resubmit
+///   • POST /api/v1/workspaces/{id}/assets/upload → every attachment
+///     (presigned PUT — exactly the same flow as the user photo)
+///   • GET  /api/v1/workspaces/{id}/assets/{id} → open/download any file
 ///
-/// Per the `api.yml` (Submissions) the member may only:
-///   - Submit a new submission            → POST /tasks/{id}/submissions (≥1 attachment)
-///   - View their own submission          → GET  /tasks/{id}/submissions/me
-///   - View submission details            → GET  /submissions/{id}
-///   - Update / resubmit the submission   → PUT  /submissions/{id} (replaces attachments)
+/// STAFF (ADMIN / MODERATOR — detected via GET /workspaces/{id}/role, or
+/// passed in as `isStaff: true`):
+///   • GET  /api/v1/tasks/{id}/submissions     → all submissions
+///   • POST /api/v1/submissions/{id}/grade     → grade + feedback
+///   • GET download URL for every attachment
 ///
-/// There is NO `DELETE /submissions/{id}` endpoint, so NO delete functionality.
-/// The member never sees other members' submissions, submission count cards,
-/// the grade sheet, or any grading controls (grader-only).
+/// No `DELETE /submissions/{id}` exists; members never see other members'
+/// submissions or grading controls. The note field is client-side only
+/// (SubmitTaskRequest has no note field).
 ///
-/// Update rule: submission exists && status != GRADED && now < task.deadline.
-/// Otherwise read-only ("Locked — Deadline Passed").
-///
-/// This is Flutter-only (no backend): the submission is local mock state.
+/// Update rule: submission exists && status != GRADED && now < task.deadline
+/// (a RETURNED submission may always be updated). Otherwise read-only.
 class MemberSubmissionManagementScreen extends StatefulWidget {
   final WorkspaceModel workspace;
   final WorkspaceTask task;
+
+  /// When null, the role is fetched from the backend
+  /// (GET /api/v1/workspaces/{id}/role) and the screen adapts to it.
+  final bool? isStaff;
 
   const MemberSubmissionManagementScreen({
     super.key,
     required this.workspace,
     required this.task,
+    this.isStaff,
   });
 
   @override
@@ -109,22 +144,77 @@ class MemberSubmissionManagementScreen extends StatefulWidget {
 class _MemberSubmissionManagementScreenState
     extends State<MemberSubmissionManagementScreen> {
   final TextEditingController _noteController = TextEditingController();
+  late final WorkspaceService _service;
+
+  // Role resolution
+  bool? _isStaff;
+  bool _resolvingRole = true;
+
+  // Member state (raw submission + UI wrapper)
+  TaskSubmission? _mySubmission;
   _MemberSubmission? _submission;
+  bool _loadingSubmission = false;
+  bool _submitting = false;
+
+  // Staff state
+  List<TaskSubmission> _submissions = [];
+  bool _loadingSubmissions = false;
+  bool _grading = false;
+  Map<String, String> _memberNames = {};
 
   @override
   void initState() {
     super.initState();
-    // Seed from the task's current submission state (mock data).
-    if (widget.task.submitted) {
-      _submission = _buildMockSubmission();
-      _noteController.text = _submission?.note ?? '';
-    }
+    _service = WorkspaceService();
+    _resolveRole();
   }
 
   @override
   void dispose() {
     _noteController.dispose();
+    _service.dispose();
     super.dispose();
+  }
+
+  // -------------------------------------------------------------------------
+  // Role resolution
+  // -------------------------------------------------------------------------
+
+  Future<void> _resolveRole() async {
+    final explicit = widget.isStaff;
+    if (explicit != null) {
+      setState(() {
+        _isStaff = explicit;
+        _resolvingRole = false;
+      });
+      _loadForRole();
+      return;
+    }
+    setState(() => _resolvingRole = true);
+    try {
+      final role = await _service.getMyRole(widget.workspace.id);
+      if (!mounted) return;
+      setState(() {
+        _isStaff = role != WorkspaceRole.member;
+        _resolvingRole = false;
+      });
+      _loadForRole();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isStaff = false;
+        _resolvingRole = false;
+      });
+      _loadForRole();
+    }
+  }
+
+  Future<void> _loadForRole() async {
+    if (_isStaff == true) {
+      await _loadSubmissions();
+    } else {
+      await _loadMySubmission();
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -143,14 +233,15 @@ class _MemberSubmissionManagementScreenState
 
   bool get _isGraded => _submission?.isGraded ?? false;
 
+  bool get _isReturned => _submission?.isReturned ?? false;
+
   /// May update/resubmit only when a submission exists, not graded,
-  /// and before the deadline.
-  bool get _canResubmit => _hasSubmission && !_isGraded && !_pastDeadline;
+  /// and (before the deadline OR returned by the instructor).
+  bool get _canResubmit =>
+      _hasSubmission && !_isGraded && (!_pastDeadline || _isReturned);
 
   /// May create a brand-new submission only before the deadline.
   bool get _canSubmit => !_hasSubmission && !_pastDeadline;
-
-  bool get _isLocked => _pastDeadline || _isGraded;
 
   String _deadlineText() => _deadline == null
       ? 'No due date'
@@ -166,41 +257,341 @@ class _MemberSubmissionManagementScreenState
       widget.task.visibility.toUpperCase() == 'PRIVATE' ? 'Private' : 'Public';
 
   // -------------------------------------------------------------------------
-  // Actions
+  // Member: load my submission
+  // -------------------------------------------------------------------------
+
+  Future<void> _loadMySubmission() async {
+    setState(() => _loadingSubmission = true);
+    try {
+      final mine = await _service.getMySubmission(widget.task.id);
+      if (!mounted) return;
+      setState(() {
+        _mySubmission = mine;
+        _submission = mine == null ? null : _toUiSubmission(mine);
+        _loadingSubmission = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingSubmission = false);
+    }
+  }
+
+  _MemberSubmission _toUiSubmission(TaskSubmission s) {
+    return _MemberSubmission(
+      status: s.status,
+      submittedAt: s.submittedAt ?? DateTime.now(),
+      gradedAt: s.gradedAt,
+      grade: s.isGraded ? s.grade : null,
+      maxGrade: widget.task.points > 0 ? widget.task.points.toDouble() : 0.0,
+      feedback: s.feedback.trim().isEmpty ? null : s.feedback,
+      attachments: [
+        for (final a in s.attachments)
+          if (a.fileName.isNotEmpty)
+            _SubmissionAttachment(
+              fileName: a.fileName,
+              icon: _iconForMime(a.fileType),
+              color: _colorForMime(a.fileType),
+            ),
+      ],
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Member: submit / resubmit (real uploads + POST/PUT)
   // -------------------------------------------------------------------------
 
   Future<void> _openSubmissionSheet() async {
+    if (_submitting) return;
     final isResubmit = _hasSubmission;
-    final result = await showModalBottomSheet<List<_SubmissionAttachment>>(
+
+    final selection = await showModalBottomSheet<_SubmissionSelection>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (context) => _SubmissionSheet(
         title: isResubmit ? 'Resubmit Submission' : 'Submit Submission',
-        initialAttachments:
-            isResubmit ? (_submission?.attachments ?? const []) : const [],
+        initialAttachments: _mySubmission?.attachments ?? const [],
       ),
     );
 
-    if (result == null || !mounted) return;
+    if (selection == null || !mounted) return;
 
-    setState(() {
-      _submission = _MemberSubmission(
-        status: 'SUBMITTED',
-        submittedAt: _submission?.submittedAt ?? DateTime.now(),
-        maxGrade:
-            widget.task.points > 0 ? widget.task.points.toDouble() : 0.0,
-        note: _noteController.text.trim(),
-        attachments: result,
+    final allChoices = selection.pending.isNotEmpty ||
+        selection.existing.isNotEmpty;
+    if (!allChoices) {
+      _showMessage('Add at least one attachment.');
+      return;
+    }
+
+    setState(() => _submitting = true);
+
+    try {
+      // 1) Upload every newly picked file through the presigned flow
+      //    (same as the user photo: get upload URL → PUT bytes → asset id).
+      final uploaded = <SubmissionAttachment>[];
+      for (final file in selection.pending) {
+        final up = await _service.uploadWorkspaceAsset(
+          workspaceId: widget.workspace.id,
+          fileName: file.name,
+          mimeType: file.mime,
+          bytes: file.bytes,
+        );
+        uploaded.add(
+          SubmissionAttachment(
+            assetId: up.assetId,
+            fileType: up.fileType,
+            fileName: up.fileName,
+            fileSize: up.sizeBytes,
+          ),
+        );
+      }
+
+      // 2) PUT/POST sets the WHOLE attachment list → keep existing + new.
+      final all = <SubmissionAttachment>[
+        ...selection.existing,
+        ...uploaded,
+      ];
+
+      final TaskSubmission result;
+      if (isResubmit) {
+        result = await _service.updateSubmission(
+          submissionId: _mySubmission!.id,
+          attachments: all,
+        );
+      } else {
+        result = await _service.submitTask(
+          taskId: widget.task.id,
+          attachments: all,
+        );
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _mySubmission = result;
+        _submission = _toUiSubmission(result);
+        _submitting = false;
+        _noteController.clear();
+      });
+
+      if (result.isGraded) {
+        _showMessage(
+            'Submitted — graded ${_formatGrade(result.grade, widget.task.points.toDouble())}.');
+      } else if (result.isReturned) {
+        _showMessage('Submission returned by your instructor. Update it.');
+      } else if (result.isDraft) {
+        _showMessage('Draft saved.');
+      } else {
+        _showMessage(
+            isResubmit ? 'Submission resubmitted.' : 'Submission submitted.');
+      }
+
+      // Let the Tasks list refresh this task's badge.
+      Navigator.pop(
+        context,
+        MemberSubmissionResult(changed: true, status: result.status),
       );
-    });
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      _showMessage('Could not submit the task.');
+    }
+  }
 
-    _showMessage(isResubmit ? 'Submission resubmitted.' : 'Submission submitted.');
+  // -------------------------------------------------------------------------
+  // Staff: list + grade
+  // -------------------------------------------------------------------------
 
-    Navigator.pop(
-      context,
-      const MemberSubmissionResult(changed: true, status: 'SUBMITTED'),
+  Future<void> _loadSubmissions() async {
+    setState(() => _loadingSubmissions = true);
+    try {
+      final page = await _service.listSubmissions(widget.task.id, pageSize: 50);
+      final ids = page.submissions.map((s) => s.userId).toList();
+      final names = await _service.getUserNamesBatch(ids);
+      if (!mounted) return;
+      setState(() {
+        _submissions = page.submissions;
+        _memberNames = names;
+        _loadingSubmissions = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingSubmissions = false);
+      _showMessage('Could not load the submissions.');
+    }
+  }
+
+  Future<void> _openGradeSheet(TaskSubmission submission) async {
+    if (_grading) return;
+
+    final gradeController = TextEditingController();
+    final feedbackController = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Grade ${_memberName(submission.userId)}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: gradeController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Grade',
+                hintText: '0 - ${widget.task.points}',
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: feedbackController,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'Feedback (optional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text(
+              'Save Grade',
+              style: TextStyle(
+                color: Color(0xFF7D0418),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
+
+    if (ok != true || !mounted) return;
+
+    final grade = double.tryParse(gradeController.text.trim());
+    if (grade == null) {
+      _showMessage('Enter a valid grade.');
+      return;
+    }
+
+    setState(() => _grading = true);
+    try {
+      await _service.gradeSubmission(
+        submissionId: submission.id,
+        grade: grade,
+        feedback: feedbackController.text.trim(),
+      );
+      if (!mounted) return;
+      setState(() => _grading = false);
+      _showMessage('Grade saved.');
+      _loadSubmissions();
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _grading = false);
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _grading = false);
+      _showMessage('Could not grade the submission.');
+    }
+  }
+
+  String _memberName(String userId) =>
+      _memberNames[userId] ?? (userId.isEmpty ? 'Student' : userId);
+
+  // -------------------------------------------------------------------------
+  // Files (open / download — same as the user photo URL flow)
+  // -------------------------------------------------------------------------
+
+  Future<void> _openAsset(String assetId) async {
+    if (assetId.trim().isEmpty) {
+      _showMessage('This file has no asset id yet.');
+      return;
+    }
+    try {
+      final info = await _service.getWorkspaceAssetDownload(
+        workspaceId: widget.workspace.id,
+        assetId: assetId,
+      );
+      if (!mounted) return;
+      if (info == null || info.url.isEmpty) {
+        _showMessage('Could not resolve the download link.');
+        return;
+      }
+      final uri = Uri.tryParse(info.url);
+      if (uri == null) {
+        _showMessage('Invalid download link.');
+        return;
+      }
+      // Presigned with a Docker-internal host (minio-service) → fetch the
+      // bytes in-app (Host header intact → signature valid) and open
+      // locally; otherwise hand the URL to the browser.
+      if (uri.host == 'minio-service' || uri.host == 'minio') {
+        await _downloadAndOpen(info);
+        return;
+      }
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) {
+        _showMessage('Could not open the file.');
+      }
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('Could not open the file.');
+    }
+  }
+
+  Future<void> _downloadAndOpen(WorkspaceAssetDownload info) async {
+    try {
+      final bytes = await _service.fetchPresignedBytes(info.url);
+      if (!mounted) return;
+
+      final fileName = _safeFileName(info);
+      final file = File('${Directory.systemTemp.path}/$fileName');
+      await file.writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+
+      final result = await OpenFilex.open(file.path);
+      if (mounted && result.type != ResultType.done) {
+        // open_filex's OpenResult.message is a non-nullable String.
+        _showMessage(
+          'Downloaded to ${file.path}\n'
+          'Could not open it automatically '
+          '(${result.message.isEmpty ? 'unknown error' : result.message}).',
+        );
+      }
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('Could not download the file.');
+    }
+  }
+
+  String _safeFileName(WorkspaceAssetDownload info) {
+    var name = info.fileName.trim().isEmpty
+        ? info.assetId
+        : info.fileName.trim();
+    name = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    if (!name.contains('.')) {
+      final ext = _extensionForType(info.fileType);
+      if (ext.isNotEmpty) name = '$name.$ext';
+    }
+    return name;
   }
 
   void _showMessage(String message) {
@@ -211,46 +602,12 @@ class _MemberSubmissionManagementScreenState
   }
 
   // -------------------------------------------------------------------------
-  // Mock submission seed
-  // -------------------------------------------------------------------------
-
-  _MemberSubmission _buildMockSubmission() {
-    final status = widget.task.submissionStatus.toUpperCase() == 'GRADED'
-        ? 'GRADED'
-        : 'SUBMITTED';
-    final max = widget.task.points > 0 ? widget.task.points.toDouble() : 0.0;
-    return _MemberSubmission(
-      status: status,
-      submittedAt: widget.task.deliveredAt ?? DateTime.now(),
-      gradedAt:
-          status == 'GRADED' ? DateTime.now().subtract(const Duration(hours: 2)) : null,
-      grade: status == 'GRADED' ? max * 0.95 : null,
-      maxGrade: max,
-      feedback: status == 'GRADED'
-          ? 'Excellent work! Clean and well documented.'
-          : null,
-      note: 'Added the updated Figma tokens and the final prototype link.',
-      attachments: const [
-        _SubmissionAttachment(
-          fileName: 'solution_v1.zip',
-          icon: Icons.picture_as_pdf_outlined,
-          color: Color(0xFF7D0418),
-        ),
-        _SubmissionAttachment(
-          fileName: 'Figma Prototype',
-          icon: Icons.link_rounded,
-          color: Color(0xFF2F6F8F),
-        ),
-      ],
-    );
-  }
-
-  // -------------------------------------------------------------------------
   // UI
   // -------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
+    final staff = _isStaff ?? false;
     return Scaffold(
       backgroundColor: const Color(0xFFFAF9FC),
       appBar: AppBar(
@@ -261,7 +618,13 @@ class _MemberSubmissionManagementScreenState
         titleSpacing: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(
+            context,
+            MemberSubmissionResult(
+              changed: true,
+              status: _mySubmission?.status ?? '',
+            ),
+          ),
         ),
         title: Stack(
           alignment: Alignment.center,
@@ -274,9 +637,9 @@ class _MemberSubmissionManagementScreenState
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             ),
-            const Text(
-              'Task Details',
-              style: TextStyle(
+            Text(
+              staff ? 'Submissions' : 'Task Details',
+              style: const TextStyle(
                 color: Color(0xFF1A1C1E),
                 fontWeight: FontWeight.w600,
                 fontSize: 16,
@@ -285,28 +648,51 @@ class _MemberSubmissionManagementScreenState
           ],
         ),
       ),
-      body: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          _hero(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _descriptionCard(),
-                const SizedBox(height: 20),
-                _attachmentsSection(),
-                const SizedBox(height: 20),
-                if (!_hasSubmission)
-                  _notSubmittedView()
-                else
-                  _submittedView(),
-              ],
+      body: _resolvingRole
+          ? const Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Color(0xFF7D0418),
+              ),
+            )
+          : RefreshIndicator(
+              onRefresh: _loadForRole,
+              child: ListView(
+                padding: EdgeInsets.zero,
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  _hero(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _descriptionCard(),
+                        const SizedBox(height: 20),
+                        _attachmentsSection(),
+                        const SizedBox(height: 20),
+                        if (staff)
+                          _staffSubmissionsView()
+                        else if (_loadingSubmission)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 24),
+                            child: Center(
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Color(0xFF7D0418),
+                              ),
+                            ),
+                          )
+                        else if (!_hasSubmission)
+                          _notSubmittedView()
+                        else
+                          _submittedView(),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -338,8 +724,10 @@ class _MemberSubmissionManagementScreenState
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _metaBadge(
-                text: 'Delivered',
-                background: const Color(0xFFE9E8EB),
+                text: widget.task.isDelivered ? 'Delivered' : 'Draft',
+                background: widget.task.isDelivered
+                    ? const Color(0xFFE9E8EB)
+                    : const Color(0xFFE3E2E5),
                 foreground: const Color(0xFF556066),
               ),
               _metaBadge(
@@ -356,7 +744,9 @@ class _MemberSubmissionManagementScreenState
               ),
               _metaBadge(
                 text: _visibilityText(),
-                icon: Icons.public_rounded,
+                icon: widget.task.visibility.toUpperCase() == 'PRIVATE'
+                    ? Icons.lock_outline_rounded
+                    : Icons.public_rounded,
                 background: const Color(0xFFE3E2E5),
                 foreground: const Color(0xFF343D46),
               ),
@@ -410,7 +800,7 @@ class _MemberSubmissionManagementScreenState
   }
 
   // -------------------------------------------------------------------------
-  // Description + task Attachments
+  // Description + task Attachments (REAL materials from the API)
   // -------------------------------------------------------------------------
 
   Widget _descriptionCard() {
@@ -435,20 +825,15 @@ class _MemberSubmissionManagementScreenState
     );
   }
 
-  List<_TaskMaterial> get _materials => const [
-        _TaskMaterial(
-          title: 'Rubric_ Evaluation.pdf',
-          subtitle: '2.4 MB',
-          icon: Icons.picture_as_pdf_outlined,
-          color: Color(0xFF7D0418),
-          showDownload: true,
-        ),
-        _TaskMaterial(
-          title: 'Reading List Week 4',
-          subtitle: 'External Link',
-          icon: Icons.link_rounded,
-          color: Color(0xFF2F6F8F),
-        ),
+  List<_TaskMaterial> get _materials => [
+        for (final m in widget.task.materials)
+          _TaskMaterial(
+            title: m.fileName.isEmpty ? 'File' : m.fileName,
+            subtitle: m.sizeBytes > 0 ? _sizeLabel(m.sizeBytes) : '',
+            icon: _iconForMime(m.fileType),
+            color: _colorForMime(m.fileType),
+            showDownload: m.assetId.isNotEmpty,
+          ),
       ];
 
   Widget _attachmentsSection() {
@@ -464,68 +849,292 @@ class _MemberSubmissionManagementScreenState
           ),
         ),
         const SizedBox(height: 10),
-        for (final material in _materials) ...[
-          _materialTile(material),
-          const SizedBox(height: 8),
-        ],
+        if (_materials.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 22),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF4F3F6),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Text(
+              'No attachments',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
+            ),
+          )
+        else
+          for (final material in _materials) ...[
+            _materialTile(material),
+            const SizedBox(height: 8),
+          ],
       ],
     );
   }
 
   Widget _materialTile(_TaskMaterial material) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
+    return InkWell(
+      onTap: material.showDownload ? () => _openMaterial(material) : null,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF4F3F6),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(material.icon, size: 20, color: material.color),
             ),
-            alignment: Alignment.center,
-            child: Icon(material.icon, size: 20, color: material.color),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  material.title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF1A1C1E),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    material.title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1A1C1E),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
+                  const SizedBox(height: 2),
+                  Text(
+                    material.subtitle,
+                    style: const TextStyle(
+                        fontSize: 12, color: Color(0xFF838786)),
+                  ),
+                ],
+              ),
+            ),
+            if (material.showDownload)
+              const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(Icons.download_outlined,
+                    size: 20, color: Color(0xFF55575C)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openMaterial(_TaskMaterial material) {
+    // Find the real material by title and open its asset.
+    for (final m in widget.task.materials) {
+      final title = m.fileName.isEmpty ? 'File' : m.fileName;
+      if (title == material.title) {
+        _openAsset(m.assetId);
+        return;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // STAFF: all submissions + grading
+  // -------------------------------------------------------------------------
+
+  Widget _staffSubmissionsView() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Submissions (${_submissions.length})',
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF1A1C1E),
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (_loadingSubmissions)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Color(0xFF7D0418),
+              ),
+            ),
+          )
+        else if (_submissions.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 26),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF4F3F6),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Column(
+              children: [
+                Icon(Icons.inbox_outlined, size: 26, color: Color(0xFF9AA0A6)),
+                SizedBox(height: 8),
                 Text(
-                  material.subtitle,
-                  style:
-                      const TextStyle(fontSize: 12, color: Color(0xFF838786)),
+                  'No submissions yet.',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
                 ),
               ],
             ),
+          )
+        else
+          for (final s in _submissions) ...[
+            _staffSubmissionCard(s),
+            const SizedBox(height: 10),
+          ],
+      ],
+    );
+  }
+
+  Widget _staffSubmissionCard(TaskSubmission submission) {
+    final graded = submission.isGraded;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE8E7EB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _memberName(submission.userId),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1A1C1E),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      submission.submittedAt == null
+                          ? 'No submission time'
+                          : 'Submitted ${_formatDateTime(submission.submittedAt!)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF838786),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _statusChip(
+                status: submission.status,
+                grade: submission.grade,
+                maxGrade:
+                    widget.task.points > 0 ? widget.task.points.toDouble() : 0,
+              ),
+            ],
           ),
-          if (material.showDownload)
-            const Padding(
-              padding: EdgeInsets.all(8),
-              child: Icon(Icons.download_outlined,
-                  size: 20, color: Color(0xFF55575C)),
+          if (submission.attachments.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final a in submission.attachments)
+                  if (a.fileName.isNotEmpty)
+                    InkWell(
+                      onTap:
+                          a.assetId.isEmpty ? null : () => _openAsset(a.assetId),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF4F3F6),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _iconForMime(a.fileType),
+                              size: 15,
+                              color: _colorForMime(a.fileType),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              a.fileName,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF343D46),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(
+                              Icons.download_outlined,
+                              size: 13,
+                              color: Color(0xFF55575C),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+              ],
             ),
+          ],
+          if (graded && submission.feedback.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              '“${submission.feedback.trim()}”',
+              style: const TextStyle(
+                fontSize: 13,
+                fontStyle: FontStyle.italic,
+                color: Color(0xFF556066),
+                height: 1.4,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: _grading || graded
+                  ? null
+                  : () => _openGradeSheet(submission),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF7D0418),
+                disabledBackgroundColor: graded
+                    ? const Color(0xFFDCEDC8)
+                    : const Color(0xFFE3C4C7),
+                disabledForegroundColor:
+                    graded ? const Color(0xFF2E7D32) : Colors.white,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: const StadiumBorder(),
+              ),
+              child: Text(
+                graded ? 'Graded' : 'Grade Submission',
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 
   // -------------------------------------------------------------------------
-  // NOT submitted — upload box + note + submit (matches reference)
+  // MEMBER — NOT submitted: upload box + note + submit (matches reference)
   // -------------------------------------------------------------------------
 
   Widget _notSubmittedView() {
@@ -546,7 +1155,10 @@ class _MemberSubmissionManagementScreenState
         _noteSection(),
         const SizedBox(height: 16),
         if (_canSubmit)
-          _primaryButton(label: 'Submit Task', onPressed: _openSubmissionSheet)
+          _primaryButton(
+            label: _submitting ? 'Uploading…' : 'Submit Task',
+            onPressed: _submitting ? () {} : _openSubmissionSheet,
+          )
         else
           _lockedHint(),
       ],
@@ -576,8 +1188,8 @@ class _MemberSubmissionManagementScreenState
               color: Color(0xFF7D0418),
               shape: BoxShape.circle,
             ),
-            child:
-                const Icon(Icons.upload_file_rounded, size: 22, color: Colors.white),
+            child: const Icon(Icons.upload_file_rounded,
+                size: 22, color: Colors.white),
           ),
           const SizedBox(height: 12),
           const Text(
@@ -590,7 +1202,7 @@ class _MemberSubmissionManagementScreenState
           ),
           const SizedBox(height: 4),
           const Text(
-            'Drag files here or tap to\nbrowse your device.',
+            'Add at least one file to submit.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: Color(0xFF838786), height: 1.4),
           ),
@@ -629,12 +1241,17 @@ class _MemberSubmissionManagementScreenState
                 const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
           ),
         ),
+        const SizedBox(height: 4),
+        const Text(
+          'Note is kept on this screen only — the backend has no note field yet.',
+          style: TextStyle(fontSize: 11, color: Color(0xFF838786)),
+        ),
       ],
     );
   }
 
   // -------------------------------------------------------------------------
-  // Already submitted — details + resubmit / read-only
+  // MEMBER — already submitted: details + resubmit / read-only
   // -------------------------------------------------------------------------
 
   Widget _submittedView() {
@@ -657,10 +1274,10 @@ class _MemberSubmissionManagementScreenState
         const SizedBox(height: 20),
         if (_canResubmit)
           _primaryButton(
-            label: 'Resubmit / Update Submission',
-            onPressed: _openSubmissionSheet,
+            label: _submitting ? 'Uploading…' : 'Resubmit / Update Submission',
+            onPressed: _submitting ? () {} : _openSubmissionSheet,
           )
-        else if (_isLocked)
+        else
           _lockedHint(),
         if (submission.isGraded) ...[
           const SizedBox(height: 16),
@@ -681,7 +1298,7 @@ class _MemberSubmissionManagementScreenState
 
   Widget _lockBanner() {
     final bool graded = _isGraded;
-    final bool locked = _pastDeadline;
+    final bool returned = _isReturned;
     final String title;
     final String subtitle;
     final Color bg;
@@ -694,7 +1311,13 @@ class _MemberSubmissionManagementScreenState
       bg = const Color(0xFFDCEFDD);
       fg = const Color(0xFF2E7D32);
       icon = Icons.check_circle_outline_rounded;
-    } else if (locked) {
+    } else if (returned) {
+      title = 'Returned';
+      subtitle = 'Your instructor returned this. Update your work below.';
+      bg = const Color(0xFFFFE7CC);
+      fg = const Color(0xFFB45309);
+      icon = Icons.replay_rounded;
+    } else if (_pastDeadline) {
       title = 'Locked — Deadline Passed';
       subtitle = 'The deadline has passed. This submission is now read-only.';
       bg = const Color(0xFFEEEDEF);
@@ -780,7 +1403,11 @@ class _MemberSubmissionManagementScreenState
                   ],
                 ),
               ),
-              _statusChip(submission),
+              _statusChip(
+                status: submission.status,
+                grade: submission.grade,
+                maxGrade: submission.maxGrade,
+              ),
             ],
           ),
           if (submission.attachments.isNotEmpty) ...[
@@ -794,38 +1421,44 @@ class _MemberSubmissionManagementScreenState
               ],
             ),
           ],
-          if (submission.note.trim().isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Text(
-              'Note',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF556066),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              submission.note,
-              style:
-                  const TextStyle(fontSize: 13, color: Color(0xFF343D46), height: 1.4),
-            ),
-          ],
         ],
       ),
     );
   }
 
-  Widget _statusChip(_MemberSubmission submission) {
-    final graded = submission.isGraded;
-    final Color bg = graded ? const Color(0xFFDCEFDD) : const Color(0xFFE9E8EB);
-    final Color fg = graded ? const Color(0xFF2E7D32) : const Color(0xFF556066);
-    final IconData icon =
-        graded ? Icons.check_circle_outline_rounded : Icons.schedule_rounded;
+  Widget _statusChip({
+    required String status,
+    double? grade,
+    double maxGrade = 0,
+  }) {
+    final String upper = status.toUpperCase();
+    final Color bg;
+    final Color fg;
+    final IconData icon;
+    final String text;
 
-    final String text = graded
-        ? 'GRADED: ${_formatGrade(submission.grade, submission.maxGrade)}'
-        : 'SUBMITTED';
+    if (upper == 'GRADED') {
+      bg = const Color(0xFFDCEFDD);
+      fg = const Color(0xFF2E7D32);
+      icon = Icons.check_circle_outline_rounded;
+      final g = grade != null ? _formatGrade(grade, maxGrade) : '';
+      text = g.isEmpty ? 'GRADED' : 'GRADED: $g';
+    } else if (upper == 'RETURNED') {
+      bg = const Color(0xFFFFE7CC);
+      fg = const Color(0xFFB45309);
+      icon = Icons.replay_rounded;
+      text = 'RETURNED';
+    } else if (upper == 'DRAFT') {
+      bg = const Color(0xFFE9E8EB);
+      fg = const Color(0xFF556066);
+      icon = Icons.edit_outlined;
+      text = 'DRAFT';
+    } else {
+      bg = const Color(0xFFE9E8EB);
+      fg = const Color(0xFF556066);
+      icon = Icons.schedule_rounded;
+      text = 'SUBMITTED';
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -963,21 +1596,36 @@ class _MemberSubmissionManagementScreenState
     );
   }
 
-  String _formatGrade(double? grade, double maxGrade) {
-    final g = grade?.toStringAsFixed(0) ?? '–';
+  // -------------------------------------------------------------------------
+  // Helpers
+  // -------------------------------------------------------------------------
+
+  String _formatGrade(double grade, double maxGrade) {
+    final g = grade.toStringAsFixed(0);
     final m = maxGrade.toStringAsFixed(0);
     return '$g/$m';
+  }
+
+  String _sizeLabel(int bytes) {
+    if (bytes <= 0) return '';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 }
 
 /// Bottom sheet used to submit or resubmit a submission (choose attachments).
 ///
 /// Backend mapping:
-///   - Submit: POST /tasks/{id}/submissions  { attachments: [...] } (≥1)
-///   - Update: PUT  /submissions/{id}        { attachments: [...] } (≥1)
+///   - Submit: POST /tasks/{id}/submissions   { attachments: [...] } (≥1)
+///   - Update: PUT  /submissions/{id}         { attachments: [...] } (≥1)
+/// The sheet only CHOOSES files (existing + newly picked). The actual
+/// presigned upload + POST/PUT happens on the screen after the sheet closes.
 class _SubmissionSheet extends StatefulWidget {
   final String title;
-  final List<_SubmissionAttachment> initialAttachments;
+  final List<SubmissionAttachment> initialAttachments;
 
   const _SubmissionSheet({
     required this.title,
@@ -989,40 +1637,52 @@ class _SubmissionSheet extends StatefulWidget {
 }
 
 class _SubmissionSheetState extends State<_SubmissionSheet> {
-  late final List<_SubmissionAttachment> _attachments;
-  int _counter = 1;
+  late final List<SubmissionAttachment> _existing = List.of(widget.initialAttachments);
+  final List<_PendingUpload> _pending = [];
 
-  @override
-  void initState() {
-    super.initState();
-    _attachments = List.of(widget.initialAttachments);
-    _counter = _attachments.length + 1;
+  bool get _canConfirm => _existing.isNotEmpty || _pending.isNotEmpty;
+
+  Future<void> _addFile() async {
+    final result = await FilePicker.platform.pickFiles(
+      allowMultiple: true,
+      withData: true,
+    );
+    if (result == null || !mounted) return;
+
+    const maxBytes = 50 * 1024 * 1024;
+    String? error;
+    for (final file in result.files) {
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) {
+        error = 'Could not read ${file.name}.';
+        continue;
+      }
+      if (bytes.length > maxBytes) {
+        error = '${file.name} is larger than 50MB.';
+        continue;
+      }
+      setState(() {
+        _pending.add(
+          _PendingUpload(
+            name: file.name,
+            mime: WorkspaceService.mimeFor(file.name, file.extension),
+            bytes: bytes,
+          ),
+        );
+      });
+    }
+    if (error != null && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error)));
+    }
   }
-
-  void _addFile() {
-    setState(() {
-      _attachments.add(
-        _SubmissionAttachment(
-          fileName: 'solution_v$_counter.pdf',
-          icon: Icons.picture_as_pdf_outlined,
-          color: const Color(0xFF7D0418),
-        ),
-      );
-      _counter++;
-    });
-  }
-
-  void _removeAt(int index) {
-    setState(() {
-      _attachments.removeAt(index);
-    });
-  }
-
-  /// At least one attachment is required before submit/update is allowed.
-  bool get _canConfirm => _attachments.isNotEmpty;
 
   void _confirm() {
-    Navigator.pop(context, List.of(_attachments));
+    Navigator.pop(
+      context,
+      _SubmissionSelection(existing: _existing, pending: _pending),
+    );
   }
 
   @override
@@ -1087,7 +1747,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  if (_attachments.isEmpty)
+                  if (!_canConfirm)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 16),
                       child: Text(
@@ -1102,8 +1762,9 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (var i = 0; i < _attachments.length; i++)
-                          _editableChip(i),
+                        for (final a in _existing) _readOnlyChip(a, keep: true),
+                        for (var i = 0; i < _pending.length; i++)
+                          _pendingChip(i),
                       ],
                     ),
                   const SizedBox(height: 14),
@@ -1153,8 +1814,39 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
     );
   }
 
-  Widget _editableChip(int index) {
-    final attachment = _attachments[index];
+  Widget _readOnlyChip(SubmissionAttachment a, {required bool keep}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF4F3F6),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            _iconForMime(a.fileType),
+            size: 15,
+            color: _colorForMime(a.fileType),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            a.fileName.isEmpty ? 'File' : a.fileName,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF343D46),
+            ),
+          ),
+          const SizedBox(width: 4),
+          const Icon(Icons.check_rounded, size: 14, color: Color(0xFF2E7D32)),
+        ],
+      ),
+    );
+  }
+
+  Widget _pendingChip(int index) {
+    final file = _pending[index];
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
       decoration: BoxDecoration(
@@ -1164,10 +1856,14 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(attachment.icon, size: 15, color: attachment.color),
+          Icon(
+            _iconForMime(file.mime),
+            size: 15,
+            color: _colorForMime(file.mime),
+          ),
           const SizedBox(width: 6),
           Text(
-            attachment.fileName,
+            file.name,
             style: const TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,
@@ -1175,7 +1871,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
             ),
           ),
           InkWell(
-            onTap: () => _removeAt(index),
+            onTap: () => setState(() => _pending.removeAt(index)),
             borderRadius: BorderRadius.circular(6),
             child: const Padding(
               padding: EdgeInsets.all(4),
@@ -1186,6 +1882,81 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
         ],
       ),
     );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// File-type icon / color helpers (visual only)
+// ---------------------------------------------------------------------------
+
+IconData _iconForMime(String mime) {
+  final m = mime.toLowerCase();
+  if (m.contains('pdf')) return Icons.picture_as_pdf_outlined;
+  if (m.contains('image')) return Icons.image_outlined;
+  if (m.contains('zip') || m.contains('tar') || m.contains('gzip')) {
+    return Icons.folder_zip_outlined;
+  }
+  if (m.contains('word') || m.contains('msword')) {
+    return Icons.description_outlined;
+  }
+  if (m.contains('sheet') || m.contains('excel') || m.contains('csv')) {
+    return Icons.table_chart_outlined;
+  }
+  if (m.contains('presentation') || m.contains('powerpoint')) {
+    return Icons.slideshow_outlined;
+  }
+  if (m.contains('text') || m.contains('json') || m.contains('xml')) {
+    return Icons.article_outlined;
+  }
+  return Icons.insert_drive_file_outlined;
+}
+
+Color _colorForMime(String mime) {
+  final m = mime.toLowerCase();
+  if (m.contains('pdf')) return const Color(0xFF7D0418);
+  if (m.contains('image')) return const Color(0xFF2F6F8F);
+  if (m.contains('zip') || m.contains('tar') || m.contains('gzip')) {
+    return const Color(0xFFB45309);
+  }
+  if (m.contains('sheet') || m.contains('excel') || m.contains('csv')) {
+    return const Color(0xFF2E7D32);
+  }
+  if (m.contains('presentation')) return const Color(0xFFB45309);
+  return const Color(0xFF556066);
+}
+
+String _extensionForType(String mime) {
+  switch (mime.toLowerCase()) {
+    case 'application/pdf':
+      return 'pdf';
+    case 'application/msword':
+      return 'doc';
+    case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+      return 'docx';
+    case 'application/vnd.ms-powerpoint':
+      return 'ppt';
+    case 'application/vnd.openxmlformats-officedocument.presentationml.presentation':
+      return 'pptx';
+    case 'application/vnd.ms-excel':
+      return 'xls';
+    case 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
+      return 'xlsx';
+    case 'text/plain':
+      return 'txt';
+    case 'text/csv':
+      return 'csv';
+    case 'text/markdown':
+      return 'md';
+    case 'image/jpeg':
+      return 'jpg';
+    case 'image/png':
+      return 'png';
+    case 'image/gif':
+      return 'gif';
+    case 'image/webp':
+      return 'webp';
+    default:
+      return '';
   }
 }
 

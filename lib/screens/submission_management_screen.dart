@@ -258,7 +258,7 @@ class _SubmissionManagementScreenState extends State<SubmissionManagementScreen>
               child: Image.asset(
                 'assets/images/logo.jpeg',
                 height: 30,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             ),
             const Text(

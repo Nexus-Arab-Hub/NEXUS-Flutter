@@ -162,7 +162,7 @@ class AvatarService {
         'file_name': fileName,
         'mime_type': mimeType,
         'size_bytes': sizeBytes,
-        if (checksumMd5 != null) 'checksum_md5': checksumMd5,
+        'checksum_md5': ?checksumMd5,
       };
 
       final response = await _client

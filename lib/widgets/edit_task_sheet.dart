@@ -44,8 +44,9 @@ class _PendingUpload {
 /// "Edit Task" modal for ADMIN / MODERATOR.
 ///
 /// Same fields as New Task, including attachments. New files are uploaded
-/// to `POST /workspaces/{id}/assets/upload` then sent as `materials[]`
-/// on `PUT /tasks/{id}`. Editing never delivers or un-delivers a task.
+/// to `POST /workspaces/{id}/assets/upload` (the same presigned flow as the
+/// user photo) then sent as `materials[]` on `PUT /tasks/{id}`.
+/// Editing never delivers or un-delivers a task.
 class EditTaskSheet extends StatefulWidget {
   final WorkspaceTask task;
   final String workspaceId;
@@ -73,6 +74,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
   final List<_PendingUpload> _pending = [];
   bool _saving = false;
   bool _loadingMaterials = false;
+  bool _isPicking = false;
 
   String get _workspaceId {
     final fromProp = widget.workspaceId.trim();
@@ -135,45 +137,50 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
   }
 
   Future<void> _pickFiles() async {
-    if (_saving) return;
+    if (_saving || _isPicking) return;
+    setState(() => _isPicking = true);
 
-    final result = await FilePicker.platform.pickFiles(
-      allowMultiple: true,
-      withData: true,
-    );
-    if (result == null || !mounted) return;
-
-    const maxBytes = 50 * 1024 * 1024;
-    final added = <_PendingUpload>[];
-    String? error;
-
-    for (final file in result.files) {
-      final bytes = file.bytes;
-      if (bytes == null || bytes.isEmpty) {
-        error = 'Could not read ${file.name}.';
-        continue;
-      }
-      if (bytes.length > maxBytes) {
-        error = '${file.name} is larger than 50MB.';
-        continue;
-      }
-      added.add(
-        _PendingUpload(
-          name: file.name,
-          mime: _mimeFor(file.name, file.extension),
-          bytes: bytes,
-        ),
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        withData: true,
       );
-    }
+      if (result == null || !mounted) return;
 
-    if (!mounted) return;
-    if (added.isNotEmpty) {
-      setState(() => _pending.addAll(added));
-    }
-    if (error != null) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(error)));
+      const maxBytes = 50 * 1024 * 1024;
+      final added = <_PendingUpload>[];
+      String? error;
+
+      for (final file in result.files) {
+        final bytes = file.bytes;
+        if (bytes == null || bytes.isEmpty) {
+          error = 'Could not read ${file.name}.';
+          continue;
+        }
+        if (bytes.length > maxBytes) {
+          error = '${file.name} is larger than 50MB.';
+          continue;
+        }
+        added.add(
+          _PendingUpload(
+            name: file.name,
+            mime: WorkspaceService.mimeFor(file.name, file.extension),
+            bytes: bytes,
+          ),
+        );
+      }
+
+      if (!mounted) return;
+      if (added.isNotEmpty) {
+        setState(() => _pending.addAll(added));
+      }
+      if (error != null) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(error)));
+      }
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
     }
   }
 
@@ -454,27 +461,38 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
           color: const Color(0xFFC9CDD1),
           radius: 12,
         ),
-        child: const SizedBox(
+        child: SizedBox(
           width: double.infinity,
           height: 92,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.file_upload_outlined,
-                size: 22,
-                color: Color(0xFF9AA0A6),
-              ),
-              SizedBox(height: 6),
-              Text(
-                'Upload files',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF9AA0A6),
+          child: _isPicking
+              ? const Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Color(0xFF7D0418),
+                    ),
+                  ),
+                )
+              : const Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.file_upload_outlined,
+                      size: 22,
+                      color: Color(0xFF9AA0A6),
+                    ),
+                    SizedBox(height: 6),
+                    Text(
+                      'Upload files',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF9AA0A6),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-          ),
         ),
       ),
     );
@@ -653,43 +671,6 @@ class _DashedRRectPainter extends CustomPainter {
 
 String _formatDate(DateTime d) =>
     '${d.month.toString().padLeft(2, '0')}/${d.day.toString().padLeft(2, '0')}/${d.year}';
-
-String _mimeFor(String name, String? extension) {
-  final ext = (extension ??
-          (name.contains('.') ? name.split('.').last : ''))
-      .toLowerCase();
-  switch (ext) {
-    case 'pdf':
-      return 'application/pdf';
-    case 'png':
-      return 'image/png';
-    case 'jpg':
-    case 'jpeg':
-      return 'image/jpeg';
-    case 'gif':
-      return 'image/gif';
-    case 'webp':
-      return 'image/webp';
-    case 'zip':
-      return 'application/zip';
-    case 'txt':
-      return 'text/plain';
-    case 'doc':
-      return 'application/msword';
-    case 'docx':
-      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-    case 'ppt':
-      return 'application/vnd.ms-powerpoint';
-    case 'pptx':
-      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-    case 'xls':
-      return 'application/vnd.ms-excel';
-    case 'xlsx':
-      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    default:
-      return 'application/octet-stream';
-  }
-}
 
 String _sizeLabel(int bytes) {
   if (bytes <= 0) return '';

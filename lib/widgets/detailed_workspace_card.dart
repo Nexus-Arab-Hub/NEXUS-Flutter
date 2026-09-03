@@ -132,7 +132,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
         fit: BoxFit.cover,
         width: double.infinity,
         height: 148,
-        errorBuilder: (_, __, ___) => fallback(),
+        errorBuilder: (_, _, _) => fallback(),
       );
     }
 
@@ -142,7 +142,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
         fit: BoxFit.cover,
         width: double.infinity,
         height: 148,
-        errorBuilder: (_, __, ___) => fallback(),
+        errorBuilder: (_, _, _) => fallback(),
       );
     }
 
@@ -151,7 +151,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
       fit: BoxFit.cover,
       width: double.infinity,
       height: 148,
-      errorBuilder: (_, __, ___) => fallback(),
+      errorBuilder: (_, _, _) => fallback(),
     );
   }
 }

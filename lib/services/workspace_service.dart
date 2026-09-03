@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -16,9 +18,168 @@ class WorkspaceServiceException implements Exception {
   String toString() => message;
 }
 
+/// Download info for an asset, returned by the download-URL endpoints
+/// (workspace asset / avatar). Presigned URLs are used exactly as the
+/// gateway returns them (see `_asStorageUri`).
+class WorkspaceAssetDownload {
+  final String assetId;
+  final String url;
+  final String fileName;
+  final String fileType;
+  final int sizeBytes;
+
+  const WorkspaceAssetDownload({
+    required this.assetId,
+    required this.url,
+    this.fileName = '',
+    this.fileType = '',
+    this.sizeBytes = 0,
+  });
+}
+
 class WorkspaceService {
   // Android Emulator -> Windows PC (same gateway as AvatarService)
   static const String baseUrl = 'http://10.0.2.2:8080';
+
+  /// Mirrors `allowedWorkspaceMIMETypes` in the gateway
+  /// (services/api-gateway/internal/handlers/workspace_handler.go).
+  /// Anything else → 400 "unsupported file type for workspace assets".
+  static const Set<String> allowedWorkspaceMimeTypes = {
+    // Documents & Text
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'text/plain',
+    'text/csv',
+    'text/markdown',
+    // Images
+    'image/jpeg',
+    'image/png',
+    'image/gif',
+    'image/webp',
+    // Code Formats
+    'text/x-python',
+    'text/html',
+    'text/css',
+    'text/javascript',
+    'application/javascript',
+    'application/json',
+    'text/x-java-source',
+    'text/x-c',
+    'text/x-c++src',
+    'text/x-csharp',
+    'text/x-go',
+    'text/x-rust',
+    'text/x-ruby',
+    'text/x-php',
+    'text/x-shellscript',
+    'text/x-sql',
+    'text/x-typescript',
+    'text/xml',
+    'text/yaml',
+    'application/x-yaml',
+    'application/xml',
+    // Notebooks
+    'application/x-ipynb+json',
+    // Archives
+    'application/zip',
+    'application/x-tar',
+    'application/gzip',
+  };
+
+  /// Maps a file name / extension to a MIME type from the gateway
+  /// whitelist. Unknown types → application/octet-stream, which
+  /// [uploadWorkspaceAsset] rejects client-side with a friendly message
+  /// instead of a server round-trip.
+  static String mimeFor(String fileName, String? extension) {
+    final ext = (extension ??
+            (fileName.contains('.') ? fileName.split('.').last : ''))
+        .toLowerCase();
+    switch (ext) {
+      case 'pdf':
+        return 'application/pdf';
+      case 'png':
+        return 'image/png';
+      case 'jpg':
+      case 'jpeg':
+        return 'image/jpeg';
+      case 'gif':
+        return 'image/gif';
+      case 'webp':
+        return 'image/webp';
+      case 'zip':
+        return 'application/zip';
+      case 'tar':
+        return 'application/x-tar';
+      case 'gz':
+        return 'application/gzip';
+      case 'txt':
+        return 'text/plain';
+      case 'csv':
+        return 'text/csv';
+      case 'md':
+        return 'text/markdown';
+      case 'doc':
+        return 'application/msword';
+      case 'docx':
+        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      case 'ppt':
+        return 'application/vnd.ms-powerpoint';
+      case 'pptx':
+        return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+      case 'xls':
+        return 'application/vnd.ms-excel';
+      case 'xlsx':
+        return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      case 'ipynb':
+        return 'application/x-ipynb+json';
+      case 'py':
+        return 'text/x-python';
+      case 'js':
+        return 'text/javascript';
+      case 'ts':
+        return 'text/x-typescript';
+      case 'json':
+        return 'application/json';
+      case 'html':
+      case 'htm':
+        return 'text/html';
+      case 'css':
+        return 'text/css';
+      case 'xml':
+        return 'text/xml';
+      case 'yaml':
+      case 'yml':
+        return 'text/yaml';
+      case 'sql':
+        return 'text/x-sql';
+      case 'go':
+        return 'text/x-go';
+      case 'rs':
+        return 'text/x-rust';
+      case 'rb':
+        return 'text/x-ruby';
+      case 'php':
+        return 'text/x-php';
+      case 'sh':
+        return 'text/x-shellscript';
+      case 'c':
+        return 'text/x-c';
+      case 'cpp':
+      case 'hpp':
+        return 'text/x-c++src';
+      case 'cs':
+        return 'text/x-csharp';
+      case 'java':
+        return 'text/x-java-source';
+      default:
+        return 'application/octet-stream';
+    }
+  }
 
   final http.Client _client;
   final TokenStorage _tokenStorage = TokenStorage();
@@ -146,6 +307,7 @@ class WorkspaceService {
   // ============================================================
   // GET WORKSPACE BY ID
   // GET /api/v1/workspaces/{id}
+  // Response: GetWorkspaceResponse { workspace, caller_role }
   // ============================================================
 
   Future<WorkspaceModel> getWorkspace(String id) async {
@@ -176,6 +338,7 @@ class WorkspaceService {
   // ============================================================
   // GET MY ROLE
   // GET /api/v1/workspaces/{id}/role
+  // Response: GetMyRoleResponse { role }  ("ADMIN" | "MODERATOR" | "MEMBER")
   // ============================================================
 
   Future<WorkspaceRole> getMyRole(String id) async {
@@ -207,6 +370,7 @@ class WorkspaceService {
   // ============================================================
   // UPDATE WORKSPACE  (ADMIN)
   // PUT /api/v1/workspaces/{id}
+  // UpdateWorkspaceRequest: { name?, description?, cover_image_id? }
   // ============================================================
 
   Future<void> updateWorkspace({
@@ -219,8 +383,8 @@ class WorkspaceService {
       final headers = await _authHeaders();
 
       final body = <String, dynamic>{
-        if (name != null) 'name': name,
-        if (description != null) 'description': description,
+        'name': ?name,
+        'description': ?description,
         if (coverImageId != null && coverImageId.trim().isNotEmpty)
           'cover_image_id': coverImageId.trim(),
       };
@@ -301,9 +465,8 @@ class WorkspaceService {
   // GET    /api/v1/workspaces/{id}/announcements
   // POST   /api/v1/workspaces/{id}/announcements   ADMIN/MOD
   // PUT    /api/v1/announcements/{id}              title/content
-  // POST   /api/v1/announcements/{id}/pin          ADMIN/MOD
+  // POST   /api/v1/announcements/{id}/pin          toggle pin (no unpin RPC)
   // DELETE /api/v1/announcements/{id}              creator/ADMIN/MOD
-  // Attachments are asset UUIDs — skipped until a generic upload exists.
   // ============================================================
 
   Future<AnnouncementListResponse> listAnnouncements(
@@ -432,30 +595,11 @@ class WorkspaceService {
     await _postEmpty('/api/v1/announcements/$id/pin', 'PIN ANNOUNCEMENT');
   }
 
+  /// The backend has NO dedicated unpin RPC — PinAnnouncementRequest carries
+  /// no boolean, so POST /announcements/{id}/pin toggles pinned state.
+  /// (Unpin = pin again.)
   Future<void> unpinAnnouncement(String id) async {
-    try {
-      final headers = await _authHeaders();
-
-      final response = await _client
-          .put(
-            Uri.parse('$baseUrl/api/v1/announcements/$id'),
-            headers: headers,
-            body: jsonEncode({'is_pinned': false}),
-          )
-          .timeout(const Duration(seconds: 15));
-
-      _debugResponse('UNPIN ANNOUNCEMENT', response);
-      if (response.statusCode == 404 || response.statusCode == 405) {
-        return;
-      }
-      _ensureSuccess(response);
-    } on WorkspaceServiceException {
-      rethrow;
-    } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
-    } catch (e) {
-      debugPrint('UNPIN ANNOUNCEMENT ERROR: $e');
-    }
+    await _postEmpty('/api/v1/announcements/$id/pin', 'UNPIN ANNOUNCEMENT (toggle)');
   }
 
   Future<void> deleteAnnouncement(String id) async {
@@ -521,6 +665,10 @@ class WorkspaceService {
     }
   }
 
+  /// AddCommentRequest = { user_id, announcement_id, content }
+  /// NOTE: the proto has NO is_private field for announcement comments
+  /// (only TASK comments do), so we must not send it — an unknown field
+  /// makes protojson unmarshal fail with 400 on the gateway.
   Future<AnnouncementComment> addAnnouncementComment({
     required String announcementId,
     required String content,
@@ -537,7 +685,6 @@ class WorkspaceService {
             headers: headers,
             body: jsonEncode({
               'content': content.trim(),
-              'is_private': isPrivate,
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -656,6 +803,8 @@ class WorkspaceService {
       _debugResponse('GET USER $userId', response);
       _ensureSuccess(response);
 
+      // user_handler.GetUser responds with the BARE User object
+      // (respondJSON(w, fetchedUser)) — no "user" wrapper.
       final decoded = _decodeMap(response);
       final nested = decoded['user'];
       final map = nested is Map
@@ -758,6 +907,91 @@ class WorkspaceService {
   }
 
   // ============================================================
+  // USER SEARCH / SUMMARIES
+  // POST /api/v1/users/search       { query, page, page_size }
+  // POST /api/v1/users/summaries    { userIds: [...] }  ← per the Bruno
+  //        collection; some gateway builds bind "user_ids" — try both.
+  // The gateway returns a BARE JSON ARRAY for /summaries
+  // (respondJSON(w, resp.Users)).
+  // ============================================================
+
+  /// Resolves many user ids to display names in ONE request
+  /// (instead of N × GET /users/{id}). Returns { user_id: display_name }.
+  Future<Map<String, String>> getUserNamesBatch(List<String> userIds) async {
+    final result = <String, String>{};
+    final ids = userIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    if (ids.isEmpty) return result;
+
+    try {
+      final headers = await _authHeaders();
+
+      // Bruno collection ("Get Users Summaries") documents the body key as
+      // "userIds"; older gateway builds bind "user_ids". Try both, and
+      // accept only a 200.
+      http.Response? batchResponse;
+      for (final idsKey in const ['userIds', 'user_ids']) {
+        batchResponse = await _client
+            .post(
+              Uri.parse('$baseUrl/api/v1/users/summaries'),
+              headers: headers,
+              body: jsonEncode({idsKey: ids}),
+            )
+            .timeout(const Duration(seconds: 15));
+        _debugResponse('GET USERS SUMMARIES', batchResponse);
+        if (batchResponse.statusCode >= 200 &&
+            batchResponse.statusCode < 300) {
+          break;
+        }
+        if (batchResponse.statusCode == 400 &&
+            batchResponse.body.toLowerCase().contains('user')) {
+          continue; // key spelling rejected — try the other one
+        }
+        break;
+      }
+      final response = batchResponse!;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        debugPrint('GET USERS SUMMARIES ERROR: ${response.body}');
+        return result;
+      }
+
+      dynamic raw;
+      try {
+        final decoded = _decodeMap(response);
+        raw = decoded['users'] ?? decoded['data'];
+        if (raw == null && response.body.trim().startsWith('[')) {
+          raw = jsonDecode(response.body);
+        }
+        if (raw is Map) {
+          raw = raw['users'] ?? raw['data'];
+        }
+      } catch (_) {
+        raw = jsonDecode(response.body); // bare array
+      }
+
+      if (raw is List) {
+        for (final item in raw.whereType<Map>()) {
+          final id = (item['id'] ?? '').toString().trim();
+          if (id.isEmpty) continue;
+          final name = item['display_name'] ??
+              item['displayName'] ??
+              item['username'] ??
+              item['name'];
+          if (name != null && name.toString().trim().isNotEmpty) {
+            result[id] = name.toString().trim();
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('GET USERS SUMMARIES ERROR: $e');
+    }
+    return result;
+  }
+
+  // ============================================================
   // MEMBERS
   // GET    /api/v1/workspaces/{id}/members                 any member
   // POST   /api/v1/workspaces/{id}/members                 ADMIN  { user_id, role }
@@ -799,64 +1033,55 @@ class WorkspaceService {
     }
   }
 
+  /// Finds a user id by email through POST /api/v1/users/search
+  /// (the backend has no GET /users?email= — that 404s).
+  ///
+  /// UserSummary does NOT include an email field, so we take the first
+  /// result the search returns. Make sure the users service search
+  /// matches email addresses (it matches contacts by design).
   Future<String?> findUserIdByEmail(String email) async {
     final query = email.trim().toLowerCase();
     if (query.isEmpty || !query.contains('@')) return null;
 
     try {
       final headers = await _authHeaders();
-      final uri = Uri.parse('$baseUrl/api/v1/users').replace(
-        queryParameters: {'email': query},
-      );
-
       final response = await _client
-          .get(uri, headers: headers)
+          .post(
+            Uri.parse('$baseUrl/api/v1/users/search'),
+            headers: headers,
+            body: jsonEncode({
+              'query': query,
+              'page': 1,
+              'page_size': 10,
+            }),
+          )
           .timeout(const Duration(seconds: 15));
 
-      _debugResponse('FIND USER BY EMAIL', response);
+      _debugResponse('SEARCH USERS', response);
       _ensureSuccess(response);
 
-      return _extractUserIdByEmail(_decodeMap(response), query);
+      final decoded = _decodeMap(response);
+      dynamic raw = decoded['users'] ?? decoded['data'];
+      if (raw is Map) {
+        raw = raw['users'] ?? raw['data'];
+      }
+      if (raw is List) {
+        for (final item in raw.whereType<Map>()) {
+          final id = item['id'] ?? item['user_id'] ?? item['userId'];
+          if (id == null) continue;
+          final text = id.toString().trim();
+          if (text.isNotEmpty) return text;
+        }
+      }
+      return null;
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
       throw WorkspaceServiceException('Could not connect to the server.');
     } catch (e) {
-      debugPrint('FIND USER BY EMAIL ERROR: $e');
+      debugPrint('SEARCH USERS BY EMAIL ERROR: $e');
       throw WorkspaceServiceException('Could not find a user with that email.');
     }
-  }
-
-  String? _extractUserIdByEmail(Map<String, dynamic> decoded, String email) {
-    String? idFrom(Map<dynamic, dynamic> map) {
-      final rawEmail = (map['email'] ?? '').toString().trim().toLowerCase();
-      if (rawEmail.isNotEmpty && rawEmail != email) return null;
-      final id = map['id'] ?? map['user_id'] ?? map['userId'];
-      if (id == null) return null;
-      final text = id.toString().trim();
-      return text.isEmpty ? null : text;
-    }
-
-    final nested = decoded['user'];
-    if (nested is Map) {
-      final id = idFrom(nested);
-      if (id != null) return id;
-    }
-
-    final direct = idFrom(decoded);
-    if (direct != null) return direct;
-
-    dynamic list = decoded['users'] ?? decoded['data'] ?? decoded['items'];
-    if (list is Map) {
-      list = list['users'] ?? list['data'] ?? list['items'];
-    }
-    if (list is List) {
-      for (final item in list.whereType<Map>()) {
-        final id = idFrom(item);
-        if (id != null) return id;
-      }
-    }
-    return null;
   }
 
   Future<WorkspaceMember> addMember({
@@ -1062,8 +1287,6 @@ class WorkspaceService {
   // PUT    /api/v1/tasks/{id}                      update (does NOT deliver)
   // POST   /api/v1/tasks/{id}                      publish / deliver
   // DELETE /api/v1/tasks/{id}                      staff
-  // POST   /api/v1/workspaces/{id}/assets/upload   presigned PUT
-  // GET    /api/v1/workspaces/{id}/assets/{asset}  download URL
   // ============================================================
 
   Future<List<WorkspaceTask>> listTasks(
@@ -1319,12 +1542,524 @@ class WorkspaceService {
   }
 
   // ============================================================
-  // WORKSPACE ASSETS
-  // POST /api/v1/workspaces/{id}/assets/upload
-  // GET  /api/v1/workspaces/{id}/assets/{assetId}
-  // Then PUT raw bytes to the presigned upload_url (no Bearer).
+  // SUBMISSIONS
+  // POST /api/v1/tasks/{id}/submissions              submit (attachments)
+  // GET  /api/v1/tasks/{id}/submissions/me           my submission
+  // GET  /api/v1/tasks/{id}/submissions             staff list
+  // GET  /api/v1/submissions/{id}                    details
+  // PUT  /api/v1/submissions/{id}                    re-submit attachments
+  // POST /api/v1/submissions/{id}/grade             { grade, feedback }
+  // SubmissionAttachmentInput: { asset_id, file_type, file_name, file_size }
   // ============================================================
 
+  Future<TaskSubmission> submitTask({
+    required String taskId,
+    List<SubmissionAttachment> attachments = const [],
+  }) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/tasks/$taskId/submissions'),
+            headers: headers,
+            body: jsonEncode({
+              if (attachments.isNotEmpty)
+                'attachments': attachments
+                    .map((a) => a.toInputJson())
+                    .toList(),
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('SUBMIT TASK', response);
+      _ensureSuccess(response);
+
+      return _parseSubmission(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('SUBMIT TASK ERROR: $e');
+      throw WorkspaceServiceException('Could not submit the task.');
+    }
+  }
+
+  Future<TaskSubmission?> getMySubmission(String taskId) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/api/v1/tasks/$taskId/submissions/me'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('GET MY SUBMISSION', response);
+      if (response.statusCode == 404) return null;
+      _ensureSuccess(response);
+      if (response.body.isEmpty) return null;
+
+      return _parseSubmission(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('GET MY SUBMISSION ERROR: $e');
+      return null;
+    }
+  }
+
+  Future<SubmissionListResponse> listSubmissions(
+    String taskId, {
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .get(
+            Uri.parse(
+              '$baseUrl/api/v1/tasks/$taskId/submissions'
+              '?page=$page&page_size=$pageSize',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('LIST SUBMISSIONS', response);
+      _ensureSuccess(response);
+
+      return SubmissionListResponse.fromJson(_decodeMap(response));
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('LIST SUBMISSIONS ERROR: $e');
+      throw WorkspaceServiceException('Could not load submissions.');
+    }
+  }
+
+  Future<TaskSubmission> getSubmission(String submissionId) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/api/v1/submissions/$submissionId'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('GET SUBMISSION', response);
+      _ensureSuccess(response);
+
+      return _parseSubmission(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('GET SUBMISSION ERROR: $e');
+      throw WorkspaceServiceException('Could not load the submission.');
+    }
+  }
+
+  Future<TaskSubmission> updateSubmission({
+    required String submissionId,
+    List<SubmissionAttachment> attachments = const [],
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .put(
+            Uri.parse('$baseUrl/api/v1/submissions/$submissionId'),
+            headers: headers,
+            body: jsonEncode({
+              if (attachments.isNotEmpty)
+                'attachments': attachments
+                    .map((a) => a.toInputJson())
+                    .toList(),
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('UPDATE SUBMISSION', response);
+      _ensureSuccess(response);
+
+      return _parseSubmission(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('UPDATE SUBMISSION ERROR: $e');
+      throw WorkspaceServiceException('Could not update the submission.');
+    }
+  }
+
+  Future<TaskSubmission> gradeSubmission({
+    required String submissionId,
+    required double grade,
+    String feedback = '',
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/submissions/$submissionId/grade'),
+            headers: headers,
+            body: jsonEncode({
+              'grade': grade,
+              if (feedback.trim().isNotEmpty) 'feedback': feedback.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('GRADE SUBMISSION', response);
+      _ensureSuccess(response);
+
+      return _parseSubmission(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('GRADE SUBMISSION ERROR: $e');
+      throw WorkspaceServiceException('Could not grade the submission.');
+    }
+  }
+
+  TaskSubmission _parseSubmission(http.Response response) {
+    final decoded = _decodeMap(response);
+    final nested = decoded['submission'];
+    if (nested is Map) {
+      return TaskSubmission.fromJson(Map<String, dynamic>.from(nested));
+    }
+    return TaskSubmission.fromJson(decoded);
+  }
+
+  // ============================================================
+  // PRESIGNED UPLOAD / DOWNLOAD — ONE CODE PATH
+  // (exactly the same flow as the user photo / avatar)
+  //
+  //   Photo:      PUT  /api/v1/users/avatar
+  //               GET  /api/v1/users/avatar/url/{asset_id}
+  //   Workspace:  POST /api/v1/workspaces/{id}/assets/upload
+  //               GET  /api/v1/workspaces/{id}/assets/{asset_id}
+  //
+  // Step 1  POST/PUT { <file name key>, mime_type, size_bytes }
+  //         (file-name key is tried as file_name first, falling back to
+  //          original_filename / originalFilename — see the code)
+  //         → GetUploadUrlResponse { asset_id, upload_url, expires_at }
+  // Step 2  PUT raw bytes → upload_url (no Bearer, binary body)
+  // Step 3  GET download info → { ..., download_url }
+  // ============================================================
+
+  /// Step 1 of the presigned flow. Shared by every upload:
+  /// workspace assets (POST) and user photo (PUT). Same request body,
+  /// same response shape.
+  Future<_PresignedUploadUrl> _requestPresignedUploadUrl({
+    required String method, // 'POST' (workspace) or 'PUT' (avatar)
+    required String path,
+    required String fileName,
+    required String mimeType,
+    required int sizeBytes,
+    required String label,
+  }) async {
+    final headers = await _authHeaders();
+    final uri = Uri.parse('$baseUrl$path');
+
+    // The gateway binds the file name under a JSON key that has varied
+    // between versions. Proven by the live logs: with 'file_name' the
+    // presign returned 200; with 'original_filename' the gateway answered
+    //   {"error":"OriginalFilename is required"}.
+    // The Bruno collection ("Nexus APIs - 4") documents:
+    //   Upload Workspace Asset  → original_filename
+    //   Upload profile image    → original_filename (guide) / fileName (sample)
+    // So send the proven key first and fall back automatically — still
+    // zero backend changes. mime_type + size_bytes always ship as-is.
+    const fileNameKeys = [
+      'file_name',
+      'original_filename',
+      'originalFilename',
+      'fileName',
+    ];
+    // NOTE: never initialize with a dummy http.Response('', 0) — package:http
+    // throws "Invalid status code 0." for anything < 100.
+    http.Response? response;
+
+    for (final key in fileNameKeys) {
+      final body = jsonEncode({
+        key: fileName,
+        'mime_type': mimeType,
+        'size_bytes': sizeBytes,
+      });
+      debugPrint('$label URL REQUEST: $uri  (file key: $key)');
+      debugPrint('$label URL REQUEST BODY: $body');
+
+      response = method == 'PUT'
+          ? await _client
+              .put(uri, headers: headers, body: body)
+              .timeout(const Duration(seconds: 15))
+          : await _client
+              .post(uri, headers: headers, body: body)
+              .timeout(const Duration(seconds: 15));
+
+      _debugResponse(label, response);
+
+      if (response.statusCode == 404 &&
+          response.body.toLowerCase().contains('page not found')) {
+        throw WorkspaceServiceException(
+          'File upload is not available on this server '
+          '($method $path returned 404). Pull the latest backend and restart the gateway.',
+        );
+      }
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        break; // accepted — parse below
+      }
+
+      // Only retry with another file-name key when the 400 is about the
+      // file name; anything else is a real error — surface it.
+      final errText = _extractError(response).toLowerCase();
+      final isFileNameProblem = response.statusCode == 400 &&
+          (errText.contains('filename') ||
+              errText.contains('file name') ||
+              errText.contains('required'));
+      if (!isFileNameProblem) {
+        throw WorkspaceServiceException(_extractError(response));
+      }
+      debugPrint(
+        '$label: gateway rejected file key "$key" '
+        '(${_extractError(response)}) — trying the next one.',
+      );
+    }
+
+    if (response == null ||
+        response.statusCode < 200 ||
+        response.statusCode >= 300) {
+      throw WorkspaceServiceException(
+        'Could not request the upload link '
+        '(HTTP ${response?.statusCode ?? 'no response'}): '
+        '${response == null ? 'the server did not respond' : _extractError(response)}',
+      );
+    }
+
+    // GetUploadUrlResponse is FLAT: { asset_id, upload_url, expires_at }
+    final decoded = _decodeMap(response);
+    final assetId =
+        (decoded['asset_id'] ?? decoded['assetId'] ?? '').toString().trim();
+    final uploadUrl =
+        (decoded['upload_url'] ?? decoded['uploadUrl'] ?? '').toString().trim();
+
+    if (assetId.isEmpty || uploadUrl.isEmpty) {
+      throw WorkspaceServiceException(
+        'The server did not return an upload URL.',
+      );
+    }
+
+    return _PresignedUploadUrl(assetId: assetId, uploadUrl: uploadUrl);
+  }
+
+  /// Step 2 of the presigned flow: PUT raw bytes to MinIO.
+  /// No Authorization header — the presigned URL is the credential.
+  /// The URL is used EXACTLY as the gateway returned it (never rewrite a
+  /// signed URL — SigV4 signs the Host header, X-Amz-SignedHeaders=host).
+  /// When the gateway presigned for a Docker-internal host
+  /// (minio-service:9000), we keep that Host header and simply connect to
+  /// the emulator-visible address (10.0.2.2:9000). MinIO verifies the
+  /// signature against the Host header it RECEIVES, not the TCP target,
+  /// so this works with zero backend changes.
+  Future<void> _putBytesToPresignedUrl({
+    required String uploadUrl,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    final response = await _presignedRequest(
+      method: 'PUT',
+      presignedUrl: uploadUrl,
+      body: bytes,
+      contentType: mimeType,
+    );
+
+    debugPrint('UPLOAD ASSET PUT STATUS: ${response.statusCode}');
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      // MinIO's XML body names the exact cause
+      // (SignatureDoesNotMatch / AccessDenied / NoSuchBucket / ...).
+      debugPrint('UPLOAD ASSET PUT BODY: ${response.body}');
+      throw WorkspaceServiceException(
+          'Could not upload the file (HTTP ${response.statusCode}). See the MinIO error above.');
+    }
+  }
+
+  /// Sends a request to a presigned URL. The signed URL is never modified;
+  /// for Docker-internal hosts (minio-service) the request is made with the
+  /// ORIGINAL Host header against 10.0.2.2 (the emulator's gateway to the
+  /// PC) so the signature stays valid AND the server is reachable.
+  Future<http.Response> _presignedRequest({
+    required String method,
+    required String presignedUrl,
+    List<int>? body,
+    String? contentType,
+  }) async {
+    final uri = _asStorageUri(presignedUrl);
+    final signedHost =
+        uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+
+    // Docker-internal → connect to the emulator gateway, keep Host.
+    if (uri.host == 'minio-service' || uri.host == 'minio') {
+      final connectUri = uri.replace(host: '10.0.2.2');
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 20);
+      try {
+        final request = method == 'PUT'
+            ? await client.putUrl(connectUri)
+            : await client.getUrl(connectUri);
+        request.headers.set(HttpHeaders.hostHeader, signedHost);
+        request.headers.set(HttpHeaders.acceptHeader, '*/*');
+        if (contentType != null) {
+          request.headers.set(HttpHeaders.contentTypeHeader, contentType);
+        }
+        if (body != null && body.isNotEmpty) {
+          // MinIO (like AWS S3) rejects requests without Content-Length.
+          request.contentLength = body.length;
+          request.add(body);
+        }
+        final responseStream =
+            await request.close().timeout(const Duration(seconds: 120));
+        // Defense: package:http throws for statusCode < 100.
+        final statusCode = responseStream.statusCode;
+        if (statusCode < 100) {
+          throw WorkspaceServiceException(
+            'The file server returned an invalid response (HTTP $statusCode).',
+          );
+        }
+        final bytes = await responseStream
+            .fold<BytesBuilder>(
+              BytesBuilder(copy: false),
+              (builder, chunk) => builder..add(chunk),
+            )
+            .then((builder) => builder.takeBytes());
+        // HttpHeaders is not a Map — it has forEach(name, values).
+        final responseHeaders = <String, String>{};
+        responseStream.headers.forEach(
+          (name, values) => responseHeaders[name] = values.join(','),
+        );
+        return http.Response.bytes(
+          bytes,
+          responseStream.statusCode,
+          headers: responseHeaders,
+        );
+      } on SocketException {
+        throw WorkspaceServiceException(
+          'Could not reach the file server (10.0.2.2:${uri.port}). '
+          'Is MinIO running on the PC (port ${uri.port})?',
+        );
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    // Reachable host — plain package:http request.
+    if (method == 'PUT') {
+      return _client
+          .put(
+            uri,
+            headers: {'Content-Type': ?contentType},
+            body: body,
+          )
+          .timeout(const Duration(seconds: 120));
+    }
+    return _client.get(uri).timeout(const Duration(seconds: 120));
+  }
+
+  /// Downloads a presigned URL's bytes (same host-preserving transport as
+  /// the upload). Used when the signed host is internal and the browser
+  /// cannot reach it — the app fetches the file and opens it locally.
+  Future<Uint8List> fetchPresignedBytes(String presignedUrl) async {
+    final response = await _presignedRequest(
+      method: 'GET',
+      presignedUrl: presignedUrl,
+    );
+    debugPrint('FETCH PRESIGNED STATUS: ${response.statusCode}');
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      debugPrint('FETCH PRESIGNED BODY: ${response.body}');
+      throw WorkspaceServiceException(
+          'Could not download the file (HTTP ${response.statusCode}).');
+    }
+    return response.bodyBytes;
+  }
+
+  /// Step 3 of the presigned flow: resolve the download URL.
+  /// Handles BOTH response shapes:
+  ///   workspace: GetAssetDownloadUrlResponse (flat fields)
+  ///   avatar:    GetResponse { asset: {...}, download_url }
+  Future<WorkspaceAssetDownload?> _requestAssetDownloadUrl({
+    required String path,
+    String? assetId,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl$path'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('GET ASSET URL', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['asset'];
+      final nestedMap = nested is Map
+          ? Map<String, dynamic>.from(nested)
+          : const <String, dynamic>{};
+
+      final url = decoded['download_url'] ??
+          decoded['downloadUrl'] ??
+          decoded['url'] ??
+          nestedMap['download_url'] ??
+          nestedMap['downloadUrl'];
+      if (url == null) return null;
+      final text = url.toString().trim();
+      if (text.isEmpty) return null;
+
+      return WorkspaceAssetDownload(
+        assetId: (decoded['asset_id'] ??
+                decoded['assetId'] ??
+                nestedMap['id'] ??
+                assetId ??
+                '')
+            .toString(),
+        url: _asStorageUri(text).toString(),
+        fileName: (decoded['file_name'] ??
+                decoded['fileName'] ??
+                nestedMap['file_name'] ??
+                nestedMap['original_filename'] ??
+                '')
+            .toString(),
+        fileType: (decoded['file_type'] ??
+                decoded['fileType'] ??
+                nestedMap['mime_type'] ??
+                nestedMap['file_type'] ??
+                '')
+            .toString(),
+        sizeBytes: (decoded['size_bytes'] as num?)?.toInt() ??
+            (decoded['sizeBytes'] as num?)?.toInt() ??
+            (nestedMap['size_bytes'] as num?)?.toInt() ??
+            0,
+      );
+    } catch (e) {
+      debugPrint('GET ASSET URL ERROR: $e');
+      return null;
+    }
+  }
+
+  /// Upload a WORKSPACE asset (task material, workspace cover, submission
+  /// file). POST /api/v1/workspaces/{id}/assets/upload → PUT bytes.
   Future<WorkspaceTaskMaterial> uploadWorkspaceAsset({
     required String workspaceId,
     required String fileName,
@@ -1341,84 +2076,35 @@ class WorkspaceService {
       throw WorkspaceServiceException('Files must be 50MB or smaller.');
     }
 
-    try {
-      final headers = await _authHeaders();
-      final mime = mimeType.trim().isEmpty
-          ? 'application/octet-stream'
-          : mimeType.trim();
+    final mime = mimeType.trim().isEmpty
+        ? 'application/octet-stream'
+        : mimeType.trim();
 
-      final uri = Uri.parse(
-        '$baseUrl/api/v1/workspaces/$workspaceId/assets/upload',
+    // Gateway rejects anything outside the whitelist with 400.
+    if (!allowedWorkspaceMimeTypes.contains(mime)) {
+      throw WorkspaceServiceException(
+        'Unsupported file type ($mime) for workspace files.',
       );
-      debugPrint('UPLOAD ASSET URL REQUEST: $uri');
-      final response = await _client
-          .post(
-            uri,
-            headers: headers,
-            body: jsonEncode({
-              'mime_type': mime,
-              'size_bytes': bytes.length,
-              'original_filename': fileName.trim(),
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
+    }
 
-      _debugResponse('UPLOAD ASSET URL', response);
-      if (response.statusCode == 404 &&
-          response.body.toLowerCase().contains('page not found')) {
-        throw WorkspaceServiceException(
-          'File upload is not available on this server '
-          '(POST $uri returned 404). Pull the latest backend and restart the gateway.',
-        );
-      }
-      _ensureSuccess(response);
+    try {
+      final presigned = await _requestPresignedUploadUrl(
+        method: 'POST',
+        path: '/api/v1/workspaces/$workspaceId/assets/upload',
+        fileName: fileName.trim(),
+        mimeType: mime,
+        sizeBytes: bytes.length,
+        label: 'UPLOAD ASSET URL',
+      );
 
-      final decoded = _decodeMap(response);
-      final nested = decoded['asset'];
-      final nestedMap = nested is Map
-          ? Map<String, dynamic>.from(nested)
-          : decoded;
-
-      final assetId = (decoded['asset_id'] ??
-              decoded['assetId'] ??
-              nestedMap['id'] ??
-              nestedMap['asset_id'] ??
-              '')
-          .toString()
-          .trim();
-      final uploadUrl = (decoded['upload_url'] ??
-              decoded['uploadUrl'] ??
-              nestedMap['upload_url'] ??
-              '')
-          .toString()
-          .trim();
-
-      if (assetId.isEmpty || uploadUrl.isEmpty) {
-        throw WorkspaceServiceException(
-          'The server did not return an upload URL.',
-        );
-      }
-
-      final storageUri = Uri.parse(_rewriteStorageUrl(uploadUrl));
-      debugPrint('UPLOAD ASSET PUT: $storageUri');
-
-      final put = await _client
-          .put(
-            storageUri,
-            headers: {
-              'Content-Type': mime,
-            },
-            body: bytes,
-          )
-          .timeout(const Duration(seconds: 120));
-
-      debugPrint('UPLOAD ASSET PUT STATUS: ${put.statusCode}');
-      if (put.statusCode < 200 || put.statusCode >= 300) {
-        throw WorkspaceServiceException('Could not upload the file.');
-      }
+      await _putBytesToPresignedUrl(
+        uploadUrl: presigned.uploadUrl,
+        mimeType: mime,
+        bytes: bytes,
+      );
 
       return WorkspaceTaskMaterial(
-        assetId: assetId,
+        assetId: presigned.assetId,
         fileType: mime,
         fileName: fileName.trim(),
         sizeBytes: bytes.length,
@@ -1433,49 +2119,109 @@ class WorkspaceService {
     }
   }
 
-  Future<String?> getWorkspaceAssetDownloadUrl({
+  /// Upload the USER PHOTO with the exact same code path as workspace
+  /// assets — PUT /api/v1/users/avatar → { asset_id, upload_url } → PUT
+  /// bytes. Bind the returned asset id to the profile afterwards
+  /// (PATCH /api/v1/users with profile_image_id).
+  /// (If your AvatarService already does this, you can ignore this method —
+  /// it exists to prove both flows share one implementation.)
+  Future<WorkspaceTaskMaterial> uploadAvatarAsset({
+    required String fileName,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    if (bytes.isEmpty) {
+      throw WorkspaceServiceException('The file is empty.');
+    }
+
+    try {
+      final presigned = await _requestPresignedUploadUrl(
+        method: 'PUT',
+        path: '/api/v1/users/avatar',
+        fileName: fileName.trim(),
+        mimeType: mimeType.trim().isEmpty
+            ? 'application/octet-stream'
+            : mimeType.trim(),
+        sizeBytes: bytes.length,
+        label: 'UPLOAD AVATAR URL',
+      );
+
+      await _putBytesToPresignedUrl(
+        uploadUrl: presigned.uploadUrl,
+        mimeType: mimeType.trim().isEmpty
+            ? 'application/octet-stream'
+            : mimeType.trim(),
+        bytes: bytes,
+      );
+
+      return WorkspaceTaskMaterial(
+        assetId: presigned.assetId,
+        fileType: mimeType.trim(),
+        fileName: fileName.trim(),
+        sizeBytes: bytes.length,
+      );
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('UPLOAD AVATAR ERROR: $e');
+      throw WorkspaceServiceException('Could not upload the photo.');
+    }
+  }
+
+  /// Full download info for a workspace asset (same idea as the avatar
+  /// download-URL endpoint). Returns null when the asset can't be resolved.
+  Future<WorkspaceAssetDownload?> getWorkspaceAssetDownload({
     required String workspaceId,
     required String assetId,
   }) async {
     if (workspaceId.trim().isEmpty || assetId.trim().isEmpty) return null;
-
-    try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .get(
-            Uri.parse(
-              '$baseUrl/api/v1/workspaces/$workspaceId/assets/$assetId',
-            ),
-            headers: headers,
-          )
-          .timeout(const Duration(seconds: 15));
-
-      _debugResponse('GET ASSET URL', response);
-      _ensureSuccess(response);
-
-      final decoded = _decodeMap(response);
-      final nested = decoded['asset'];
-      final url = decoded['download_url'] ??
-          decoded['downloadUrl'] ??
-          decoded['url'] ??
-          (nested is Map ? nested['download_url'] : null);
-      if (url == null) return null;
-      final text = url.toString().trim();
-      if (text.isEmpty) return null;
-      return _rewriteStorageUrl(text);
-    } catch (e) {
-      debugPrint('GET ASSET URL ERROR: $e');
-      return null;
-    }
+    return _requestAssetDownloadUrl(
+      path: '/api/v1/workspaces/$workspaceId/assets/$assetId',
+      assetId: assetId,
+    );
   }
 
-  /// Android emulator cannot reach minio-service / localhost on the PC.
-  String _rewriteStorageUrl(String url) {
-    return url
-        .replaceAll('http://minio-service:9000', 'http://10.0.2.2:9000')
-        .replaceAll('https://minio-service:9000', 'http://10.0.2.2:9000')
-        .replaceAll('http://localhost:9000', 'http://10.0.2.2:9000')
-        .replaceAll('http://127.0.0.1:9000', 'http://10.0.2.2:9000');
+  /// Download URL for the CURRENT user's photo — GET /api/v1/users/avatar
+  /// → { asset: {...}, download_url } (documented in "Get Download profile
+  /// image URL", Step 1). No asset id needed — auth identifies the caller.
+  Future<String?> getMyAvatarDownloadUrl() async {
+    final info = await _requestAssetDownloadUrl(path: '/api/v1/users/avatar');
+    return info?.url;
+  }
+
+  /// Download URL for a USER PHOTO by asset id using the same helper:
+  /// GET /api/v1/users/avatar/url/{asset_id} → { asset, download_url }
+  Future<String?> getAvatarDownloadUrl(String assetId) async {
+    if (assetId.trim().isEmpty) return null;
+    final info = await _requestAssetDownloadUrl(
+      path: '/api/v1/users/avatar/url/${assetId.trim()}',
+      assetId: assetId,
+    );
+    return info?.url;
+  }
+
+  Future<String?> getWorkspaceAssetDownloadUrl({
+    required String workspaceId,
+    required String assetId,
+  }) async {
+    return (await getWorkspaceAssetDownload(
+      workspaceId: workspaceId,
+      assetId: assetId,
+    ))
+        ?.url;
+  }
+
+  /// Converts a gateway-returned presigned URL into a Uri — and ONLY that:
+  /// decodes '&amp;' (in case the gateway HTML-escaped the URL). The URL is
+  /// never rewritten: a SigV4 presigned URL signs the Host header
+  /// (X-Amz-SignedHeaders=host), so changing the host after signing is what
+  /// makes MinIO answer 403. Internal hosts are handled by the transport in
+  /// `_presignedRequest` (Host header kept, connection directed to
+  /// 10.0.2.2), exactly like the profile-photo flow.
+  Uri _asStorageUri(String url) {
+    return Uri.parse(url.replaceAll('&amp;', '&'));
   }
 
   // ============================================================
@@ -1723,11 +2469,20 @@ class WorkspaceService {
     final decoded = _decodeMap(response);
 
     final nested = decoded['workspace'];
-    if (nested is Map<String, dynamic>) {
-      return WorkspaceModel.fromJson(nested);
-    }
+    final WorkspaceModel model = nested is Map<String, dynamic>
+        ? WorkspaceModel.fromJson(nested)
+        : WorkspaceModel.fromJson(decoded);
 
-    return WorkspaceModel.fromJson(decoded);
+    // GetWorkspaceResponse carries caller_role next to workspace.
+    final roleRaw = decoded['caller_role'] ??
+        decoded['callerRole'] ??
+        decoded['role'];
+    if (roleRaw != null && roleRaw.toString().trim().isNotEmpty) {
+      return model.copyWith(
+        myRole: parseWorkspaceRole(roleRaw.toString()),
+      );
+    }
+    return model;
   }
 
   Map<String, dynamic> _decodeMap(http.Response response) {
@@ -1793,3 +2548,14 @@ class LocalWorkspaceService extends WorkspaceService {
   LocalWorkspaceService({super.client});
 }
 
+/// Result of step 1 of the presigned flow
+/// (GetUploadUrlResponse: { asset_id, upload_url, expires_at }).
+class _PresignedUploadUrl {
+  final String assetId;
+  final String uploadUrl;
+
+  const _PresignedUploadUrl({
+    required this.assetId,
+    required this.uploadUrl,
+  });
+}

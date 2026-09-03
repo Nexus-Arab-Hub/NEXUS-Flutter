@@ -1,12 +1,49 @@
 import 'package:flutter/material.dart';
 
+/// The gateway serializes int64/uint64 (and sometimes double) proto fields
+/// as JSON STRINGS (e.g. "size_bytes":"1015452"), and uses snake_case in
+/// some responses and camelCase in others. These parsers accept int, num,
+/// String, and null — never throw.
+int _asInt(dynamic value) {
+  if (value == null) return 0;
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) {
+    final t = value.trim();
+    if (t.isEmpty) return 0;
+    return int.tryParse(t) ?? (double.tryParse(t)?.toInt() ?? 0);
+  }
+  return 0;
+}
+
+double _asDouble(dynamic value) {
+  if (value == null) return 0;
+  if (value is num) return value.toDouble();
+  if (value is String) {
+    final t = value.trim();
+    if (t.isEmpty) return 0;
+    return double.tryParse(t) ?? 0;
+  }
+  return 0;
+}
+
+double? _asDoubleOrNull(dynamic value) {
+  if (value == null) return null;
+  if (value is num) return value.toDouble();
+  if (value is String) {
+    final t = value.trim();
+    if (t.isEmpty) return null;
+    return double.tryParse(t);
+  }
+  return null;
+}
+
 /// Status of a workspace/task, now the single source of truth for UI color —
 /// no color is ever read from the backend/JSON anymore.
 enum TaskStatus { active, archived }
 
 /// Caller's membership in a workspace. Comes from
-/// GET /api/v1/workspaces/{id}/role once the API is wired.
-/// Until then we set it locally: create → admin, join → member.
+/// GET /api/v1/workspaces/{id}/role or GetWorkspaceResponse.caller_role.
 enum WorkspaceRole { admin, moderator, member }
 
 WorkspaceRole parseWorkspaceRole(String? raw) {
@@ -23,7 +60,9 @@ dynamic _roleRaw(Map<String, dynamic> json) {
       json['member_role'] ??
       json['workspace_role'] ??
       json['my_role'] ??
-      json['myRole'];
+      json['myRole'] ??
+      json['caller_role'] ?? // GetWorkspaceResponse.caller_role
+      json['callerRole'];
   if (direct is Map) {
     return direct['role'] ??
         direct['name'] ??
@@ -82,6 +121,21 @@ String taskStatusLabel(TaskStatus status) {
     case TaskStatus.active:
       return 'Active';
   }
+}
+
+final RegExp _uuidLike = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+);
+
+/// True when [value] is a UUID asset id (e.g. cover_image_id) and not
+/// an http URL / asset path / local file path. UUID covers must be
+/// resolved through getWorkspaceAssetDownload() before display.
+bool isAssetIdLike(String value) {
+  final text = value.trim();
+  if (text.isEmpty) return false;
+  if (text.startsWith('http://') || text.startsWith('https://')) return false;
+  if (text.startsWith('assets/')) return false;
+  return _uuidLike.hasMatch(text);
 }
 
 class WorkspaceData {
@@ -172,6 +226,10 @@ class WorkspaceModel {
 
   /// Human-readable label for this workspace's status.
   String get statusLabel => taskStatusLabel(status);
+
+  /// True when imageUrl is a cover_image_id UUID (needs a download URL
+  /// request before it can be displayed).
+  bool get hasAssetCover => isAssetIdLike(imageUrl);
 
   /// Locally-created workspace (from the Create Workspace sheet).
   /// Nested academic fields are empty until a real backend create exists.
@@ -295,9 +353,7 @@ class WorkspaceModel {
       description: (json['description'] ?? '').toString(),
       department: (json['department'] ?? '').toString(),
       semester: (json['semester'] ?? '').toString(),
-      creditHours: (json['creditHours'] as num?)?.toInt() ??
-          (json['credit_hours'] as num?)?.toInt() ??
-          0,
+      creditHours: _asInt(json['creditHours'] ?? json['credit_hours']),
       status: archivedFlag
           ? TaskStatus.archived
           : _parseTaskStatus(json['status']?.toString()),
@@ -321,17 +377,19 @@ class WorkspaceModel {
           ? Schedule.fromJson(scheduleJson)
           : Schedule(day: '', startTime: '', endTime: ''),
       badge: badgeJson != null ? Badge.fromJson(badgeJson) : Badge(text: ''),
-      footer:
-          footerJson != null ? Footer.fromJson(footerJson) : Footer(type: '', text: ''),
-      grades: gradesJson != null ? Grades.fromJson(gradesJson) : Grades(overall: 0),
+      footer: footerJson != null
+          ? Footer.fromJson(footerJson)
+          : Footer(type: '', text: ''),
+      grades: gradesJson != null
+          ? Grades.fromJson(gradesJson)
+          : Grades(overall: 0),
       attendance: attendanceJson != null
           ? Attendance.fromJson(attendanceJson)
           : Attendance(attended: 0, totalLectures: 0, percentage: 0),
       room: (json['room'] ?? '').toString(),
-      studentsCount: (json['members_count'] as num?)?.toInt() ??
-          (json['membersCount'] as num?)?.toInt() ??
-          (json['studentsCount'] as num?)?.toInt() ??
-          0,
+      studentsCount: _asInt(json['members_count'] ??
+          json['membersCount'] ??
+          json['studentsCount']),
       assignments: asList(json['assignments'], Assignment.fromJson),
       quizzes: asList(json['quizzes'], Quiz.fromJson),
       resources: asList(json['resources'], Resource.fromJson),
@@ -380,11 +438,11 @@ class WorkspaceTaskMaterial {
               json['name'] ??
               '')
           .toString(),
-      sizeBytes: (json['size_bytes'] as num?)?.toInt() ??
-          (json['sizeBytes'] as num?)?.toInt() ??
-          (json['file_size'] as num?)?.toInt() ??
-          (json['byte_size'] as num?)?.toInt() ??
-          0,
+      sizeBytes: _asInt(json['size_bytes'] ??
+          json['sizeBytes'] ??
+          json['byte_size'] ??
+          json['byteSize'] ??
+          json['file_size']),
     );
   }
 }
@@ -500,16 +558,15 @@ class WorkspaceTask {
       description: (json['description'] ?? '').toString(),
       createdBy: (json['created_by'] ?? json['createdBy'] ?? '').toString(),
       deadline: deadline,
-      points: (json['points'] as num?)?.toInt() ?? 0,
+      points: _asInt(json['points']),
       visibility: (json['visibility'] ?? 'PUBLIC').toString(),
       // omitempty: missing is_delivered means false (draft)
       isDelivered: json['is_delivered'] == true || json['isDelivered'] == true,
       submissionStatus: submissionStatus,
       submitted: submitted,
-      commentsCount: (json['comments_count'] as num?)?.toInt() ??
-          (json['commentsCount'] as num?)?.toInt() ??
-          (json['comment_count'] as num?)?.toInt() ??
-          0,
+      commentsCount: _asInt(json['comments_count'] ??
+          json['commentsCount'] ??
+          json['comment_count']),
       materials: _parseTaskMaterials(json['materials'] ?? json['attachments']),
     );
   }
@@ -818,8 +875,8 @@ class Quiz {
       title: json['title'] ?? '',
       date: DateTime.parse(json['date']),
       completed: json['completed'] ?? false,
-      grade: (json['grade'] as num?)?.toDouble(),
-      totalGrade: (json['totalGrade'] as num?)?.toDouble() ?? 0,
+      grade: _asDoubleOrNull(json['grade']),
+      totalGrade: _asDouble(json['totalGrade']),
     );
   }
 }
@@ -884,11 +941,11 @@ class Grades {
 
   factory Grades.fromJson(Map<String, dynamic> json) {
     return Grades(
-      assignments: (json['assignments'] as num?)?.toDouble(),
-      quizzes: (json['quizzes'] as num?)?.toDouble(),
-      midterm: (json['midterm'] as num?)?.toDouble(),
-      finalExam: (json['final'] as num?)?.toDouble(),
-      overall: (json['overall'] as num?)?.toDouble() ?? 0,
+      assignments: _asDoubleOrNull(json['assignments']),
+      quizzes: _asDoubleOrNull(json['quizzes']),
+      midterm: _asDoubleOrNull(json['midterm']),
+      finalExam: _asDoubleOrNull(json['final']),
+      overall: _asDouble(json['overall']),
     );
   }
 }
@@ -944,8 +1001,195 @@ class Assignment {
       submissionDate: json['submissionDate'] == null
           ? null
           : DateTime.parse(json['submissionDate']),
-      grade: (json['grade'] as num?)?.toDouble(),
-      totalGrade: (json['totalGrade'] as num?)?.toDouble() ?? 0,
+      grade: _asDoubleOrNull(json['grade']),
+      totalGrade: _asDouble(json['totalGrade']),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// SUBMISSIONS
+// POST   /api/v1/tasks/{id}/submissions          submit
+// GET    /api/v1/tasks/{id}/submissions/me       my submission
+// GET    /api/v1/tasks/{id}/submissions          staff list
+// GET    /api/v1/submissions/{id}                details
+// PUT    /api/v1/submissions/{id}                re-submit
+// POST   /api/v1/submissions/{id}/grade          { grade, feedback }
+// ---------------------------------------------------------------------------
+
+/// One attachment on a submission (SubmissionAttachment).
+/// NOTE: the input field is file_size (task materials use size_bytes).
+class SubmissionAttachment {
+  final String id;
+  final String submissionId;
+  final String assetId;
+  final String fileType;
+  final String fileName;
+  final int fileSize;
+  final DateTime? uploadedAt;
+
+  const SubmissionAttachment({
+    this.id = '',
+    this.submissionId = '',
+    required this.assetId,
+    this.fileType = '',
+    this.fileName = '',
+    this.fileSize = 0,
+    this.uploadedAt,
+  });
+
+  /// SubmissionAttachmentInput: { asset_id, file_type, file_name, file_size }
+  Map<String, dynamic> toInputJson() => {
+        'asset_id': assetId,
+        'file_type': fileType,
+        'file_name': fileName,
+        'file_size': fileSize,
+      };
+
+  factory SubmissionAttachment.fromJson(Map<String, dynamic> json) {
+    DateTime? uploadedAt;
+    final raw = json['uploaded_at'] ?? json['uploadedAt'];
+    if (raw != null && raw.toString().isNotEmpty) {
+      uploadedAt = DateTime.tryParse(raw.toString())?.toLocal();
+    }
+    return SubmissionAttachment(
+      id: (json['id'] ?? '').toString(),
+      submissionId:
+          (json['submission_id'] ?? json['submissionId'] ?? '').toString(),
+      assetId: (json['asset_id'] ?? json['assetId'] ?? '').toString(),
+      fileType: (json['file_type'] ??
+              json['fileType'] ??
+              json['mime_type'] ??
+              '')
+          .toString(),
+      fileName: (json['file_name'] ??
+              json['fileName'] ??
+              json['original_filename'] ??
+              '')
+          .toString(),
+      fileSize: _asInt(json['file_size'] ??
+          json['fileSize'] ??
+          json['size_bytes']),
+      uploadedAt: uploadedAt,
+    );
+  }
+}
+
+/// TaskSubmission — status is one of DRAFT / SUBMITTED / GRADED / RETURNED.
+class TaskSubmission {
+  final String id;
+  final String taskId;
+  final String userId;
+  final String status;
+  final double grade;
+  final String feedback;
+  final String gradedBy;
+  final DateTime? submittedAt;
+  final DateTime? gradedAt;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final List<SubmissionAttachment> attachments;
+
+  const TaskSubmission({
+    required this.id,
+    required this.taskId,
+    required this.userId,
+    this.status = '',
+    this.grade = 0,
+    this.feedback = '',
+    this.gradedBy = '',
+    this.submittedAt,
+    this.gradedAt,
+    this.createdAt,
+    this.updatedAt,
+    this.attachments = const [],
+  });
+
+  bool get isSubmitted => status.toUpperCase() == 'SUBMITTED';
+  bool get isGraded => status.toUpperCase() == 'GRADED';
+  bool get isReturned => status.toUpperCase() == 'RETURNED';
+  bool get isDraft => status.toUpperCase() == 'DRAFT';
+
+  TaskSubmission copyWith({
+    String? status,
+    double? grade,
+    String? feedback,
+    String? gradedBy,
+    DateTime? gradedAt,
+    List<SubmissionAttachment>? attachments,
+  }) {
+    return TaskSubmission(
+      id: id,
+      taskId: taskId,
+      userId: userId,
+      status: status ?? this.status,
+      grade: grade ?? this.grade,
+      feedback: feedback ?? this.feedback,
+      gradedBy: gradedBy ?? this.gradedBy,
+      submittedAt: submittedAt,
+      gradedAt: gradedAt ?? this.gradedAt,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      attachments: attachments ?? this.attachments,
+    );
+  }
+
+  factory TaskSubmission.fromJson(Map<String, dynamic> json) {
+    DateTime? parseDate(dynamic raw) {
+      if (raw == null || raw.toString().isEmpty) return null;
+      return DateTime.tryParse(raw.toString())?.toLocal();
+    }
+
+    List<SubmissionAttachment> parseAttachments(dynamic raw) {
+      if (raw is! List) return const [];
+      return raw
+          .whereType<Map>()
+          .map(
+            (e) =>
+                SubmissionAttachment.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .toList();
+    }
+
+    return TaskSubmission(
+      id: (json['id'] ?? '').toString(),
+      taskId: (json['task_id'] ?? json['taskId'] ?? '').toString(),
+      userId: (json['user_id'] ?? json['userId'] ?? '').toString(),
+      status: (json['status'] ?? '').toString(),
+      grade: _asDouble(json['grade']),
+      feedback: (json['feedback'] ?? '').toString(),
+      gradedBy: (json['graded_by'] ?? json['gradedBy'] ?? '').toString(),
+      submittedAt: parseDate(json['submitted_at'] ?? json['submittedAt']),
+      gradedAt: parseDate(json['graded_at'] ?? json['gradedAt']),
+      createdAt: parseDate(json['created_at'] ?? json['createdAt']),
+      updatedAt: parseDate(json['updated_at'] ?? json['updatedAt']),
+      attachments: parseAttachments(json['attachments']),
+    );
+  }
+}
+
+/// GET /api/v1/tasks/{id}/submissions → { submissions, has_more }
+class SubmissionListResponse {
+  final List<TaskSubmission> submissions;
+  final bool hasMore;
+
+  SubmissionListResponse({
+    required this.submissions,
+    required this.hasMore,
+  });
+
+  factory SubmissionListResponse.fromJson(Map<String, dynamic> json) {
+    dynamic raw = json['submissions'] ?? json['data'];
+    if (raw is Map) {
+      raw = raw['submissions'] ?? raw['data'];
+    }
+    final list = raw is List ? raw : const [];
+    return SubmissionListResponse(
+      submissions: list
+          .whereType<Map>()
+          .map((e) => TaskSubmission.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      hasMore: json['has_more'] == true || json['hasMore'] == true,
     );
   }
 }

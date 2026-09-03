@@ -4,7 +4,6 @@ import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/edit_task_sheet.dart';
 import '../widgets/new_task_sheet.dart';
-import 'member_submission_management_screen.dart';
 import 'submission_management_screen.dart';
 import 'task_details_screen.dart';
 
@@ -206,7 +205,7 @@ class _TasksScreenState extends State<TasksScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => const NewTaskSheet(),
+      builder: (context) => NewTaskSheet(workspaceId: widget.workspace.id),
     );
 
     if (result == null || !mounted) return;
@@ -219,6 +218,7 @@ class _TasksScreenState extends State<TasksScreen> {
         deadline: result.deadline,
         points: result.points,
         visibility: result.visibility,
+        materials: result.materials,
       );
       if (!mounted) return;
 
@@ -242,6 +242,9 @@ class _TasksScreenState extends State<TasksScreen> {
             visibility: created.visibility.isEmpty
                 ? result.visibility
                 : created.visibility,
+            materials: created.materials.isEmpty
+                ? result.materials
+                : created.materials,
           ),
         );
         _tab = _TasksTab.all;
@@ -403,35 +406,7 @@ class _TasksScreenState extends State<TasksScreen> {
       );
       return;
     }
-    if (!_isStaff) {
-      await _openMemberSubmission(task);
-      return;
-    }
     await _openTaskDetails(task);
-  }
-
-  Future<void> _openMemberSubmission(WorkspaceTask task) async {
-    final result = await Navigator.push<MemberSubmissionResult>(
-      context,
-      MaterialPageRoute(
-        builder: (context) => MemberSubmissionManagementScreen(
-          workspace: widget.workspace,
-          task: task,
-        ),
-      ),
-    );
-
-    if (!mounted || result == null || !result.changed) return;
-
-    setState(() {
-      final index = _tasks.indexWhere((t) => t.id == task.id);
-      if (index != -1) {
-        _tasks[index] = _tasks[index].copyWith(
-          submitted: true,
-          submissionStatus: result.status,
-        );
-      }
-    });
   }
 
   Future<void> _openTaskDetails(WorkspaceTask task) async {
@@ -446,22 +421,92 @@ class _TasksScreenState extends State<TasksScreen> {
       ),
     );
 
-    if (!mounted || result == null) return;
+    if (!mounted) return;
 
-    if (result.delivered) {
-      if (!mounted) return;
-      setState(() {
-        final index = _tasks.indexWhere((t) => t.id == task.id);
-        if (index != -1) {
-          _tasks[index] = _tasks[index].copyWith(
-            isDelivered: true,
-            deliveredAt: DateTime.now(),
-          );
-        }
-      });
+    // ---------------------------------------------------------------------
+    // Submission state change: whatever happened on the details screen
+    // (member submitted / resubmitted, staff delivered), re-fetch the task
+    // from the server so the card badge shows the BACKEND's truth
+    // (SUBMITTED / GRADED / RETURNED / DRAFT) — not only what the pop
+    // result carried. Falls back to the pop result if the fetch fails.
+    // ---------------------------------------------------------------------
+    await _refreshTaskState(task.id, fallbackStatus: result?.status);
+    if (!mounted) return;
+
+    if (result != null && result.delivered) {
       _showMessage('Task delivered to members.');
-    } else if (!_isStaff && result.note != null && result.note!.isNotEmpty) {
+      return;
+    }
+
+    // Member returned with a submission note.
+    if (result != null &&
+        !_isStaff &&
+        result.note != null &&
+        result.note!.isNotEmpty) {
       _showMessage('Submission sent with your note.');
+    }
+  }
+
+  /// Re-fetches one task (GET /api/v1/tasks/{id}) after the details page
+  /// pops, and applies the fresh submission state to its card. Uses
+  /// [fallbackStatus] (the status the details screen popped) only when the
+  /// fetch fails or the backend returned no submission status.
+  Future<void> _refreshTaskState(
+    String taskId, {
+    String? fallbackStatus,
+  }) async {
+    String? resolvedStatus =
+        (fallbackStatus ?? '').trim().isEmpty ? null : fallbackStatus!.trim();
+
+    try {
+      final fresh = await _service.getTask(taskId);
+      if (!mounted) return;
+      if (fresh.submissionStatus.trim().isNotEmpty) {
+        resolvedStatus = fresh.submissionStatus.trim();
+      }
+      setState(() {
+        final index = _tasks.indexWhere((t) => t.id == taskId);
+        if (index == -1) {
+          _tasks.insert(0, fresh);
+          return;
+        }
+        final status = resolvedStatus?.toUpperCase() ?? '';
+        final submittedNow = fresh.submitted ||
+            status == 'SUBMITTED' ||
+            status == 'GRADED' ;
+        _tasks[index] = _tasks[index].copyWith(
+          isDelivered: fresh.isDelivered,
+          submitted: submittedNow,
+          submissionStatus: resolvedStatus ?? '',
+          deadline: fresh.deadline ?? _tasks[index].deadline,
+          points: fresh.points != 0 ? fresh.points : _tasks[index].points,
+          visibility: fresh.visibility.isEmpty
+              ? _tasks[index].visibility
+              : fresh.visibility,
+          commentsCount: fresh.commentsCount,
+          materials: fresh.materials.isEmpty
+              ? _tasks[index].materials
+              : fresh.materials,
+          deliveredAt: fresh.isDelivered
+              ? (fresh.deliveredAt ?? _tasks[index].deliveredAt)
+              : _tasks[index].deliveredAt,
+        );
+      });
+    } catch (_) {
+      // Server unreachable / task endpoint failed — fall back to the
+      // status the details screen returned on pop.
+      if (!mounted) return;
+      final status = resolvedStatus?.toUpperCase() ?? '';
+      if (status.isEmpty) return;
+      setState(() {
+        final index = _tasks.indexWhere((t) => t.id == taskId);
+        if (index == -1) return;
+        _tasks[index] = _tasks[index].copyWith(
+          submitted: status == 'SUBMITTED' ||
+              status == 'GRADED',
+          submissionStatus: resolvedStatus!,
+        );
+      });
     }
   }
 
@@ -949,9 +994,9 @@ class _TaskCard extends StatelessWidget {
       return Icons.check_circle_outline_rounded;
     }
     if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
-      return Icons.schedule_rounded;
+      return Icons.check_circle_rounded;
     }
-    return Icons.check_circle_rounded;
+    return Icons.schedule_rounded;
   }
 
   Color _statusIconColor() {
@@ -960,9 +1005,9 @@ class _TaskCard extends StatelessWidget {
       return const Color(0xFF2E7D32);
     }
     if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
-      return const Color(0xFF556066);
+      return const Color(0xFF7D0418);
     }
-    return const Color(0xFF7D0418);
+    return const Color(0xFF556066);
   }
 
   Widget _deliveredCard() {
@@ -2055,4 +2100,3 @@ const _months = [
 
 String _formatMonthDay(DateTime date) =>
     '${_months[date.toLocal().month - 1]} ${date.toLocal().day}';
-

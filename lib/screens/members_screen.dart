@@ -321,7 +321,7 @@ class _MembersScreenState extends State<MembersScreen> {
               child: Image.asset(
                 'assets/images/logo.jpeg',
                 height: 30,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             ),
             const Text(
@@ -785,7 +785,7 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<WorkspaceRole>(
-              value: _role,
+              initialValue: _role,
               decoration: InputDecoration(
                 filled: true,
                 fillColor: const Color(0xFFF4F3F6),

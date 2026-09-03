@@ -7,7 +7,6 @@ import 'package:mime/mime.dart';
 import '../services/auth_service.dart';
 import '../services/avatar_service.dart';
 import '../services/user_service.dart';
-import 'login_screen.dart';
 import 'delete_account_otp_screen.dart';
 
 class EditProfileScreen extends StatefulWidget {
