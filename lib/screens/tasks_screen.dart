@@ -124,6 +124,7 @@ class _TasksScreenState extends State<TasksScreen> {
         _scrollController.jumpTo(0);
       }
       _hydrateCommentCounts(data.tasks);
+      _hydrateSubmissionStates(data.tasks);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -165,6 +166,7 @@ class _TasksScreenState extends State<TasksScreen> {
         }
       });
       _hydrateCommentCounts(data.tasks);
+      _hydrateSubmissionStates(data.tasks);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _isLoadingMore = false);
@@ -173,6 +175,34 @@ class _TasksScreenState extends State<TasksScreen> {
       if (!mounted) return;
       setState(() => _isLoadingMore = false);
     }
+  }
+
+  /// MEMBER-BADGE TRUTH: the tasks list endpoint may omit each task's
+  /// submission state, so after every load we ask the submission endpoint
+  /// for each delivered task (GET /api/v1/tasks/{id}/submissions/me, in
+  /// parallel, best-effort). This keeps the card badges — and the To Do /
+  /// Submitted filter — correct without having to open every task.
+  Future<void> _hydrateSubmissionStates(List<WorkspaceTask> tasks) async {
+    if (_isStaff) return;
+    await Future.wait(tasks.map((task) async {
+      if (task.id.isEmpty || !task.isDelivered) return;
+      try {
+        final mine = await _service.getMySubmission(task.id);
+        if (!mounted || mine == null) return;
+        final status = mine.status.trim();
+        if (status.isEmpty) return;
+        setState(() {
+          final index = _tasks.indexWhere((t) => t.id == task.id);
+          if (index == -1) return;
+          _tasks[index] = _tasks[index].copyWith(
+            submitted: mine.isSubmitted || mine.isGraded || mine.isReturned,
+            submissionStatus: status,
+          );
+        });
+      } catch (_) {
+        // Best effort — the badge stays as the list reported it.
+      }
+    }));
   }
 
   // ---------------------------------------------------------------------------
@@ -189,13 +219,19 @@ class _TasksScreenState extends State<TasksScreen> {
       case _TasksTab.all:
         return source;
       case _TasksTab.todo:
-        // Staff: drafts (not delivered). Members: not submitted yet.
+        // Staff: drafts (not delivered). Members: NOT submitted yet (To Do).
         if (_isStaff) {
           return source.where((t) => !t.isDelivered).toList();
         }
         return source.where((t) => !t.isDone).toList();
       case _TasksTab.delivered:
-        return source.where((t) => t.isDelivered).toList();
+        // Staff: everything delivered. Members ("Submit"): only tasks the
+        // member has ALREADY submitted (SUBMITTED / GRADED / RETURNED) —
+        // a task that is not submitted yet lives in "To Do".
+        if (_isStaff) {
+          return source.where((t) => t.isDelivered).toList();
+        }
+        return source.where((t) => t.isDone).toList();
     }
   }
 
@@ -426,7 +462,9 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 
   bool _memberHasSubmitted(WorkspaceTask task) =>
-      task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED';
+      task.submitted ||
+      task.submissionStatus.toUpperCase() == 'SUBMITTED' ||
+      task.submissionStatus.toUpperCase() == 'RETURNED';
 
   bool _memberSubmissionGraded(WorkspaceTask task) =>
       task.submissionStatus.toUpperCase() == 'GRADED';
@@ -510,10 +548,29 @@ class _TasksScreenState extends State<TasksScreen> {
     String? resolvedStatus =
         (fallbackStatus ?? '').trim().isEmpty ? null : fallbackStatus!.trim();
 
+    // ---------------------------------------------------------------------
+    // GROUND TRUTH — MEMBER. Every time the details page pops, ask the
+    // submission endpoint directly (GET /api/v1/tasks/{id}/submissions/me).
+    // GET /tasks/{id} does NOT reliably include my_submission, so this
+    // call is what guarantees the badge always shows the true state
+    // (SUBMITTED / GRADED / RETURNED / DRAFT) — no matter how you entered
+    // or left the task. A non-null submission wins over everything.
+    // ---------------------------------------------------------------------
+    if (!_isStaff) {
+      try {
+        final mine = await _service.getMySubmission(taskId);
+        if (mine != null && mine.status.trim().isNotEmpty) {
+          resolvedStatus = mine.status.trim();
+        }
+      } catch (_) {
+        // Not fatal — fall through to task details / pop status below.
+      }
+    }
+
     try {
       final fresh = await _service.getTask(taskId);
       if (!mounted) return;
-      if (fresh.submissionStatus.trim().isNotEmpty) {
+      if (resolvedStatus == null && fresh.submissionStatus.trim().isNotEmpty) {
         resolvedStatus = fresh.submissionStatus.trim();
       }
       setState(() {
@@ -525,7 +582,8 @@ class _TasksScreenState extends State<TasksScreen> {
         final status = resolvedStatus?.toUpperCase() ?? '';
         final submittedNow = fresh.submitted ||
             status == 'SUBMITTED' ||
-            status == 'GRADED';
+            status == 'GRADED' ||
+            status == 'RETURNED';
         _tasks[index] = _tasks[index].copyWith(
           isDelivered: fresh.isDelivered,
           submitted: submittedNow,
@@ -554,7 +612,9 @@ class _TasksScreenState extends State<TasksScreen> {
         final index = _tasks.indexWhere((t) => t.id == taskId);
         if (index == -1) return;
         _tasks[index] = _tasks[index].copyWith(
-          submitted: status == 'SUBMITTED' || status == 'GRADED',
+          submitted: status == 'SUBMITTED' ||
+              status == 'GRADED' ||
+              status == 'RETURNED',
           submissionStatus: resolvedStatus!,
         );
       });
@@ -574,7 +634,7 @@ class _TasksScreenState extends State<TasksScreen> {
       try {
         final items = await _service.listTaskComments(task.id);
         if (!mounted) return;
-        final count = items.where((c) => !c.isPrivate).length;
+        final count = items.where((c) => _isStaff || !c.isPrivate).length;
         setState(() {
           _commentCounts[task.id] = count;
           final index = _tasks.indexWhere((t) => t.id == task.id);
@@ -741,8 +801,9 @@ class _TasksScreenState extends State<TasksScreen> {
         itemBuilder: (context, index) {
           final tab = _tabs[index];
           final isSelected = _tab == tab;
-          // Staff: All Tasks / Draft / Delivered
-          // Member: All Tasks / To Do / Submit
+          // Staff:   All Tasks / Draft / Delivered
+          // Member:  All Tasks / To Do (NOT submitted yet) /
+          //          Submit (ALREADY submitted: SUBMITTED / GRADED / RETURNED)
           final String label;
           if (index == 1) {
             label = _isStaff ? 'Draft' : 'To Do';
@@ -892,6 +953,11 @@ class _TasksScreenState extends State<TasksScreen> {
             : 'No pending tasks for you right now.';
         break;
       case _TasksTab.delivered:
+        heading = _isStaff ? 'No tasks yet' : 'Nothing here yet';
+        copy = _isStaff
+            ? 'Create your first task to get started.'
+            : 'Tasks you have submitted will appear here.';
+        break;
       case _TasksTab.all:
         heading = _isStaff ? 'No tasks yet' : 'Nothing here yet';
         copy = _isStaff
@@ -987,8 +1053,9 @@ class _TaskCard extends StatelessWidget {
 
   bool get _isDelivered => task.isDelivered;
 
+  /// Deadline is today (any card type — the red highlight in
+  /// [_deadlineBadge] and the left bar on draft cards).
   bool get _isDueToday =>
-      !_isDelivered &&
       task.deadline != null &&
       _isSameDay(task.deadline!, DateTime.now());
 
@@ -998,8 +1065,10 @@ class _TaskCard extends StatelessWidget {
     if (isStaff) return false;
     if (!_isDelivered) return false;
     final status = task.submissionStatus.toUpperCase();
-    final hasSubmitted =
-        status == 'SUBMITTED' || task.submitted || status == 'GRADED';
+    final hasSubmitted = status == 'SUBMITTED' ||
+        status == 'GRADED' ||
+        status == 'RETURNED' ||
+        task.submitted;
     if (!hasSubmitted) return false;
     if (status == 'GRADED') return false; // locked once graded
     if (task.deadline != null &&
@@ -1076,7 +1145,7 @@ class _TaskCard extends StatelessWidget {
     if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
       return const Color(0xFF7D0418);
     }
-    return const Color(0xFF556066);
+    return const Color(0xFF7D0418);
   }
 
   Widget _deliveredCard() {
@@ -1088,6 +1157,12 @@ class _TaskCard extends StatelessWidget {
           Row(
             children: [
               _visibilityBadge(background: const Color(0xFFE9E8EB)),
+              const SizedBox(width: 8),
+              // Deadline box — shown in EVERY role, right next to the
+              // Public/Private box, so the due date is visible at a glance
+              // (highlights "Today" when the deadline is today; hidden when
+              // the task has no deadline).
+              _deadlineBadge(),
               const SizedBox(width: 8),
               _badge(
                 text: _statusText(),
@@ -1558,7 +1633,10 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       _isMine(comment) || widget.isStaff;
 
   List<WorkspaceTaskComment> get _visible {
-    final items = _comments.where((c) => !c.isPrivate).toList();
+    // Staff see EVERY comment — including members' private notes to the
+    // admins (is_private=true). Members see public comments only.
+    final items =
+        _comments.where((c) => widget.isStaff || !c.isPrivate).toList();
     items.sort((a, b) {
       final aDate = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
       final bDate = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -1599,7 +1677,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
         _comments = items;
         _loading = false;
       });
-      widget.onCount(items.where((c) => !c.isPrivate).length);
+      widget.onCount(items.where((c) => widget.isStaff || !c.isPrivate).length);
       _resolveNames(items);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -1633,7 +1711,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
         _controller.clear();
         _sending = false;
       });
-      widget.onCount(_comments.where((c) => !c.isPrivate).length);
+      widget.onCount(_comments.where((c) => widget.isStaff || !c.isPrivate).length);
       _resolveNames([created]);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -1714,7 +1792,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       setState(() {
         _comments = _comments.where((c) => c.id != comment.id).toList();
       });
-      widget.onCount(_comments.where((c) => !c.isPrivate).length);
+      widget.onCount(_comments.where((c) => widget.isStaff || !c.isPrivate).length);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -1979,6 +2057,27 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                           ),
                         ),
                       ),
+                      if (comment.isPrivate) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFE7CC),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            'Private',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFB45309),
+                            ),
+                          ),
+                        ),
+                      ],
                       Text(
                         _commentTime(comment),
                         style: const TextStyle(

@@ -12,9 +12,9 @@ import '../services/workspace_service.dart';
 /// Result returned when a task's details page pops.
 ///
 /// - [delivered]: true when a staff user delivered the task.
-/// - [note]: the member's note, or null when not submitting.
-///   NOTE: the backend's SubmitTaskRequest has NO note field — this is
-///   client-side only until the backend adds one.
+/// - [note]: no longer populated — the note is posted to the backend as a
+///   PRIVATE comment on the task (POST /tasks/{id}/comments,
+///   is_private=true) at submit time, so it does not ride the pop result.
 /// - [status]: the member's submission status after submit/update
 ///   (SUBMITTED / GRADED / RETURNED / DRAFT), so the Tasks list can
 ///   refresh the card badge on pop.
@@ -45,9 +45,17 @@ class _PendingUpload {
 /// MEMBER:
 ///   • GET  /api/v1/tasks/{id}/submissions/me   → my submission (+ status)
 ///   • POST /api/v1/tasks/{id}/submissions      → submit
-///   • PUT  /api/v1/submissions/{id}            → update (when RETURNED/DRAFT)
+///   • PUT  /api/v1/submissions/{id}            → update (when RETURNED/DRAFT,
+///                                                ONLY while the deadline is
+///                                                still open — attachments
+///                                                can be added/removed after
+///                                                submitting until then)
+///   • POST /api/v1/tasks/{id}/comments         → the note = PRIVATE comment
+///                                                visible to task admins only
 ///   • POST /api/v1/workspaces/{id}/assets/upload → every attachment
 ///   • GET  /api/v1/workspaces/{id}/assets/{id} → open/download any file
+///                                                (task materials AND the
+///                                                member's own submission files)
 ///
 /// STAFF (ADMIN / MODERATOR):
 ///   • POST /api/v1/tasks/{id}  → deliver / publish
@@ -124,12 +132,12 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   }
 
   void _pop() {
-    final note = _noteController.text.trim();
     Navigator.pop(
       context,
       TaskDetailsResult(
         delivered: _delivered,
-        note: note.isEmpty ? null : note,
+        // Note is consumed at submit time (posted as a private comment to
+        // the admins) — never carry it on back-navigation.
         status: _mySubmission?.status,
       ),
     );
@@ -204,20 +212,33 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     }
   }
 
+  /// Deadline still open? Updating an EXISTING submission (adding/removing
+  /// attachments) is only allowed while the deadline has not passed.
+  bool get _deadlinePassed =>
+      _task.deadline != null && _task.deadline!.isBefore(DateTime.now());
+
   bool get _canResubmit =>
       _mySubmission != null &&
       (_mySubmission!.isReturned || _mySubmission!.isDraft);
 
+  /// Submission locked when:
+  ///  - a submission already exists AND the deadline has passed (the user
+  ///    asked: the member may update the attachments after submitting only
+  ///    while the deadline is still open), or
+  ///  - the existing submission is SUBMITTED / GRADED (awaiting feedback).
+  /// First-time submissions after the deadline are still attempted — the
+  /// backend is the final judge for late submissions.
   bool get _submissionLocked {
     final s = _mySubmission;
     if (s == null) return false;
+    if (_deadlinePassed) return true; // updates only while deadline open
     return !_canResubmit; // SUBMITTED or GRADED → locked
   }
 
   Future<void> _submitTask() async {
     if (_submitting) return;
 
-    // First submission requires at least one file (notes are not sent yet).
+    // First submission requires at least one file.
     if (_mySubmission == null && _pending.isEmpty) {
       _showMessage('Add at least one file before submitting.');
       return;
@@ -225,6 +246,11 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     if (_submissionLocked) return;
 
     setState(() => _submitting = true);
+
+    // The note is NOT part of the submission payload — it is posted right
+    // after a successful submit/update as a PRIVATE comment to the task
+    // admins (POST /api/v1/tasks/{id}/comments with is_private=true).
+    final note = _noteController.text.trim();
 
     try {
       // 1) Upload every picked file through the presigned flow
@@ -268,6 +294,27 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       }
 
       if (!mounted) return;
+
+      // -------------------------------------------------------------------
+      // Deliver the note: private comment to the task admins. Best effort —
+      // a note failure never fails the submission itself; it just appends
+      // a warning to the success message.
+      // -------------------------------------------------------------------
+      var noteDelivered = false;
+      if (note.isNotEmpty) {
+        try {
+          await _service.addTaskComment(
+            taskId: _task.id,
+            content: note,
+            isPrivate: true,
+          );
+          noteDelivered = true;
+        } catch (_) {
+          // Non-fatal — handled in the message below.
+        }
+      }
+      if (!mounted) return;
+
       setState(() {
         _mySubmission = result;
         _pending.clear();
@@ -275,15 +322,22 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         _noteController.clear();
       });
 
+      final String statusMessage;
       if (result.isGraded) {
-        _showMessage('Submitted — graded ${result.grade}.');
+        statusMessage = 'Submitted — graded ${_formatGrade(result.grade)}.';
       } else if (result.isReturned) {
-        _showMessage('Submission returned by your instructor. Update it.');
+        statusMessage = 'Submission returned by your instructor. Update it.';
       } else if (result.isDraft) {
-        _showMessage('Draft saved.');
+        statusMessage = 'Draft saved.';
       } else {
-        _showMessage('Submission sent.');
+        statusMessage = 'Submission sent.';
       }
+      final String message = note.isEmpty
+          ? statusMessage
+          : (noteDelivered
+              ? '$statusMessage Your note was delivered to the instructor.'
+              : '$statusMessage Your note could not be posted.');
+      _showMessage(message);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _submitting = false);
@@ -356,7 +410,8 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       if (mounted && result.type != ResultType.done) {
         _showMessage(
           'Downloaded to ${file.path}\n'
-          'Could not open it automatically (${result.message ?? 'unknown error'}).',
+          'Could not open it automatically '
+          '(${result.message.isEmpty ? 'unknown error' : result.message}).',
         );
       }
     } on WorkspaceServiceException catch (e) {
@@ -810,6 +865,41 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
               ),
           ],
 
+          // Deadline notice — the member may only update the submission
+          // while the deadline is still open.
+          if (_mySubmission != null && _deadlinePassed) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFE7CC),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.lock_clock_outlined,
+                    size: 15,
+                    color: Color(0xFFB45309),
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'The deadline has passed — this submission can no '
+                      'longer be updated.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFFB45309),
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
           // Upload box — hidden when the submission is locked
           if (!_submissionLocked) ...[
             const SizedBox(height: 14),
@@ -1028,7 +1118,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Note is kept on this screen only — the backend has no note field yet.',
+          'Posted as a private comment to the task admins when you submit.',
           style: TextStyle(fontSize: 11, color: Color(0xFF838786)),
         ),
       ],
@@ -1078,6 +1168,8 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       label = 'Submitted — Graded';
     } else if (submission.isSubmitted) {
       label = 'Submitted — Awaiting Feedback';
+    } else if (_deadlinePassed) {
+      label = 'Deadline Passed';
     } else {
       label = 'Update Submission';
     }

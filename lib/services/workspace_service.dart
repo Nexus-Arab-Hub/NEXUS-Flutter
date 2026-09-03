@@ -37,6 +37,20 @@ class WorkspaceAssetDownload {
   });
 }
 
+/// The gateway serializes int64 fields as JSON strings
+/// (e.g. "size_bytes":"1015452"). Accepts int / num / String / null.
+int _asInt(dynamic value) {
+  if (value == null) return 0;
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) {
+    final t = value.trim();
+    if (t.isEmpty) return 0;
+    return int.tryParse(t) ?? (double.tryParse(t)?.toInt() ?? 0);
+  }
+  return 0;
+}
+
 class WorkspaceService {
   // Android Emulator -> Windows PC (same gateway as AvatarService)
   static const String baseUrl = 'http://10.0.2.2:8080';
@@ -2047,10 +2061,9 @@ class WorkspaceService {
                 nestedMap['file_type'] ??
                 '')
             .toString(),
-        sizeBytes: (decoded['size_bytes'] as num?)?.toInt() ??
-            (decoded['sizeBytes'] as num?)?.toInt() ??
-            (nestedMap['size_bytes'] as num?)?.toInt() ??
-            0,
+        sizeBytes: _asInt(decoded['size_bytes'] ??
+            decoded['sizeBytes'] ??
+            nestedMap['size_bytes']),
       );
     } catch (e) {
       debugPrint('GET ASSET URL ERROR: $e');
@@ -2230,7 +2243,8 @@ class WorkspaceService {
   // POST   /api/v1/tasks/{id}/comments          { content, is_private }
   // PUT    /api/v1/task-comments/{id}           { content }
   // DELETE /api/v1/task-comments/{id}
-  // Private comments are not shown in the app — always send false.
+  // is_private=true → the member's "note": posted to the task admins only
+  // (members never see it in the Comments sheet — we list only public).
   // ============================================================
 
   Future<List<WorkspaceTaskComment>> listTaskComments(
@@ -2281,6 +2295,7 @@ class WorkspaceService {
   Future<WorkspaceTaskComment> addTaskComment({
     required String taskId,
     required String content,
+    bool isPrivate = false,
   }) async {
     try {
       final headers = await _authHeaders();
@@ -2291,7 +2306,7 @@ class WorkspaceService {
             headers: headers,
             body: jsonEncode({
               'content': content.trim(),
-              'is_private': false,
+              'is_private': isPrivate,
             }),
           )
           .timeout(const Duration(seconds: 15));
