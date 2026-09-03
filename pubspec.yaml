@@ -39,6 +39,7 @@ dependencies:
   jwt_decoder: ^2.0.1
   file_picker: ^8.1.4
   url_launcher: ^6.3.0
+  shared_preferences: ^2.5.5
 
   
   grpc: ^4.0.1                     

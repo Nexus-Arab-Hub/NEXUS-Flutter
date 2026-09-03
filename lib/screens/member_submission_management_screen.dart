@@ -629,14 +629,7 @@ class _MemberSubmissionManagementScreenState
         title: Stack(
           alignment: Alignment.center,
           children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Image.asset(
-                'assets/images/logo.jpeg',
-                height: 30,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
-            ),
+
             Text(
               staff ? 'Submissions' : 'Task Details',
               style: const TextStyle(

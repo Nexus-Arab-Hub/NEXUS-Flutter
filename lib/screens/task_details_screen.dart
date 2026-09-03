@@ -44,14 +44,20 @@ class _PendingUpload {
 ///
 /// MEMBER:
 ///   • GET  /api/v1/tasks/{id}/submissions/me   → my submission (+ status)
-///   • POST /api/v1/tasks/{id}/submissions      → submit
-///   • PUT  /api/v1/submissions/{id}            → update (when RETURNED/DRAFT,
-///                                                ONLY while the deadline is
-///                                                still open — attachments
-///                                                can be added/removed after
-///                                                submitting until then)
+///   • POST /api/v1/tasks/{id}/submissions      → submit (FIRST submission
+///                                                ONLY — once submitted this
+///                                                page is READ-ONLY; adding /
+///                                                removing attachments after
+///                                                submitting happens on the
+///                                                dedicated Edit-Submission
+///                                                screen, member ⋮ menu)
 ///   • POST /api/v1/tasks/{id}/comments         → the note = PRIVATE comment
-///                                                visible to task admins only
+///                                                visible to task admins only;
+///                                                the note is written ONLY
+///                                                before the first submission —
+///                                                afterwards it is shown
+///                                                read-only (the member's own
+///                                                note to the instructor)
 ///   • POST /api/v1/workspaces/{id}/assets/upload → every attachment
 ///   • GET  /api/v1/workspaces/{id}/assets/{id} → open/download any file
 ///                                                (task materials AND the
@@ -93,6 +99,11 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   bool _loadingSubmission = false;
   bool _submitting = false;
   final List<_PendingUpload> _pending = [];
+
+  /// The note the member wrote when they submitted (posted as a private
+  /// comment to the admins). Shown read-only after submission — the note
+  /// field is only offered BEFORE the first submission.
+  String? _postedNote;
 
   bool get _isStaff => widget.isStaff;
 
@@ -158,9 +169,18 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     setState(() => _loadingSubmission = true);
     try {
       final mine = await _service.getMySubmission(_task.id);
+      // Also fetch the note the member wrote at submission time
+      // (private comment to the admins) — best effort.
+      String? note;
+      try {
+        note = await _service.getMyPostedNote(_task.id);
+      } catch (_) {
+        note = null;
+      }
       if (!mounted) return;
       setState(() {
         _mySubmission = mine;
+        _postedNote = note;
         _loadingSubmission = false;
       });
     } catch (_) {
@@ -217,29 +237,21 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   bool get _deadlinePassed =>
       _task.deadline != null && _task.deadline!.isBefore(DateTime.now());
 
-  bool get _canResubmit =>
-      _mySubmission != null &&
-      (_mySubmission!.isReturned || _mySubmission!.isDraft);
-
-  /// Submission locked when:
-  ///  - a submission already exists AND the deadline has passed (the user
-  ///    asked: the member may update the attachments after submitting only
-  ///    while the deadline is still open), or
-  ///  - the existing submission is SUBMITTED / GRADED (awaiting feedback).
-  /// First-time submissions after the deadline are still attempted — the
-  /// backend is the final judge for late submissions.
-  bool get _submissionLocked {
-    final s = _mySubmission;
-    if (s == null) return false;
-    if (_deadlinePassed) return true; // updates only while deadline open
-    return !_canResubmit; // SUBMITTED or GRADED → locked
-  }
+  /// Editing on THIS page ends with the first submission: once a submission
+  /// exists the details screen shows it read-only. Updating attachments
+  /// after submitting (while the deadline is open and not graded) happens
+  /// on the dedicated Edit-Submission screen (member ⋮ menu).
+  bool get _submissionLocked => _mySubmission != null;
 
   Future<void> _submitTask() async {
     if (_submitting) return;
 
+    // This page only ever sends the FIRST submission. Afterwards it is
+    // read-only — updates go through the Edit-Submission screen.
+    if (_mySubmission != null) return;
+
     // First submission requires at least one file.
-    if (_mySubmission == null && _pending.isEmpty) {
+    if (_pending.isEmpty) {
       _showMessage('Add at least one file before submitting.');
       return;
     }
@@ -248,8 +260,9 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     setState(() => _submitting = true);
 
     // The note is NOT part of the submission payload — it is posted right
-    // after a successful submit/update as a PRIVATE comment to the task
-    // admins (POST /api/v1/tasks/{id}/comments with is_private=true).
+    // after a successful submit as a PRIVATE comment to the task admins
+    // (POST /api/v1/tasks/{id}/comments with is_private=true). It is sent
+    // only once: the first (and only) submission from this page.
     final note = _noteController.text.trim();
 
     try {
@@ -273,25 +286,12 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         );
       }
 
-      // 2) Keep the existing attachments (backend sets the whole list),
-      //    then submit or update.
-      final all = <SubmissionAttachment>[
-        ...?_mySubmission?.attachments,
-        ...uploaded,
-      ];
-
-      final TaskSubmission result;
-      if (_mySubmission == null || _mySubmission!.id.isEmpty) {
-        result = await _service.submitTask(
-          taskId: _task.id,
-          attachments: all,
-        );
-      } else {
-        result = await _service.updateSubmission(
-          submissionId: _mySubmission!.id,
-          attachments: all,
-        );
-      }
+      // 2) POST the submission with the freshly uploaded attachments
+      //    (first submission only — no PUT on this page).
+      final TaskSubmission result = await _service.submitTask(
+        taskId: _task.id,
+        attachments: uploaded,
+      );
 
       if (!mounted) return;
 
@@ -320,6 +320,10 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         _pending.clear();
         _submitting = false;
         _noteController.clear();
+        // Show the note the member just wrote (read-only card) right away:
+        // the screen is now locked and the note was just delivered as a
+        // private comment to the admins.
+        if (note.isNotEmpty) _postedNote = note;
       });
 
       final String statusMessage;
@@ -564,14 +568,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         title: Stack(
           alignment: Alignment.center,
           children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Image.asset(
-                'assets/images/logo.jpeg',
-                height: 30,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
-            ),
+
             const Text(
               'Task Details',
               style: TextStyle(
@@ -601,7 +598,15 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                   _myWorkSection(),
                 ],
                 const SizedBox(height: 24),
-                if (!_isStaff) _noteInput(),
+                // The note can only be written BEFORE the first submission.
+                // After submitting it is shown read-only (the note becomes
+                // a private comment to the admins at submit time).
+                if (!_isStaff && _mySubmission == null) _noteInput(),
+                if (!_isStaff &&
+                    _mySubmission != null &&
+                    _postedNote != null &&
+                    _postedNote!.trim().isNotEmpty)
+                  _postedNoteCard(),
                 if (!_isStaff) const SizedBox(height: 16),
                 _primaryAction(),
               ],
@@ -847,6 +852,20 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
               ],
             ],
           ),
+
+          // Files can still be added/removed while the deadline is open and
+          // the submission is not graded — but only from the dedicated
+          // Edit Submission page (⋮ menu on the task list), never here.
+          if (submission != null &&
+              !submission.isGraded &&
+              !_deadlinePassed) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'To update your files, use "Edit Submission" from the '
+              'task menu (⋮).',
+              style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
+            ),
+          ],
 
           // Grade + feedback
           if (submission != null && submission.isGraded) ...[
@@ -1125,6 +1144,41 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     );
   }
 
+  /// The note the member wrote at submission time — read-only, because a
+  /// note can only be sent with the first submission (private comment).
+  Widget _postedNoteCard() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Your note to the instructor',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: Color(0xFF1A1C1E),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF4F3F6),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            _postedNote!,
+            style: const TextStyle(
+              fontSize: 14,
+              height: 1.4,
+              color: Color(0xFF1D262E),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _primaryAction() {
     if (_isStaff) {
       return SizedBox(
@@ -1159,19 +1213,20 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       );
     }
 
-    // Member
+    // Member — once submitted this page is read-only, so the button is
+    // just a status label. (Updating the attachments while the deadline is
+    // open happens on the dedicated Edit-Submission screen, member ⋮ menu.)
     final submission = _mySubmission;
     final String label;
     if (submission == null) {
       label = 'Submit Task';
     } else if (submission.isGraded) {
       label = 'Submitted — Graded';
-    } else if (submission.isSubmitted) {
-      label = 'Submitted — Awaiting Feedback';
     } else if (_deadlinePassed) {
       label = 'Deadline Passed';
     } else {
-      label = 'Update Submission';
+      // SUBMITTED / RETURNED / DRAFT, deadline open — still read-only here.
+      label = 'Submitted';
     }
 
     return SizedBox(

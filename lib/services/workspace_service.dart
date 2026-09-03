@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
@@ -197,6 +198,44 @@ class WorkspaceService {
 
   final http.Client _client;
   final TokenStorage _tokenStorage = TokenStorage();
+
+  /// Notes the CURRENT member posted on tasks (private comment to the
+  /// admins), kept client-side: taskId → note text. The comments list
+  /// endpoint may not return private comments to members, so this cache is
+  /// what lets the author re-read their note after submitting.
+  static final Map<String, String> _postedNotes = {};
+
+  /// SharedPreferences key prefix for the same data — the note survives an
+  /// app restart, even when the backend keeps private comments away from
+  /// members (the in-memory [_postedNotes] map alone would be lost).
+  static const String _postedNotePrefsPrefix = 'member_posted_note_';
+
+  /// Records a posted note both in memory and in SharedPreferences.
+  static Future<void> _rememberPostedNote(String taskId, String note) async {
+    final text = note.trim();
+    if (text.isEmpty) return;
+    _postedNotes[taskId] = text;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('$_postedNotePrefsPrefix$taskId', text);
+    } catch (_) {
+      // Non-fatal: the in-memory cache still covers this session.
+    }
+  }
+
+  /// Reads a locally remembered note (memory first, then SharedPreferences).
+  static Future<String?> _cachedPostedNote(String taskId) async {
+    final text = _postedNotes[taskId];
+    if (text != null && text.trim().isNotEmpty) return text.trim();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.getString('$_postedNotePrefsPrefix$taskId');
+      if (stored != null && stored.trim().isNotEmpty) return stored.trim();
+    } catch (_) {
+      // Non-fatal.
+    }
+    return null;
+  }
 
   WorkspaceService({
     http.Client? client,
@@ -1735,6 +1774,21 @@ class WorkspaceService {
       _debugResponse('GRADE SUBMISSION', response);
       _ensureSuccess(response);
 
+      // Some gateways answer 200 with an empty body after a successful
+      // grade — build the graded state from what we sent, so the UI can
+      // still flip the card to GRADED.
+      if (response.body.trim().isEmpty) {
+        return TaskSubmission(
+          id: submissionId,
+          taskId: '',
+          userId: '',
+          status: 'GRADED',
+          grade: grade,
+          feedback: feedback.trim(),
+          gradedAt: DateTime.now(),
+        );
+      }
+
       return _parseSubmission(response);
     } on WorkspaceServiceException {
       rethrow;
@@ -1843,7 +1897,9 @@ class WorkspaceService {
               errText.contains('file name') ||
               errText.contains('required'));
       if (!isFileNameProblem) {
-        throw WorkspaceServiceException(_extractError(response));
+        throw WorkspaceServiceException(
+          _friendlyFileServiceError(_extractError(response)),
+        );
       }
       debugPrint(
         '$label: gateway rejected file key "$key" '
@@ -1857,7 +1913,7 @@ class WorkspaceService {
       throw WorkspaceServiceException(
         'Could not request the upload link '
         '(HTTP ${response?.statusCode ?? 'no response'}): '
-        '${response == null ? 'the server did not respond' : _extractError(response)}',
+        '${response == null ? 'the server did not respond' : _friendlyFileServiceError(_extractError(response))}',
       );
     }
 
@@ -2013,6 +2069,7 @@ class WorkspaceService {
   Future<WorkspaceAssetDownload?> _requestAssetDownloadUrl({
     required String path,
     String? assetId,
+    bool strict = false,
   }) async {
     try {
       final headers = await _authHeaders();
@@ -2024,7 +2081,20 @@ class WorkspaceService {
           .timeout(const Duration(seconds: 15));
 
       _debugResponse('GET ASSET URL', response);
-      _ensureSuccess(response);
+
+      if (strict) {
+        // Workspace downloads: surface the REAL server error (e.g. the
+        // gateway's "rpc error ... connection refused" when a backend
+        // microservice is down) instead of a generic "could not resolve".
+        try {
+          _ensureSuccess(response);
+        } on WorkspaceServiceException catch (e) {
+          throw WorkspaceServiceException(_friendlyFileServiceError(e.message));
+        }
+      } else if (response.statusCode < 200 || response.statusCode >= 300) {
+        // Avatar path (soft): any failure just means "no photo".
+        return null;
+      }
 
       final decoded = _decodeMap(response);
       final nested = decoded['asset'];
@@ -2065,8 +2135,17 @@ class WorkspaceService {
             decoded['sizeBytes'] ??
             nestedMap['size_bytes']),
       );
+    } on WorkspaceServiceException {
+      if (strict) rethrow; // let the screen show the server's real error
+      return null; // avatar path: "no photo" — soft
     } catch (e) {
       debugPrint('GET ASSET URL ERROR: $e');
+      if (strict) {
+        throw WorkspaceServiceException(
+          'Could not load the file info from the server. '
+          'Check that the backend services are running.',
+        );
+      }
       return null;
     }
   }
@@ -2193,6 +2272,7 @@ class WorkspaceService {
     return _requestAssetDownloadUrl(
       path: '/api/v1/workspaces/$workspaceId/assets/$assetId',
       assetId: assetId,
+      strict: true,
     );
   }
 
@@ -2314,6 +2394,12 @@ class WorkspaceService {
       _debugResponse('ADD TASK COMMENT', response);
       _ensureSuccess(response);
 
+      // Remember the note locally so the author can re-read it later
+      // (the comments endpoint may hide private comments from members).
+      if (isPrivate && content.trim().isNotEmpty) {
+        await _rememberPostedNote(taskId, content);
+      }
+
       final decoded = _decodeMap(response);
       final nested = decoded['comment'] ?? decoded['task_comment'];
       if (nested is Map) {
@@ -2337,6 +2423,34 @@ class WorkspaceService {
       debugPrint('ADD TASK COMMENT ERROR: $e');
       throw WorkspaceServiceException('Could not post the comment.');
     }
+  }
+
+  /// The note the CURRENT member posted on this task (a private comment to
+  /// the admins), or null when none exists. Tries the server first (their
+  /// own private comment, when the endpoint returns it), then the local
+  /// copy persisted by [addTaskComment] (memory + SharedPreferences), so
+  /// the note shows up even after an app restart.
+  Future<String?> getMyPostedNote(String taskId) async {
+    if (taskId.trim().isEmpty) return null;
+
+    try {
+      final items = await listTaskComments(taskId);
+      final myId = await getCurrentUserId();
+      for (final c in items) {
+        if (!c.isPrivate) continue;
+        if (myId == null || myId.isEmpty || c.userId == myId) {
+          final text = c.content.trim();
+          if (text.isNotEmpty) {
+            await _rememberPostedNote(taskId, text);
+            return text;
+          }
+        }
+      }
+    } catch (_) {
+      // Server unavailable — fall back to the local copy below.
+    }
+
+    return _cachedPostedNote(taskId);
   }
 
   Future<WorkspaceTaskComment> updateTaskComment({
@@ -2540,6 +2654,25 @@ class WorkspaceService {
     }
 
     return 'Request failed (${response.statusCode})';
+  }
+
+  /// Translates the gateway's "rpc error" wording into a short,
+  /// actionable message for the user. The gateway reaching its own
+  /// microservice is a BACKEND availability problem — no app-side change
+  /// can fix it, so say so instead of dumping gRPC internals.
+  String _friendlyFileServiceError(String message) {
+    final m = message.toLowerCase();
+    if (m.contains('unavailable') ||
+        m.contains('connection refused') ||
+        m.contains('connect: connection')) {
+      return 'The file service is not running: the gateway could not reach '
+          'its workspace/assets backend (connection refused). '
+          'Start your backend services and try again.';
+    }
+    if (m.contains('deadline') || m.contains('timeout')) {
+      return 'The file service took too long to respond. Try again.';
+    }
+    return message;
   }
 
   void _ensureSuccess(http.Response response) {

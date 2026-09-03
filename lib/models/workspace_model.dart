@@ -495,10 +495,13 @@ class WorkspaceTask {
     this.deliveredAt,
   });
 
-  /// Member finished this task (submitted or graded).
+  /// Member finished this task (submitted, returned, or graded).
   bool get isDone {
     final status = submissionStatus.toUpperCase();
-    return submitted || status == 'SUBMITTED' || status == 'GRADED';
+    return submitted ||
+        status == 'SUBMITTED' ||
+        status == 'GRADED' ||
+        status == 'RETURNED';
   }
 
   WorkspaceTask copyWith({
@@ -1080,6 +1083,12 @@ class TaskSubmission {
   final String id;
   final String taskId;
   final String userId;
+
+  /// Display name of the submitting member, when the endpoint returns it
+  /// (`user_name` / `student_name` / nested `user.display_name` ...).
+  /// Empty when the backend omits it.
+  final String userName;
+
   final String status;
   final double grade;
   final String feedback;
@@ -1094,6 +1103,7 @@ class TaskSubmission {
     required this.id,
     required this.taskId,
     required this.userId,
+    this.userName = '',
     this.status = '',
     this.grade = 0,
     this.feedback = '',
@@ -1122,6 +1132,7 @@ class TaskSubmission {
       id: id,
       taskId: taskId,
       userId: userId,
+      userName: userName,
       status: status ?? this.status,
       grade: grade ?? this.grade,
       feedback: feedback ?? this.feedback,
@@ -1155,6 +1166,7 @@ class TaskSubmission {
       id: (json['id'] ?? '').toString(),
       taskId: (json['task_id'] ?? json['taskId'] ?? '').toString(),
       userId: (json['user_id'] ?? json['userId'] ?? '').toString(),
+      userName: _parseSubmissionUserName(json),
       status: (json['status'] ?? '').toString(),
       grade: _asDouble(json['grade']),
       feedback: (json['feedback'] ?? '').toString(),
@@ -1192,4 +1204,30 @@ class SubmissionListResponse {
       hasMore: json['has_more'] == true || json['hasMore'] == true,
     );
   }
+}
+
+/// Best-effort extraction of the submitting member's display name from a
+/// submission payload. Tries flat keys (`user_name`, `student_name`, ...)
+/// then a nested `user` / `author` / `member` object. Empty when absent.
+String _parseSubmissionUserName(Map<String, dynamic> json) {
+  String? firstFrom(Map<String, dynamic> map) {
+    for (final key in ['display_name', 'displayName', 'name', 'username']) {
+      final v = map[key];
+      if (v is String && v.trim().isNotEmpty) return v.trim();
+    }
+    return null;
+  }
+
+  for (final key in ['user_name', 'userName', 'student_name', 'studentName']) {
+    final v = json[key];
+    if (v is String && v.trim().isNotEmpty) return v.trim();
+  }
+  for (final key in ['user', 'author', 'member']) {
+    final nested = json[key];
+    if (nested is Map) {
+      final name = firstFrom(Map<String, dynamic>.from(nested));
+      if (name != null && name.isNotEmpty) return name;
+    }
+  }
+  return '';
 }
