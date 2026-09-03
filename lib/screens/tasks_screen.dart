@@ -317,17 +317,12 @@ class _TasksScreenState extends State<TasksScreen> {
     }
   }
 
-  /// Edit an existing task (ADMIN / MODERATOR / creator), available both
+  /// Edit an existing task (ADMIN / MODERATOR), available both
   /// before and after delivery. Maps to `PUT /api/v1/tasks/{taskId}`.
   ///
   /// Editing updates only title / description / deadline / points / visibility.
   /// It NEVER changes the delivery status: an undelivered task stays
   /// undelivered and a delivered task stays delivered.
-  //
-  // NOTE: This mirrors the documented PUT body. When the real `updateTask`
-  // endpoint is wired into WorkspaceService, replace the local `copyWith`
-  // below with `await _service.updateTask(task.id, ...)` and rebuild from the
-  // returned task. The delivery status is intentionally left untouched here.
   Future<void> _editTask(WorkspaceTask task) async {
     if (!_isStaff) return;
 
@@ -335,27 +330,53 @@ class _TasksScreenState extends State<TasksScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => EditTaskSheet(task: task),
+      builder: (context) => EditTaskSheet(
+        task: task,
+        workspaceId: widget.workspace.id,
+      ),
     );
 
     if (result == null || !mounted) return;
 
-    // Keeping the update local for now (the task list already holds the data
-    // fetched via WorkspaceService). copyWith leaves isDelivered / deliveredAt
-    // untouched → delivery status is preserved through the edit.
-    setState(() {
-      final index = _tasks.indexWhere((t) => t.id == task.id);
-      if (index != -1) {
-        _tasks[index] = _tasks[index].copyWith(
-          title: result.title,
-          description: result.description,
-          deadline: result.deadline,
-          points: result.points,
-          visibility: result.visibility,
-        );
-      }
-    });
-    _showMessage('Task updated.');
+    try {
+      final updated = await _service.updateTask(
+        taskId: task.id,
+        title: result.title,
+        description: result.description,
+        deadline: result.deadline,
+        points: result.points,
+        visibility: result.visibility,
+        materials: result.materials,
+      );
+      if (!mounted) return;
+
+      setState(() {
+        final index = _tasks.indexWhere((t) => t.id == task.id);
+        if (index != -1) {
+          _tasks[index] = _tasks[index].copyWith(
+            title: updated.title.isEmpty ? result.title : updated.title,
+            description: updated.description.isEmpty
+                ? result.description
+                : updated.description,
+            deadline: updated.deadline ?? result.deadline,
+            points: updated.points == 0 ? result.points : updated.points,
+            visibility: updated.visibility.isEmpty
+                ? result.visibility
+                : updated.visibility,
+            materials: updated.materials.isEmpty
+                ? result.materials
+                : updated.materials,
+          );
+        }
+      });
+      _showMessage('Task updated.');
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('Could not update the task.');
+    }
   }
 
   void _showMessage(String message) {
@@ -988,9 +1009,9 @@ class _TaskCard extends StatelessWidget {
       return 'Not submitted yet';
     }
     if (task.deliveredAt != null) {
-      return 'Completed ${_formatMonthDay(task.deliveredAt!)}';
+      return 'Published ${_formatMonthDay(task.deliveredAt!)}';
     }
-    return 'Completed';
+    return 'Published';
   }
 
   Widget _highlightedCard() {
@@ -1273,8 +1294,6 @@ class _TaskCard extends StatelessWidget {
     );
   }
 
-  /// Staff get a working menu (edit / deliver / delete). For a MEMBER the
-  /// three-dot menu is entirely hidden (no actions are available to them).
   Widget _menuButton() {
     if (!isStaff) {
       return const SizedBox.shrink();
@@ -2036,3 +2055,4 @@ const _months = [
 
 String _formatMonthDay(DateTime date) =>
     '${_months[date.toLocal().month - 1]} ${date.toLocal().day}';
+

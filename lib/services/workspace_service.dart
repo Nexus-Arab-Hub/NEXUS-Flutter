@@ -1057,10 +1057,13 @@ class WorkspaceService {
   // ============================================================
   // TASKS
   // GET    /api/v1/workspaces/{id}/tasks           list  { tasks, has_more }
+  // GET    /api/v1/tasks/{id}                      details (incl. materials)
   // POST   /api/v1/workspaces/{id}/tasks           create (draft)
+  // PUT    /api/v1/tasks/{id}                      update (does NOT deliver)
   // POST   /api/v1/tasks/{id}                      publish / deliver
   // DELETE /api/v1/tasks/{id}                      staff
-  // Materials / asset_id skipped — uploads are not wired.
+  // POST   /api/v1/workspaces/{id}/assets/upload   presigned PUT
+  // GET    /api/v1/workspaces/{id}/assets/{asset}  download URL
   // ============================================================
 
   Future<List<WorkspaceTask>> listTasks(
@@ -1108,6 +1111,31 @@ class WorkspaceService {
     }
   }
 
+  Future<WorkspaceTask> getTask(String taskId) async {
+    try {
+      final headers = await _authHeaders();
+
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/api/v1/tasks/$taskId'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('GET TASK', response);
+      _ensureSuccess(response);
+
+      return _parseTask(response);
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('GET TASK ERROR: $e');
+      throw WorkspaceServiceException('Could not load the task.');
+    }
+  }
+
   Future<WorkspaceTask> createTask({
     required String workspaceId,
     required String title,
@@ -1115,6 +1143,7 @@ class WorkspaceService {
     DateTime? deadline,
     int points = 0,
     String visibility = 'PUBLIC',
+    List<WorkspaceTaskMaterial> materials = const [],
   }) async {
     try {
       final headers = await _authHeaders();
@@ -1126,6 +1155,8 @@ class WorkspaceService {
         if (deadline != null) 'deadline': deadline.toUtc().toIso8601String(),
         'points': points,
         'visibility': vis,
+        if (materials.isNotEmpty)
+          'materials': materials.map((m) => m.toJson()).toList(),
       };
 
       final response = await _client
@@ -1160,6 +1191,67 @@ class WorkspaceService {
     } catch (e) {
       debugPrint('CREATE TASK ERROR: $e');
       throw WorkspaceServiceException('Could not create the task.');
+    }
+  }
+
+  /// PUT /api/v1/tasks/{id}
+  /// Updates title / description / deadline / points / visibility / materials.
+  /// Does NOT publish or un-publish.
+  Future<WorkspaceTask> updateTask({
+    required String taskId,
+    required String title,
+    String description = '',
+    DateTime? deadline,
+    int points = 0,
+    String visibility = 'PUBLIC',
+    List<WorkspaceTaskMaterial>? materials,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final vis = visibility.toUpperCase() == 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
+
+      final body = <String, dynamic>{
+        'title': title.trim(),
+        'description': description.trim(),
+        if (deadline != null) 'deadline': deadline.toUtc().toIso8601String(),
+        'points': points,
+        'visibility': vis,
+        if (materials != null)
+          'materials': materials.map((m) => m.toJson()).toList(),
+      };
+
+      final response = await _client
+          .put(
+            Uri.parse('$baseUrl/api/v1/tasks/$taskId'),
+            headers: headers,
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('UPDATE TASK', response);
+      _ensureSuccess(response);
+
+      return _parseTask(
+        response,
+        fallback: WorkspaceTask(
+          id: taskId,
+          workspaceId: '',
+          title: title.trim(),
+          description: description.trim(),
+          createdBy: '',
+          deadline: deadline,
+          points: points,
+          visibility: vis,
+          isDelivered: false,
+        ),
+      );
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('UPDATE TASK ERROR: $e');
+      throw WorkspaceServiceException('Could not update the task.');
     }
   }
 
@@ -1224,6 +1316,166 @@ class WorkspaceService {
       debugPrint('DELETE TASK ERROR: $e');
       throw WorkspaceServiceException('Could not delete the task.');
     }
+  }
+
+  // ============================================================
+  // WORKSPACE ASSETS
+  // POST /api/v1/workspaces/{id}/assets/upload
+  // GET  /api/v1/workspaces/{id}/assets/{assetId}
+  // Then PUT raw bytes to the presigned upload_url (no Bearer).
+  // ============================================================
+
+  Future<WorkspaceTaskMaterial> uploadWorkspaceAsset({
+    required String workspaceId,
+    required String fileName,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    if (workspaceId.trim().isEmpty) {
+      throw WorkspaceServiceException('Workspace id is missing.');
+    }
+    if (bytes.isEmpty) {
+      throw WorkspaceServiceException('The file is empty.');
+    }
+    if (bytes.length > 50 * 1024 * 1024) {
+      throw WorkspaceServiceException('Files must be 50MB or smaller.');
+    }
+
+    try {
+      final headers = await _authHeaders();
+      final mime = mimeType.trim().isEmpty
+          ? 'application/octet-stream'
+          : mimeType.trim();
+
+      final uri = Uri.parse(
+        '$baseUrl/api/v1/workspaces/$workspaceId/assets/upload',
+      );
+      debugPrint('UPLOAD ASSET URL REQUEST: $uri');
+      final response = await _client
+          .post(
+            uri,
+            headers: headers,
+            body: jsonEncode({
+              'mime_type': mime,
+              'size_bytes': bytes.length,
+              'original_filename': fileName.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('UPLOAD ASSET URL', response);
+      if (response.statusCode == 404 &&
+          response.body.toLowerCase().contains('page not found')) {
+        throw WorkspaceServiceException(
+          'File upload is not available on this server '
+          '(POST $uri returned 404). Pull the latest backend and restart the gateway.',
+        );
+      }
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['asset'];
+      final nestedMap = nested is Map
+          ? Map<String, dynamic>.from(nested)
+          : decoded;
+
+      final assetId = (decoded['asset_id'] ??
+              decoded['assetId'] ??
+              nestedMap['id'] ??
+              nestedMap['asset_id'] ??
+              '')
+          .toString()
+          .trim();
+      final uploadUrl = (decoded['upload_url'] ??
+              decoded['uploadUrl'] ??
+              nestedMap['upload_url'] ??
+              '')
+          .toString()
+          .trim();
+
+      if (assetId.isEmpty || uploadUrl.isEmpty) {
+        throw WorkspaceServiceException(
+          'The server did not return an upload URL.',
+        );
+      }
+
+      final storageUri = Uri.parse(_rewriteStorageUrl(uploadUrl));
+      debugPrint('UPLOAD ASSET PUT: $storageUri');
+
+      final put = await _client
+          .put(
+            storageUri,
+            headers: {
+              'Content-Type': mime,
+            },
+            body: bytes,
+          )
+          .timeout(const Duration(seconds: 120));
+
+      debugPrint('UPLOAD ASSET PUT STATUS: ${put.statusCode}');
+      if (put.statusCode < 200 || put.statusCode >= 300) {
+        throw WorkspaceServiceException('Could not upload the file.');
+      }
+
+      return WorkspaceTaskMaterial(
+        assetId: assetId,
+        fileType: mime,
+        fileName: fileName.trim(),
+        sizeBytes: bytes.length,
+      );
+    } on WorkspaceServiceException {
+      rethrow;
+    } on http.ClientException {
+      throw WorkspaceServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('UPLOAD ASSET ERROR: $e');
+      throw WorkspaceServiceException('Could not upload the file.');
+    }
+  }
+
+  Future<String?> getWorkspaceAssetDownloadUrl({
+    required String workspaceId,
+    required String assetId,
+  }) async {
+    if (workspaceId.trim().isEmpty || assetId.trim().isEmpty) return null;
+
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .get(
+            Uri.parse(
+              '$baseUrl/api/v1/workspaces/$workspaceId/assets/$assetId',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('GET ASSET URL', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['asset'];
+      final url = decoded['download_url'] ??
+          decoded['downloadUrl'] ??
+          decoded['url'] ??
+          (nested is Map ? nested['download_url'] : null);
+      if (url == null) return null;
+      final text = url.toString().trim();
+      if (text.isEmpty) return null;
+      return _rewriteStorageUrl(text);
+    } catch (e) {
+      debugPrint('GET ASSET URL ERROR: $e');
+      return null;
+    }
+  }
+
+  /// Android emulator cannot reach minio-service / localhost on the PC.
+  String _rewriteStorageUrl(String url) {
+    return url
+        .replaceAll('http://minio-service:9000', 'http://10.0.2.2:9000')
+        .replaceAll('https://minio-service:9000', 'http://10.0.2.2:9000')
+        .replaceAll('http://localhost:9000', 'http://10.0.2.2:9000')
+        .replaceAll('http://127.0.0.1:9000', 'http://10.0.2.2:9000');
   }
 
   // ============================================================
@@ -1540,3 +1792,4 @@ class WorkspaceService {
 class LocalWorkspaceService extends WorkspaceService {
   LocalWorkspaceService({super.client});
 }
+

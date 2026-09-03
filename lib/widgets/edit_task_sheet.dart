@@ -1,17 +1,21 @@
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
+import '../services/workspace_service.dart';
 
-/// Result of a task edit. These map to the documented
-/// `PUT /api/v1/tasks/{taskId}` request body (title, description, deadline,
-/// points, visibility). Delivery status is NOT part of this result — editing
-/// never delivers or un-delivers a task.
+/// Result of a task edit. Maps to `PUT /api/v1/tasks/{taskId}`
+/// (title, description, deadline, points, visibility, materials).
+/// Delivery status is NOT part of this result.
 class EditTaskResult {
   final String title;
   final String description;
   final DateTime? deadline;
   final int points;
   final String visibility;
+  final List<WorkspaceTaskMaterial> materials;
 
   const EditTaskResult({
     required this.title,
@@ -19,19 +23,38 @@ class EditTaskResult {
     this.deadline,
     required this.points,
     required this.visibility,
+    this.materials = const [],
   });
 }
 
-/// "Edit Task" modal for ADMIN / MODERATOR (and task creator).
+class _PendingUpload {
+  final String name;
+  final String mime;
+  final Uint8List bytes;
+
+  const _PendingUpload({
+    required this.name,
+    required this.mime,
+    required this.bytes,
+  });
+
+  int get size => bytes.length;
+}
+
+/// "Edit Task" modal for ADMIN / MODERATOR.
 ///
-/// Mirrors the "New Task" sheet design but is pre-populated with the task's
-/// current values and has NO attachments section (the API does not support
-/// editing a task's `materials`). Editing only changes the fields in
-/// [EditTaskResult]; it never delivers or un-delivers the task.
+/// Same fields as New Task, including attachments. New files are uploaded
+/// to `POST /workspaces/{id}/assets/upload` then sent as `materials[]`
+/// on `PUT /tasks/{id}`. Editing never delivers or un-delivers a task.
 class EditTaskSheet extends StatefulWidget {
   final WorkspaceTask task;
+  final String workspaceId;
 
-  const EditTaskSheet({super.key, required this.task});
+  const EditTaskSheet({
+    super.key,
+    required this.task,
+    required this.workspaceId,
+  });
 
   @override
   State<EditTaskSheet> createState() => _EditTaskSheetState();
@@ -41,14 +64,26 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
   late final TextEditingController _pointsController;
+  late final WorkspaceService _service;
 
   DateTime? _deadline;
   int _points = 0;
   String _visibility = 'PUBLIC';
+  List<WorkspaceTaskMaterial> _materials = [];
+  final List<_PendingUpload> _pending = [];
+  bool _saving = false;
+  bool _loadingMaterials = false;
+
+  String get _workspaceId {
+    final fromProp = widget.workspaceId.trim();
+    if (fromProp.isNotEmpty) return fromProp;
+    return widget.task.workspaceId.trim();
+  }
 
   @override
   void initState() {
     super.initState();
+    _service = WorkspaceService();
     _titleController = TextEditingController(text: widget.task.title);
     _descriptionController =
         TextEditingController(text: widget.task.description);
@@ -58,6 +93,8 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
         ? 'PRIVATE'
         : 'PUBLIC';
     _pointsController = TextEditingController(text: '$_points');
+    _materials = List<WorkspaceTaskMaterial>.from(widget.task.materials);
+    _loadMaterials();
   }
 
   @override
@@ -65,7 +102,24 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
     _titleController.dispose();
     _descriptionController.dispose();
     _pointsController.dispose();
+    _service.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadMaterials() async {
+    if (widget.task.id.isEmpty) return;
+    setState(() => _loadingMaterials = true);
+    try {
+      final fresh = await _service.getTask(widget.task.id);
+      if (!mounted) return;
+      setState(() {
+        _materials = List<WorkspaceTaskMaterial>.from(fresh.materials);
+        _loadingMaterials = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingMaterials = false);
+    }
   }
 
   Future<void> _pickDate() async {
@@ -80,20 +134,94 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
     }
   }
 
-  void _submit() {
-    final title = _titleController.text.trim();
-    if (title.isEmpty) return;
+  Future<void> _pickFiles() async {
+    if (_saving) return;
 
-    Navigator.pop(
-      context,
-      EditTaskResult(
-        title: title,
-        description: _descriptionController.text.trim(),
-        deadline: _deadline,
-        points: _points,
-        visibility: _visibility,
-      ),
+    final result = await FilePicker.platform.pickFiles(
+      allowMultiple: true,
+      withData: true,
     );
+    if (result == null || !mounted) return;
+
+    const maxBytes = 50 * 1024 * 1024;
+    final added = <_PendingUpload>[];
+    String? error;
+
+    for (final file in result.files) {
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) {
+        error = 'Could not read ${file.name}.';
+        continue;
+      }
+      if (bytes.length > maxBytes) {
+        error = '${file.name} is larger than 50MB.';
+        continue;
+      }
+      added.add(
+        _PendingUpload(
+          name: file.name,
+          mime: _mimeFor(file.name, file.extension),
+          bytes: bytes,
+        ),
+      );
+    }
+
+    if (!mounted) return;
+    if (added.isNotEmpty) {
+      setState(() => _pending.addAll(added));
+    }
+    if (error != null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
+
+  Future<void> _submit() async {
+    final title = _titleController.text.trim();
+    if (title.isEmpty || _saving) return;
+
+    setState(() => _saving = true);
+
+    try {
+      final materials = List<WorkspaceTaskMaterial>.from(_materials);
+      for (final file in _pending) {
+        final uploaded = await _service.uploadWorkspaceAsset(
+          workspaceId: _workspaceId,
+          fileName: file.name,
+          mimeType: file.mime,
+          bytes: file.bytes,
+        );
+        materials.add(uploaded);
+      }
+
+      if (!mounted) return;
+      Navigator.pop(
+        context,
+        EditTaskResult(
+          title: title,
+          description: _descriptionController.text.trim(),
+          deadline: _deadline,
+          points: _points,
+          visibility: _visibility,
+          materials: materials,
+        ),
+      );
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Could not upload the files.')),
+        );
+    }
   }
 
   @override
@@ -127,7 +255,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                     ),
                   ),
                   IconButton(
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: _saving ? null : () => Navigator.pop(context),
                     icon: const Icon(Icons.close, color: Color(0xFF1A1C1E)),
                   ),
                 ],
@@ -137,6 +265,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
               const SizedBox(height: 8),
               TextField(
                 controller: _titleController,
+                enabled: !_saving,
                 onChanged: (_) => setState(() {}),
                 textInputAction: TextInputAction.next,
                 decoration: _fieldDecoration('Task title'),
@@ -146,6 +275,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
               const SizedBox(height: 8),
               TextField(
                 controller: _descriptionController,
+                enabled: !_saving,
                 minLines: 4,
                 maxLines: 6,
                 decoration: _fieldDecoration('Task description'),
@@ -161,7 +291,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                         _label('Deadline'),
                         const SizedBox(height: 8),
                         InkWell(
-                          onTap: _pickDate,
+                          onTap: _saving ? null : _pickDate,
                           child: Container(
                             height: 50,
                             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -207,6 +337,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                           height: 50,
                           child: TextField(
                             controller: _pointsController,
+                            enabled: !_saving,
                             keyboardType: TextInputType.number,
                             onChanged: (value) {
                               setState(() {
@@ -225,6 +356,39 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
               _label('Visibility'),
               const SizedBox(height: 8),
               _visibilityToggle(),
+              const SizedBox(height: 16),
+              _label('Attachments'),
+              const SizedBox(height: 8),
+              _uploadBox(),
+              if (_loadingMaterials) ...[
+                const SizedBox(height: 10),
+                const LinearProgressIndicator(
+                  minHeight: 2,
+                  color: Color(0xFF7D0418),
+                  backgroundColor: Color(0xFFF3F4F6),
+                ),
+              ],
+              if (_materials.isNotEmpty || _pending.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                for (var i = 0; i < _materials.length; i++)
+                  _fileTile(
+                    name: _materials[i].fileName.isEmpty
+                        ? 'File ${i + 1}'
+                        : _materials[i].fileName,
+                    subtitle: _sizeLabel(_materials[i].sizeBytes),
+                    onRemove: _saving
+                        ? null
+                        : () => setState(() => _materials.removeAt(i)),
+                  ),
+                for (var i = 0; i < _pending.length; i++)
+                  _fileTile(
+                    name: _pending[i].name,
+                    subtitle: 'New • ${_sizeLabel(_pending[i].size)}',
+                    onRemove: _saving
+                        ? null
+                        : () => setState(() => _pending.removeAt(i)),
+                  ),
+              ],
               const SizedBox(height: 22),
               Row(
                 children: [
@@ -232,7 +396,8 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                     child: SizedBox(
                       height: 50,
                       child: OutlinedButton(
-                        onPressed: () => Navigator.pop(context),
+                        onPressed:
+                            _saving ? null : () => Navigator.pop(context),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF1A1C1E),
                           side: const BorderSide(color: Color(0xFFC9CDD1)),
@@ -247,7 +412,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                     child: SizedBox(
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: titleEmpty ? null : _submit,
+                        onPressed: titleEmpty || _saving ? null : _submit,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF7D0418),
                           disabledBackgroundColor: const Color(0xFFBFA0A5),
@@ -255,10 +420,19 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                           elevation: 0,
                           shape: const StadiumBorder(),
                         ),
-                        child: const Text(
-                          'Save Changes',
-                          style: TextStyle(fontWeight: FontWeight.w600),
-                        ),
+                        child: _saving
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Save Changes',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
                       ),
                     ),
                   ),
@@ -267,6 +441,95 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _uploadBox() {
+    return InkWell(
+      onTap: _saving ? null : _pickFiles,
+      borderRadius: BorderRadius.circular(12),
+      child: CustomPaint(
+        painter: _DashedRRectPainter(
+          color: const Color(0xFFC9CDD1),
+          radius: 12,
+        ),
+        child: const SizedBox(
+          width: double.infinity,
+          height: 92,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.file_upload_outlined,
+                size: 22,
+                color: Color(0xFF9AA0A6),
+              ),
+              SizedBox(height: 6),
+              Text(
+                'Upload files',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFF9AA0A6),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _fileTile({
+    required String name,
+    required String subtitle,
+    VoidCallback? onRemove,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F4F6),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.insert_drive_file_outlined,
+            size: 18,
+            color: Color(0xFF7D0418),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF1A1C1E),
+                  ),
+                ),
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF838786),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: onRemove,
+            icon: const Icon(Icons.close, size: 18, color: Color(0xFF556066)),
+          ),
+        ],
       ),
     );
   }
@@ -304,7 +567,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
     final selected = _visibility == value;
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _visibility = value),
+        onTap: _saving ? null : () => setState(() => _visibility = value),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           alignment: Alignment.center,
@@ -351,5 +614,88 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
   }
 }
 
+class _DashedRRectPainter extends CustomPainter {
+  final Color color;
+  final double radius;
+
+  _DashedRRectPainter({required this.color, required this.radius});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    final rrect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(radius),
+    );
+    const dash = 6.0;
+    const gap = 4.0;
+    final path = Path()..addRRect(rrect);
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      while (distance < metric.length) {
+        final next = distance + dash;
+        canvas.drawPath(
+          metric.extractPath(distance, next.clamp(0, metric.length)),
+          paint,
+        );
+        distance = next + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedRRectPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.radius != radius;
+}
+
 String _formatDate(DateTime d) =>
     '${d.month.toString().padLeft(2, '0')}/${d.day.toString().padLeft(2, '0')}/${d.year}';
+
+String _mimeFor(String name, String? extension) {
+  final ext = (extension ??
+          (name.contains('.') ? name.split('.').last : ''))
+      .toLowerCase();
+  switch (ext) {
+    case 'pdf':
+      return 'application/pdf';
+    case 'png':
+      return 'image/png';
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg';
+    case 'gif':
+      return 'image/gif';
+    case 'webp':
+      return 'image/webp';
+    case 'zip':
+      return 'application/zip';
+    case 'txt':
+      return 'text/plain';
+    case 'doc':
+      return 'application/msword';
+    case 'docx':
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case 'ppt':
+      return 'application/vnd.ms-powerpoint';
+    case 'pptx':
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    case 'xls':
+      return 'application/vnd.ms-excel';
+    case 'xlsx':
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+String _sizeLabel(int bytes) {
+  if (bytes <= 0) return '';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  }
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}

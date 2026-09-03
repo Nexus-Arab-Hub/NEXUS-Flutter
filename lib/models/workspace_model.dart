@@ -343,6 +343,61 @@ class WorkspaceModel {
   }
 }
 
+/// One file on a task (`materials[]` on create / update / get).
+class WorkspaceTaskMaterial {
+  final String assetId;
+  final String fileType;
+  final String fileName;
+  final int sizeBytes;
+
+  const WorkspaceTaskMaterial({
+    required this.assetId,
+    this.fileType = '',
+    this.fileName = '',
+    this.sizeBytes = 0,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'asset_id': assetId,
+        'file_type': fileType,
+        'file_name': fileName,
+        'size_bytes': sizeBytes,
+      };
+
+  factory WorkspaceTaskMaterial.fromJson(Map<String, dynamic> json) {
+    return WorkspaceTaskMaterial(
+      assetId: (json['asset_id'] ?? json['assetId'] ?? json['id'] ?? '')
+          .toString(),
+      fileType: (json['file_type'] ??
+              json['fileType'] ??
+              json['mime_type'] ??
+              json['mimeType'] ??
+              '')
+          .toString(),
+      fileName: (json['file_name'] ??
+              json['fileName'] ??
+              json['original_filename'] ??
+              json['name'] ??
+              '')
+          .toString(),
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ??
+          (json['sizeBytes'] as num?)?.toInt() ??
+          (json['file_size'] as num?)?.toInt() ??
+          (json['byte_size'] as num?)?.toInt() ??
+          0,
+    );
+  }
+}
+
+List<WorkspaceTaskMaterial> _parseTaskMaterials(dynamic raw) {
+  if (raw is! List) return const [];
+  return raw
+      .whereType<Map>()
+      .map((e) => WorkspaceTaskMaterial.fromJson(Map<String, dynamic>.from(e)))
+      .where((m) => m.assetId.isNotEmpty || m.fileName.isNotEmpty)
+      .toList();
+}
+
 /// One item from GET /api/v1/workspaces/{id}/tasks
 /// Response shape: { "tasks": [ WorkspaceTask, ... ], "has_more": false }
 class WorkspaceTask {
@@ -358,6 +413,7 @@ class WorkspaceTask {
   final String submissionStatus;
   final bool submitted;
   final int commentsCount;
+  final List<WorkspaceTaskMaterial> materials;
 
   /// LOCAL-ONLY: when this task was delivered/published. Not present in the
   /// API response and never parsed from JSON — it's stamped only when
@@ -377,6 +433,7 @@ class WorkspaceTask {
     this.submissionStatus = '',
     this.submitted = false,
     this.commentsCount = 0,
+    this.materials = const [],
     this.deliveredAt,
   });
 
@@ -396,6 +453,7 @@ class WorkspaceTask {
     String? submissionStatus,
     String? title,
     int? commentsCount,
+    List<WorkspaceTaskMaterial>? materials,
     DateTime? deliveredAt,
   }) {
     return WorkspaceTask(
@@ -411,6 +469,7 @@ class WorkspaceTask {
       submissionStatus: submissionStatus ?? this.submissionStatus,
       submitted: submitted ?? this.submitted,
       commentsCount: commentsCount ?? this.commentsCount,
+      materials: materials ?? this.materials,
       deliveredAt: deliveredAt ?? this.deliveredAt,
     );
   }
@@ -451,6 +510,7 @@ class WorkspaceTask {
           (json['commentsCount'] as num?)?.toInt() ??
           (json['comment_count'] as num?)?.toInt() ??
           0,
+      materials: _parseTaskMaterials(json['materials'] ?? json['attachments']),
     );
   }
 }
