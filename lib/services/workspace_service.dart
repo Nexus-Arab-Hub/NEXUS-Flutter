@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
@@ -198,44 +197,6 @@ class WorkspaceService {
 
   final http.Client _client;
   final TokenStorage _tokenStorage = TokenStorage();
-
-  /// Notes the CURRENT member posted on tasks (private comment to the
-  /// admins), kept client-side: taskId → note text. The comments list
-  /// endpoint may not return private comments to members, so this cache is
-  /// what lets the author re-read their note after submitting.
-  static final Map<String, String> _postedNotes = {};
-
-  /// SharedPreferences key prefix for the same data — the note survives an
-  /// app restart, even when the backend keeps private comments away from
-  /// members (the in-memory [_postedNotes] map alone would be lost).
-  static const String _postedNotePrefsPrefix = 'member_posted_note_';
-
-  /// Records a posted note both in memory and in SharedPreferences.
-  static Future<void> _rememberPostedNote(String taskId, String note) async {
-    final text = note.trim();
-    if (text.isEmpty) return;
-    _postedNotes[taskId] = text;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('$_postedNotePrefsPrefix$taskId', text);
-    } catch (_) {
-      // Non-fatal: the in-memory cache still covers this session.
-    }
-  }
-
-  /// Reads a locally remembered note (memory first, then SharedPreferences).
-  static Future<String?> _cachedPostedNote(String taskId) async {
-    final text = _postedNotes[taskId];
-    if (text != null && text.trim().isNotEmpty) return text.trim();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final stored = prefs.getString('$_postedNotePrefsPrefix$taskId');
-      if (stored != null && stored.trim().isNotEmpty) return stored.trim();
-    } catch (_) {
-      // Non-fatal.
-    }
-    return null;
-  }
 
   WorkspaceService({
     http.Client? client,
@@ -719,13 +680,9 @@ class WorkspaceService {
   }
 
   /// AddCommentRequest = { user_id, announcement_id, content }
-  /// NOTE: the proto has NO is_private field for announcement comments
-  /// (only TASK comments do), so we must not send it — an unknown field
-  /// makes protojson unmarshal fail with 400 on the gateway.
   Future<AnnouncementComment> addAnnouncementComment({
     required String announcementId,
     required String content,
-    bool isPrivate = false,
   }) async {
     try {
       final headers = await _authHeaders();
@@ -1802,9 +1759,22 @@ class WorkspaceService {
 
   TaskSubmission _parseSubmission(http.Response response) {
     final decoded = _decodeMap(response);
-    final nested = decoded['submission'];
-    if (nested is Map) {
-      return TaskSubmission.fromJson(Map<String, dynamic>.from(nested));
+    // Accept any common wrapper: { "submission": ... } or { "data": ... }
+    // or the bare submission object.
+    for (final key in ['submission', 'data', 'result']) {
+      final nested = decoded[key];
+      if (nested is Map) {
+        final parsed =
+            TaskSubmission.fromJson(Map<String, dynamic>.from(nested));
+        // The wrapper itself sometimes carries the id/task id.
+        if (parsed.id.isEmpty && decoded['id'] != null) {
+          return TaskSubmission.fromJson({
+            ...Map<String, dynamic>.from(nested),
+            'id': decoded['id'],
+          });
+        }
+        return parsed;
+      }
     }
     return TaskSubmission.fromJson(decoded);
   }
@@ -2320,11 +2290,9 @@ class WorkspaceService {
   // ============================================================
   // TASK COMMENTS
   // GET    /api/v1/tasks/{id}/comments
-  // POST   /api/v1/tasks/{id}/comments          { content, is_private }
+  // POST   /api/v1/tasks/{id}/comments          { content }
   // PUT    /api/v1/task-comments/{id}           { content }
   // DELETE /api/v1/task-comments/{id}
-  // is_private=true → the member's "note": posted to the task admins only
-  // (members never see it in the Comments sheet — we list only public).
   // ============================================================
 
   Future<List<WorkspaceTaskComment>> listTaskComments(
@@ -2356,12 +2324,29 @@ class WorkspaceService {
         raw = raw['comments'] ?? raw['data'];
       }
       final list = raw is List ? raw : const [];
-      return list
+      final items = list
           .whereType<Map>()
           .map(
             (e) => WorkspaceTaskComment.fromJson(Map<String, dynamic>.from(e)),
           )
           .toList();
+
+      // A comment may sit on a later page — walk all pages so one is
+      // never missed. Some gateways omit `has_more` entirely, so a full
+      // page is also a hint to keep going (an extra empty page costs
+      // nothing).
+      final hasMore = decoded['has_more'] == true ||
+          decoded['hasMore'] == true ||
+          (list.length >= pageSize);
+      if (hasMore && list.isNotEmpty) {
+        try {
+          final rest = await _listTaskCommentsAllPages(taskId, page + 1);
+          items.addAll(rest);
+        } catch (_) {
+          // Best effort — return what we have.
+        }
+      }
+      return items;
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
@@ -2372,33 +2357,72 @@ class WorkspaceService {
     }
   }
 
+  /// Walks the remaining comment pages (up to a sane cap) accumulating
+  /// every comment, so comments deep in the list are still found.
+  Future<List<WorkspaceTaskComment>> _listTaskCommentsAllPages(
+    String taskId,
+    int startPage,
+  ) async {
+    final headers = await _authHeaders();
+    final all = <WorkspaceTaskComment>[];
+    var page = startPage;
+    for (var i = 0; i < 10; i++) {
+      final response = await _client
+          .get(
+            Uri.parse(
+              '$baseUrl/api/v1/tasks/$taskId/comments'
+              '?page=$page&page_size=50',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+      _debugResponse('LIST TASK COMMENTS PAGE $page', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      dynamic raw = decoded['comments'] ??
+          decoded['task_comments'] ??
+          decoded['data'];
+      if (raw is Map) {
+        raw = raw['comments'] ?? raw['data'];
+      }
+      final list = raw is List ? raw : const [];
+      all.addAll(list
+          .whereType<Map>()
+          .map(
+            (e) => WorkspaceTaskComment.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .toList());
+
+      final hasMore = decoded['has_more'] == true || decoded['hasMore'] == true;
+      if (!hasMore || list.isEmpty) break;
+      page += 1;
+    }
+    return all;
+  }
+
   Future<WorkspaceTaskComment> addTaskComment({
     required String taskId,
     required String content,
-    bool isPrivate = false,
   }) async {
     try {
       final headers = await _authHeaders();
+
+      final body = jsonEncode({
+        'content': content.trim(),
+      });
+      debugPrint('ADD TASK COMMENT REQUEST: $body');
 
       final response = await _client
           .post(
             Uri.parse('$baseUrl/api/v1/tasks/$taskId/comments'),
             headers: headers,
-            body: jsonEncode({
-              'content': content.trim(),
-              'is_private': isPrivate,
-            }),
+            body: body,
           )
           .timeout(const Duration(seconds: 15));
 
       _debugResponse('ADD TASK COMMENT', response);
       _ensureSuccess(response);
-
-      // Remember the note locally so the author can re-read it later
-      // (the comments endpoint may hide private comments from members).
-      if (isPrivate && content.trim().isNotEmpty) {
-        await _rememberPostedNote(taskId, content);
-      }
 
       final decoded = _decodeMap(response);
       final nested = decoded['comment'] ?? decoded['task_comment'];
@@ -2423,34 +2447,6 @@ class WorkspaceService {
       debugPrint('ADD TASK COMMENT ERROR: $e');
       throw WorkspaceServiceException('Could not post the comment.');
     }
-  }
-
-  /// The note the CURRENT member posted on this task (a private comment to
-  /// the admins), or null when none exists. Tries the server first (their
-  /// own private comment, when the endpoint returns it), then the local
-  /// copy persisted by [addTaskComment] (memory + SharedPreferences), so
-  /// the note shows up even after an app restart.
-  Future<String?> getMyPostedNote(String taskId) async {
-    if (taskId.trim().isEmpty) return null;
-
-    try {
-      final items = await listTaskComments(taskId);
-      final myId = await getCurrentUserId();
-      for (final c in items) {
-        if (!c.isPrivate) continue;
-        if (myId == null || myId.isEmpty || c.userId == myId) {
-          final text = c.content.trim();
-          if (text.isNotEmpty) {
-            await _rememberPostedNote(taskId, text);
-            return text;
-          }
-        }
-      }
-    } catch (_) {
-      // Server unavailable — fall back to the local copy below.
-    }
-
-    return _cachedPostedNote(taskId);
   }
 
   Future<WorkspaceTaskComment> updateTaskComment({

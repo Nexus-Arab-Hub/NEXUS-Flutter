@@ -32,7 +32,7 @@ enum _TasksTab { all, todo, delivered }
 ///   GET/POST /api/v1/tasks/{id}/comments
 ///   DELETE /api/v1/task-comments/{id}
 ///   Member submission edit: GET /api/v1/tasks/{id}/submissions/me,
-///                           PUT /api/v1/submissions/{id}  (on MemberEditSubmissionScreen)
+///                           PUT /api/v1/submissions/{id}  (on TaskDetailsScreen)
 class TasksScreen extends StatefulWidget {
   final WorkspaceModel workspace;
 
@@ -309,7 +309,7 @@ class _TasksScreenState extends State<TasksScreen> {
     // MEMBER action: edit their own submission (resubmit).
     // This is the ONLY action a member may trigger from the card menu, and
     // it goes through the member flow (GET /submissions/me + PUT /submissions/{id})
-    // on the member edit page — NOT the staff PUT /tasks/{id}.
+    // on the task-details screen — NOT the staff PUT /tasks/{id}.
     // ---------------------------------------------------------------------
     if (action == _TaskCardAction.editSubmission) {
       if (_isStaff) return; // staff never get this menu item
@@ -444,12 +444,10 @@ class _TasksScreenState extends State<TasksScreen> {
 
   /// Member edit of their own SUBMISSION after they have submitted.
   ///
-  /// Opens a dedicated member edit page (MemberEditSubmissionScreen) where the
-  /// member can view / add / replace / remove the attachments of their own
-  /// submission, edit their note, and re-send it via
-  /// `PUT /api/v1/submissions/{id}`. This is the member-only flow
-  /// (`GET /tasks/{id}/submissions/me` + `PUT /submissions/{id}`) and does NOT
-  /// touch the staff `PUT /tasks/{id}` endpoint.
+  /// Opens the dedicated member editor (MemberEditSubmissionScreen), where
+  /// the member's existing submission is editable and can be re-sent via
+  /// `PUT /api/v1/submissions/{id}` — allowed while the deadline is still
+  /// open and the submission is not graded (the backend is the final judge).
   ///
   /// Restricted to: task already delivered AND member has submitted AND the
   /// submission is not graded AND the deadline has not passed.
@@ -470,22 +468,8 @@ class _TasksScreenState extends State<TasksScreen> {
       ),
     );
 
-    if (!mounted || result == null || !result.changed) return;
-
-    // Mark the card as submitted and refresh its state so the badge reflects
-    // the backend's truth after the PUT (SUBMITTED / GRADED / RETURNED).
-    setState(() {
-      final index = _tasks.indexWhere((t) => t.id == task.id);
-      if (index != -1) {
-        _tasks[index] = _tasks[index].copyWith(
-          submitted: true,
-          submissionStatus: result.status,
-        );
-      }
-    });
-    await _refreshTaskState(task.id, fallbackStatus: result.status);
     if (!mounted) return;
-    _showMessage('Submission updated.');
+    await _refreshTaskState(task.id, fallbackStatus: result?.status);
   }
 
   bool _memberHasSubmitted(WorkspaceTask task) =>
@@ -553,14 +537,6 @@ class _TasksScreenState extends State<TasksScreen> {
     if (result != null && result.delivered) {
       _showMessage('Task delivered to members.');
       return;
-    }
-
-    // Member returned with a submission note.
-    if (result != null &&
-        !_isStaff &&
-        result.note != null &&
-        result.note!.isNotEmpty) {
-      _showMessage('Submission sent with your note.');
     }
   }
 
@@ -661,7 +637,7 @@ class _TasksScreenState extends State<TasksScreen> {
       try {
         final items = await _service.listTaskComments(task.id);
         if (!mounted) return;
-        final count = items.where((c) => _isStaff || !c.isPrivate).length;
+        final count = items.length;
         setState(() {
           _commentCounts[task.id] = count;
           final index = _tasks.indexWhere((t) => t.id == task.id);
@@ -1660,10 +1636,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       _isMine(comment) || widget.isStaff;
 
   List<WorkspaceTaskComment> get _visible {
-    // Staff see EVERY comment — including members' private notes to the
-    // admins (is_private=true). Members see public comments only.
-    final items =
-        _comments.where((c) => widget.isStaff || !c.isPrivate).toList();
+    final items = _comments.toList();
     items.sort((a, b) {
       final aDate = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
       final bDate = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -1704,7 +1677,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
         _comments = items;
         _loading = false;
       });
-      widget.onCount(items.where((c) => widget.isStaff || !c.isPrivate).length);
+      widget.onCount(items.length);
       _resolveNames(items);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -1738,7 +1711,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
         _controller.clear();
         _sending = false;
       });
-      widget.onCount(_comments.where((c) => widget.isStaff || !c.isPrivate).length);
+      widget.onCount(_comments.length);
       _resolveNames([created]);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -1819,7 +1792,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       setState(() {
         _comments = _comments.where((c) => c.id != comment.id).toList();
       });
-      widget.onCount(_comments.where((c) => widget.isStaff || !c.isPrivate).length);
+      widget.onCount(_comments.length);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -2084,27 +2057,6 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                           ),
                         ),
                       ),
-                      if (comment.isPrivate) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFFE7CC),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: const Text(
-                            'Private',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFFB45309),
-                            ),
-                          ),
-                        ),
-                      ],
                       Text(
                         _commentTime(comment),
                         style: const TextStyle(

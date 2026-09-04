@@ -29,7 +29,6 @@ class _GradeSheetResult {
 ///                                                opened with the system
 ///                                                viewer — same flow as the
 ///                                                user photo)
-///
 /// Status shown: SUBMITTED / RETURNED (amber) / GRADED (green) / DRAFT.
 /// Tapping a card opens the grade sheet (score 0..task.points + feedback).
 class SubmissionManagementScreen extends StatefulWidget {
@@ -61,11 +60,6 @@ class _SubmissionManagementScreenState
 
   /// Real member names: user_id → display name (POST /users/summaries).
   final Map<String, String> _names = {};
-
-  /// The member's note (private comment to the admins): user_id → text.
-  /// Fetched once from the task's comments — staff see private comments.
-  Map<String, String> _notesByUser = {};
-  bool _notesLoaded = false;
 
   /// Submission ids whose details we already fetched (GET /submissions/{id})
   /// to complete attachments the list endpoint may omit.
@@ -100,6 +94,8 @@ class _SubmissionManagementScreenState
       if (_submissions.isEmpty) _loading = true;
       _error = null;
     });
+    // Pull-to-refresh retries the per-submission details fetch (attachments).
+    _detailsFetched.clear();
     try {
       final res =
           await _service.listSubmissions(widget.task.id, page: 1, pageSize: 50);
@@ -110,8 +106,8 @@ class _SubmissionManagementScreenState
         _page = 1;
         _loading = false;
       });
-      // Best-effort enrichment: real names, notes (private comments),
-      // and full attachments. Never blocks the list from showing.
+      // Best-effort enrichment: real names and full attachments.
+      // Never blocks the list from showing.
       _enrich();
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -153,13 +149,12 @@ class _SubmissionManagementScreenState
   }
 
   // ---------------------------------------------------------------------------
-  // Enrichment: who submitted + their note + full attachments
+  // Enrichment: who submitted + full attachments
   // ---------------------------------------------------------------------------
 
   /// Fills in, best-effort (each part swallows its own errors):
   ///  1. real display names  → POST /users/summaries (one batch request)
-  ///  2. the member's note   → the task's private comments (staff sees them)
-  ///  3. full attachments    → GET /submissions/{id} when the list omitted them
+  ///  2. full attachments    → GET /submissions/{id} when the list omitted them
   Future<void> _enrich() async {
     // 1) Names for users we don't know yet.
     final missing = _submissions
@@ -177,32 +172,7 @@ class _SubmissionManagementScreenState
       }
     }
 
-    // 2) Notes / private comments — fetched once.
-    if (!_notesLoaded) {
-      _notesLoaded = true;
-      try {
-        final comments = await _service.listTaskComments(widget.task.id);
-        final notes = <String, String>{};
-        final latestAt = <String, DateTime>{};
-        for (final c in comments) {
-          if (!c.isPrivate) continue;
-          final uid = c.userId.trim();
-          final text = c.content.trim();
-          if (uid.isEmpty || text.isEmpty) continue;
-          final at = c.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-          if (!latestAt.containsKey(uid) || at.isAfter(latestAt[uid]!)) {
-            latestAt[uid] = at;
-            notes[uid] = text;
-          }
-        }
-        if (!mounted) return;
-        setState(() => _notesByUser = notes);
-      } catch (_) {
-        // Notes hidden / unavailable — the cards just show no note box.
-      }
-    }
-
-    // 3) Full attachments via GET /submissions/{id} (only when missing).
+    // 2) Full attachments via GET /submissions/{id} (only when missing).
     final needDetails = [
       for (final s in _submissions)
         if (s.id.trim().isNotEmpty &&
@@ -211,17 +181,19 @@ class _SubmissionManagementScreenState
           s,
     ];
     if (needDetails.isEmpty) return;
-    _detailsFetched.addAll(needDetails.map((s) => s.id));
 
     final details = <String, TaskSubmission>{};
     await Future.wait(needDetails.map((s) async {
       try {
         final d = await _service.getSubmission(s.id);
-        if (d.id.trim().isNotEmpty && d.attachments.isNotEmpty) {
+        // Only after a SUCCESSFUL fetch do we stop retrying this id;
+        // a transient failure is retried on the next load/refresh.
+        _detailsFetched.add(s.id);
+        if (d.attachments.isNotEmpty) {
           details[s.id] = d;
         }
       } catch (_) {
-        // Keep the (empty) list version — not fatal.
+        // Keep the (empty) list version — retried on next refresh.
       }
     }));
     if (!mounted) return;
@@ -245,12 +217,6 @@ class _SubmissionManagementScreenState
     return 'Student';
   }
 
-  /// The member's note (private comment) for a submission, if any.
-  String _noteFor(TaskSubmission s) {
-    final text = _notesByUser[s.userId.trim()];
-    return text == null ? '' : text.trim();
-  }
-
   // ---------------------------------------------------------------------------
   // Grading (POST /submissions/{id}/grade)
   // ---------------------------------------------------------------------------
@@ -263,7 +229,6 @@ class _SubmissionManagementScreenState
       builder: (context) => _GradeSubmissionSheet(
         submission: submission,
         studentName: _displayName(submission),
-        note: _noteFor(submission),
         maxGrade: widget.task.points,
         onDownload: _downloadAttachment,
       ),
@@ -427,14 +392,7 @@ class _SubmissionManagementScreenState
         title: Stack(
           alignment: Alignment.center,
           children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Image.asset(
-                'assets/images/logo.jpeg',
-                height: 30,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
-            ),
+
             const Text(
               'Submission Management',
               style: TextStyle(
@@ -684,7 +642,6 @@ class _SubmissionManagementScreenState
 
   Widget _submissionCard(TaskSubmission submission) {
     final studentName = _displayName(submission);
-    final note = _noteFor(submission);
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(14),
@@ -742,40 +699,6 @@ class _SubmissionManagementScreenState
                     for (final attach in submission.attachments)
                       _attachmentChip(attach),
                   ],
-                ),
-              ],
-              // The note the member wrote at submission time (a PRIVATE
-              // comment to the admins) — visible to staff, amber box.
-              if (note.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFE7CC),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Icon(
-                        Icons.lock_outline_rounded,
-                        size: 15,
-                        color: Color(0xFFB45309),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Note to the instructor: "$note"',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFFB45309),
-                            height: 1.35,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
               ],
               if (submission.isGraded &&
@@ -930,16 +853,12 @@ class _GradeSubmissionSheet extends StatefulWidget {
   /// Resolved member name (payload → users/summaries → 'Student').
   final String studentName;
 
-  /// The member's note (private comment to the admins), if any.
-  final String note;
-
   final int maxGrade;
   final void Function(SubmissionAttachment attachment) onDownload;
 
   const _GradeSubmissionSheet({
     required this.submission,
     required this.studentName,
-    this.note = '',
     required this.maxGrade,
     required this.onDownload,
   });
@@ -1044,39 +963,6 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
                             color: Color(0xFF838786),
                           ),
                         ),
-                        if (widget.note.trim().isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFE7CC),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Icon(
-                                  Icons.lock_outline_rounded,
-                                  size: 14,
-                                  color: Color(0xFFB45309),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'Note to the instructor: '
-                                    '"${widget.note.trim()}"',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: Color(0xFFB45309),
-                                      height: 1.35,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),

@@ -12,18 +12,14 @@ import '../services/workspace_service.dart';
 /// Result returned when a task's details page pops.
 ///
 /// - [delivered]: true when a staff user delivered the task.
-/// - [note]: no longer populated — the note is posted to the backend as a
-///   PRIVATE comment on the task (POST /tasks/{id}/comments,
-///   is_private=true) at submit time, so it does not ride the pop result.
 /// - [status]: the member's submission status after submit/update
 ///   (SUBMITTED / GRADED / RETURNED / DRAFT), so the Tasks list can
 ///   refresh the card badge on pop.
 class TaskDetailsResult {
   final bool delivered;
-  final String? note;
   final String? status;
 
-  const TaskDetailsResult({this.delivered = false, this.note, this.status});
+  const TaskDetailsResult({this.delivered = false, this.status});
 }
 
 class _PendingUpload {
@@ -51,13 +47,6 @@ class _PendingUpload {
 ///                                                submitting happens on the
 ///                                                dedicated Edit-Submission
 ///                                                screen, member ⋮ menu)
-///   • POST /api/v1/tasks/{id}/comments         → the note = PRIVATE comment
-///                                                visible to task admins only;
-///                                                the note is written ONLY
-///                                                before the first submission —
-///                                                afterwards it is shown
-///                                                read-only (the member's own
-///                                                note to the instructor)
 ///   • POST /api/v1/workspaces/{id}/assets/upload → every attachment
 ///   • GET  /api/v1/workspaces/{id}/assets/{id} → open/download any file
 ///                                                (task materials AND the
@@ -83,7 +72,6 @@ class TaskDetailsScreen extends StatefulWidget {
 }
 
 class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
-  final TextEditingController _noteController = TextEditingController();
   late final WorkspaceService _service;
 
   /// Live copy of the task, refreshed from GET /api/v1/tasks/{id} on open
@@ -99,11 +87,6 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   bool _loadingSubmission = false;
   bool _submitting = false;
   final List<_PendingUpload> _pending = [];
-
-  /// The note the member wrote when they submitted (posted as a private
-  /// comment to the admins). Shown read-only after submission — the note
-  /// field is only offered BEFORE the first submission.
-  String? _postedNote;
 
   bool get _isStaff => widget.isStaff;
 
@@ -137,7 +120,6 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   @override
   void dispose() {
-    _noteController.dispose();
     _service.dispose();
     super.dispose();
   }
@@ -147,8 +129,6 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       context,
       TaskDetailsResult(
         delivered: _delivered,
-        // Note is consumed at submit time (posted as a private comment to
-        // the admins) — never carry it on back-navigation.
         status: _mySubmission?.status,
       ),
     );
@@ -169,18 +149,9 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     setState(() => _loadingSubmission = true);
     try {
       final mine = await _service.getMySubmission(_task.id);
-      // Also fetch the note the member wrote at submission time
-      // (private comment to the admins) — best effort.
-      String? note;
-      try {
-        note = await _service.getMyPostedNote(_task.id);
-      } catch (_) {
-        note = null;
-      }
       if (!mounted) return;
       setState(() {
         _mySubmission = mine;
-        _postedNote = note;
         _loadingSubmission = false;
       });
     } catch (_) {
@@ -259,12 +230,6 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
     setState(() => _submitting = true);
 
-    // The note is NOT part of the submission payload — it is posted right
-    // after a successful submit as a PRIVATE comment to the task admins
-    // (POST /api/v1/tasks/{id}/comments with is_private=true). It is sent
-    // only once: the first (and only) submission from this page.
-    final note = _noteController.text.trim();
-
     try {
       // 1) Upload every picked file through the presigned flow
       //    (same as the user photo: get upload URL → PUT bytes → asset id).
@@ -295,35 +260,10 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
       if (!mounted) return;
 
-      // -------------------------------------------------------------------
-      // Deliver the note: private comment to the task admins. Best effort —
-      // a note failure never fails the submission itself; it just appends
-      // a warning to the success message.
-      // -------------------------------------------------------------------
-      var noteDelivered = false;
-      if (note.isNotEmpty) {
-        try {
-          await _service.addTaskComment(
-            taskId: _task.id,
-            content: note,
-            isPrivate: true,
-          );
-          noteDelivered = true;
-        } catch (_) {
-          // Non-fatal — handled in the message below.
-        }
-      }
-      if (!mounted) return;
-
       setState(() {
         _mySubmission = result;
         _pending.clear();
         _submitting = false;
-        _noteController.clear();
-        // Show the note the member just wrote (read-only card) right away:
-        // the screen is now locked and the note was just delivered as a
-        // private comment to the admins.
-        if (note.isNotEmpty) _postedNote = note;
       });
 
       final String statusMessage;
@@ -336,12 +276,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       } else {
         statusMessage = 'Submission sent.';
       }
-      final String message = note.isEmpty
-          ? statusMessage
-          : (noteDelivered
-              ? '$statusMessage Your note was delivered to the instructor.'
-              : '$statusMessage Your note could not be posted.');
-      _showMessage(message);
+      _showMessage(statusMessage);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _submitting = false);
@@ -598,16 +533,6 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                   _myWorkSection(),
                 ],
                 const SizedBox(height: 24),
-                // The note can only be written BEFORE the first submission.
-                // After submitting it is shown read-only (the note becomes
-                // a private comment to the admins at submit time).
-                if (!_isStaff && _mySubmission == null) _noteInput(),
-                if (!_isStaff &&
-                    _mySubmission != null &&
-                    _postedNote != null &&
-                    _postedNote!.trim().isNotEmpty)
-                  _postedNoteCard(),
-                if (!_isStaff) const SizedBox(height: 16),
                 _primaryAction(),
               ],
             ),
@@ -1101,81 +1026,6 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
             ),
         ],
       ),
-    );
-  }
-
-  Widget _noteInput() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Note (optional)',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF1A1C1E),
-          ),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _noteController,
-          enabled: !_submitting,
-          minLines: 3,
-          maxLines: 5,
-          decoration: InputDecoration(
-            hintText: 'Add a note for your instructor...',
-            hintStyle: const TextStyle(color: Color(0xFF9AA0A6), fontSize: 14),
-            filled: true,
-            fillColor: const Color(0xFFF3F4F6),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          ),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'Posted as a private comment to the task admins when you submit.',
-          style: TextStyle(fontSize: 11, color: Color(0xFF838786)),
-        ),
-      ],
-    );
-  }
-
-  /// The note the member wrote at submission time — read-only, because a
-  /// note can only be sent with the first submission (private comment).
-  Widget _postedNoteCard() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Your note to the instructor',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF1A1C1E),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF4F3F6),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Text(
-            _postedNote!,
-            style: const TextStyle(
-              fontSize: 14,
-              height: 1.4,
-              color: Color(0xFF1D262E),
-            ),
-          ),
-        ),
-      ],
     );
   }
 

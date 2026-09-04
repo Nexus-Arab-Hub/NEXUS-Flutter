@@ -40,16 +40,6 @@ class _EditableAttachment {
 ///   • PUT  /api/v1/submissions/{id}            → update (replaces the set)
 ///   • GET  /api/v1/workspaces/{id}/assets/{id} → download any attachment
 ///                                                (existing AND newly added)
-///   • getMyPostedNote(taskId)                 → pre-fill the note field
-///                                                with the note the member
-///                                                wrote at the first
-///                                                submission (private comment
-///                                                to the admins)
-///
-/// Note (like the old file): the note field IS available here. It starts
-/// pre-filled with the note the member wrote at submit time and is posted
-/// as a PRIVATE comment to the task admins on save — but only when it
-/// actually changed, so re-saving does not spam duplicate comments.
 ///
 /// Update rule (user requirement): the member may update the attachments
 /// after submitting **as long as the deadline is still open and the
@@ -79,15 +69,6 @@ class _MemberEditSubmissionScreenState
   TaskSubmission? _mySubmission;
   List<_EditableAttachment> _attachments = [];
 
-  /// The note the member wrote when they submitted (private comment to the
-  /// admins) — used to pre-fill the note field below.
-  String? _postedNote;
-
-  /// Note field (like the old file): starts pre-filled with the note sent
-  /// at the first submission; re-posted as a private comment to the admins
-  /// on save when it changes.
-  final TextEditingController _noteController = TextEditingController();
-
   bool _loading = true;
   bool _saving = false;
   bool _changed = false;
@@ -103,7 +84,6 @@ class _MemberEditSubmissionScreenState
 
   @override
   void dispose() {
-    _noteController.dispose();
     _service.dispose();
     super.dispose();
   }
@@ -121,19 +101,13 @@ class _MemberEditSubmissionScreenState
       final results = await Future.wait<Object?>([
         _service.getTask(widget.task.id),
         _service.getMySubmission(widget.task.id),
-        _service.getMyPostedNote(widget.task.id),
       ]);
       if (!mounted) return;
       final task = results[0] as WorkspaceTask;
       final submission = results[1] as TaskSubmission?;
-      final note = results[2] as String?;
-      // Pre-fill the note field with the note already sent (like the old
-      // file, but the value the member already wrote is shown first).
-      _noteController.text = note ?? '';
       setState(() {
         _task = task;
         _mySubmission = submission;
-        _postedNote = note;
         _attachments = [
           for (final a in submission?.attachments ?? const <SubmissionAttachment>[])
             _EditableAttachment(data: a),
@@ -406,13 +380,6 @@ class _MemberEditSubmissionScreenState
     if (!_canSave || _saving) return;
     setState(() => _saving = true);
 
-    // Note (like the old file): posted as a PRIVATE comment to the task
-    // admins on save — only when it actually changed, so re-saving does
-    // not create duplicate comments in the admin inbox.
-    final note = _noteController.text.trim();
-    final previousNote = _postedNote?.trim() ?? '';
-    final shouldPostNote = note.isNotEmpty && note != previousNote;
-
     try {
       final attachments =
           _attachments.map((a) => a.data).toList(growable: false);
@@ -432,23 +399,6 @@ class _MemberEditSubmissionScreenState
 
       if (!mounted) return;
 
-      // Deliver the note — best effort, a note failure never fails the
-      // save itself.
-      var noteDelivered = false;
-      if (shouldPostNote) {
-        try {
-          await _service.addTaskComment(
-            taskId: _task.id,
-            content: note,
-            isPrivate: true,
-          );
-          noteDelivered = true;
-        } catch (_) {
-          // Non-fatal — handled in the message below.
-        }
-      }
-      if (!mounted) return;
-
       final String message;
       if (result.isGraded) {
         message = 'Submitted — graded ${_formatGrade(result.grade)}.';
@@ -457,12 +407,7 @@ class _MemberEditSubmissionScreenState
       } else {
         message = 'Submission updated.';
       }
-      final String fullMessage = shouldPostNote
-          ? (noteDelivered
-              ? '$message Your note was delivered to the instructor.'
-              : '$message Your note could not be posted.')
-          : message;
-      _showMessage(fullMessage);
+      _showMessage(message);
 
       Navigator.pop(
         context,
@@ -573,8 +518,6 @@ class _MemberEditSubmissionScreenState
                           _existingSubmissionCard(),
                           const SizedBox(height: 20),
                           _attachmentsEditor(),
-                          const SizedBox(height: 20),
-                          _noteSection(),
                           const SizedBox(height: 20),
                           if (_canSave)
                             _primaryButton(
@@ -1084,50 +1027,6 @@ class _MemberEditSubmissionScreenState
           ),
         ],
       ),
-    );
-  }
-
-  // -------------------------------------------------------------------------
-  // Note (like the old file — editable, pre-filled with the sent note)
-  // -------------------------------------------------------------------------
-
-  Widget _noteSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Note (optional)',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF1A1C1E),
-          ),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _noteController,
-          enabled: !_saving && !_isLocked,
-          minLines: 3,
-          maxLines: 5,
-          decoration: InputDecoration(
-            hintText: 'Add a note for your instructor...',
-            hintStyle: const TextStyle(color: Color(0xFF9AA0A6), fontSize: 14),
-            filled: true,
-            fillColor: const Color(0xFFF3F4F6),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          ),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'Posted as a private comment to the task admins when you save.',
-          style: TextStyle(fontSize: 11, color: Color(0xFF838786)),
-        ),
-      ],
     );
   }
 

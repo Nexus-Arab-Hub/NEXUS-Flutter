@@ -582,7 +582,6 @@ class WorkspaceTaskComment {
   final String taskId;
   final String userId;
   final String content;
-  final bool isPrivate;
   final DateTime? createdAt;
   final String userName;
 
@@ -591,7 +590,6 @@ class WorkspaceTaskComment {
     required this.taskId,
     required this.userId,
     required this.content,
-    this.isPrivate = false,
     this.createdAt,
     this.userName = '',
   });
@@ -606,7 +604,6 @@ class WorkspaceTaskComment {
       taskId: taskId,
       userId: userId,
       content: content ?? this.content,
-      isPrivate: isPrivate,
       createdAt: createdAt ?? this.createdAt,
       userName: userName ?? this.userName,
     );
@@ -635,7 +632,6 @@ class WorkspaceTaskComment {
               '')
           .toString(),
       content: (json['content'] ?? json['text'] ?? '').toString(),
-      isPrivate: json['is_private'] == true || json['isPrivate'] == true,
       createdAt: createdAt,
       userName: (json['user_name'] ??
               json['display_name'] ??
@@ -1055,19 +1051,31 @@ class SubmissionAttachment {
     if (raw != null && raw.toString().isNotEmpty) {
       uploadedAt = DateTime.tryParse(raw.toString())?.toLocal();
     }
+    // Some gateway builds serialize the attachment as the ASSET object
+    // itself (id, original_filename, mime_type, size_bytes — exactly like
+    // the avatar flow). In that case `id` IS the asset id.
+    final assetIdRaw = json['asset_id'] ?? json['assetId'];
+    final looksLikeAsset = json['original_filename'] != null ||
+        json['mime_type'] != null ||
+        json['size_bytes'] != null;
+    final parsedAssetId = assetIdRaw != null
+        ? assetIdRaw.toString()
+        : (looksLikeAsset ? (json['id'] ?? '').toString() : '');
     return SubmissionAttachment(
       id: (json['id'] ?? '').toString(),
       submissionId:
           (json['submission_id'] ?? json['submissionId'] ?? '').toString(),
-      assetId: (json['asset_id'] ?? json['assetId'] ?? '').toString(),
+      assetId: parsedAssetId,
       fileType: (json['file_type'] ??
               json['fileType'] ??
               json['mime_type'] ??
+              json['type'] ??
               '')
           .toString(),
       fileName: (json['file_name'] ??
               json['fileName'] ??
               json['original_filename'] ??
+              json['name'] ??
               '')
           .toString(),
       fileSize: _asInt(json['file_size'] ??
@@ -1152,8 +1160,21 @@ class TaskSubmission {
     }
 
     List<SubmissionAttachment> parseAttachments(dynamic raw) {
-      if (raw is! List) return const [];
-      return raw
+      // The response can name the list differently depending on the
+      // gateway build / service: attachments, files, assets, documents,
+      // media — accept any of them.
+      dynamic list = raw;
+      if (list is! List) {
+        for (final key in ['files', 'assets', 'documents', 'media']) {
+          final v = json[key];
+          if (v is List) {
+            list = v;
+            break;
+          }
+        }
+      }
+      if (list is! List) return const [];
+      return list
           .whereType<Map>()
           .map(
             (e) =>
@@ -1191,9 +1212,9 @@ class SubmissionListResponse {
   });
 
   factory SubmissionListResponse.fromJson(Map<String, dynamic> json) {
-    dynamic raw = json['submissions'] ?? json['data'];
+    dynamic raw = json['submissions'] ?? json['data'] ?? json['items'];
     if (raw is Map) {
-      raw = raw['submissions'] ?? raw['data'];
+      raw = raw['submissions'] ?? raw['data'] ?? raw['items'];
     }
     final list = raw is List ? raw : const [];
     return SubmissionListResponse(

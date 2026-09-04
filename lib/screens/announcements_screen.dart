@@ -1005,14 +1005,14 @@ class _CommentsSheetState extends State<_CommentsSheet> {
 
   List<AnnouncementComment> get _visibleComments {
     final items = [..._comments];
-    items.sort(_newestFirst);
+    items.sort(_oldestFirst);
     return items;
   }
 
-  int _newestFirst(AnnouncementComment a, AnnouncementComment b) {
+  int _oldestFirst(AnnouncementComment a, AnnouncementComment b) {
     final aDate = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
     final bDate = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-    return bDate.compareTo(aDate);
+    return aDate.compareTo(bDate);
   }
 
   String _nameFor(AnnouncementComment comment) {
@@ -1043,7 +1043,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       final items =
           await widget.service.listAnnouncementComments(widget.announcement.id);
       if (!mounted) return;
-      items.sort(_newestFirst);
+      items.sort(_oldestFirst);
       setState(() {
         _comments = items;
         _loading = false;
@@ -1080,7 +1080,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       );
       if (!mounted) return;
       setState(() {
-        _comments = [created, ..._comments];
+        _comments = [..._comments, created];
         _controller.clear();
         _sending = false;
       });
