@@ -126,6 +126,7 @@ class _TasksScreenState extends State<TasksScreen> {
       }
       _hydrateCommentCounts(data.tasks);
       _hydrateSubmissionStates(data.tasks);
+      _hydrateDeadlines(data.tasks);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -168,6 +169,7 @@ class _TasksScreenState extends State<TasksScreen> {
       });
       _hydrateCommentCounts(data.tasks);
       _hydrateSubmissionStates(data.tasks);
+      _hydrateDeadlines(data.tasks);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _isLoadingMore = false);
@@ -202,6 +204,30 @@ class _TasksScreenState extends State<TasksScreen> {
         });
       } catch (_) {
         // Best effort — the badge stays as the list reported it.
+      }
+    }));
+  }
+
+  /// DEADLINE TRUTH (staff): the tasks list endpoint may omit each task's
+  /// `deadline`, so an undelivered task whose deadline has passed would never
+  /// show "Missed". After every load we backfill the deadline for any
+  /// undelivered card that came back without one (GET /tasks/{id}, best-effort).
+  Future<void> _hydrateDeadlines(List<WorkspaceTask> tasks) async {
+    if (!_isStaff) return; // members only see delivered tasks (never Missed)
+    await Future.wait(tasks.map((task) async {
+      if (task.id.isEmpty || task.isDelivered) return;
+      if (task.deadline != null) return; // already known
+      try {
+        final fresh = await _service.getTask(task.id);
+        if (!mounted || fresh.deadline == null) return;
+        setState(() {
+          final index = _tasks.indexWhere((t) => t.id == task.id);
+          if (index == -1) return;
+          if (_tasks[index].deadline != null) return;
+          _tasks[index] = _tasks[index].copyWith(deadline: fresh.deadline);
+        });
+      } catch (_) {
+        // Best effort — the card stays as the list reported it.
       }
     }));
   }
@@ -333,9 +359,14 @@ class _TasksScreenState extends State<TasksScreen> {
           setState(() {
             final index = _tasks.indexWhere((t) => t.id == task.id);
             if (index != -1) {
+              // DELIVER PRESERVES EVERY FIELD. Only the delivery flags change.
+              // The existing deadline is never cleared, reset, or requeued.
               _tasks[index] = _tasks[index].copyWith(
                 isDelivered: true,
                 deliveredAt: published.deliveredAt ?? DateTime.now(),
+                // Explicitly carry the deadline forward so a delivery
+                // response that omits it can never wipe the due date.
+                deadline: published.deadline ?? _tasks[index].deadline,
               );
             }
           });
@@ -475,13 +506,15 @@ class _TasksScreenState extends State<TasksScreen> {
   bool _memberHasSubmitted(WorkspaceTask task) =>
       task.submitted ||
       task.submissionStatus.toUpperCase() == 'SUBMITTED' ||
+      task.submissionStatus.toUpperCase() == 'GRADED' ||
       task.submissionStatus.toUpperCase() == 'RETURNED';
 
   bool _memberSubmissionGraded(WorkspaceTask task) =>
       task.submissionStatus.toUpperCase() == 'GRADED';
 
   bool _deadlinePassed(WorkspaceTask task) =>
-      task.deadline != null && task.deadline!.isBefore(DateTime.now());
+      task.deadline != null &&
+      task.deadline!.toLocal().isBefore(DateTime.now());
 
   void _showMessage(String message) {
     if (!mounted) return;
@@ -495,6 +528,25 @@ class _TasksScreenState extends State<TasksScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _openTask(WorkspaceTask task) async {
+    final now = DateTime.now();
+    final deadlinePassed =
+        task.deadline != null && task.deadline!.toLocal().isBefore(now);
+
+    // STAFF: an undelivered task whose deadline has already passed is
+    // "Missed". Tapping it must not silently open it.
+    if (_isStaff && !task.isDelivered && deadlinePassed) {
+      _showMessage('The deadline for this task has already passed.');
+      return;
+    }
+
+    // MEMBER: a delivered task whose deadline has passed and which the
+    // member hasn't submitted is "Missed" — tapping shows the message too.
+    if (_isMember && deadlinePassed && !_memberHasSubmitted(task)) {
+      _showMessage('The deadline for this task has already passed. '
+          'You can no longer submit.');
+      return;
+    }
+
     if (_isStaff && task.isDelivered) {
       await Navigator.push<void>(
         context,
@@ -1060,7 +1112,34 @@ class _TaskCard extends StatelessWidget {
   /// [_deadlineBadge] and the left bar on draft cards).
   bool get _isDueToday =>
       task.deadline != null &&
-      _isSameDay(task.deadline!, DateTime.now());
+      _isSameDay(task.deadline!.toLocal(), DateTime.now());
+
+  /// MISSED = undelivered task whose deadline has already passed.
+  /// Derived purely from the real deadline vs. the current clock — never
+  /// a stored flag. A delivered task is never missed.
+  /// Deadline is compared in LOCAL time (a UTC-stored deadline is converted
+  /// first so it is never wrongly treated as still in the future).
+  bool get _isMissed =>
+      !_isDelivered &&
+      task.deadline != null &&
+      task.deadline!.toLocal().isBefore(DateTime.now());
+
+  /// MEMBER-MISSED = a delayed (delivered) task whose deadline has passed
+  /// and which the member has NOT yet submitted. Shown to members as
+  /// "Missed" instead of "Submit". Still compared in local time.
+  bool get _memberMissed =>
+      !isStaff &&
+      !_memberHasSubmitted &&
+      task.deadline != null &&
+      task.deadline!.toLocal().isBefore(DateTime.now());
+
+  /// Whether the member has already submitted this task (any of the statuses
+  /// that imply work was handed in — submitted / graded / returned).
+  bool get _memberHasSubmitted =>
+      task.submitted ||
+      task.submissionStatus.toUpperCase() == 'SUBMITTED' ||
+      task.submissionStatus.toUpperCase() == 'GRADED' ||
+      task.submissionStatus.toUpperCase() == 'RETURNED';
 
   /// Whether the MEMBER can edit their submission from the card menu.
   /// Requires: delivered, member has submitted, not graded, deadline open.
@@ -1075,7 +1154,7 @@ class _TaskCard extends StatelessWidget {
     if (!hasSubmitted) return false;
     if (status == 'GRADED') return false; // locked once graded
     if (task.deadline != null &&
-        task.deadline!.isBefore(DateTime.now())) {
+        task.deadline!.toLocal().isBefore(DateTime.now())) {
       return false; // locked once the deadline has passed
     }
     return true;
@@ -1121,6 +1200,8 @@ class _TaskCard extends StatelessWidget {
   }
 
   String _statusText() {
+    // Member whose deadline has passed and hasn't submitted → "Missed".
+    if (_memberMissed) return 'Missed';
     if (isStaff) return 'Delivered';
     if (task.submissionStatus.toUpperCase() == 'GRADED') return 'Graded';
     if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
@@ -1130,6 +1211,7 @@ class _TaskCard extends StatelessWidget {
   }
 
   IconData _statusIcon() {
+    if (_memberMissed) return Icons.timer_off_outlined;
     if (isStaff) return Icons.check_circle_rounded;
     if (task.submissionStatus.toUpperCase() == 'GRADED') {
       return Icons.check_circle_outline_rounded;
@@ -1141,6 +1223,7 @@ class _TaskCard extends StatelessWidget {
   }
 
   Color _statusIconColor() {
+    if (_memberMissed) return const Color(0xFF7D0418);
     if (isStaff) return const Color(0xFF7D0418);
     if (task.submissionStatus.toUpperCase() == 'GRADED') {
       return const Color(0xFF2E7D32);
@@ -1192,6 +1275,9 @@ class _TaskCard extends StatelessWidget {
 
   String _deliveredText() {
     if (!isStaff) {
+      if (_memberMissed) {
+        return 'Deadline has passed — no submission.';
+      }
       if (task.submissionStatus.toUpperCase() == 'GRADED') {
         return 'Graded — ${task.submitted ? 'view your feedback' : 'feedback available'}';
       }
@@ -1217,11 +1303,7 @@ class _TaskCard extends StatelessWidget {
             children: [
               _visibilityBadge(background: const Color(0xFFCDDDE6)),
               const SizedBox(width: 8),
-              _badge(
-                text: 'Draft',
-                foreground: const Color(0xFF556066),
-                background: const Color(0xFFCDDDE6),
-              ),
+              _milestoneBadge(background: const Color(0xFFCDDDE6)),
               const SizedBox(width: 8),
               _deadlineBadge(),
             ],
@@ -1265,11 +1347,7 @@ class _TaskCard extends StatelessWidget {
             children: [
               _visibilityBadge(background: const Color(0xFFE3E2E5)),
               const SizedBox(width: 8),
-              _badge(
-                text: 'Draft',
-                foreground: const Color(0xFF556066),
-                background: const Color(0xFFE3E2E5),
-              ),
+              _milestoneBadge(background: const Color(0xFFE3E2E5)),
               const SizedBox(width: 8),
               _deadlineBadge(),
             ],
@@ -1343,6 +1421,24 @@ class _TaskCard extends StatelessWidget {
           Expanded(child: cardBody),
         ],
       ),
+    );
+  }
+
+  /// Draft-vs-Missed badge. An undelivered task whose deadline has passed
+  /// shows "Missed" (solid red) instead of "Draft".
+  Widget _milestoneBadge({required Color background}) {
+    if (_isMissed) {
+      return _badge(
+        text: 'Missed',
+        icon: Icons.timer_off_outlined,
+        foreground: Colors.white,
+        background: const Color(0xFF7D0418),
+      );
+    }
+    return _badge(
+      text: 'Draft',
+      foreground: const Color(0xFF556066),
+      background: background,
     );
   }
 

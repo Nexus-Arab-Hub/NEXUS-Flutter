@@ -54,6 +54,9 @@ class _PendingUpload {
 /// STAFF (ADMIN / MODERATOR):
 ///   • POST /api/v1/tasks/{id}  → deliver / publish
 ///   • GET download URL for every task material
+///
+/// A member can never submit once the deadline has passed — enforced in
+/// logic in `_submitTask` (and the button is also disabled past deadline).
 class TaskDetailsScreen extends StatefulWidget {
   final WorkspaceModel workspace;
   final WorkspaceTask task;
@@ -108,7 +111,12 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       final fresh = await _service.getTask(widget.task.id);
       if (!mounted) return;
       setState(() {
-        _task = fresh;
+        // PRESERVE THE DEADLINE: if a server response ever omits it, keep
+        // the deadline we already have so it never disappears from the UI
+        // (e.g. after delivering a task).
+        _task = fresh.copyWith(
+          deadline: fresh.deadline ?? _task.deadline,
+        );
         _delivered = fresh.isDelivered;
       });
     } catch (_) {
@@ -205,7 +213,8 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   /// Deadline still open? Updating an EXISTING submission (adding/removing
   /// attachments) is only allowed while the deadline has not passed.
   bool get _deadlinePassed =>
-      _task.deadline != null && _task.deadline!.isBefore(DateTime.now());
+      _task.deadline != null &&
+      _task.deadline!.toLocal().isBefore(DateTime.now());
 
   /// Editing on THIS page ends with the first submission: once a submission
   /// exists the details screen shows it read-only. Updating attachments
@@ -215,6 +224,13 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   Future<void> _submitTask() async {
     if (_submitting) return;
+
+    // LOGIC-LEVEL guard: a member can never submit once the deadline has
+    // passed, even if the button still looks enabled (stale UI / race).
+    if (_deadlinePassed) {
+      _showMessage('The deadline has passed. You can no longer submit.');
+      return;
+    }
 
     // This page only ever sends the FIRST submission. Afterwards it is
     // read-only — updates go through the Edit-Submission screen.
@@ -1067,8 +1083,9 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       width: double.infinity,
       height: 52,
       child: ElevatedButton(
-        onPressed:
-            _submitting || _submissionLocked ? null : _submitTask,
+        onPressed: _submitting || _submissionLocked || _deadlinePassed
+            ? null
+            : _submitTask,
         style: ElevatedButton.styleFrom(
           backgroundColor: const Color(0xFF7D0418),
           disabledBackgroundColor: const Color(0xFFE3C4C7),

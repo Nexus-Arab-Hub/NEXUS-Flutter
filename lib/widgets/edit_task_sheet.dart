@@ -49,6 +49,10 @@ class _PendingUpload {
 /// to `POST /workspaces/{id}/assets/upload` (the same presigned flow as the
 /// user photo) then sent as `materials[]` on `PUT /tasks/{id}`.
 /// Editing never delivers or un-delivers a task.
+///
+/// Deadline: must be strictly in the future (captures date + time). A task
+/// with no deadline is always editable; a past deadline is refused in `_submit`
+/// and the Save button is disabled while the chosen deadline is invalid.
 class EditTaskSheet extends StatefulWidget {
   final WorkspaceTask task;
   final String workspaceId;
@@ -83,6 +87,11 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
     if (fromProp.isNotEmpty) return fromProp;
     return widget.task.workspaceId.trim();
   }
+
+  /// TRUE when the edited deadline is NOT strictly in the future. Enforced in
+  /// logic (the picker alone is not enough) and in the Save button.
+  bool get _isDeadlinePast =>
+      _deadline != null && !_deadline!.isAfter(DateTime.now());
 
   @override
   void initState() {
@@ -127,15 +136,35 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
   }
 
   Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final base = _deadline ?? now;
+
     final picked = await showDatePicker(
       context: context,
-      initialDate: _deadline ?? DateTime.now(),
+      initialDate: base,
       firstDate: DateTime(2020),
       lastDate: DateTime(2100),
     );
-    if (picked != null && mounted) {
-      setState(() => _deadline = picked);
-    }
+    if (picked == null || !mounted) return;
+
+    // Also capture a TIME (a date-only pick would be midnight — already past
+    // for "today"), so the edited deadline keeps its real clock time.
+    final pickedTime = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(base),
+      helpText: 'Pick a deadline time',
+    );
+    if (pickedTime == null || !mounted) return;
+
+    setState(() {
+      _deadline = DateTime(
+        picked.year,
+        picked.month,
+        picked.day,
+        pickedTime.hour,
+        pickedTime.minute,
+      );
+    });
   }
 
   Future<void> _pickFiles() async {
@@ -247,6 +276,17 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
     final title = _titleController.text.trim();
     if (title.isEmpty || _saving) return;
 
+    // Logic-level deadline guard: never save an edit with a past deadline
+    // (including a "today" deadline whose time is earlier than now).
+    if (_isDeadlinePast) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Pick a deadline in the future.')),
+        );
+      return;
+    }
+
     setState(() => _saving = true);
 
     try {
@@ -294,6 +334,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final titleEmpty = _titleController.text.trim().isEmpty;
+    final deadlinePast = _isDeadlinePast;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -370,7 +411,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                                 Text(
                                   _deadline == null
                                       ? 'mm/dd/yyyy'
-                                      : _formatDate(_deadline!),
+                                      : _formatDeadline(_deadline!),
                                   style: TextStyle(
                                     fontSize: 14,
                                     color: _deadline == null
@@ -388,6 +429,16 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                             ),
                           ),
                         ),
+                        if (deadlinePast) ...[
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Deadline must be in the future.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFFB42335),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -481,7 +532,9 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                     child: SizedBox(
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: titleEmpty || _saving ? null : _submit,
+                        onPressed: titleEmpty || _saving || deadlinePast
+                            ? null
+                            : _submit,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF7D0418),
                           disabledBackgroundColor: const Color(0xFFBFA0A5),
@@ -748,6 +801,14 @@ class _DashedRRectPainter extends CustomPainter {
 
 String _formatDate(DateTime d) =>
     '${d.month.toString().padLeft(2, '0')}/${d.day.toString().padLeft(2, '0')}/${d.year}';
+
+String _formatDeadline(DateTime d) {
+  final local = d.toLocal();
+  final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
+  final minute = local.minute.toString().padLeft(2, '0');
+  final period = local.hour >= 12 ? 'PM' : 'AM';
+  return '${_formatDate(local)} • $hour12:$minute $period';
+}
 
 String _sizeLabel(int bytes) {
   if (bytes <= 0) return '';
