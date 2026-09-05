@@ -1,10 +1,27 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
 
 import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/create_announcement_sheet.dart';
 import 'profile_screen.dart';
+
+class _AnnouncementCacheEntry {
+  final List<AnnouncementModel> announcements;
+  final bool hasMore;
+  final int page;
+
+  const _AnnouncementCacheEntry({
+    required this.announcements,
+    required this.hasMore,
+    required this.page,
+  });
+}
+
+final Map<String, _AnnouncementCacheEntry> _announcementCache = {};
 
 class AnnouncementsScreen extends StatefulWidget {
   final String workspaceId;
@@ -30,6 +47,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   int _page = 1;
   String? _currentUserId;
   bool _isPosting = false;
+  bool _openingAsset = false;
   final Map<String, String> _creatorNames = {};
 
   bool get _canManage => widget.role.isStaff;
@@ -57,10 +75,48 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     return items;
   }
 
+  void _persistCache() {
+    _announcementCache[widget.workspaceId] = _AnnouncementCacheEntry(
+      announcements: List<AnnouncementModel>.from(_announcements),
+      hasMore: _hasMore,
+      page: _page,
+    );
+  }
+
+  /// List API often omits `materials`. Keep files we already know about
+  /// so the chip does not vanish after leaving the page.
+  List<AnnouncementModel> _keepLocalFiles(
+    List<AnnouncementModel> incoming,
+    List<AnnouncementModel> previous,
+  ) {
+    if (previous.isEmpty) return incoming;
+    final prev = {for (final item in previous) item.id: item};
+    return incoming.map((item) {
+      final old = prev[item.id];
+      if (old == null) return item;
+      final materials =
+          item.materials.isNotEmpty ? item.materials : old.materials;
+      final comments = item.commentsCount > 0
+          ? item.commentsCount
+          : old.commentsCount;
+      if (materials == item.materials && comments == item.commentsCount) {
+        return item;
+      }
+      return item.copyWith(materials: materials, commentsCount: comments);
+    }).toList();
+  }
+
   @override
   void initState() {
     super.initState();
     _service = WorkspaceService();
+    final cached = _announcementCache[widget.workspaceId];
+    if (cached != null) {
+      _announcements = List<AnnouncementModel>.from(cached.announcements);
+      _hasMore = cached.hasMore;
+      _page = cached.page;
+      _isLoading = false;
+    }
     _load();
     _service.getCurrentUserId().then((id) {
       if (mounted) setState(() => _currentUserId = id);
@@ -74,7 +130,8 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   }
 
   Future<void> _load() async {
-    if (mounted && !_isLoading) {
+    final showSpinner = _announcements.isEmpty;
+    if (mounted && showSpinner) {
       setState(() {
         _isLoading = true;
         _errorMessage = null;
@@ -87,12 +144,18 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         page: 1,
       );
       if (!mounted) return;
+      final previous = _announcements.isNotEmpty
+          ? _announcements
+          : (_announcementCache[widget.workspaceId]?.announcements ??
+              const <AnnouncementModel>[]);
       setState(() {
-        _announcements = data.announcements;
+        _announcements = _keepLocalFiles(data.announcements, previous);
         _hasMore = data.hasMore;
         _page = 1;
         _isLoading = false;
+        _errorMessage = null;
       });
+      _persistCache();
       _resolveCreatorNames(data.announcements);
       _hydrateCommentCounts(data.announcements);
     } on WorkspaceServiceException catch (e) {
@@ -130,6 +193,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
           ...data.announcements.where((a) => !existing.contains(a.id)),
         ];
       });
+      _persistCache();
       _resolveCreatorNames(data.announcements);
       _hydrateCommentCounts(data.announcements);
     } on WorkspaceServiceException catch (e) {
@@ -152,6 +216,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
           )
           .toList();
     });
+    _persistCache();
   }
 
   Future<void> _hydrateCommentCounts(List<AnnouncementModel> items) async {
@@ -161,6 +226,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         final comments = await _service.listAnnouncementComments(item.id);
         if (!mounted) return;
         _setCommentCount(item.id, comments.length);
+        _persistCache();
       } catch (_) {}
     }));
   }
@@ -200,10 +266,60 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _openAsset(AnnouncementMaterial material) async {
+    final assetId = material.assetId.trim();
+    if (assetId.isEmpty || _openingAsset) return;
+    setState(() => _openingAsset = true);
+
+    try {
+      final info = await _service.getWorkspaceAssetDownload(
+        workspaceId: widget.workspaceId,
+        assetId: assetId,
+      );
+      if (!mounted) return;
+      if (info == null || info.url.isEmpty) {
+        _showMessage('Could not get a download URL.');
+        return;
+      }
+
+      final bytes = await _service.fetchPresignedBytes(info.url);
+      if (!mounted) return;
+
+      var name = info.fileName.trim().isEmpty
+          ? (material.fileName.trim().isEmpty
+              ? assetId
+              : material.fileName.trim())
+          : info.fileName.trim();
+      name = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final file = File('${Directory.systemTemp.path}/$name');
+      await file.writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+
+      final result = await OpenFilex.open(file.path);
+      if (mounted && result.type != ResultType.done) {
+        _showMessage(
+          'Downloaded to ${file.path}\n'
+          'Could not open it automatically.',
+        );
+      }
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('Could not open the file.');
+    } finally {
+      if (mounted) setState(() => _openingAsset = false);
+    }
+  }
+
   Future<void> _openCreate() async {
     if (!_canManage || _isPosting) return;
 
-    final result = await showCreateAnnouncementSheet(context);
+    final result = await showCreateAnnouncementSheet(
+      context,
+      workspaceId: widget.workspaceId,
+    );
     if (result == null || !mounted) return;
 
     setState(() => _isPosting = true);
@@ -213,15 +329,20 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         workspaceId: widget.workspaceId,
         title: result.title,
         content: result.content,
+        materials: result.materials.map((m) => m.toJson()).toList(),
       );
       if (created.createdAt == null) {
         created = created.copyWith(createdAt: DateTime.now());
+      }
+      if (created.materials.isEmpty && result.materials.isNotEmpty) {
+        created = created.copyWith(materials: result.materials);
       }
       if (!mounted) return;
       setState(() {
         _announcements = [created, ..._announcements];
         _isPosting = false;
       });
+      _persistCache();
       _resolveCreatorNames([created]);
       _showMessage('Announcement posted.');
     } on WorkspaceServiceException catch (e) {
@@ -238,8 +359,10 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   Future<void> _openEdit(AnnouncementModel item) async {
     final result = await showCreateAnnouncementSheet(
       context,
+      workspaceId: widget.workspaceId,
       initialTitle: item.title,
       initialContent: item.content,
+      initialMaterials: item.materials,
       isEditing: true,
     );
 
@@ -250,6 +373,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         id: item.id,
         title: result.title,
         content: result.content,
+        materials: result.materials.map((m) => m.toJson()).toList(),
       );
       if (!mounted) return;
       setState(() {
@@ -260,9 +384,11 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             content: updated.content.trim().isEmpty
                 ? result.content
                 : updated.content,
+            materials: result.materials,
           );
         }).toList();
       });
+      _persistCache();
       _showMessage('Announcement updated.');
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -287,6 +413,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
               .map((a) => a.copyWith(isPinned: false)),
         ];
       });
+      _persistCache();
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
@@ -325,6 +452,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       setState(() {
         _announcements = _announcements.where((a) => a.id != item.id).toList();
       });
+      _persistCache();
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
@@ -398,7 +526,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       body: Stack(
         children: [
           _buildBody(),
-          if (_isPosting)
+          if (_isPosting || _openingAsset)
             const ColoredBox(
               color: Color(0x66FFFFFF),
               child: Center(
@@ -495,6 +623,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             onPin: () => _unpin(pinned),
             onDelete: () => _delete(pinned),
             onComments: () => _openComments(pinned),
+            onOpenAttachment: _openAsset,
           )
         else
           const Padding(
@@ -537,6 +666,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
                 onPin: () => _pin(item),
                 onDelete: () => _delete(item),
                 onComments: () => _openComments(item),
+                onOpenAttachment: _openAsset,
               ),
               const SizedBox(height: 12),
             ],
@@ -688,6 +818,7 @@ class _AnnouncementCard extends StatelessWidget {
   final VoidCallback onPin;
   final VoidCallback onDelete;
   final VoidCallback onComments;
+  final void Function(AnnouncementMaterial material) onOpenAttachment;
 
   const _AnnouncementCard({
     required this.announcement,
@@ -699,6 +830,7 @@ class _AnnouncementCard extends StatelessWidget {
     required this.onPin,
     required this.onDelete,
     required this.onComments,
+    required this.onOpenAttachment,
   });
 
   @override
@@ -709,9 +841,6 @@ class _AnnouncementCard extends StatelessWidget {
         onMaroon ? Colors.white.withValues(alpha: 0.85) : const Color(0xFF6B7280);
     final bodyColor =
         onMaroon ? Colors.white : const Color(0xFF1A1C1E);
-    final fileName = announcement.materials.isNotEmpty
-        ? announcement.materials.first.fileName
-        : '';
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 6, 14),
@@ -843,65 +972,98 @@ class _AnnouncementCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              GestureDetector(
-                onTap: onComments,
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 16,
-                      color: onMaroon
-                          ? Colors.white.withValues(alpha: 0.9)
-                          : const Color(0xFF6B7280),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      announcement.commentsCount > 0
-                          ? '${announcement.commentsCount} Comments'
-                          : 'Add Comment',
-                      style: TextStyle(
-                        fontSize: 12.5,
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Row(
+              children: [
+                GestureDetector(
+                  onTap: onComments,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 16,
                         color: onMaroon
                             ? Colors.white.withValues(alpha: 0.9)
                             : const Color(0xFF6B7280),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const Spacer(),
-              if (fileName.isNotEmpty)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: onMaroon
-                        ? Colors.white.withValues(alpha: 0.18)
-                        : const Color(0xFFE5E7EB),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.attach_file_rounded,
-                        size: 14,
-                        color: onMaroon ? Colors.white : const Color(0xFF4B5563),
-                      ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 6),
                       Text(
-                        fileName,
+                        announcement.commentsCount > 0
+                            ? '${announcement.commentsCount} Comments'
+                            : 'Add Comment',
                         style: TextStyle(
-                          fontSize: 12,
-                          color:
-                              onMaroon ? Colors.white : const Color(0xFF4B5563),
+                          fontSize: 12.5,
+                          color: onMaroon
+                              ? Colors.white.withValues(alpha: 0.9)
+                              : const Color(0xFF6B7280),
                         ),
                       ),
                     ],
                   ),
                 ),
-            ],
+                if (announcement.materials.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.end,
+                      children: [
+                        for (final material in announcement.materials)
+                          GestureDetector(
+                            onTap: material.assetId.trim().isEmpty
+                                ? null
+                                : () => onOpenAttachment(material),
+                            child: Container(
+                              constraints: const BoxConstraints(maxWidth: 150),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: onMaroon
+                                    ? Colors.white.withValues(alpha: 0.18)
+                                    : const Color(0xFFE5E7EB),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.attach_file_rounded,
+                                    size: 14,
+                                    color: onMaroon
+                                        ? Colors.white
+                                        : const Color(0xFF4B5563),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      material.fileName.trim().isEmpty
+                                          ? 'File'
+                                          : material.fileName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: onMaroon
+                                            ? Colors.white
+                                            : const Color(0xFF4B5563),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ],
       ),

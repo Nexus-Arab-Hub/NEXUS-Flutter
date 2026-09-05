@@ -17,15 +17,41 @@ class AnnouncementMaterial {
     this.uploadedAt,
   });
 
+  Map<String, dynamic> toJson() => {
+        'asset_id': assetId,
+        'file_type': fileType,
+        'file_name': fileName,
+        'size_bytes': byteSize,
+        'byte_size': byteSize,
+      };
+
   factory AnnouncementMaterial.fromJson(Map<String, dynamic> json) {
     return AnnouncementMaterial(
       id: (json['id'] ?? '').toString(),
-      announcementId: (json['announcement_id'] ?? '').toString(),
-      assetId: (json['asset_id'] ?? '').toString(),
-      fileType: (json['file_type'] ?? '').toString(),
-      fileName: (json['file_name'] ?? '').toString(),
-      byteSize: (json['byte_size'] as num?)?.toInt() ?? 0,
-      uploadedAt: DateTime.tryParse((json['uploaded_at'] ?? '').toString()),
+      announcementId:
+          (json['announcement_id'] ?? json['announcementId'] ?? '').toString(),
+      assetId: (json['asset_id'] ?? json['assetId'] ?? json['id'] ?? '')
+          .toString(),
+      fileType: (json['file_type'] ??
+              json['fileType'] ??
+              json['mime_type'] ??
+              json['mimeType'] ??
+              '')
+          .toString(),
+      fileName: (json['file_name'] ??
+              json['fileName'] ??
+              json['original_filename'] ??
+              json['name'] ??
+              '')
+          .toString(),
+      byteSize: (json['byte_size'] as num?)?.toInt() ??
+          (json['size_bytes'] as num?)?.toInt() ??
+          (json['sizeBytes'] as num?)?.toInt() ??
+          (json['file_size'] as num?)?.toInt() ??
+          0,
+      uploadedAt: DateTime.tryParse(
+        (json['uploaded_at'] ?? json['uploadedAt'] ?? '').toString(),
+      ),
     );
   }
 }
@@ -63,6 +89,7 @@ class AnnouncementModel {
     bool? isPinned,
     int? commentsCount,
     DateTime? createdAt,
+    List<AnnouncementMaterial>? materials,
   }) {
     return AnnouncementModel(
       id: id,
@@ -74,13 +101,12 @@ class AnnouncementModel {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt,
       isPinned: isPinned ?? this.isPinned,
-      materials: materials,
+      materials: materials ?? this.materials,
       commentsCount: commentsCount ?? this.commentsCount,
     );
   }
 
   factory AnnouncementModel.fromJson(Map<String, dynamic> json) {
-    final materials = json['materials'];
     return AnnouncementModel(
       id: (json['id'] ?? '').toString(),
       workspaceId: (json['workspace_id'] ?? '').toString(),
@@ -91,20 +117,46 @@ class AnnouncementModel {
       createdAt: _parseApiDate(json['created_at'] ?? json['createdAt']),
       updatedAt: _parseApiDate(json['updated_at'] ?? json['updatedAt']),
       // omitempty: missing is_pinned means false
-      isPinned: json['is_pinned'] == true,
-      materials: materials is List
-          ? materials
-              .whereType<Map>()
-              .map((e) => AnnouncementMaterial.fromJson(
-                    Map<String, dynamic>.from(e),
-                  ))
-              .toList()
-          : const [],
+      isPinned: json['is_pinned'] == true || json['isPinned'] == true,
+      materials: _parseAnnouncementMaterials(json),
       commentsCount: (json['comments_count'] as num?)?.toInt() ??
           (json['commentsCount'] as num?)?.toInt() ??
           0,
     );
   }
+}
+
+List<AnnouncementMaterial> _parseAnnouncementMaterials(
+  Map<String, dynamic> json,
+) {
+  final raw = json['materials'] ?? json['attachments'] ?? json['files'];
+  if (raw is! List) return const [];
+  final items = <AnnouncementMaterial>[];
+  for (final entry in raw) {
+    if (entry is Map) {
+      final material = AnnouncementMaterial.fromJson(
+        Map<String, dynamic>.from(entry),
+      );
+      if (material.assetId.isNotEmpty || material.fileName.isNotEmpty) {
+        items.add(material);
+      }
+    } else if (entry != null) {
+      final id = entry.toString().trim();
+      if (id.isNotEmpty) {
+        items.add(
+          AnnouncementMaterial(
+            id: '',
+            announcementId: '',
+            assetId: id,
+            fileType: '',
+            fileName: '',
+            byteSize: 0,
+          ),
+        );
+      }
+    }
+  }
+  return items;
 }
 
 String _creatorNameFromJson(Map<String, dynamic> json) {

@@ -505,7 +505,6 @@ class WorkspaceService {
       _ensureSuccess(response);
 
       return AnnouncementListResponse.fromJson(_decodeMap(response));
-
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
@@ -555,6 +554,7 @@ class WorkspaceService {
     required String id,
     required String title,
     required String content,
+    List<Map<String, dynamic>>? materials,
   }) async {
     try {
       final headers = await _authHeaders();
@@ -566,6 +566,7 @@ class WorkspaceService {
             body: jsonEncode({
               'title': title.trim(),
               'content': content.trim(),
+              if (materials != null) 'materials': materials,
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -1908,10 +1909,11 @@ class WorkspaceService {
   /// The URL is used EXACTLY as the gateway returned it (never rewrite a
   /// signed URL — SigV4 signs the Host header, X-Amz-SignedHeaders=host).
   /// When the gateway presigned for a Docker-internal host
-  /// (minio-service:9000), we keep that Host header and simply connect to
-  /// the emulator-visible address (10.0.2.2:9000). MinIO verifies the
-  /// signature against the Host header it RECEIVES, not the TCP target,
-  /// so this works with zero backend changes.
+  /// (minio-service:9000) or the PC loopback (localhost:9000), we keep
+  /// that Host header and simply connect to the emulator-visible address
+  /// (10.0.2.2:9000). MinIO verifies the signature against the Host
+  /// header it RECEIVES, not the TCP target, so this works with zero
+  /// backend changes.
   Future<void> _putBytesToPresignedUrl({
     required String uploadUrl,
     required String mimeType,
@@ -1934,8 +1936,19 @@ class WorkspaceService {
     }
   }
 
+  /// Hosts that the Android emulator cannot reach directly. Connect to
+  /// 10.0.2.2 instead, but keep the original Host header so the SigV4
+  /// signature still matches.
+  bool _needsEmulatorBridge(String host) {
+    return host == 'minio-service' ||
+        host == 'minio' ||
+        host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == 'host.docker.internal';
+  }
+
   /// Sends a request to a presigned URL. The signed URL is never modified;
-  /// for Docker-internal hosts (minio-service) the request is made with the
+  /// for Docker-internal / loopback hosts the request is made with the
   /// ORIGINAL Host header against 10.0.2.2 (the emulator's gateway to the
   /// PC) so the signature stays valid AND the server is reachable.
   Future<http.Response> _presignedRequest({
@@ -1948,8 +1961,8 @@ class WorkspaceService {
     final signedHost =
         uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
 
-    // Docker-internal → connect to the emulator gateway, keep Host.
-    if (uri.host == 'minio-service' || uri.host == 'minio') {
+    // Unreachable-from-emulator host → connect to 10.0.2.2, keep Host.
+    if (_needsEmulatorBridge(uri.host)) {
       final connectUri = uri.replace(host: '10.0.2.2');
       final client = HttpClient()
         ..connectionTimeout = const Duration(seconds: 20);
@@ -2662,7 +2675,7 @@ class WorkspaceService {
         m.contains('connection refused') ||
         m.contains('connect: connection')) {
       return 'The file service is not running: the gateway could not reach '
-          'its workspace/assets backend (connection refused). '
+          'its workspaces/assets backend (connection refused). '
           'Start your backend services and try again.';
     }
     if (m.contains('deadline') || m.contains('timeout')) {

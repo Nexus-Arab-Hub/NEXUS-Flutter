@@ -392,7 +392,6 @@ class _SubmissionManagementScreenState
         title: Stack(
           alignment: Alignment.center,
           children: [
-
             const Text(
               'Submission Management',
               style: TextStyle(
@@ -928,7 +927,6 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Drag handle
             Container(
               margin: const EdgeInsets.only(top: 12),
               width: 44,

@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -463,7 +462,6 @@ class _MemberEditSubmissionScreenState
         title: Stack(
           alignment: Alignment.center,
           children: [
-
             const Text(
               'Edit Submission',
               style: TextStyle(
@@ -828,8 +826,6 @@ class _MemberEditSubmissionScreenState
             const Icon(Icons.insert_drive_file_outlined,
                 size: 15, color: Color(0xFF7D0418)),
             const SizedBox(width: 6),
-            // Long file names must never blow the card width: cap the
-            // text at 200px and ellipsize (tap still downloads the file).
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 200),
               child: Text(

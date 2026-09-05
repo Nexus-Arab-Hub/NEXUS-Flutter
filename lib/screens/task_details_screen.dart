@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
@@ -289,7 +288,8 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Files (open / download)
+  // Files (open / download) — always fetch bytes in-app so minio-service
+  // and localhost URLs work on the emulator (Host header kept).
   // ---------------------------------------------------------------------------
 
   Future<void> _openAsset(String assetId) async {
@@ -307,22 +307,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         _showMessage('Could not resolve the download link.');
         return;
       }
-      final uri = Uri.tryParse(info.url);
-      if (uri == null) {
-        _showMessage('Invalid download link.');
-        return;
-      }
-      // The gateway presigns with a Docker-internal host (minio-service)
-      // that the emulator's browser cannot reach. Fetch the bytes in-app
-      // (Host header kept intact → signature valid) and open locally.
-      if (uri.host == 'minio-service' || uri.host == 'minio') {
-        await _downloadAndOpen(info);
-        return;
-      }
-      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!ok && mounted) {
-        _showMessage('Could not open the file.');
-      }
+      await _downloadAndOpen(info);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
@@ -334,7 +319,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   /// Downloads the presigned URL in-app and opens the local copy with the
   /// system viewer. Same transport as the upload (host-preserving), so it
-  /// works for minio-service URLs with no backend change.
+  /// works for minio-service / localhost URLs with no backend change.
   Future<void> _downloadAndOpen(WorkspaceAssetDownload info) async {
     try {
       final bytes = await _service.fetchPresignedBytes(info.url);
@@ -503,7 +488,6 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         title: Stack(
           alignment: Alignment.center,
           children: [
-
             const Text(
               'Task Details',
               style: TextStyle(

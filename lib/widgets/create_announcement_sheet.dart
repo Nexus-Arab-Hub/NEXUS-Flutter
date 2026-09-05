@@ -1,19 +1,45 @@
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
+import '../models/announcement_model.dart';
+import '../services/workspace_service.dart';
 
 class CreateAnnouncementResult {
   final String title;
   final String content;
+  final List<AnnouncementMaterial> materials;
+  final bool attachmentsChanged;
 
   const CreateAnnouncementResult({
     required this.title,
     required this.content,
+    this.materials = const [],
+    this.attachmentsChanged = false,
   });
+}
+
+class _PendingUpload {
+  final String name;
+  final String mime;
+  final Uint8List bytes;
+
+  const _PendingUpload({
+    required this.name,
+    required this.mime,
+    required this.bytes,
+  });
+
+  int get size => bytes.length;
 }
 
 Future<CreateAnnouncementResult?> showCreateAnnouncementSheet(
   BuildContext context, {
+  required String workspaceId,
   String? initialTitle,
   String? initialContent,
+  List<AnnouncementMaterial> initialMaterials = const [],
   bool isEditing = false,
 }) {
   return showModalBottomSheet<CreateAnnouncementResult>(
@@ -22,22 +48,28 @@ Future<CreateAnnouncementResult?> showCreateAnnouncementSheet(
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black.withValues(alpha: 0.5),
     builder: (context) => CreateAnnouncementSheet(
+      workspaceId: workspaceId,
       initialTitle: initialTitle,
       initialContent: initialContent,
+      initialMaterials: initialMaterials,
       isEditing: isEditing,
     ),
   );
 }
 
 class CreateAnnouncementSheet extends StatefulWidget {
+  final String workspaceId;
   final String? initialTitle;
   final String? initialContent;
+  final List<AnnouncementMaterial> initialMaterials;
   final bool isEditing;
 
   const CreateAnnouncementSheet({
     super.key,
+    required this.workspaceId,
     this.initialTitle,
     this.initialContent,
+    this.initialMaterials = const [],
     this.isEditing = false,
   });
 
@@ -49,42 +81,144 @@ class CreateAnnouncementSheet extends StatefulWidget {
 class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
   late final TextEditingController _titleController;
   late final TextEditingController _contentController;
+  late final WorkspaceService _service;
+
+  List<AnnouncementMaterial> _materials = [];
+  final List<_PendingUpload> _pending = [];
+  bool _saving = false;
+  bool _isPicking = false;
 
   @override
   void initState() {
     super.initState();
+    _service = WorkspaceService();
     _titleController = TextEditingController(text: widget.initialTitle ?? '');
     _contentController =
         TextEditingController(text: widget.initialContent ?? '');
+    _materials = List<AnnouncementMaterial>.from(widget.initialMaterials);
   }
 
   @override
   void dispose() {
     _titleController.dispose();
     _contentController.dispose();
+    _service.dispose();
     super.dispose();
   }
 
-  void _submit() {
-    final title = _titleController.text.trim();
-    final content = _contentController.text.trim();
-    if (title.isEmpty || content.isEmpty) return;
-
-    Navigator.pop(
-      context,
-      CreateAnnouncementResult(
-        title: title,
-        content: content,
-      ),
-    );
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _onAddAttachmentTap() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Attachments are not connected yet.'),
-      ),
-    );
+  Future<void> _pickFiles() async {
+    if (_saving || _isPicking) return;
+    setState(() => _isPicking = true);
+
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        withData: true,
+      );
+      if (result == null || !mounted) return;
+
+      const maxBytes = 50 * 1024 * 1024;
+      final added = <_PendingUpload>[];
+      String? error;
+
+      for (final file in result.files) {
+        final bytes = file.bytes;
+        if (bytes == null || bytes.isEmpty) {
+          error = 'Could not read ${file.name}.';
+          continue;
+        }
+        if (bytes.length > maxBytes) {
+          error = '${file.name} is larger than 50MB.';
+          continue;
+        }
+        added.add(
+          _PendingUpload(
+            name: file.name,
+            mime: WorkspaceService.mimeFor(file.name, file.extension),
+            bytes: bytes,
+          ),
+        );
+      }
+
+      if (!mounted) return;
+      if (added.isNotEmpty) {
+        setState(() => _pending.addAll(added));
+      }
+      if (error != null) _showMessage(error);
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
+    }
+  }
+
+  Future<void> _submit() async {
+    final title = _titleController.text.trim();
+    final content = _contentController.text.trim();
+    if (title.isEmpty || content.isEmpty || _saving) return;
+
+    setState(() => _saving = true);
+
+    final attachmentsChanged = _pending.isNotEmpty ||
+        _materials.length != widget.initialMaterials.length ||
+        !_sameAssets(_materials, widget.initialMaterials);
+
+    try {
+      final materials = List<AnnouncementMaterial>.from(_materials);
+      for (final file in _pending) {
+        final uploaded = await _service.uploadWorkspaceAsset(
+          workspaceId: widget.workspaceId,
+          fileName: file.name,
+          mimeType: file.mime,
+          bytes: file.bytes,
+        );
+        materials.add(
+          AnnouncementMaterial(
+            id: '',
+            announcementId: '',
+            assetId: uploaded.assetId,
+            fileType: uploaded.fileType,
+            fileName: uploaded.fileName,
+            byteSize: uploaded.sizeBytes,
+          ),
+        );
+      }
+
+      if (!mounted) return;
+      Navigator.pop(
+        context,
+        CreateAnnouncementResult(
+          title: title,
+          content: content,
+          materials: materials,
+          attachmentsChanged: attachmentsChanged || _pending.isNotEmpty,
+        ),
+      );
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _showMessage(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _showMessage('Could not upload the files.');
+    }
+  }
+
+  bool _sameAssets(
+    List<AnnouncementMaterial> a,
+    List<AnnouncementMaterial> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].assetId != b[i].assetId) return false;
+    }
+    return true;
   }
 
   InputBorder get _idleBorder => OutlineInputBorder(
@@ -102,7 +236,8 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final maxHeight = MediaQuery.of(context).size.height * 0.9;
     final canPost = _titleController.text.trim().isNotEmpty &&
-        _contentController.text.trim().isNotEmpty;
+        _contentController.text.trim().isNotEmpty &&
+        !_saving;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -157,7 +292,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                       ),
                     ),
                     IconButton(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: _saving ? null : () => Navigator.pop(context),
                       icon: const Icon(Icons.close, color: Color(0xFF1A1C1E)),
                     ),
                   ],
@@ -181,6 +316,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                       const SizedBox(height: 8),
                       TextField(
                         controller: _titleController,
+                        enabled: !_saving,
                         onChanged: (_) => setState(() {}),
                         decoration: _decoration(hint: 'Enter title...'),
                       ),
@@ -196,6 +332,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                       const SizedBox(height: 8),
                       TextField(
                         controller: _contentController,
+                        enabled: !_saving,
                         onChanged: (_) => setState(() {}),
                         minLines: 5,
                         maxLines: 8,
@@ -214,7 +351,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                       ),
                       const SizedBox(height: 8),
                       InkWell(
-                        onTap: _onAddAttachmentTap,
+                        onTap: _saving ? null : _pickFiles,
                         borderRadius: BorderRadius.circular(12),
                         child: Container(
                           width: double.infinity,
@@ -226,35 +363,70 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                               width: 1.4,
                             ),
                           ),
-                          child: const Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.upload_file_rounded,
-                                size: 18,
-                                color: Color(0xFF7D0418),
-                              ),
-                              SizedBox(height: 4),
-                              Text(
-                                'Add Attachment',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF7D0418),
+                          child: _isPicking
+                              ? const SizedBox(
+                                  height: 42,
+                                  child: Center(
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Color(0xFF7D0418),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : const Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.upload_file_rounded,
+                                      size: 18,
+                                      color: Color(0xFF7D0418),
+                                    ),
+                                    SizedBox(height: 4),
+                                    Text(
+                                      'Add Attachment',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF7D0418),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
                         ),
                       ),
                       const SizedBox(height: 6),
                       const Text(
-                        'Attachments aren\'t connected yet.',
+                        'PDF, images, and documents up to 50MB.',
                         style: TextStyle(
                           fontSize: 11,
                           color: Color(0xFF838786),
                         ),
                       ),
+                      if (_materials.isNotEmpty || _pending.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        for (var i = 0; i < _materials.length; i++)
+                          _fileTile(
+                            name: _materials[i].fileName.isEmpty
+                                ? 'File ${i + 1}'
+                                : _materials[i].fileName,
+                            subtitle: _sizeLabel(_materials[i].byteSize),
+                            onRemove: _saving
+                                ? null
+                                : () => setState(() => _materials.removeAt(i)),
+                          ),
+                        for (var i = 0; i < _pending.length; i++)
+                          _fileTile(
+                            name: _pending[i].name,
+                            subtitle: 'New • ${_sizeLabel(_pending[i].size)}',
+                            onRemove: _saving
+                                ? null
+                                : () => setState(() => _pending.removeAt(i)),
+                          ),
+                      ],
                     ],
                   ),
                 ),
@@ -283,19 +455,84 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                       padding: const EdgeInsets.symmetric(vertical: 15),
                       shape: const StadiumBorder(),
                     ),
-                    child: Text(
-                      widget.isEditing ? 'Save Changes' : 'Post Announcement',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 15,
-                      ),
-                    ),
+                    child: _saving
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            widget.isEditing
+                                ? 'Save Changes'
+                                : 'Post Announcement',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 15,
+                            ),
+                          ),
                   ),
                 ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _fileTile({
+    required String name,
+    required String subtitle,
+    VoidCallback? onRemove,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF4F3F6),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.insert_drive_file_outlined,
+            size: 18,
+            color: Color(0xFF7D0418),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF1A1C1E),
+                  ),
+                ),
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF838786),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: onRemove,
+            icon: const Icon(Icons.close, size: 18, color: Color(0xFF556066)),
+          ),
+        ],
       ),
     );
   }
@@ -311,4 +548,13 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
     );
   }
+}
+
+String _sizeLabel(int bytes) {
+  if (bytes <= 0) return '';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  }
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 }

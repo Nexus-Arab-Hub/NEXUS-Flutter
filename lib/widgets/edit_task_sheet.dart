@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
@@ -181,6 +183,63 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
       }
     } finally {
       if (mounted) setState(() => _isPicking = false);
+    }
+  }
+
+  Future<void> _openMaterial(WorkspaceTaskMaterial material) async {
+    if (material.assetId.trim().isEmpty) return;
+    try {
+      final info = await _service.getWorkspaceAssetDownload(
+        workspaceId: _workspaceId,
+        assetId: material.assetId,
+      );
+      if (!mounted) return;
+      if (info == null || info.url.isEmpty) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('Could not get a download URL.')),
+          );
+        return;
+      }
+      final bytes = await _service.fetchPresignedBytes(info.url);
+      if (!mounted) return;
+
+      var name = info.fileName.trim().isEmpty
+          ? (material.fileName.trim().isEmpty
+              ? material.assetId
+              : material.fileName.trim())
+          : info.fileName.trim();
+      name = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final file = File('${Directory.systemTemp.path}/$name');
+      await file.writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+
+      final result = await OpenFilex.open(file.path);
+      if (mounted && result.type != ResultType.done) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Downloaded to ${file.path}\n'
+                'Could not open it automatically.',
+              ),
+            ),
+          );
+      }
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Could not open the file.')),
+        );
     }
   }
 
@@ -383,6 +442,9 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                         ? 'File ${i + 1}'
                         : _materials[i].fileName,
                     subtitle: _sizeLabel(_materials[i].sizeBytes),
+                    onOpen: _saving
+                        ? null
+                        : () => _openMaterial(_materials[i]),
                     onRemove: _saving
                         ? null
                         : () => setState(() => _materials.removeAt(i)),
@@ -501,6 +563,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
   Widget _fileTile({
     required String name,
     required String subtitle,
+    VoidCallback? onOpen,
     VoidCallback? onRemove,
   }) {
     return Container(
@@ -519,30 +582,44 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF1A1C1E),
-                  ),
-                ),
-                if (subtitle.isNotEmpty)
+            child: GestureDetector(
+              onTap: onOpen,
+              behavior: HitTestBehavior.opaque,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    subtitle,
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF838786),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1A1C1E),
                     ),
                   ),
-              ],
+                  if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF838786),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
+          if (onOpen != null)
+            IconButton(
+              onPressed: onOpen,
+              tooltip: 'Download',
+              icon: const Icon(
+                Icons.download_outlined,
+                size: 18,
+                color: Color(0xFF7D0418),
+              ),
+            ),
           IconButton(
             onPressed: onRemove,
             icon: const Icon(Icons.close, size: 18, color: Color(0xFF556066)),
