@@ -1,9 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
-import 'profile_screen.dart';
+import '../widgets/current_user_avatar.dart';
 
 /// Workspace Members page — wired to:
 ///   GET    /api/v1/workspaces/{id}/members
@@ -30,6 +32,7 @@ class MembersScreen extends StatefulWidget {
 class _MembersScreenState extends State<MembersScreen> {
   late final WorkspaceService _service;
   final List<WorkspaceMember> _members = [];
+  final Map<String, Uint8List> _photos = {};
 
   int _page = 1;
   bool _hasMore = false;
@@ -75,6 +78,22 @@ class _MembersScreenState extends State<MembersScreen> {
     }));
   }
 
+  Future<void> _loadPhotos(List<WorkspaceMember> members) async {
+    final ids = members
+        .map((m) => m.userId.trim())
+        .where((id) => id.isNotEmpty && !_photos.containsKey(id))
+        .toSet();
+    if (ids.isEmpty) return;
+
+    await Future.wait(ids.map((id) async {
+      try {
+        final bytes = await _service.fetchUserAvatarBytes(id);
+        if (!mounted || bytes == null || bytes.isEmpty) return;
+        setState(() => _photos[id] = bytes);
+      } catch (_) {}
+    }));
+  }
+
   Future<void> _load({bool more = false}) async {
     if (more) {
       if (_loadingMore || !_hasMore) return;
@@ -110,6 +129,7 @@ class _MembersScreenState extends State<MembersScreen> {
         _loading = false;
         _loadingMore = false;
       });
+      _loadPhotos(enriched);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -173,6 +193,7 @@ class _MembersScreenState extends State<MembersScreen> {
           _members[index] = enriched;
         }
       });
+      _loadPhotos([enriched]);
       _showMessage('${enriched.displayName} added.');
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -335,24 +356,9 @@ class _MembersScreenState extends State<MembersScreen> {
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: ClipOval(
-              child: InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const ProfileScreen(),
-                    ),
-                  );
-                },
-                child: const CircleAvatar(
-                  radius: 16,
-                  backgroundImage: AssetImage('assets/images/avatar.jpg'),
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(right: 16),
+            child: CurrentUserAvatar(radius: 16),
           ),
         ],
       ),
@@ -505,6 +511,7 @@ class _MembersScreenState extends State<MembersScreen> {
         for (final member in _members)
           _MemberCard(
             member: member,
+            photo: _photos[member.userId.trim()],
             isAdmin: _isAdmin,
             onRemove: () => _removeMember(member),
             onChangeRole: (role) => _changeRole(member, role),
@@ -534,12 +541,14 @@ class _MembersScreenState extends State<MembersScreen> {
 
 class _MemberCard extends StatelessWidget {
   final WorkspaceMember member;
+  final Uint8List? photo;
   final bool isAdmin;
   final VoidCallback onRemove;
   final void Function(WorkspaceRole) onChangeRole;
 
   const _MemberCard({
     required this.member,
+    required this.photo,
     required this.isAdmin,
     required this.onRemove,
     required this.onChangeRole,
@@ -556,7 +565,7 @@ class _MemberCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          _initialsCircle(),
+          _photoCircle(),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -622,23 +631,13 @@ class _MemberCard extends StatelessWidget {
     );
   }
 
-  Widget _initialsCircle() {
-    return Container(
-      width: 44,
-      height: 44,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: Color(0xFFE3E2E5),
-        shape: BoxShape.circle,
-      ),
-      child: Text(
-        member.initials,
-        style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: Color(0xFF55575C),
-        ),
-      ),
+  Widget _photoCircle() {
+    return CircleAvatar(
+      radius: 22,
+      backgroundColor: const Color(0xFFE3E2E5),
+      backgroundImage: photo != null
+          ? MemoryImage(photo!)
+          : const AssetImage('assets/images/avatar.jpg') as ImageProvider,
     );
   }
 

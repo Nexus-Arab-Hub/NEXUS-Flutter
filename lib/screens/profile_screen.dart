@@ -421,7 +421,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
       decoration: BoxDecoration(
-        color: const Color(0xFFF0EEF1),
+        color: const Color(0xFFE5E7EB),
         borderRadius: BorderRadius.circular(24),
       ),
       child: Column(
@@ -517,7 +517,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFFF0EEF1),
+        color: const Color(0xFFE5E7EB),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -551,7 +551,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: const Color(0xFFF0EEF1),
+        color: const Color(0xFFE5E7EB),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Column(

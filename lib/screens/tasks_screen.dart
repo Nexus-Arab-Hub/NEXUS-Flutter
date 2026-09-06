@@ -1,7 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
+import '../widgets/current_user_avatar.dart';
 import '../widgets/edit_task_sheet.dart';
 import '../widgets/new_task_sheet.dart';
 import 'member_edit_submission_screen.dart';
@@ -169,7 +172,6 @@ class _TasksScreenState extends State<TasksScreen> {
       });
       _hydrateCommentCounts(data.tasks);
       _hydrateSubmissionStates(data.tasks);
-      _hydrateDeadlines(data.tasks);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _isLoadingMore = false);
@@ -213,10 +215,10 @@ class _TasksScreenState extends State<TasksScreen> {
   /// show "Missed". After every load we backfill the deadline for any
   /// undelivered card that came back without one (GET /tasks/{id}, best-effort).
   Future<void> _hydrateDeadlines(List<WorkspaceTask> tasks) async {
-    if (!_isStaff) return; // members only see delivered tasks (never Missed)
+    if (!_isStaff) return;
     await Future.wait(tasks.map((task) async {
       if (task.id.isEmpty || task.isDelivered) return;
-      if (task.deadline != null) return; // already known
+      if (task.deadline != null) return;
       try {
         final fresh = await _service.getTask(task.id);
         if (!mounted || fresh.deadline == null) return;
@@ -226,9 +228,7 @@ class _TasksScreenState extends State<TasksScreen> {
           if (_tasks[index].deadline != null) return;
           _tasks[index] = _tasks[index].copyWith(deadline: fresh.deadline);
         });
-      } catch (_) {
-        // Best effort — the card stays as the list reported it.
-      }
+      } catch (_) {}
     }));
   }
 
@@ -359,13 +359,9 @@ class _TasksScreenState extends State<TasksScreen> {
           setState(() {
             final index = _tasks.indexWhere((t) => t.id == task.id);
             if (index != -1) {
-              // DELIVER PRESERVES EVERY FIELD. Only the delivery flags change.
-              // The existing deadline is never cleared, reset, or requeued.
               _tasks[index] = _tasks[index].copyWith(
                 isDelivered: true,
                 deliveredAt: published.deliveredAt ?? DateTime.now(),
-                // Explicitly carry the deadline forward so a delivery
-                // response that omits it can never wipe the due date.
                 deadline: published.deadline ?? _tasks[index].deadline,
               );
             }
@@ -528,25 +524,6 @@ class _TasksScreenState extends State<TasksScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _openTask(WorkspaceTask task) async {
-    final now = DateTime.now();
-    final deadlinePassed =
-        task.deadline != null && task.deadline!.toLocal().isBefore(now);
-
-    // STAFF: an undelivered task whose deadline has already passed is
-    // "Missed". Tapping it must not silently open it.
-    if (_isStaff && !task.isDelivered && deadlinePassed) {
-      _showMessage('The deadline for this task has already passed.');
-      return;
-    }
-
-    // MEMBER: a delivered task whose deadline has passed and which the
-    // member hasn't submitted is "Missed" — tapping shows the message too.
-    if (_isMember && deadlinePassed && !_memberHasSubmitted(task)) {
-      _showMessage('The deadline for this task has already passed. '
-          'You can no longer submit.');
-      return;
-    }
-
     if (_isStaff && task.isDelivered) {
       await Navigator.push<void>(
         context,
@@ -751,17 +728,9 @@ class _TasksScreenState extends State<TasksScreen> {
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: ClipOval(
-              child: InkWell(
-                onTap: () {},
-                child: const CircleAvatar(
-                  radius: 16,
-                  backgroundImage: AssetImage('assets/images/avatar.jpg'),
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(right: 16),
+            child: CurrentUserAvatar(radius: 16),
           ),
         ],
       ),
@@ -1114,27 +1083,17 @@ class _TaskCard extends StatelessWidget {
       task.deadline != null &&
       _isSameDay(task.deadline!.toLocal(), DateTime.now());
 
-  /// MISSED = undelivered task whose deadline has already passed.
-  /// Derived purely from the real deadline vs. the current clock — never
-  /// a stored flag. A delivered task is never missed.
-  /// Deadline is compared in LOCAL time (a UTC-stored deadline is converted
-  /// first so it is never wrongly treated as still in the future).
   bool get _isMissed =>
       !_isDelivered &&
       task.deadline != null &&
       task.deadline!.toLocal().isBefore(DateTime.now());
 
-  /// MEMBER-MISSED = a delayed (delivered) task whose deadline has passed
-  /// and which the member has NOT yet submitted. Shown to members as
-  /// "Missed" instead of "Submit". Still compared in local time.
   bool get _memberMissed =>
       !isStaff &&
       !_memberHasSubmitted &&
       task.deadline != null &&
       task.deadline!.toLocal().isBefore(DateTime.now());
 
-  /// Whether the member has already submitted this task (any of the statuses
-  /// that imply work was handed in — submitted / graded / returned).
   bool get _memberHasSubmitted =>
       task.submitted ||
       task.submissionStatus.toUpperCase() == 'SUBMITTED' ||
@@ -1200,7 +1159,6 @@ class _TaskCard extends StatelessWidget {
   }
 
   String _statusText() {
-    // Member whose deadline has passed and hasn't submitted → "Missed".
     if (_memberMissed) return 'Missed';
     if (isStaff) return 'Delivered';
     if (task.submissionStatus.toUpperCase() == 'GRADED') return 'Graded';
@@ -1223,7 +1181,6 @@ class _TaskCard extends StatelessWidget {
   }
 
   Color _statusIconColor() {
-    if (_memberMissed) return const Color(0xFF7D0418);
     if (isStaff) return const Color(0xFF7D0418);
     if (task.submissionStatus.toUpperCase() == 'GRADED') {
       return const Color(0xFF2E7D32);
@@ -1424,8 +1381,6 @@ class _TaskCard extends StatelessWidget {
     );
   }
 
-  /// Draft-vs-Missed badge. An undelivered task whose deadline has passed
-  /// shows "Missed" (solid red) instead of "Draft".
   Widget _milestoneBadge({required Color background}) {
     if (_isMissed) {
       return _badge(
@@ -1706,6 +1661,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
   String? _editingId;
   List<WorkspaceTaskComment> _comments = [];
   final Map<String, String> _names = {};
+  final Map<String, Uint8List> _photos = {};
 
   @override
   void initState() {
@@ -1765,6 +1721,22 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     }
   }
 
+  Future<void> _resolvePhotos(List<WorkspaceTaskComment> items) async {
+    final ids = <String>{};
+    for (final comment in items) {
+      final id = comment.userId.trim();
+      if (id.isEmpty || _photos.containsKey(id)) continue;
+      ids.add(id);
+    }
+    await Future.wait(ids.map((id) async {
+      try {
+        final bytes = await widget.service.fetchUserAvatarBytes(id);
+        if (!mounted || bytes == null || bytes.isEmpty) return;
+        setState(() => _photos[id] = bytes);
+      } catch (_) {}
+    }));
+  }
+
   Future<void> _load() async {
     try {
       final items = await widget.service.listTaskComments(widget.task.id);
@@ -1775,6 +1747,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       });
       widget.onCount(items.length);
       _resolveNames(items);
+      _resolvePhotos(items);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1809,6 +1782,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       });
       widget.onCount(_comments.length);
       _resolveNames([created]);
+      _resolvePhotos([created]);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
@@ -2071,21 +2045,6 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     );
   }
 
-  String _initialsFor(WorkspaceTaskComment comment) {
-    final name = _nameFor(comment);
-    if (name.isEmpty || name == 'Member') {
-      if (comment.userId.isEmpty) return '?';
-      return comment.userId
-          .substring(0, comment.userId.length >= 2 ? 2 : 1)
-          .toUpperCase();
-    }
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return name.substring(0, name.length >= 2 ? 2 : 1).toUpperCase();
-  }
-
   String _formatClock(DateTime date) {
     final local = date.toLocal();
     final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
@@ -2115,14 +2074,10 @@ class _CommentsSheetState extends State<_CommentsSheet> {
           CircleAvatar(
             radius: 16,
             backgroundColor: const Color(0xFFD8E4EB),
-            child: Text(
-              _initialsFor(comment),
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF556066),
-              ),
-            ),
+            backgroundImage: _photos[comment.userId.trim()] != null
+                ? MemoryImage(_photos[comment.userId.trim()]!)
+                : const AssetImage('assets/images/avatar.jpg')
+                    as ImageProvider,
           ),
           const SizedBox(width: 10),
           Expanded(

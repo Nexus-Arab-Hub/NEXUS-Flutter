@@ -2278,6 +2278,49 @@ class WorkspaceService {
     return info?.url;
   }
 
+  /// Photo bytes for any user: GET /users/{id} → profile_image_id →
+  /// GET /users/avatar/url/{asset_id} → MinIO bytes.
+  /// Returns null when they have no photo (caller shows the default image).
+  Future<Uint8List?> fetchUserAvatarBytes(String userId) async {
+    if (userId.trim().isEmpty) return null;
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/api/v1/users/${userId.trim()}'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('GET USER AVATAR $userId', response);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return null;
+      }
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['user'];
+      final map = nested is Map
+          ? Map<String, dynamic>.from(nested)
+          : decoded;
+
+      final assetId = (map['profile_image_id'] ??
+              map['profileImageId'] ??
+              map['avatar_id'] ??
+              map['avatarId'] ??
+              '')
+          .toString()
+          .trim();
+      if (assetId.isEmpty) return null;
+
+      final url = await getAvatarDownloadUrl(assetId);
+      if (url == null || url.isEmpty) return null;
+      return fetchPresignedBytes(url);
+    } catch (e) {
+      debugPrint('FETCH USER AVATAR ERROR: $e');
+      return null;
+    }
+  }
+
   Future<String?> getWorkspaceAssetDownloadUrl({
     required String workspaceId,
     required String assetId,

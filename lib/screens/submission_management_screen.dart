@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
+import '../widgets/current_user_avatar.dart';
 
 /// Result of a grading action from the grade sheet.
 class _GradeSheetResult {
@@ -60,6 +62,9 @@ class _SubmissionManagementScreenState
 
   /// Real member names: user_id → display name (POST /users/summaries).
   final Map<String, String> _names = {};
+
+  /// Real member photos: user_id → bytes. Missing = default avatar.jpg.
+  final Map<String, Uint8List> _photos = {};
 
   /// Submission ids whose details we already fetched (GET /submissions/{id})
   /// to complete attachments the list endpoint may omit.
@@ -180,6 +185,7 @@ class _SubmissionManagementScreenState
             !_detailsFetched.contains(s.id))
           s,
     ];
+    _loadPhotos();
     if (needDetails.isEmpty) return;
 
     final details = <String, TaskSubmission>{};
@@ -205,6 +211,24 @@ class _SubmissionManagementScreenState
               : s,
       ];
     });
+    _loadPhotos();
+  }
+
+  Future<void> _loadPhotos() async {
+    final ids = _submissions
+        .map((s) => s.userId.trim())
+        .where((id) => id.isNotEmpty && !_photos.containsKey(id))
+        .toSet()
+        .toList();
+    if (ids.isEmpty) return;
+
+    await Future.wait(ids.map((id) async {
+      try {
+        final bytes = await _service.fetchUserAvatarBytes(id);
+        if (!mounted || bytes == null || bytes.isEmpty) return;
+        setState(() => _photos[id] = bytes);
+      } catch (_) {}
+    }));
   }
 
   /// Display name for a submission: the payload's own name, then the
@@ -403,17 +427,9 @@ class _SubmissionManagementScreenState
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: ClipOval(
-              child: InkWell(
-                onTap: () {},
-                child: const CircleAvatar(
-                  radius: 16,
-                  backgroundImage: AssetImage('assets/images/avatar.jpg'),
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(right: 16),
+            child: CurrentUserAvatar(radius: 16),
           ),
         ],
       ),
@@ -660,7 +676,7 @@ class _SubmissionManagementScreenState
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _avatar(studentName),
+                  _avatar(submission.userId),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -733,18 +749,14 @@ class _SubmissionManagementScreenState
     return at != null ? 'Submitted ${_formatDateTime(at)}' : 'Submitted';
   }
 
-  Widget _avatar(String name) {
+  Widget _avatar(String userId) {
+    final bytes = _photos[userId.trim()];
     return CircleAvatar(
       radius: 20,
-      backgroundColor: const Color(0xFF7D0418),
-      child: Text(
-        name.trim().isEmpty || name == 'Student' ? 'S' : name[0].toUpperCase(),
-        style: const TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.w700,
-          fontSize: 15,
-        ),
-      ),
+      backgroundColor: const Color(0xFFD8E4EB),
+      backgroundImage: bytes != null
+          ? MemoryImage(bytes)
+          : const AssetImage('assets/images/avatar.jpg') as ImageProvider,
     );
   }
 

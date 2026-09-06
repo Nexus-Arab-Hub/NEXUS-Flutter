@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
@@ -7,7 +8,7 @@ import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/create_announcement_sheet.dart';
-import 'profile_screen.dart';
+import '../widgets/current_user_avatar.dart';
 
 class _AnnouncementCacheEntry {
   final List<AnnouncementModel> announcements;
@@ -373,7 +374,9 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         id: item.id,
         title: result.title,
         content: result.content,
-        materials: result.materials.map((m) => m.toJson()).toList(),
+        materials: result.attachmentsChanged
+            ? result.materials.map((m) => m.toJson()).toList()
+            : null,
       );
       if (!mounted) return;
       setState(() {
@@ -384,7 +387,9 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             content: updated.content.trim().isEmpty
                 ? result.content
                 : updated.content,
-            materials: result.materials,
+            materials: result.attachmentsChanged
+                ? result.materials
+                : a.materials,
           );
         }).toList();
       });
@@ -428,6 +433,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
           .map((a) => a.id == item.id ? a.copyWith(isPinned: false) : a)
           .toList();
     });
+    _persistCache();
 
     try {
       await _service.unpinAnnouncement(item.id);
@@ -502,24 +508,9 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
           ),
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: ClipOval(
-              child: InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const ProfileScreen(),
-                    ),
-                  );
-                },
-                child: const CircleAvatar(
-                  radius: 16,
-                  backgroundImage: AssetImage('assets/images/avatar.jpg'),
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(right: 16),
+            child: CurrentUserAvatar(radius: 16),
           ),
         ],
       ),
@@ -962,107 +953,106 @@ class _AnnouncementCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Text(
-            announcement.content,
-            style: TextStyle(
-              fontSize: 16,
-              height: 1.5,
-              fontWeight: FontWeight.w400,
-              color: bodyColor,
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Text(
+              announcement.content,
+              style: TextStyle(
+                fontSize: 16,
+                height: 1.5,
+                fontWeight: FontWeight.w400,
+                color: bodyColor,
+              ),
             ),
           ),
+          if (announcement.materials.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final material in announcement.materials)
+                    GestureDetector(
+                      onTap: material.assetId.trim().isEmpty
+                          ? null
+                          : () => onOpenAttachment(material),
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 220),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: onMaroon
+                              ? Colors.white.withValues(alpha: 0.18)
+                              : const Color(0xFFE5E7EB),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.attach_file_rounded,
+                              size: 14,
+                              color: onMaroon
+                                  ? Colors.white
+                                  : const Color(0xFF4B5563),
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                material.fileName.trim().isEmpty
+                                    ? 'File'
+                                    : material.fileName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: onMaroon
+                                      ? Colors.white
+                                      : const Color(0xFF4B5563),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.only(right: 10),
-            child: Row(
-              children: [
-                GestureDetector(
-                  onTap: onComments,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 16,
-                        color: onMaroon
-                            ? Colors.white.withValues(alpha: 0.9)
-                            : const Color(0xFF6B7280),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        announcement.commentsCount > 0
-                            ? '${announcement.commentsCount} Comments'
-                            : 'Add Comment',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: onMaroon
-                              ? Colors.white.withValues(alpha: 0.9)
-                              : const Color(0xFF6B7280),
-                        ),
-                      ),
-                    ],
+            child: GestureDetector(
+              onTap: onComments,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    size: 16,
+                    color: onMaroon
+                        ? Colors.white.withValues(alpha: 0.9)
+                        : const Color(0xFF6B7280),
                   ),
-                ),
-                if (announcement.materials.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      alignment: WrapAlignment.end,
-                      children: [
-                        for (final material in announcement.materials)
-                          GestureDetector(
-                            onTap: material.assetId.trim().isEmpty
-                                ? null
-                                : () => onOpenAttachment(material),
-                            child: Container(
-                              constraints: const BoxConstraints(maxWidth: 150),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: onMaroon
-                                    ? Colors.white.withValues(alpha: 0.18)
-                                    : const Color(0xFFE5E7EB),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.attach_file_rounded,
-                                    size: 14,
-                                    color: onMaroon
-                                        ? Colors.white
-                                        : const Color(0xFF4B5563),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Flexible(
-                                    child: Text(
-                                      material.fileName.trim().isEmpty
-                                          ? 'File'
-                                          : material.fileName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: onMaroon
-                                            ? Colors.white
-                                            : const Color(0xFF4B5563),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
+                  const SizedBox(width: 6),
+                  Text(
+                    announcement.commentsCount > 0
+                        ? '${announcement.commentsCount} Comments'
+                        : 'Add Comment',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: onMaroon
+                          ? Colors.white.withValues(alpha: 0.9)
+                          : const Color(0xFF6B7280),
                     ),
                   ),
                 ],
-              ],
+              ),
             ),
           ),
         ],
@@ -1140,6 +1130,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
   String? _editingId;
   List<AnnouncementComment> _comments = [];
   final Map<String, String> _names = {};
+  final Map<String, Uint8List> _photos = {};
 
   @override
   void initState() {
@@ -1200,6 +1191,22 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     }
   }
 
+  Future<void> _resolvePhotos(List<AnnouncementComment> items) async {
+    final ids = <String>{};
+    for (final comment in items) {
+      final id = comment.userId.trim();
+      if (id.isEmpty || _photos.containsKey(id)) continue;
+      ids.add(id);
+    }
+    await Future.wait(ids.map((id) async {
+      try {
+        final bytes = await widget.service.fetchUserAvatarBytes(id);
+        if (!mounted || bytes == null || bytes.isEmpty) return;
+        setState(() => _photos[id] = bytes);
+      } catch (_) {}
+    }));
+  }
+
   Future<void> _load() async {
     try {
       final items =
@@ -1212,6 +1219,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       });
       widget.onCount(items.length);
       _resolveNames(items);
+      _resolvePhotos(items);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1248,6 +1256,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       });
       widget.onCount(_comments.length);
       _resolveNames([created]);
+      _resolvePhotos([created]);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
@@ -1333,21 +1342,6 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.message)));
     }
-  }
-
-  String _initialsFor(AnnouncementComment comment) {
-    final name = _nameFor(comment);
-    if (name.isEmpty || name == 'Member') {
-      if (comment.userId.isEmpty) return '?';
-      return comment.userId
-          .substring(0, comment.userId.length >= 2 ? 2 : 1)
-          .toUpperCase();
-    }
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return name.substring(0, name.length >= 2 ? 2 : 1).toUpperCase();
   }
 
   String _formatClock(DateTime date) {
@@ -1502,14 +1496,10 @@ class _CommentsSheetState extends State<_CommentsSheet> {
           CircleAvatar(
             radius: 16,
             backgroundColor: const Color(0xFFD8E4EB),
-            child: Text(
-              _initialsFor(comment),
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF556066),
-              ),
-            ),
+            backgroundImage: _photos[comment.userId.trim()] != null
+                ? MemoryImage(_photos[comment.userId.trim()]!)
+                : const AssetImage('assets/images/avatar.jpg')
+                    as ImageProvider,
           ),
           const SizedBox(width: 10),
           Expanded(

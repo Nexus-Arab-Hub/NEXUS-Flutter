@@ -7,7 +7,7 @@ import '../services/workspace_service.dart';
 import '../widgets/edit_workspace_sheet.dart';
 import 'announcements_screen.dart';
 import 'members_screen.dart';
-import 'profile_screen.dart';
+import '../widgets/current_user_avatar.dart';
 import 'tasks_screen.dart';
 
 /// Result popped back to the workspace list.
@@ -29,8 +29,8 @@ class WorkspaceOverviewResult {
 ///   MODERATOR  — admin promoted them
 ///   MEMBER     — joined with the 8-character code
 ///
-/// Role comes from GET /workspaces/{id}/role (no more preview needed —
-/// the long-press role preview stays as a dev aid).
+/// Long-press the "Workspace Overview" title to preview the other roles
+/// until GET /workspaces/{id}/role is wired.
 class WorkspaceOverviewScreen extends StatefulWidget {
   final WorkspaceModel workspace;
 
@@ -76,14 +76,6 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         // Tasks are optional for the overview header.
       }
 
-      // MEMBER: the tasks list endpoint may omit each task's submission
-      // state (my_submission), so hydrate every delivered task with
-      // GET /tasks/{id}/submissions/me — this is what makes the
-      // "TO DO" / "COMPLETED" counters reflect the REAL submission state.
-      if (role == WorkspaceRole.member && tasks.isNotEmpty) {
-        tasks = await _hydrateSubmissionStates(tasks);
-      }
-
       var memberTotal = detailed.studentsCount;
       var staffCount = 0;
       try {
@@ -113,31 +105,6 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       if (!mounted) return;
       setState(() => _isRefreshing = false);
     }
-  }
-
-  /// Parallel, best-effort hydration of each task's submission state.
-  /// Only delivered tasks are queried (drafts are staff-only anyway) and
-  /// tasks that already carry a submission status are skipped.
-  Future<List<WorkspaceTask>> _hydrateSubmissionStates(
-    List<WorkspaceTask> tasks,
-  ) async {
-    final results = await Future.wait(tasks.map((task) async {
-      if (task.id.isEmpty || !task.isDelivered) return task;
-      if (task.submissionStatus.trim().isNotEmpty || task.submitted) {
-        return task; // list already told us — skip the extra call
-      }
-      try {
-        final mine = await _service.getMySubmission(task.id);
-        if (!mounted || mine == null) return task;
-        return task.copyWith(
-          submitted: mine.isSubmitted || mine.isGraded || mine.isReturned,
-          submissionStatus: mine.status,
-        );
-      } catch (_) {
-        return task; // best effort — the counter just stays at "to do"
-      }
-    }));
-    return results;
   }
 
   void _showMessage(String message) {
@@ -361,10 +328,6 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
             builder: (context) => TasksScreen(workspace: _workspace),
           ),
         );
-        // Coming back from Tasks — re-fetch so the TO DO / COMPLETED
-        // counters (and staff DRAFT/DELIVERED counters) reflect the
-        // submission / delivery state that just changed in there.
-        if (mounted) _loadFromApi();
       case _ExploreItem.announcements:
         await Navigator.push(
           context,
@@ -420,24 +383,9 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           ),
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: ClipOval(
-              child: InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const ProfileScreen(),
-                    ),
-                  );
-                },
-                child: const CircleAvatar(
-                  radius: 16,
-                  backgroundImage: AssetImage('assets/images/avatar.jpg'),
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(right: 16),
+            child: CurrentUserAvatar(radius: 16),
           ),
         ],
       ),

@@ -6,7 +6,7 @@ import '../widgets/create_workspace_sheet.dart';
 import '../widgets/join_workspace_sheet.dart';
 import '../services/workspace_service.dart';
 import '../search/workspace_search_delegate.dart';
-import 'profile_screen.dart';
+import '../widgets/current_user_avatar.dart';
 import 'workspace_overview_screen.dart';
 
 class WorkspaceScreen extends StatefulWidget {
@@ -272,33 +272,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             ),
             onPressed: () {},
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0, left: 4.0),
-            child: ClipOval(
-              child: InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const ProfileScreen(),
-                    ),
-                  );
-                },
-                child: const CircleAvatar(
-                  radius: 18,
-                  backgroundImage: AssetImage(
-                    'assets/images/avatar.jpg',
-                  ),
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(right: 16.0, left: 4.0),
+            child: CurrentUserAvatar(radius: 18),
           ),
         ],
       ),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 30, 4),
+            padding: const EdgeInsets.fromLTRB(20, 8,10, 4),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -310,13 +293,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     foregroundColor: const Color(0xFF1A1C1E),
                     side: const BorderSide(color: Color(0xFFC9CDD1)),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
+                      horizontal:16,
                       vertical: 10,
                     ),
                     visualDensity: VisualDensity.compact,
                     shape: const StadiumBorder(),
                     textStyle: const TextStyle(
-                      fontSize: 16,
+                      fontSize: 14,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -334,7 +317,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       child: Icon(
                         Icons.add_rounded,
                         color: Colors.white,
-                        size: 24,
+                        size: 26,
                       ),
                     ),
                   ),
@@ -347,7 +330,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             height: 32,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.symmetric(horizontal: 28),
               itemCount: _filters.length,
               itemBuilder: (context, index) {
                 final isSelected = _selectedFilter == index;
@@ -356,7 +339,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                   child: Container(
                     margin: const EdgeInsets.only(right: 28),
                     padding:
-                        const EdgeInsets.symmetric(horizontal:24, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal:18, vertical: 6),
                     decoration: BoxDecoration(
                       color: isSelected
                           ? const Color(0xFF7D0418)
@@ -370,7 +353,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                             isSelected ? Colors.white : const Color(0xFF556066),
                         fontWeight:
                             isSelected ? FontWeight.bold : FontWeight.w500,
-                        fontSize: 12,
+                        fontSize: 13,
                       ),
                     ),
                   ),
@@ -430,7 +413,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 0,20, 32),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
       itemCount: workspaces.length,
       itemBuilder: (context, index) {
         final workspace = workspaces[index];
