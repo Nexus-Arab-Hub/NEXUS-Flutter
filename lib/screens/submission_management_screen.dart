@@ -16,6 +16,9 @@ class _GradeSheetResult {
   const _GradeSheetResult({required this.grade, required this.feedback});
 }
 
+/// Filter tabs for the submissions list (All / Graded / Not Graded).
+enum _SubmissionTab { all, graded, notGraded }
+
 /// Submission Management page (ADMIN / MODERATOR only) — fully connected.
 ///
 /// API (per the Bruno collection "Nexus APIs - 4"):
@@ -72,10 +75,22 @@ class _SubmissionManagementScreenState
 
   int get _totalCount => _submissions.length;
 
-  int get _submittedCount =>
-      _submissions.where((s) => !s.isGraded).length;
-
+  /// Number of graded submissions (for the "Graded" stat card).
   int get _gradedCount => _submissions.where((s) => s.isGraded).length;
+
+  _SubmissionTab _tab = _SubmissionTab.all;
+
+  /// The submissions shown for the active filter tab.
+  List<TaskSubmission> get _filteredSubmissions {
+    switch (_tab) {
+      case _SubmissionTab.all:
+        return List<TaskSubmission>.from(_submissions);
+      case _SubmissionTab.graded:
+        return _submissions.where((s) => s.isGraded).toList();
+      case _SubmissionTab.notGraded:
+        return _submissions.where((s) => !s.isGraded).toList();
+    }
+  }
 
   @override
   void initState() {
@@ -416,6 +431,7 @@ class _SubmissionManagementScreenState
         title: Stack(
           alignment: Alignment.center,
           children: [
+
             const Text(
               'Submission Management',
               style: TextStyle(
@@ -443,8 +459,10 @@ class _SubmissionManagementScreenState
                   children: [
                     _heroHeader(),
                     const SizedBox(height: 18),
-                    _statsRow(),
-                    const SizedBox(height: 12),
+                    _totalRow(),
+                    const SizedBox(height: 18),
+                    _filterTabs(),
+                    const SizedBox(height: 4),
                     Expanded(child: _submissionsList()),
                   ],
                 ),
@@ -522,23 +540,27 @@ class _SubmissionManagementScreenState
     );
   }
 
-  Widget _statsRow() {
+  /// Two square stat cards side by side: Total Submissions + Graded.
+  Widget _totalRow() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: _statCard(
-              label: 'SUBMITTED',
-              value: '$_submittedCount/$_totalCount',
+            child: _statSquare(
+              icon: Icons.assignment_turned_in_outlined,
+              label: 'Total Submissions',
+              value: '$_totalCount',
+              color: const Color(0xFF7D0418),
             ),
           ),
           const SizedBox(width: 14),
           Expanded(
-            child: _statCard(
-              label: 'GRADED',
+            child: _statSquare(
+              icon: Icons.check_circle_outline_rounded,
+              label: 'Graded',
               value: '$_gradedCount',
+              color: const Color(0xFF2E7D32),
             ),
           ),
         ],
@@ -546,65 +568,130 @@ class _SubmissionManagementScreenState
     );
   }
 
-  Widget _statCard({required String label, required String value}) {
+  /// One clean square stat card: a coloured icon on top, a label, and a big
+  /// number. Used for both Total Submissions and Graded.
+  Widget _statSquare({
+    required IconData icon,
+    required String label,
+    required String value,
+    required Color color,
+  }) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
       decoration: BoxDecoration(
-        color: const Color(0xFFEEEDEF),
-        borderRadius: BorderRadius.circular(12),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1D262E).withValues(alpha: 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: color, size: 22),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 30,
+              fontWeight: FontWeight.w800,
+              color: color,
+              height: 1.0,
+            ),
+          ),
+          const SizedBox(height: 6),
           Text(
             label,
             style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.4,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
               color: Color(0xFF556066),
             ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF1A1C1E),
-              height: 1.1,
+        ],
+      ),
+    );
+  }
+
+  /// Segmented filter: All Submissions / Graded / Not Graded.
+  Widget _filterTabs() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Container(
+        height: 48,
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFEEEDEF),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            _filterTabOption('All Submissions', _SubmissionTab.all),
+            _filterTabOption('Graded', _SubmissionTab.graded),
+            _filterTabOption('Not Graded', _SubmissionTab.notGraded),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _filterTabOption(String label, _SubmissionTab tab) {
+    final selected = _tab == tab;
+    return Expanded(
+      child: GestureDetector(
+        onTap: _loading ? null : () => setState(() => _tab = tab),
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: const Color(0xFF1D262E).withValues(alpha: 0.08),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected
+                    ? const Color(0xFF7D0418)
+                    : const Color(0xFF556066),
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _submissionsList() {
-    if (_submissions.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.inbox_outlined, size: 40, color: Color(0xFFC7CBD0)),
-            const SizedBox(height: 14),
-            const Text(
-              'No submissions yet',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF1A1C1E),
-              ),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Student submissions will appear here once they\'ve been submitted.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
-            ),
-          ],
-        ),
-      );
+    final submissions = _filteredSubmissions;
+
+    if (submissions.isEmpty) {
+      return _emptySubmissions(_submissions.isEmpty ? null : _tab);
     }
 
     return RefreshIndicator(
@@ -613,17 +700,63 @@ class _SubmissionManagementScreenState
       child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-        itemCount: _submissions.length + (_hasMore ? 1 : 0),
+        itemCount: submissions.length + (_hasMore ? 1 : 0),
         itemBuilder: (context, index) {
-          if (index >= _submissions.length) {
+          if (index >= submissions.length) {
             return _loadMoreTile();
           }
-          final submission = _submissions[index];
+          final submission = submissions[index];
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: _submissionCard(submission),
           );
         },
+      ),
+    );
+  }
+
+  /// Empty state tuned to the active tab (or the whole list when [tab] is
+  /// null, i.e. no submissions at all).
+  Widget _emptySubmissions(_SubmissionTab? tab) {
+    final String heading;
+    final String body;
+    switch (tab) {
+      case _SubmissionTab.graded:
+        heading = 'No graded submissions';
+        body = 'Submissions you grade will appear here.';
+        break;
+      case _SubmissionTab.notGraded:
+        heading = 'No ungraded submissions';
+        body = 'All submissions have been graded.';
+        break;
+      case _SubmissionTab.all:
+      case null:
+        heading = 'No submissions yet';
+        body =
+            'Student submissions will appear here once they\'ve been submitted.';
+        break;
+    }
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.inbox_outlined, size: 40, color: Color(0xFFC7CBD0)),
+          const SizedBox(height: 14),
+          Text(
+            heading,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF1A1C1E),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            body,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF838786)),
+          ),
+        ],
       ),
     );
   }
@@ -939,6 +1072,7 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // Drag handle
             Container(
               margin: const EdgeInsets.only(top: 12),
               width: 44,
