@@ -3,13 +3,38 @@ import 'package:flutter/material.dart';
 enum ChatType { direct, group }
 
 ChatType _parseChatType(String? raw) {
-  switch ((raw ?? '').toLowerCase()) {
-    case 'group':
-      return ChatType.group;
-    case 'direct':
-    default:
-      return ChatType.direct;
+  final normalized = (raw ?? '').toLowerCase();
+
+  if (normalized.contains('group')) {
+    return ChatType.group;
   }
+
+  return ChatType.direct;
+}
+
+String _asString(dynamic value, [String fallback = '']) {
+  if (value == null) return fallback;
+  return value.toString();
+}
+
+int? _asInt(dynamic value) {
+  if (value == null) return null;
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  return int.tryParse(value.toString());
+}
+
+double _asDouble(dynamic value, [double fallback = 0]) {
+  if (value == null) return fallback;
+  if (value is double) return value;
+  if (value is num) return value.toDouble();
+  return double.tryParse(value.toString()) ?? fallback;
+}
+
+DateTime _asDateTime(dynamic value, {DateTime? fallback}) {
+  if (value == null) return fallback ?? DateTime.now();
+  if (value is DateTime) return value;
+  return DateTime.tryParse(value.toString()) ?? fallback ?? DateTime.now();
 }
 
 class ChatData {
@@ -36,8 +61,7 @@ class ChatConversation {
   final bool isOnline;
   final ChatType type;
 
-  /// Only used for group chats to render a stacked-avatar cluster,
-  /// like the "Hackathon Team '24" row in the design.
+  /// Only used for group chats to render a stacked-avatar cluster.
   final List<String> memberAvatars;
 
   ChatConversation({
@@ -56,11 +80,13 @@ class ChatConversation {
 
   String get timeLabel {
     final now = DateTime.now();
+
     final isToday = now.year == timestamp.year &&
         now.month == timestamp.month &&
         now.day == timestamp.day;
 
     final yesterday = now.subtract(const Duration(days: 1));
+
     final isYesterday = yesterday.year == timestamp.year &&
         yesterday.month == timestamp.month &&
         yesterday.day == timestamp.day;
@@ -81,6 +107,7 @@ class ChatConversation {
         'Sat',
         'Sun',
       ];
+
       return weekdays[timestamp.weekday - 1];
     } else {
       return '${timestamp.month}/${timestamp.day}';
@@ -88,22 +115,697 @@ class ChatConversation {
   }
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
+    final id = _asString(json['id'] ?? json['conversation_id']);
+    final title = _asString(json['name'] ?? json['title']);
+    final conversationType = _asString(
+      json['type'] ?? json['conversation_type'],
+    );
+
+    final rawMemberAvatars =
+        json['memberAvatars'] ?? json['member_avatars'] ?? const <dynamic>[];
+
     return ChatConversation(
-      id: json['id'] as String? ?? '',
-      name: json['name'] as String? ?? '',
-      avatarUrl: json['avatarUrl'] as String? ?? '',
-      lastMessage: json['lastMessage'] as String? ?? '',
-      timestamp: DateTime.parse(json['timestamp'] as String),
-      unreadCount: json['unreadCount'] as int? ?? 0,
-      isOnline: json['isOnline'] as bool? ?? false,
-      type: _parseChatType(json['type'] as String?),
-      memberAvatars: (json['memberAvatars'] as List<dynamic>? ?? [])
-          .map((e) => e as String)
-          .toList(),
+      id: id,
+      name: title,
+      avatarUrl: _asString(
+        json['avatarUrl'] ??
+            json['avatar_url'] ??
+            json['profile_image_url'] ??
+            json['cover_image_url'],
+      ),
+      lastMessage: _asString(
+        json['lastMessage'] ??
+            json['last_message'] ??
+            json['last_message_text'],
+      ),
+      timestamp: _asDateTime(json['timestamp'] ?? json['created_at']),
+      unreadCount: _asInt(json['unreadCount'] ?? json['unread_count']) ?? 0,
+      isOnline: json['isOnline'] as bool? ?? json['is_online'] as bool? ?? false,
+      type: _parseChatType(conversationType),
+      memberAvatars: rawMemberAvatars is List
+          ? rawMemberAvatars.map((e) => e.toString()).toList()
+          : const [],
     );
   }
 }
 
 /// Frontend-only accent color for unread badges / active chat indicators.
-/// Not read from JSON — kept consistent with the app's primary accent.
 const Color kChatAccentColor = Color(0xFF7D0418);
+
+enum ConversationRole {
+  owner,
+  admin,
+  moderator,
+  member,
+}
+
+ConversationRole parseConversationRole(String? raw) {
+  switch ((raw ?? '').toUpperCase()) {
+    case 'OWNER':
+      return ConversationRole.owner;
+    case 'ADMIN':
+      return ConversationRole.admin;
+    case 'MODERATOR':
+      return ConversationRole.moderator;
+    case 'MEMBER':
+    default:
+      return ConversationRole.member;
+  }
+}
+
+extension ConversationRoleX on ConversationRole {
+  String get backendValue {
+    switch (this) {
+      case ConversationRole.owner:
+        return 'OWNER';
+      case ConversationRole.admin:
+        return 'ADMIN';
+      case ConversationRole.moderator:
+        return 'MODERATOR';
+      case ConversationRole.member:
+        return 'MEMBER';
+    }
+  }
+
+  String get label {
+    switch (this) {
+      case ConversationRole.owner:
+        return 'Owner';
+      case ConversationRole.admin:
+        return 'Admin';
+      case ConversationRole.moderator:
+        return 'Moderator';
+      case ConversationRole.member:
+        return 'Member';
+    }
+  }
+
+  String get badgeLabel => label.toLowerCase();
+
+  bool get isAdminLike {
+    return this == ConversationRole.owner || this == ConversationRole.admin;
+  }
+
+  bool get isModerator {
+    return this == ConversationRole.moderator;
+  }
+
+  bool get isRegularMember {
+    return this == ConversationRole.member;
+  }
+}
+
+class ChatMember {
+  final String userId;
+  final String username;
+  final String displayName;
+  final String avatarUrl;
+  final ConversationRole role;
+  final bool isMe;
+
+  const ChatMember({
+    required this.userId,
+    required this.username,
+    required this.displayName,
+    required this.avatarUrl,
+    required this.role,
+    this.isMe = false,
+  });
+
+  factory ChatMember.fromJson(
+    Map<String, dynamic> json, {
+    String? currentUserId,
+  }) {
+    final userId = _asString(json['user_id'] ?? json['id']);
+
+    return ChatMember(
+      userId: userId,
+      username: _asString(json['username']),
+      displayName: _asString(json['display_name'] ?? json['displayName']),
+      avatarUrl: _asString(json['avatar_url'] ?? json['profile_image_url']),
+      role: parseConversationRole(_asString(json['role'])),
+      isMe: currentUserId != null && userId == currentUserId,
+    );
+  }
+}
+
+enum ChatMessageStatus {
+  pending,
+  sent,
+  delivered,
+  read,
+  failed,
+}
+
+ChatMessageStatus parseChatMessageStatus(String? raw) {
+  switch ((raw ?? '').toUpperCase()) {
+    case 'PENDING':
+      return ChatMessageStatus.pending;
+    case 'SENT':
+      return ChatMessageStatus.sent;
+    case 'DELIVERED':
+      return ChatMessageStatus.delivered;
+    case 'READ':
+      return ChatMessageStatus.read;
+    case 'FAILED':
+      return ChatMessageStatus.failed;
+    default:
+      return ChatMessageStatus.sent;
+  }
+}
+
+extension ChatMessageStatusX on ChatMessageStatus {
+  String get backendValue {
+    switch (this) {
+      case ChatMessageStatus.pending:
+        return 'PENDING';
+      case ChatMessageStatus.sent:
+        return 'SENT';
+      case ChatMessageStatus.delivered:
+        return 'DELIVERED';
+      case ChatMessageStatus.read:
+        return 'READ';
+      case ChatMessageStatus.failed:
+        return 'FAILED';
+    }
+  }
+
+  String get label {
+    switch (this) {
+      case ChatMessageStatus.pending:
+        return 'Sending';
+      case ChatMessageStatus.sent:
+        return 'Sent';
+      case ChatMessageStatus.delivered:
+        return 'Delivered';
+      case ChatMessageStatus.read:
+        return 'Read';
+      case ChatMessageStatus.failed:
+        return 'Delivery failed';
+    }
+  }
+}
+
+enum ChatMessageKind {
+  text,
+  attachment,
+  voice,
+  deleted,
+}
+
+ChatMessageKind parseChatMessageKind(
+  String? raw, {
+  bool isDeleted = false,
+  ChatAttachment? attachment,
+}) {
+  if (isDeleted) return ChatMessageKind.deleted;
+
+  final normalized = (raw ?? '').toLowerCase();
+
+  if (normalized.contains('deleted')) {
+    return ChatMessageKind.deleted;
+  }
+
+  if (normalized.contains('voice') || normalized.contains('audio')) {
+    return ChatMessageKind.voice;
+  }
+
+  if (normalized.contains('attachment') || normalized.contains('asset')) {
+    return ChatMessageKind.attachment;
+  }
+
+  if (attachment != null && attachment.mimeType.startsWith('audio/')) {
+    return ChatMessageKind.voice;
+  }
+
+  if (attachment != null) {
+    return ChatMessageKind.attachment;
+  }
+
+  return ChatMessageKind.text;
+}
+
+enum ChatUploadState {
+  none,
+  uploading,
+  uploaded,
+  failed,
+}
+
+ChatUploadState parseChatUploadState(String? raw) {
+  switch ((raw ?? '').toUpperCase()) {
+    case 'UPLOADING':
+      return ChatUploadState.uploading;
+    case 'UPLOADED':
+      return ChatUploadState.uploaded;
+    case 'FAILED':
+      return ChatUploadState.failed;
+    case 'NONE':
+    default:
+      return ChatUploadState.none;
+  }
+}
+
+class ChatAttachment {
+  final String assetId;
+  final String fileName;
+  final String mimeType;
+  final int sizeBytes;
+  final double uploadProgress;
+  final ChatUploadState uploadState;
+  final Duration? duration;
+
+  const ChatAttachment({
+    required this.assetId,
+    required this.fileName,
+    required this.mimeType,
+    required this.sizeBytes,
+    this.uploadProgress = 0,
+    this.uploadState = ChatUploadState.none,
+    this.duration,
+  });
+
+  bool get isVoice => mimeType.toLowerCase().startsWith('audio/');
+
+  String get readableSize {
+    if (sizeBytes <= 0) return '';
+
+    const kb = 1024;
+    const mb = kb * 1024;
+
+    if (sizeBytes >= mb) {
+      return '${(sizeBytes / mb).toStringAsFixed(1)} MB';
+    }
+
+    if (sizeBytes >= kb) {
+      return '${(sizeBytes / kb).toStringAsFixed(1)} KB';
+    }
+
+    return '$sizeBytes B';
+  }
+
+  String get readableDuration {
+    final value = duration;
+
+    if (value == null) return '0:00';
+
+    final minutes = value.inMinutes;
+    final seconds = value.inSeconds.remainder(60).toString().padLeft(2, '0');
+
+    return '$minutes:$seconds';
+  }
+
+  ChatAttachment copyWith({
+    String? assetId,
+    String? fileName,
+    String? mimeType,
+    int? sizeBytes,
+    double? uploadProgress,
+    ChatUploadState? uploadState,
+    Duration? duration,
+  }) {
+    return ChatAttachment(
+      assetId: assetId ?? this.assetId,
+      fileName: fileName ?? this.fileName,
+      mimeType: mimeType ?? this.mimeType,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+      uploadProgress: uploadProgress ?? this.uploadProgress,
+      uploadState: uploadState ?? this.uploadState,
+      duration: duration ?? this.duration,
+    );
+  }
+
+  factory ChatAttachment.fromJson(Map<String, dynamic> json) {
+    final durationSeconds = _asInt(
+      json['duration_seconds'] ?? json['durationSeconds'],
+    );
+
+    return ChatAttachment(
+      assetId: _asString(json['asset_id'] ?? json['assetId']),
+      fileName: _asString(
+        json['file_name'] ??
+            json['fileName'] ??
+            json['original_filename'] ??
+            json['originalFilename'],
+      ),
+      mimeType: _asString(json['mime_type'] ?? json['mimeType']),
+      sizeBytes: _asInt(
+            json['size_bytes'] ??
+                json['sizeBytes'] ??
+                json['file_size'] ??
+                json['fileSize'],
+          ) ??
+          0,
+      uploadProgress: _asDouble(
+        json['upload_progress'] ?? json['uploadProgress'],
+      ),
+      uploadState: parseChatUploadState(
+        _asString(json['upload_state'] ?? json['uploadState']),
+      ),
+      duration:
+          durationSeconds == null ? null : Duration(seconds: durationSeconds),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'asset_id': assetId,
+      'file_name': fileName,
+      'mime_type': mimeType,
+      'size_bytes': sizeBytes,
+      'upload_progress': uploadProgress,
+      'upload_state': uploadState.name,
+      if (duration != null) 'duration_seconds': duration!.inSeconds,
+    };
+  }
+}
+
+class ChatReplyPreview {
+  final String localId;
+  final String senderId;
+  final String senderName;
+  final String? text;
+  final ChatMessageKind kind;
+  final String? attachmentFileName;
+
+  const ChatReplyPreview({
+    required this.localId,
+    required this.senderId,
+    required this.senderName,
+    this.text,
+    required this.kind,
+    this.attachmentFileName,
+  });
+
+  String get previewText {
+    final trimmedText = text?.trim();
+
+    if (trimmedText != null && trimmedText.isNotEmpty) {
+      return trimmedText;
+    }
+
+    if (kind == ChatMessageKind.voice) {
+      return 'Voice message';
+    }
+
+    if (attachmentFileName != null && attachmentFileName!.trim().isNotEmpty) {
+      return attachmentFileName!;
+    }
+
+    if (kind == ChatMessageKind.deleted) {
+      return 'This message was deleted';
+    }
+
+    return 'Message';
+  }
+
+  factory ChatReplyPreview.fromMessage(ChatMessage message) {
+    return ChatReplyPreview(
+      localId: message.localId,
+      senderId: message.senderId,
+      senderName: message.isMe ? 'You' : message.senderName,
+      text: message.previewText,
+      kind: message.kind,
+      attachmentFileName: message.attachment?.fileName,
+    );
+  }
+
+  factory ChatReplyPreview.fromJson(Map<String, dynamic> json) {
+    return ChatReplyPreview(
+      localId: _asString(json['local_id'] ?? json['localId']),
+      senderId: _asString(json['sender_id'] ?? json['senderId']),
+      senderName: _asString(json['sender_name'] ?? json['senderName']),
+      text: json['text'] as String?,
+      kind: parseChatMessageKind(_asString(json['kind'] ?? json['type'])),
+      attachmentFileName: json['attachment_file_name'] as String? ??
+          json['attachmentFileName'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'local_id': localId,
+      'sender_id': senderId,
+      'sender_name': senderName,
+      'text': text,
+      'kind': kind.name,
+      'attachment_file_name': attachmentFileName,
+    };
+  }
+}
+
+class ChatMessage {
+  final String localId;
+  final String? clientLabel;
+  final String conversationId;
+  final String senderId;
+  final String senderName;
+  final String senderUsername;
+  final String senderAvatar;
+  final bool isMe;
+  final ChatMessageKind kind;
+  final String? text;
+  final ChatAttachment? attachment;
+  final ChatReplyPreview? replyTo;
+  final ChatMessageStatus status;
+  final int? seqId;
+  final DateTime createdAt;
+  final bool isDeleted;
+
+  const ChatMessage({
+    required this.localId,
+    this.clientLabel,
+    required this.conversationId,
+    required this.senderId,
+    required this.senderName,
+    this.senderUsername = '',
+    this.senderAvatar = '',
+    required this.isMe,
+    required this.kind,
+    this.text,
+    this.attachment,
+    this.replyTo,
+    required this.status,
+    this.seqId,
+    required this.createdAt,
+    this.isDeleted = false,
+  });
+
+  bool get hasAttachment => attachment != null;
+
+  bool get isVoiceMessage => kind == ChatMessageKind.voice;
+
+  bool get isPending => status == ChatMessageStatus.pending;
+
+  bool get isFailed => status == ChatMessageStatus.failed;
+
+  String get previewText {
+    if (isDeleted || kind == ChatMessageKind.deleted) {
+      return 'This message was deleted';
+    }
+
+    final trimmedText = text?.trim();
+
+    if (trimmedText != null && trimmedText.isNotEmpty) {
+      return trimmedText;
+    }
+
+    if (kind == ChatMessageKind.voice) {
+      return 'Voice message';
+    }
+
+    if (attachment != null) {
+      return attachment!.fileName;
+    }
+
+    return 'Message';
+  }
+
+  String get shortLocalId {
+    final compact = localId.replaceAll('-', '');
+    final short = compact.length <= 8 ? compact : compact.substring(0, 8);
+
+    return 'local#$short';
+  }
+
+  String get timelineIdLabel {
+    if (seqId != null) {
+      return 'seq#$seqId';
+    }
+
+    return clientLabel ?? shortLocalId;
+  }
+
+  bool matchesQuery(String query) {
+    final normalized = query.trim().toLowerCase();
+
+    if (normalized.isEmpty) return false;
+
+    final searchableValues = <String>[
+      previewText,
+      senderName,
+      senderUsername,
+      senderId,
+      timelineIdLabel,
+      attachment?.fileName ?? '',
+      attachment?.assetId ?? '',
+      replyTo?.previewText ?? '',
+    ];
+
+    return searchableValues.any(
+      (value) => value.toLowerCase().contains(normalized),
+    );
+  }
+
+  ChatMessage copyWith({
+    String? localId,
+    String? clientLabel,
+    String? conversationId,
+    String? senderId,
+    String? senderName,
+    String? senderUsername,
+    String? senderAvatar,
+    bool? isMe,
+    ChatMessageKind? kind,
+    String? text,
+    ChatAttachment? attachment,
+    ChatReplyPreview? replyTo,
+    ChatMessageStatus? status,
+    int? seqId,
+    DateTime? createdAt,
+    bool? isDeleted,
+  }) {
+    return ChatMessage(
+      localId: localId ?? this.localId,
+      clientLabel: clientLabel ?? this.clientLabel,
+      conversationId: conversationId ?? this.conversationId,
+      senderId: senderId ?? this.senderId,
+      senderName: senderName ?? this.senderName,
+      senderUsername: senderUsername ?? this.senderUsername,
+      senderAvatar: senderAvatar ?? this.senderAvatar,
+      isMe: isMe ?? this.isMe,
+      kind: kind ?? this.kind,
+      text: text ?? this.text,
+      attachment: attachment ?? this.attachment,
+      replyTo: replyTo ?? this.replyTo,
+      status: status ?? this.status,
+      seqId: seqId ?? this.seqId,
+      createdAt: createdAt ?? this.createdAt,
+      isDeleted: isDeleted ?? this.isDeleted,
+    );
+  }
+
+  /// Matches gateway message payload inside PUSH_MESSAGE / BATCH_PUSH.
+  factory ChatMessage.fromGatewayMessage(
+    Map<String, dynamic> json, {
+    required String currentUserId,
+    ChatMessageStatus status = ChatMessageStatus.delivered,
+  }) {
+    final attachmentId = _asString(json['asset_id'] ?? json['assetId']);
+    final senderId = _asString(json['sender_id'] ?? json['senderId']);
+
+    final attachment = attachmentId.isEmpty
+        ? null
+        : ChatAttachment(
+            assetId: attachmentId,
+            fileName: attachmentId,
+            mimeType: '',
+            sizeBytes: 0,
+            uploadState: ChatUploadState.uploaded,
+          );
+
+    return ChatMessage(
+      localId: _asString(json['local_id'] ?? json['localId']),
+      conversationId: _asString(
+        json['conversation_id'] ?? json['conversationId'],
+      ),
+      senderId: senderId,
+      senderName: _asString(json['sender_name'] ?? json['senderName']),
+      senderUsername: _asString(
+        json['sender_username'] ?? json['senderUsername'],
+      ),
+      senderAvatar: _asString(json['sender_avatar'] ?? json['senderAvatar']),
+      isMe: senderId == currentUserId,
+      kind: parseChatMessageKind(
+        _asString(json['kind'] ?? json['message_kind']),
+        attachment: attachment,
+      ),
+      text: json['text'] as String?,
+      attachment: attachment,
+      status: status,
+      seqId: _asInt(json['seq_id'] ?? json['seqId']),
+      createdAt: _asDateTime(json['created_at'] ?? json['createdAt']),
+    );
+  }
+
+  factory ChatMessage.fromJson(
+    Map<String, dynamic> json, {
+    String? currentUserId,
+  }) {
+    final attachmentJson = json['attachment'];
+
+    final attachment = attachmentJson is Map<String, dynamic>
+        ? ChatAttachment.fromJson(attachmentJson)
+        : null;
+
+    final replyJson = json['reply_to'] ?? json['replyTo'];
+
+    final replyTo = replyJson is Map<String, dynamic>
+        ? ChatReplyPreview.fromJson(replyJson)
+        : null;
+
+    final senderId = _asString(json['sender_id'] ?? json['senderId']);
+
+    final rawKind = _asString(json['kind'] ?? json['type']);
+
+    final isDeleted = json['is_deleted'] as bool? ??
+        json['isDeleted'] as bool? ??
+        rawKind.toLowerCase().contains('deleted');
+
+    return ChatMessage(
+      localId: _asString(json['local_id'] ?? json['localId']),
+      clientLabel: json['client_label'] as String? ??
+          json['clientLabel'] as String?,
+      conversationId: _asString(
+        json['conversation_id'] ?? json['conversationId'],
+      ),
+      senderId: senderId,
+      senderName: _asString(json['sender_name'] ?? json['senderName']),
+      senderUsername: _asString(
+        json['sender_username'] ?? json['senderUsername'],
+      ),
+      senderAvatar: _asString(json['sender_avatar'] ?? json['senderAvatar']),
+      isMe: json['is_me'] as bool? ??
+          json['isMe'] as bool? ??
+          (currentUserId != null && senderId == currentUserId),
+      kind: parseChatMessageKind(
+        rawKind,
+        isDeleted: isDeleted,
+        attachment: attachment,
+      ),
+      text: json['text'] as String?,
+      attachment: attachment,
+      replyTo: replyTo,
+      status: parseChatMessageStatus(_asString(json['status'])),
+      seqId: _asInt(json['seq_id'] ?? json['seqId']),
+      createdAt: _asDateTime(json['created_at'] ?? json['createdAt']),
+      isDeleted: isDeleted,
+    );
+  }
+
+  /// Future WebSocket SEND_MESSAGE frame.
+  ///
+  /// Important:
+  /// The current backend docs do not define reply fields,
+  /// so reply metadata is intentionally not included here.
+  Map<String, dynamic> toSendMessageFrame() {
+    return {
+      'type': 'SEND_MESSAGE',
+      'local_id': localId,
+      'conversation_id': conversationId,
+      'text': text ?? '',
+      if (attachment != null && attachment!.assetId.isNotEmpty)
+        'asset_id': attachment!.assetId,
+    };
+  }
+}

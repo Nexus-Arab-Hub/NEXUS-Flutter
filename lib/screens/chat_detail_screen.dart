@@ -1,483 +1,1001 @@
-import 'package:flutter/material.dart';
-import '../models/chat_models.dart';
-import 'package:record/record.dart';
+import 'dart:async';
+
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
+
+import '../models/chat_models.dart';
+import '../services/chat_service.dart';
+import '../widgets/conversation_composer.dart';
+import '../widgets/conversation_message_bubble.dart';
+import '../widgets/conversation_search_bar.dart';
+import 'conversation_management.dart';
+import 'profile_screen.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final ChatConversation chat;
 
-  const ChatDetailScreen({super.key, required this.chat});
+  const ChatDetailScreen({
+    super.key,
+    required this.chat,
+  });
 
   @override
   State<ChatDetailScreen> createState() => _ChatDetailScreenState();
 }
 
 class _ChatDetailScreenState extends State<ChatDetailScreen> {
+  static const String _currentUserId = MockConversationMessages.currentUserId;
+  static const String _currentUsername =
+      MockConversationMessages.currentUsername;
+  static const String _currentDisplayName =
+      MockConversationMessages.currentDisplayName;
+
+  final ChatService _service = LocalChatService();
+
   final TextEditingController _messageController = TextEditingController();
+  final TextEditingController _searchController = TextEditingController();
+
+  final FocusNode _messageFocusNode = FocusNode();
+  final FocusNode _searchFocusNode = FocusNode();
+
   final ScrollController _scrollController = ScrollController();
+  final Map<String, GlobalKey> _messageKeys = {};
 
   final AudioRecorder _audioRecorder = AudioRecorder();
   final AudioPlayer _audioPlayer = AudioPlayer();
-  bool _isRecording = false;
-  String? _playingPath;
 
-  final List<_Message> _messages = [];
+  StreamSubscription<void>? _playerCompleteSubscription;
+  Timer? _mockPlaybackTimer;
+  Timer? _recordingTimer;
+
+  List<ChatMessage> _messages = [];
+
+  bool _isLoading = true;
+  String? _errorMessage;
+
+  bool _isSearchActive = false;
+  String _searchText = '';
+  int _currentMatchIndex = 0;
+
+  ChatReplyPreview? _replyingTo;
+
+  bool _isRecording = false;
+  Duration _recordingDuration = Duration.zero;
+  String? _recordingPath;
+
+  String? _playingVoiceMessageLocalId;
+
+  int _localMessageCounter = 0;
 
   @override
   void initState() {
     super.initState();
-    final chat = widget.chat;
 
-    String messageText = chat.lastMessage;
-    String? senderName;
-
-    if (chat.type == ChatType.group) {
-      // Group previews come formatted as "Sender: message" (e.g.
-      // 'Manal: "there is a quiz in the lab?"'). Pull the sender's name out
-      // of that string instead of using chat.name, which is the GROUP's
-      // name ("Artificial Intelligence") and was being shown by mistake.
-      final separatorIndex = chat.lastMessage.indexOf(': ');
-      if (separatorIndex != -1) {
-        senderName = chat.lastMessage.substring(0, separatorIndex).trim();
-        messageText = chat.lastMessage.substring(separatorIndex + 2).trim();
-        // Drop wrapping quotes left over from the preview text, if any.
-        if (messageText.length >= 2 &&
-            messageText.startsWith('"') &&
-            messageText.endsWith('"')) {
-          messageText = messageText.substring(1, messageText.length - 1);
-        }
+    _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((_) {
+      if (mounted) {
+        setState(() => _playingVoiceMessageLocalId = null);
       }
-    }
+    });
 
-    // Seed with the last known message so the screen isn't empty.
-    _messages.add(
-      _Message(
-        text: messageText,
-        isMe: false,
-        senderName: senderName,
-        senderAvatar: chat.avatarUrl,
-        timestamp: chat.timestamp,
-      ),
-    );
+    _loadMessages();
   }
 
   @override
   void dispose() {
     _messageController.dispose();
+    _searchController.dispose();
+    _messageFocusNode.dispose();
+    _searchFocusNode.dispose();
     _scrollController.dispose();
+
+    _mockPlaybackTimer?.cancel();
+    _recordingTimer?.cancel();
+    _playerCompleteSubscription?.cancel();
+
+    if (_isRecording) {
+      _audioRecorder.stop();
+    }
+
     _audioRecorder.dispose();
     _audioPlayer.dispose();
+
     super.dispose();
   }
 
-  String _formatTime(DateTime dt) {
-    final hour = dt.hour.toString().padLeft(2, '0');
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return '$hour:$minute';
+  Future<void> _loadMessages() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final messages = await _service.fetchConversationMessages(widget.chat);
+
+      if (!mounted) return;
+
+      setState(() {
+        _messages = messages;
+        _isLoading = false;
+      });
+
+      _scrollToBottom();
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e is ChatServiceException
+            ? e.message
+            : 'Failed to load conversation messages.';
+      });
+    }
+  }
+
+  List<ChatMessage> get _matchedMessages {
+    final query = _searchText.trim();
+
+    if (query.isEmpty) {
+      return const [];
+    }
+
+    return _messages.where((message) => message.matchesQuery(query)).toList();
+  }
+
+  String? get _currentHighlightedLocalId {
+    final matches = _matchedMessages;
+
+    if (_searchText.trim().isEmpty || matches.isEmpty) {
+      return null;
+    }
+
+    final safeIndex = _currentMatchIndex.clamp(0, matches.length - 1).toInt();
+
+    return matches[safeIndex].localId;
+  }
+
+  int get _pendingOfflineCount {
+    return _messages.where((message) {
+      return message.status == ChatMessageStatus.pending ||
+          message.status == ChatMessageStatus.failed;
+    }).length;
+  }
+
+  String _newLocalUuid() {
+    _localMessageCounter++;
+
+    final tail = (DateTime.now().microsecondsSinceEpoch + _localMessageCounter)
+        .toRadixString(16)
+        .padLeft(12, '0');
+
+    return '7d041800-0000-4000-8000-${tail.substring(tail.length - 12)}';
+  }
+
+  String _newClientLabel(String prefix) {
+    _localMessageCounter++;
+    return 'local#$prefix${_localMessageCounter.toString().padLeft(4, '0')}';
   }
 
   void _scrollToBottom() {
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollController.hasClients) return;
+
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  void _openSearch() {
+    setState(() => _isSearchActive = true);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _searchFocusNode.requestFocus();
       }
     });
   }
 
-  void _sendMessage() {
-    final text = _messageController.text.trim();
-    if (text.isEmpty) return;
+  void _closeSearch() {
+    setState(() {
+      _isSearchActive = false;
+      _searchText = '';
+      _currentMatchIndex = 0;
+      _searchController.clear();
+    });
+
+    _messageFocusNode.unfocus();
+    _searchFocusNode.unfocus();
+  }
+
+  void _onSearchChanged(String value) {
+    setState(() {
+      _searchText = value;
+      _currentMatchIndex = 0;
+    });
+
+    _ensureCurrentSearchMatchVisible();
+  }
+
+  void _moveSearchResult(int delta) {
+    final matches = _matchedMessages;
+
+    if (matches.isEmpty) return;
 
     setState(() {
-      _messages.add(_Message(text: text, isMe: true));
+      _currentMatchIndex =
+          (_currentMatchIndex + delta + matches.length) % matches.length;
+    });
+
+    _ensureCurrentSearchMatchVisible();
+  }
+
+  void _ensureCurrentSearchMatchVisible() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final localId = _currentHighlightedLocalId;
+
+      if (localId == null) return;
+
+      final key = _messageKeys[localId];
+      final context = key?.currentContext;
+
+      if (context == null) return;
+
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        alignment: 0.35,
+      );
+    });
+  }
+
+  void _startReply(ChatMessage message) {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return;
+    }
+
+    setState(() {
+      _replyingTo = ChatReplyPreview.fromMessage(message);
+    });
+
+    _messageFocusNode.requestFocus();
+  }
+
+  void _cancelReply() {
+    setState(() => _replyingTo = null);
+  }
+
+  void _sendTextMessage() {
+    final text = _messageController.text.trim();
+
+    if (text.isEmpty) return;
+
+    final newMessage = ChatMessage(
+      localId: _newLocalUuid(),
+      clientLabel: _newClientLabel('reply_'),
+      conversationId: widget.chat.id,
+      senderId: _currentUserId,
+      senderName: _currentDisplayName,
+      senderUsername: _currentUsername,
+      senderAvatar: 'assets/images/avatar.jpg',
+      isMe: true,
+      kind: ChatMessageKind.text,
+      text: text,
+      replyTo: _replyingTo,
+      status: ChatMessageStatus.pending,
+      seqId: null,
+      createdAt: DateTime.now(),
+    );
+
+    setState(() {
+      _messages.add(newMessage);
       _messageController.clear();
+      _replyingTo = null;
+    });
+
+    _scrollToBottom();
+  }
+
+  void _addMockAttachmentUpload() {
+    if (_isRecording) return;
+
+    final index = _localMessageCounter + 1;
+
+    final attachmentMessage = ChatMessage(
+      localId: _newLocalUuid(),
+      clientLabel: _newClientLabel('att_'),
+      conversationId: widget.chat.id,
+      senderId: _currentUserId,
+      senderName: _currentDisplayName,
+      senderUsername: _currentUsername,
+      senderAvatar: 'assets/images/avatar.jpg',
+      isMe: true,
+      kind: ChatMessageKind.attachment,
+      attachment: ChatAttachment(
+        assetId: 'pending_upload_mock_$index',
+        fileName: 'mock_attachment_$index.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 820000,
+        uploadProgress: 0.36,
+        uploadState: ChatUploadState.uploading,
+      ),
+      replyTo: _replyingTo,
+      status: ChatMessageStatus.pending,
+      seqId: null,
+      createdAt: DateTime.now(),
+    );
+
+    setState(() {
+      _messages.add(attachmentMessage);
+      _replyingTo = null;
     });
 
     _scrollToBottom();
   }
 
   Future<void> _startRecording() async {
+    if (_isRecording) return;
+
     final status = await Permission.microphone.request();
-    if (!status.isGranted) return;
+
+    if (!status.isGranted) {
+      _showSnackBar('Microphone permission is required to record voice.');
+      return;
+    }
 
     final dir = await getTemporaryDirectory();
-    final path =
-        '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    final path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
 
-    await _audioRecorder.start(const RecordConfig(), path: path);
-    setState(() => _isRecording = true);
-  }
+    try {
+      await _audioRecorder.start(
+        const RecordConfig(),
+        path: path,
+      );
+    } catch (e) {
+      _showSnackBar('Could not start voice recording.');
+      return;
+    }
 
-  Future<void> _stopRecording() async {
-    if (!_isRecording) return;
+    if (!mounted) return;
 
-    final path = await _audioRecorder.stop();
-    setState(() => _isRecording = false);
-
-    if (path == null) return;
+    _recordingTimer?.cancel();
 
     setState(() {
-      _messages.add(_Message(audioPath: path, isMe: true));
+      _recordingPath = path;
+      _recordingDuration = Duration.zero;
+      _isRecording = true;
+    });
+
+    _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _recordingDuration += const Duration(seconds: 1);
+      });
+    });
+  }
+
+  Future<void> _cancelVoiceRecording() async {
+    if (!_isRecording) return;
+
+    try {
+      await _audioRecorder.stop();
+    } catch (_) {
+      // Ignore recorder stop errors while cancelling.
+    }
+
+    if (!mounted) return;
+
+    _recordingTimer?.cancel();
+
+    setState(() {
+      _isRecording = false;
+      _recordingDuration = Duration.zero;
+      _recordingPath = null;
+    });
+
+    _showSnackBar('Voice recording discarded.');
+  }
+
+  Future<void> _sendVoiceRecording() async {
+    if (!_isRecording) return;
+
+    final pathBeforeStop = _recordingPath;
+    final durationBeforeStop = _recordingDuration;
+
+    String? stoppedPath;
+
+    try {
+      stoppedPath = await _audioRecorder.stop();
+    } catch (_) {
+      _showSnackBar('Could not finish voice recording.');
+      return;
+    }
+
+    if (!mounted) return;
+
+    _recordingTimer?.cancel();
+
+    setState(() {
+      _isRecording = false;
+      _recordingDuration = Duration.zero;
+      _recordingPath = null;
+    });
+
+    final finalPath = stoppedPath ?? pathBeforeStop;
+
+    if (finalPath == null || finalPath.trim().isEmpty) {
+      _showSnackBar('No voice file was created.');
+      return;
+    }
+
+    _addRecordedVoiceMessage(
+      path: finalPath,
+      duration: durationBeforeStop,
+    );
+  }
+
+  void _addRecordedVoiceMessage({
+    required String path,
+    required Duration duration,
+  }) {
+    final safeDuration =
+        duration.inSeconds <= 0 ? const Duration(seconds: 1) : duration;
+
+    final voiceMessage = ChatMessage(
+      localId: _newLocalUuid(),
+      clientLabel: _newClientLabel('voice_'),
+      conversationId: widget.chat.id,
+      senderId: _currentUserId,
+      senderName: _currentDisplayName,
+      senderUsername: _currentUsername,
+      senderAvatar: 'assets/images/avatar.jpg',
+      isMe: true,
+      kind: ChatMessageKind.voice,
+      text: '',
+      attachment: ChatAttachment(
+        // Local-only placeholder.
+        // This is NOT the final backend asset_id.
+        // After the Assets Service upload endpoint is provided,
+        // this should be replaced by the returned asset_id.
+        assetId: 'local_file:$path',
+        fileName: path.split('/').last,
+        mimeType: 'audio/mp4',
+        sizeBytes: 0,
+        uploadProgress: 0,
+        uploadState: ChatUploadState.uploading,
+        duration: safeDuration,
+      ),
+      replyTo: _replyingTo,
+      status: ChatMessageStatus.pending,
+      seqId: null,
+      createdAt: DateTime.now(),
+    );
+
+    setState(() {
+      _messages.add(voiceMessage);
+      _replyingTo = null;
     });
 
     _scrollToBottom();
+    _prepareRecordedVoiceForFutureUpload(voiceMessage, path);
   }
 
-  Future<void> _togglePlay(String path) async {
-    if (_playingPath == path) {
+  void _prepareRecordedVoiceForFutureUpload(
+    ChatMessage message,
+    String localFilePath,
+  ) {
+    final futureWsFrame = {
+      'type': 'SEND_MESSAGE',
+      'local_id': message.localId,
+      'conversation_id': message.conversationId,
+      'text': '',
+      'asset_id': '<asset_id_from_assets_service>',
+    };
+
+    debugPrint('Voice recording staged locally: $localFilePath');
+    debugPrint('Waiting for real Assets Service endpoint before upload.');
+    debugPrint('Future WebSocket frame after upload: $futureWsFrame');
+
+    _showSnackBar(
+      'Voice recorded. Upload will be connected after the Assets endpoint is provided.',
+    );
+  }
+
+  Future<void> _toggleVoicePlayback(ChatMessage message) async {
+    final attachment = message.attachment;
+
+    if (attachment == null) return;
+
+    if (_playingVoiceMessageLocalId == message.localId) {
+      _mockPlaybackTimer?.cancel();
       await _audioPlayer.stop();
-      setState(() => _playingPath = null);
-    } else {
-      await _audioPlayer.play(DeviceFileSource(path));
-      setState(() => _playingPath = path);
-      _audioPlayer.onPlayerComplete.listen((_) {
-        if (mounted) setState(() => _playingPath = null);
-      });
+
+      if (mounted) {
+        setState(() => _playingVoiceMessageLocalId = null);
+      }
+
+      return;
     }
+
+    _mockPlaybackTimer?.cancel();
+    await _audioPlayer.stop();
+
+    if (!mounted) return;
+
+    setState(() => _playingVoiceMessageLocalId = message.localId);
+
+    final assetId = attachment.assetId;
+
+    if (assetId.startsWith('local_file:')) {
+      final path = assetId.replaceFirst('local_file:', '');
+
+      try {
+        await _audioPlayer.play(DeviceFileSource(path));
+      } catch (_) {
+        if (mounted) {
+          setState(() => _playingVoiceMessageLocalId = null);
+        }
+      }
+    } else {
+      _mockPlaybackTimer = Timer(
+        attachment.duration ?? const Duration(seconds: 2),
+        () {
+          if (mounted) {
+            setState(() => _playingVoiceMessageLocalId = null);
+          }
+        },
+      );
+    }
+  }
+
+  void _retryMessage(ChatMessage message) {
+    final index = _messages.indexWhere(
+      (item) => item.localId == message.localId,
+    );
+
+    if (index == -1) return;
+
+    final attachment = message.attachment;
+
+    final updatedAttachment = attachment?.copyWith(
+      uploadState: attachment.uploadState == ChatUploadState.failed
+          ? ChatUploadState.uploading
+          : attachment.uploadState,
+      uploadProgress: attachment.uploadState == ChatUploadState.failed
+          ? 0
+          : attachment.uploadProgress,
+    );
+
+    setState(() {
+      _messages[index] = message.copyWith(
+        status: ChatMessageStatus.pending,
+        attachment: updatedAttachment,
+      );
+    });
+
+    if (message.kind == ChatMessageKind.voice) {
+      _showSnackBar(
+        'Voice retry staged. Real upload will be connected after the Assets endpoint is provided.',
+      );
+    }
+  }
+
+  void _retryAllPending() {
+    setState(() {
+      _messages = _messages.map((message) {
+        if (message.status != ChatMessageStatus.failed) {
+          return message;
+        }
+
+        final attachment = message.attachment;
+
+        return message.copyWith(
+          status: ChatMessageStatus.pending,
+          attachment: attachment?.copyWith(
+            uploadState: attachment.uploadState == ChatUploadState.failed
+                ? ChatUploadState.uploading
+                : attachment.uploadState,
+            uploadProgress: attachment.uploadState == ChatUploadState.failed
+                ? 0
+                : attachment.uploadProgress,
+          ),
+        );
+      }).toList();
+    });
+
+    _showSnackBar(
+      'Failed messages moved back to pending mock state.',
+    );
+  }
+
+  void _openProfile() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const ProfileScreen(),
+      ),
+    );
+  }
+
+  void _openConversationManagement() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ConversationManagementScreen(
+          chat: widget.chat,
+
+          /// Mock role for UI testing.
+          ///
+          /// Change this value to test role-based UI:
+          /// ConversationRole.admin
+          /// ConversationRole.moderator
+          /// ConversationRole.member
+          currentUserRole: ConversationRole.admin,
+        ),
+      ),
+    );
+  }
+
+  void _showSnackBar(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: kChatAccentColor,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final chat = widget.chat;
+    final matches = _matchedMessages;
+
+    final safeMatchIndex = matches.isEmpty
+        ? 0
+        : _currentMatchIndex.clamp(0, matches.length - 1).toInt();
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAF9FC),
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        backgroundColor: const Color(0xFFD6EAF8), // baby blue header
+        backgroundColor: const Color(0xFFFAF9FC),
         elevation: 0,
         scrolledUnderElevation: 0,
-        iconTheme: const IconThemeData(color: Color(0xFF1A1C1E)),
+        toolbarHeight: 58,
+        leading: IconButton(
+          icon: const Icon(
+            Icons.arrow_back_rounded,
+            color: Color(0xFF1A1C1E),
+            size: 22,
+          ),
+          onPressed: () => Navigator.maybePop(context),
+        ),
         titleSpacing: 0,
         title: Row(
           children: [
-            _buildAvatar(chat.avatarUrl, radius: 18),
+            _buildHeaderAvatar(),
             const SizedBox(width: 10),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    chat.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFF1A1C1E),
-                      fontWeight: FontWeight.w600,
-                      fontSize: 16,
-                    ),
-                  ),
-                  if (chat.type == ChatType.direct)
-                    Text(
-                      chat.isOnline ? 'Online' : 'Offline',
-                      style: TextStyle(
-                        color: chat.isOnline
-                            ? Colors.green.shade800
-                            : const Color(0xFF556066),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    )
-                  else
-                    const Text(
-                      'Group chat',
-                      style: TextStyle(
-                        color: Color(0xFF556066),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                ],
-              ),
+              child: _buildHeaderTitle(),
             ),
           ],
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.call_outlined, color: Color(0xFF1A1C1E)),
-            onPressed: () {},
+            onPressed: _openSearch,
+            icon: const Icon(
+              Icons.search_rounded,
+              color: Color(0xFF1A1C1E),
+              size: 22,
+            ),
+            tooltip: 'Search conversation',
           ),
           IconButton(
-            icon: const Icon(Icons.more_vert_rounded,
-                color: Color(0xFF1A1C1E)),
-            onPressed: () {},
+            onPressed: _openConversationManagement,
+            icon: const Icon(
+              Icons.info_outline_rounded,
+              color: Color(0xFF1A1C1E),
+              size: 21,
+            ),
+            tooltip: 'Conversation information',
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 14, left: 4),
+            child: InkWell(
+              onTap: _openProfile,
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: const BoxDecoration(
+                  color: kChatAccentColor,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.person_rounded,
+                  color: Colors.white,
+                  size: 18,
+                ),
+              ),
+            ),
           ),
         ],
       ),
       body: Column(
         children: [
-          Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              itemCount: _messages.length,
-              itemBuilder: (context, index) {
-                final message = _messages[index];
-                return _buildMessageBubble(message,
-                    isGroup: chat.type == ChatType.group);
-              },
-            ),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            child: _isSearchActive
+                ? ConversationSearchBar(
+                    key: const ValueKey('conversation-search'),
+                    controller: _searchController,
+                    focusNode: _searchFocusNode,
+                    onChanged: _onSearchChanged,
+                    onClose: _closeSearch,
+                    onPrevious: () => _moveSearchResult(-1),
+                    onNext: () => _moveSearchResult(1),
+                    matchCount: matches.length,
+                    currentMatchIndex: safeMatchIndex,
+                  )
+                : const SizedBox(
+                    key: ValueKey('conversation-search-empty'),
+                    height: 0,
+                  ),
           ),
-          _buildMessageInput(),
+          Expanded(
+            child: _buildMessagesArea(),
+          ),
+          ConversationComposer(
+            controller: _messageController,
+            focusNode: _messageFocusNode,
+            replyingTo: _replyingTo,
+            pendingOfflineCount: _pendingOfflineCount,
+            isRecording: _isRecording,
+            recordingDuration: _recordingDuration,
+            onSendText: _sendTextMessage,
+            onCancelReply: _cancelReply,
+            onRetryAll: _retryAllPending,
+            onAttachmentPressed: _addMockAttachmentUpload,
+            onStartVoiceRecording: _startRecording,
+            onCancelVoiceRecording: _cancelVoiceRecording,
+            onSendVoiceRecording: _sendVoiceRecording,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildAvatar(String path, {required double radius}) {
+  Widget _buildMessagesArea() {
+    if (_isLoading) {
+      return const Center(
+        child: CircularProgressIndicator(
+          color: kChatAccentColor,
+        ),
+      );
+    }
+
+    if (_errorMessage != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.wifi_off_rounded,
+                color: Color(0xFF8C706F),
+                size: 40,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFF556066),
+                  fontSize: 13,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: _loadMessages,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: kChatAccentColor,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_messages.isEmpty) {
+      return const Center(
+        child: Text(
+          'No messages yet.',
+          style: TextStyle(
+            color: Color(0xFF838786),
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      );
+    }
+
+    final highlightedLocalId = _currentHighlightedLocalId;
+
+    return ListView.builder(
+      controller: _scrollController,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      itemCount: _messages.length,
+      itemBuilder: (context, index) {
+        final message = _messages[index];
+
+        final key = _messageKeys.putIfAbsent(
+          message.localId,
+          () => GlobalKey(),
+        );
+
+        return Container(
+          key: key,
+          child: ConversationMessageBubble(
+            message: message,
+            isHighlighted: highlightedLocalId == message.localId,
+            searchQuery: _searchText,
+            onDoubleTap: () => _startReply(message),
+            onRetry: () => _retryMessage(message),
+            onDownloadAttachment: () {},
+            onPlayVoice: _toggleVoicePlayback,
+            isPlayingVoice: _playingVoiceMessageLocalId == message.localId,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHeaderTitle() {
+    final subtitle = widget.chat.type == ChatType.group
+        ? 'Group chat'
+        : widget.chat.isOnline
+            ? 'Online'
+            : 'Offline';
+
+    final subtitleColor =
+        widget.chat.type == ChatType.direct && widget.chat.isOnline
+            ? Colors.green.shade800
+            : const Color(0xFF556066);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          widget.chat.name.isEmpty ? 'Advanced Algorithms WG' : widget.chat.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Color(0xFF1A1C1E),
+            fontWeight: FontWeight.w700,
+            fontSize: 16,
+          ),
+        ),
+        const SizedBox(height: 1),
+        Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: subtitleColor,
+            fontWeight: FontWeight.w500,
+            fontSize: 11,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHeaderAvatar() {
+    if (widget.chat.type == ChatType.group &&
+        widget.chat.memberAvatars.isNotEmpty) {
+      return SizedBox(
+        width: 42,
+        height: 36,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: 0,
+              child: _buildAvatarImage(
+                widget.chat.memberAvatars[0],
+                radius: 18,
+              ),
+            ),
+            if (widget.chat.memberAvatars.length > 1)
+              Positioned(
+                left: 16,
+                child: Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xFFFAF9FC),
+                      width: 2,
+                    ),
+                  ),
+                  child: _buildAvatarImage(
+                    widget.chat.memberAvatars[1],
+                    radius: 18,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return _buildAvatarImage(widget.chat.avatarUrl, radius: 18);
+  }
+
+  Widget _buildAvatarImage(String path, {required double radius}) {
+    if (path.trim().isEmpty) {
+      return _avatarFallback(radius);
+    }
+
+    final size = radius * 2;
+
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      return ClipOval(
+        child: Image.network(
+          path,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) {
+            return _avatarFallback(radius);
+          },
+        ),
+      );
+    }
+
     return ClipOval(
       child: Image.asset(
         path,
-        width: radius * 2,
-        height: radius * 2,
+        width: size,
+        height: size,
         fit: BoxFit.cover,
-        cacheWidth: (radius * 4).round(),
+        cacheWidth: (size * 2).round(),
         errorBuilder: (context, error, stackTrace) {
-          return Container(
-            width: radius * 2,
-            height: radius * 2,
-            color: const Color(0xFFD8E4EB),
-            child: Icon(Icons.person,
-                color: const Color(0xFF7D0418), size: radius),
-          );
+          return _avatarFallback(radius);
         },
       ),
     );
   }
 
-  Widget _buildMessageBubble(_Message message, {required bool isGroup}) {
-    final isMe = message.isMe;
-
-    // Bubble background: the other person (sender) gets light gray,
-    // messages I sent (isMe) get maroon.
-    const senderBubbleColor = Color(0xFFE7E6E9); // light gray for sender
-    const meBubbleColor = Color(0xFF7D0418); // maroon for me
-
-    // Text/time colors are chosen per-bubble so content stays readable:
-    // dark text on the light gray bubble, light text on the dark maroon one.
-    const senderTextColor = Color(0xFF1A1C1E);
-    const meTextColor = Colors.white;
-    final senderTimeColor = const Color(0xFF556066).withValues(alpha: 0.8);
-    final meTimeColor = Colors.white.withValues(alpha: 0.75);
-
-    final bubbleColor = isMe ? meBubbleColor : senderBubbleColor;
-    final textColor = isMe ? meTextColor : senderTextColor;
-    final timeColor = isMe ? meTimeColor : senderTimeColor;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        mainAxisAlignment:
-            isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
-        children: [
-          if (!isMe) ...[
-            _buildAvatar(message.senderAvatar ?? widget.chat.avatarUrl,
-                radius: 14),
-            const SizedBox(width: 8),
-          ],
-          Flexible(
-            child: Container(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.75,
-              ),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: bubbleColor,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(18),
-                  topRight: const Radius.circular(18),
-                  bottomLeft: Radius.circular(isMe ? 18 : 4),
-                  bottomRight: Radius.circular(isMe ? 4 : 18),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.06),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              // IntrinsicWidth makes this bubble shrink-wrap to the width of
-              // its widest child (the longest text line / sender name),
-              // instead of the bottom-right Align widget forcing it to
-              // always expand to the outer maxWidth constraint. This is
-              // what gives short messages a small bubble and long messages
-              // a bubble that grows (and wraps) up to maxWidth.
-              child: IntrinsicWidth(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isGroup && !isMe && message.senderName != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Text(
-                          message.senderName!,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF7D0418),
-                          ),
-                        ),
-                      ),
-                    if (message.isVoiceNote)
-                      _buildVoiceBubble(message, isMe)
-                    else
-                      Text(
-                        message.text ?? '',
-                        style: TextStyle(
-                          color: textColor,
-                          fontSize: 15,
-                          height: 1.35,
-                        ),
-                      ),
-                    const SizedBox(height: 4),
-                    Align(
-                      alignment: Alignment.bottomRight,
-                      child: Text(
-                        _formatTime(message.timestamp),
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: timeColor,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildVoiceBubble(_Message message, bool isMe) {
-    final isPlaying = _playingPath == message.audioPath;
-
-    // Keep the play icon and waveform/mic legible on either bubble color.
-    final iconColor = isMe ? Colors.white : const Color(0xFF7D0418);
-    final trackColor =
-        isMe ? Colors.white.withValues(alpha: 0.6) : const Color(0xFF838786);
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        InkWell(
-          onTap: () => _togglePlay(message.audioPath!),
-          child: Icon(
-            isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
-            color: iconColor,
-            size: 32,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Container(
-          width: 90,
-          height: 2,
-          color: trackColor,
-        ),
-        const SizedBox(width: 8),
-        Icon(Icons.mic_rounded, size: 16, color: trackColor),
-      ],
-    );
-  }
-
-  Widget _buildMessageInput() {
-    final hasText = _messageController.text.trim().isNotEmpty;
-
+  Widget _avatarFallback(double radius) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      width: radius * 2,
+      height: radius * 2,
       decoration: const BoxDecoration(
-        color: Color(0xFFFAF9FC),
-        border: Border(top: BorderSide(color: Color(0xFFE9E8EB), width: 1)),
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
       ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            IconButton(
-              icon: const Icon(Icons.add_circle_outline_rounded,
-                  color: Color(0xFF7D0418)),
-              onPressed: () {},
-            ),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF4F3F6),
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: TextField(
-                  controller: _messageController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    hintText: 'Type a message...',
-                    hintStyle:
-                        TextStyle(color: Color(0xFF838786), fontSize: 13),
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  onSubmitted: (_) => _sendMessage(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            GestureDetector(
-              onLongPressStart: (_) => _startRecording(),
-              onLongPressEnd: (_) => _stopRecording(),
-              child: InkWell(
-                onTap: hasText ? _sendMessage : null,
-                borderRadius: BorderRadius.circular(24),
-                child: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: _isRecording
-                        ? Colors.red
-                        : const Color(0xFF7D0418),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    hasText ? Icons.send_rounded : Icons.mic_rounded,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+      child: Icon(
+        Icons.person_rounded,
+        color: kChatAccentColor,
+        size: radius,
       ),
     );
   }
-}
-
-class _Message {
-  final String? text;
-  final String? audioPath;
-  final bool isMe;
-  final String? senderName;
-  final String? senderAvatar;
-  final DateTime timestamp;
-
-  _Message({
-    this.text,
-    this.audioPath,
-    required this.isMe,
-    this.senderName,
-    this.senderAvatar,
-    DateTime? timestamp,
-  }) : timestamp = timestamp ?? DateTime.now();
-
-  bool get isVoiceNote => audioPath != null;
 }

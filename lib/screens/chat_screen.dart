@@ -5,6 +5,7 @@ import '../services/chat_service.dart';
 import '../widgets/chat_list_item.dart';
 import 'profile_screen.dart';
 import 'chat_detail_screen.dart';
+import 'new_conversation.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -41,7 +42,7 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-void _openChatDetails(ChatConversation chat) {
+  void _openChatDetails(ChatConversation chat) {
     // ignore: avoid_print
     print('Tapped chat: ${chat.name}'); // temporary debug
     Navigator.push(
@@ -51,6 +52,16 @@ void _openChatDetails(ChatConversation chat) {
       ),
     );
   }
+
+  void _openNewConversation() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const NewConversationScreen(),
+      ),
+    );
+  }
+
   List<ChatConversation> _applyFilters(List<ChatConversation> all) {
     var result = all;
 
@@ -93,10 +104,11 @@ void _openChatDetails(ChatConversation chat) {
         ),
         centerTitle: true,
         actions: [
-
           IconButton(
-            icon: const Icon(Icons.notifications_none_rounded,
-                color: Color(0xFF1A1C1E)),
+            icon: const Icon(
+              Icons.notifications_none_rounded,
+              color: Color(0xFF1A1C1E),
+            ),
             onPressed: () {},
           ),
           Padding(
@@ -135,8 +147,11 @@ void _openChatDetails(ChatConversation chat) {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.search_rounded,
-                      size: 20, color: Color(0xFF556066)),
+                  const Icon(
+                    Icons.search_rounded,
+                    size: 20,
+                    color: Color(0xFF556066),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: TextField(
@@ -146,15 +161,20 @@ void _openChatDetails(ChatConversation chat) {
                       decoration: const InputDecoration(
                         hintText: 'Search conversations...',
                         hintStyle: TextStyle(
-                            color: Color(0xFF838786), fontSize: 13),
+                          color: Color(0xFF838786),
+                          fontSize: 13,
+                        ),
                         border: InputBorder.none,
                         isDense: true,
                         contentPadding: EdgeInsets.symmetric(vertical: 12),
                       ),
                     ),
                   ),
-                  const Icon(Icons.tune_rounded,
-                      size: 18, color: Color(0xFF556066)),
+                  const Icon(
+                    Icons.tune_rounded,
+                    size: 18,
+                    color: Color(0xFF556066),
+                  ),
                 ],
               ),
             ),
@@ -176,7 +196,9 @@ void _openChatDetails(ChatConversation chat) {
                   child: Container(
                     margin: const EdgeInsets.only(right: 80),
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 6),
+                      horizontal: 16,
+                      vertical: 6,
+                    ),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: isSelected
@@ -208,8 +230,9 @@ void _openChatDetails(ChatConversation chat) {
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(
-                    child:
-                        CircularProgressIndicator(color: Color(0xFF7D0418)),
+                    child: CircularProgressIndicator(
+                      color: Color(0xFF7D0418),
+                    ),
                   );
                 }
 
@@ -220,8 +243,11 @@ void _openChatDetails(ChatConversation chat) {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.wifi_off_rounded,
-                              size: 40, color: Color(0xFF8C706F)),
+                          const Icon(
+                            Icons.wifi_off_rounded,
+                            size: 40,
+                            color: Color(0xFF8C706F),
+                          ),
                           const SizedBox(height: 12),
                           Text(
                             snapshot.error is ChatServiceException
@@ -230,7 +256,9 @@ void _openChatDetails(ChatConversation chat) {
                                 : 'Something went wrong.',
                             textAlign: TextAlign.center,
                             style: const TextStyle(
-                                fontSize: 13, color: Color(0xFF556066)),
+                              fontSize: 13,
+                              color: Color(0xFF556066),
+                            ),
                           ),
                           const SizedBox(height: 16),
                           ElevatedButton(
@@ -239,7 +267,8 @@ void _openChatDetails(ChatConversation chat) {
                               backgroundColor: const Color(0xFF7D0418),
                               foregroundColor: Colors.white,
                               shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(20)),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
                             ),
                             child: const Text('Retry'),
                           ),
@@ -264,13 +293,17 @@ void _openChatDetails(ChatConversation chat) {
                 }
 
                 return ListView(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 8,
+                  ),
                   children: filtered
-                      .map((c) => ChatListItem(
-                            chat: c,
-                            onTap: () => _openChatDetails(c),
-                          ))
+                      .map(
+                        (c) => ChatListItem(
+                          chat: c,
+                          onTap: () => _openChatDetails(c),
+                        ),
+                      )
                       .toList(),
                 );
               },
@@ -278,11 +311,20 @@ void _openChatDetails(ChatConversation chat) {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () {},
-        backgroundColor: const Color(0xFF7D0418),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        child: const Icon(Icons.add_comment_rounded, color: Colors.white),
+      floatingActionButton: Tooltip(
+        message: 'New Conversation',
+        preferBelow: false,
+        child: FloatingActionButton(
+          onPressed: _openNewConversation,
+          backgroundColor: const Color(0xFF7D0418),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: const Icon(
+            Icons.add_comment_rounded,
+            color: Colors.white,
+          ),
+        ),
       ),
     );
   }
