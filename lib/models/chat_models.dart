@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 enum ChatType { direct, group }
 
 ChatType _parseChatType(String? raw) {
-  final normalized = (raw ?? '').toLowerCase();
+  final normalized = (raw ?? '').toUpperCase();
 
-  if (normalized.contains('group')) {
+  if (normalized.contains('GROUP')) {
     return ChatType.group;
   }
 
@@ -43,13 +43,17 @@ bool _asBool(dynamic value, [bool fallback = false]) {
   if (value == null) return fallback;
   if (value is bool) return value;
   if (value is num) return value != 0;
+
   final normalized = value.toString().toLowerCase().trim();
+
   if (normalized == 'true' || normalized == '1' || normalized == 'yes') {
     return true;
   }
+
   if (normalized == 'false' || normalized == '0' || normalized == 'no') {
     return false;
   }
+
   return fallback;
 }
 
@@ -172,9 +176,7 @@ class ChatConversation {
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
     final nested = json['conversation'];
-    final map = nested is Map
-        ? Map<String, dynamic>.from(nested)
-        : json;
+    final map = nested is Map ? Map<String, dynamic>.from(nested) : json;
 
     final id = _asString(map['id'] ?? map['conversation_id']);
     final title = _asString(map['name'] ?? map['title']);
@@ -186,6 +188,7 @@ class ChatConversation {
         map['memberAvatars'] ?? map['member_avatars'] ?? const <dynamic>[];
 
     final rawMembers = map['members'];
+
     var members = rawMembers is List
         ? rawMembers
             .whereType<Map>()
@@ -200,6 +203,7 @@ class ChatConversation {
           map['member_ids'] ??
           map['membersIds'] ??
           map['participant_ids'];
+
       if (rawIds is List) {
         members = rawIds
             .map((id) => id.toString().trim())
@@ -228,13 +232,11 @@ class ChatConversation {
             map['cover_image_url'],
       ),
       lastMessage: _asString(
-        map['lastMessage'] ??
-            map['last_message'] ??
-            map['last_message_text'],
+        map['lastMessage'] ?? map['last_message'] ?? map['last_message_text'],
       ),
       timestamp: _asDateTime(map['timestamp'] ?? map['created_at']),
       unreadCount: _asInt(map['unreadCount'] ?? map['unread_count']) ?? 0,
-      isOnline: map['isOnline'] as bool? ?? map['is_online'] as bool? ?? false,
+      isOnline: _asBool(map['isOnline'] ?? map['is_online']),
       type: _parseChatType(conversationType),
       memberAvatars: rawMemberAvatars is List
           ? rawMemberAvatars.map((e) => e.toString()).toList()
@@ -318,6 +320,14 @@ class ChatMember {
   final ConversationRole role;
   final bool isMe;
 
+  /// Optional fields.
+  ///
+  /// These are not guaranteed by GET /conversations/{id}.
+  /// They are displayed only when the existing service/API data provides them.
+  final String email;
+  final String phoneNumber;
+  final String bio;
+
   const ChatMember({
     required this.userId,
     required this.username,
@@ -325,6 +335,9 @@ class ChatMember {
     required this.avatarUrl,
     required this.role,
     this.isMe = false,
+    this.email = '',
+    this.phoneNumber = '',
+    this.bio = '',
   });
 
   factory ChatMember.fromJson(
@@ -336,10 +349,52 @@ class ChatMember {
     return ChatMember(
       userId: userId,
       username: _asString(json['username']),
-      displayName: _asString(json['display_name'] ?? json['displayName']),
-      avatarUrl: _asString(json['avatar_url'] ?? json['profile_image_url']),
+      displayName: _asString(
+        json['display_name'] ??
+            json['displayName'] ??
+            json['name'] ??
+            json['full_name'],
+      ),
+      avatarUrl: _asString(
+        json['avatar_url'] ??
+            json['avatarUrl'] ??
+            json['profile_image_url'] ??
+            json['profileImageUrl'],
+      ),
       role: parseConversationRole(_asString(json['role'])),
-      isMe: currentUserId != null && userId == currentUserId,
+      isMe: _asBool(
+        json['is_me'] ?? json['isMe'],
+        currentUserId != null && userId == currentUserId,
+      ),
+      email: _asString(json['email']),
+      phoneNumber: _asString(
+        json['phone_number'] ?? json['phoneNumber'] ?? json['phone'],
+      ),
+      bio: _asString(json['bio'] ?? json['about'] ?? json['description']),
+    );
+  }
+
+  ChatMember copyWith({
+    String? userId,
+    String? username,
+    String? displayName,
+    String? avatarUrl,
+    ConversationRole? role,
+    bool? isMe,
+    String? email,
+    String? phoneNumber,
+    String? bio,
+  }) {
+    return ChatMember(
+      userId: userId ?? this.userId,
+      username: username ?? this.username,
+      displayName: displayName ?? this.displayName,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      role: role ?? this.role,
+      isMe: isMe ?? this.isMe,
+      email: email ?? this.email,
+      phoneNumber: phoneNumber ?? this.phoneNumber,
+      bio: bio ?? this.bio,
     );
   }
 }
@@ -386,20 +441,17 @@ enum ChatMessageStatus {
 }
 
 ChatMessageStatus parseChatMessageStatus(String? raw) {
-  switch ((raw ?? '').toUpperCase()) {
-    case 'PENDING':
-      return ChatMessageStatus.pending;
-    case 'SENT':
-      return ChatMessageStatus.sent;
-    case 'DELIVERED':
-      return ChatMessageStatus.delivered;
-    case 'READ':
-      return ChatMessageStatus.read;
-    case 'FAILED':
-      return ChatMessageStatus.failed;
-    default:
-      return ChatMessageStatus.sent;
+  final value = (raw ?? '').toUpperCase();
+
+  if (value.contains('PENDING')) return ChatMessageStatus.pending;
+  if (value.contains('FAILED')) return ChatMessageStatus.failed;
+  if (value.contains('DELIVERED')) return ChatMessageStatus.delivered;
+  if (value.contains('READ')) return ChatMessageStatus.read;
+  if (value.contains('SUCCESS') || value.contains('SENT')) {
+    return ChatMessageStatus.sent;
   }
+
+  return ChatMessageStatus.sent;
 }
 
 extension ChatMessageStatusX on ChatMessageStatus {
@@ -670,7 +722,9 @@ class ChatReplyPreview {
       kind: parseChatMessageKind(_asString(json['kind'] ?? json['type'])),
       attachmentFileName: json['attachment_file_name'] as String? ??
           json['attachmentFileName'] as String?,
-      seqId: _asInt(json['seq_id'] ?? json['seqId'] ?? json['replied_to_seq_id']),
+      seqId: _asInt(
+        json['seq_id'] ?? json['seqId'] ?? json['replied_to_seq_id'],
+      ),
     );
   }
 

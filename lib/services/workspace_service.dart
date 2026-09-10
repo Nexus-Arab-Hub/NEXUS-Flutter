@@ -566,7 +566,7 @@ class WorkspaceService {
             body: jsonEncode({
               'title': title.trim(),
               'content': content.trim(),
-              'materials': ?materials,
+              if (materials != null) 'materials': materials,
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -2028,6 +2028,20 @@ class WorkspaceService {
     return _client.get(uri).timeout(const Duration(seconds: 120));
   }
 
+  /// PUT raw bytes to a MinIO/S3 presigned upload URL.
+  /// Chat uses the same transport as workspace/avatar uploads.
+  Future<void> putPresignedBytes({
+    required String uploadUrl,
+    required String mimeType,
+    required List<int> bytes,
+  }) {
+    return _putBytesToPresignedUrl(
+      uploadUrl: uploadUrl,
+      mimeType: mimeType,
+      bytes: bytes,
+    );
+  }
+
   /// Downloads a presigned URL's bytes (same host-preserving transport as
   /// the upload). Used when the signed host is internal and the browser
   /// cannot reach it — the app fetches the file and opens it locally.
@@ -2036,9 +2050,11 @@ class WorkspaceService {
       method: 'GET',
       presignedUrl: presignedUrl,
     );
-    debugPrint('FETCH PRESIGNED STATUS: ${response.statusCode}');
+    debugPrint(
+      'FETCH PRESIGNED STATUS: ${response.statusCode} '
+      '(${response.bodyBytes.length} bytes)',
+    );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      debugPrint('FETCH PRESIGNED BODY: ${response.body}');
       throw WorkspaceServiceException(
           'Could not download the file (HTTP ${response.statusCode}).');
     }
@@ -2738,19 +2754,40 @@ class WorkspaceService {
     debugPrint('$operation BODY: ${_printableBody(response)}');
   }
 
+  bool _looksBinary(List<int> bytes) {
+    final n = bytes.length < 64 ? bytes.length : 64;
+    for (var i = 0; i < n; i++) {
+      if (bytes[i] == 0) return true;
+      if (bytes[i] > 0x7F) return true;
+    }
+    return false;
+  }
+
   String _printableBody(http.Response response) {
     final bytes = response.bodyBytes;
     final contentType = (response.headers['content-type'] ?? '').toLowerCase();
 
     if (bytes.isEmpty) return '<empty>';
 
-    final isImage = contentType.contains('image/') ||
-        (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) ||
-        (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50);
+    final looksLikeImage = bytes.length >= 2 &&
+        ((bytes[0] == 0xFF && bytes[1] == 0xD8) ||
+            (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50) ||
+            (bytes.length >= 4 &&
+                bytes[0] == 0x52 &&
+                bytes[1] == 0x49 &&
+                bytes[2] == 0x46 &&
+                bytes[3] == 0x46) ||
+            (bytes.length >= 3 &&
+                bytes[0] == 0x47 &&
+                bytes[1] == 0x49 &&
+                bytes[2] == 0x46));
+    final isImage = contentType.contains('image/') || looksLikeImage;
     final isBinary = isImage ||
         contentType.contains('octet-stream') ||
         contentType.contains('gzip') ||
-        contentType.contains('protobuf');
+        contentType.contains('protobuf') ||
+        contentType.contains('minio') ||
+        _looksBinary(bytes);
 
     if (isBinary) {
       return '<${contentType.isEmpty ? 'binary' : contentType} ${bytes.length} bytes>';

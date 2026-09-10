@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -9,6 +11,7 @@ import 'package:record/record.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/workspace_service.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
 import '../widgets/conversation_search_bar.dart';
@@ -53,6 +56,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   final String _currentUsername = '';
   String _currentDisplayName = '';
 
+  Uint8List? _headerPhoto;
+  final Map<String, Uint8List> _senderPhotos = {};
+
   bool _isLoading = true;
   String? _errorMessage;
 
@@ -69,9 +75,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   String? _playingVoiceMessageLocalId;
 
   int _localMessageCounter = 0;
-
-  Uint8List? _headerPhoto;
-  List<Uint8List> _headerMemberPhotos = [];
 
   @override
   void initState() {
@@ -122,6 +125,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       if (_currentUserId.isNotEmpty) {
         final info = await _service.getUserPublicInfo(_currentUserId);
         _currentDisplayName = info.name ?? '';
+        final myPhoto = await _service.fetchUserAvatarBytes(_currentUserId);
+        if (myPhoto != null && myPhoto.isNotEmpty) {
+          _senderPhotos[_currentUserId] = myPhoto;
+        }
       }
 
       try {
@@ -129,6 +136,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       } catch (_) {
         _chat = widget.chat;
       }
+
+      await _resolveHeaderName();
+      _loadHeaderPhoto();
 
       await _frameSubscription?.cancel();
       _frameSubscription = _service.frames.listen(_onFrame);
@@ -142,9 +152,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         _isLoading = false;
       });
 
+      _loadSenderPhotos(messages);
       _ackLatestRead();
       _scrollToBottom();
-      _loadHeaderPhotos();
     } catch (e) {
       if (!mounted) return;
 
@@ -157,8 +167,73 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
+  /// Direct chats: name comes from Users GET /api/v1/users/{id}
+  /// (display_name / username), not from the conversation title.
+  Future<void> _resolveHeaderName() async {
+    if (_chat.type != ChatType.direct) return;
+
+    String? otherUserId;
+    for (final member in _chat.members) {
+      if (member.userId.isNotEmpty && member.userId != _currentUserId) {
+        otherUserId = member.userId;
+        break;
+      }
+    }
+    if (otherUserId == null || otherUserId.isEmpty) return;
+
+    final info = await _service.getUserPublicInfo(otherUserId);
+    final name = (info.name ?? '').trim();
+    if (name.isEmpty) return;
+    if (!mounted) return;
+
+    setState(() {
+      _chat = _chat.copyWith(name: name);
+    });
+  }
+
+  /// Direct: other person's photo via Users GET + avatar download URL.
+  /// Group: no single partner photo. Fallback is avatar.jpg.
+  Future<void> _loadHeaderPhoto() async {
+    String? userId;
+
+    if (_chat.type == ChatType.direct) {
+      for (final member in _chat.members) {
+        if (member.userId.isNotEmpty && member.userId != _currentUserId) {
+          userId = member.userId;
+          break;
+        }
+      }
+    }
+
+    if (userId == null || userId.isEmpty) {
+      if (mounted) setState(() => _headerPhoto = null);
+      return;
+    }
+
+    final bytes = await _service.fetchUserAvatarBytes(userId);
+    if (!mounted) return;
+    setState(() {
+      _headerPhoto = (bytes == null || bytes.isEmpty) ? null : bytes;
+    });
+  }
+
+  Future<void> _loadSenderPhotos(List<ChatMessage> messages) async {
+    final ids = <String>{};
+    for (final message in messages) {
+      final id = message.senderId.trim();
+      if (id.isEmpty || _senderPhotos.containsKey(id)) continue;
+      ids.add(id);
+    }
+
+    for (final userId in ids) {
+      final bytes = await _service.fetchUserAvatarBytes(userId);
+      if (!mounted || bytes == null || bytes.isEmpty) continue;
+      setState(() => _senderPhotos[userId] = bytes);
+    }
+  }
+
   void _onFrame(Map<String, dynamic> frame) {
-    final type = (frame['type'] ?? '').toString();
+    final type = (frame['type'] ?? '').toString().toUpperCase();
 
     switch (type) {
       case 'SEND_ACK':
@@ -196,9 +271,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   void _onSendAck(Map<String, dynamic> frame) {
     final localId = (frame['local_id'] ?? frame['localId'] ?? '').toString();
-    final status = (frame['status'] ?? '').toString().toUpperCase();
+    final status = (frame['status'] ?? frame['error_code'] ?? frame['errorCode'] ?? '')
+        .toString()
+        .toUpperCase();
     final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
-    final failed = status == 'FAILED';
+    final failed = status.contains('FAILED');
 
     final index = _messages.indexWhere((item) => item.localId == localId);
     if (index == -1) return;
@@ -209,6 +286,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         seqId: seqId ?? _messages[index].seqId,
       );
     });
+
+    if (failed) {
+      final code = (frame['error_code'] ?? frame['errorCode'] ?? '').toString();
+      _showSnackBar(
+        code.trim().isEmpty
+            ? 'Could not send the message.'
+            : 'Could not send the message ($code).',
+      );
+    }
   }
 
   void _onPushMessage(Map<String, dynamic> frame) {
@@ -244,6 +330,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       });
       _scrollToBottom();
       _resolveSenderName(incoming);
+      _loadSenderPhotos([incoming]);
     }
 
     final seqId = incoming.seqId;
@@ -316,7 +403,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       }
       setState(() => _chat = updated);
       _service.ackConversationUpdate(_chat.id);
-      _loadHeaderPhotos();
+      _resolveHeaderName();
+      _loadHeaderPhoto();
     } catch (_) {
       _service.ackConversationUpdate(_chat.id);
     }
@@ -331,30 +419,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     if (maxSeq > 0) {
       _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
     }
-  }
-
-  Future<void> _loadHeaderPhotos() async {
-    final ids = _chat.members
-        .map((m) => m.userId)
-        .where((id) => id.isNotEmpty && id != _currentUserId)
-        .toList();
-
-    if (ids.isEmpty) return;
-
-    if (_chat.type == ChatType.direct) {
-      final bytes = await _service.fetchUserAvatarBytes(ids.first);
-      if (!mounted) return;
-      setState(() => _headerPhoto = bytes);
-      return;
-    }
-
-    final photos = <Uint8List>[];
-    for (final id in ids.take(2)) {
-      final bytes = await _service.fetchUserAvatarBytes(id);
-      if (bytes != null && bytes.isNotEmpty) photos.add(bytes);
-    }
-    if (!mounted) return;
-    setState(() => _headerMemberPhotos = photos);
   }
 
   List<ChatMessage> get _matchedMessages {
@@ -549,12 +613,149 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
-  void _addMockAttachmentUpload() {
+  Future<void> _pickAndSendAttachment() async {
     if (_isRecording) return;
 
-    _showSnackBar(
-      'File messages need an uploaded asset_id. Chat file upload is not wired yet.',
+    final result = await FilePicker.platform.pickFiles(withData: true);
+    if (result == null || result.files.isEmpty) return;
+
+    final file = result.files.first;
+    List<int>? bytes = file.bytes;
+    if ((bytes == null || bytes.isEmpty) && file.path != null) {
+      bytes = await File(file.path!).readAsBytes();
+    }
+    if (bytes == null || bytes.isEmpty) {
+      _showSnackBar('Could not read the file.');
+      return;
+    }
+
+    await _sendAssetMessage(
+      bytes: bytes,
+      fileName: file.name,
+      mimeType: WorkspaceService.mimeFor(file.name, file.extension),
+      kind: ChatMessageKind.attachment,
     );
+  }
+
+  Future<void> _sendAssetMessage({
+    required List<int> bytes,
+    required String fileName,
+    required String mimeType,
+    required ChatMessageKind kind,
+    Duration? duration,
+  }) async {
+    final reply = _replyingTo;
+    final localId = _newLocalUuid();
+    final mime = mimeType.trim().isEmpty
+        ? 'application/octet-stream'
+        : mimeType.trim();
+
+    final pending = ChatMessage(
+      localId: localId,
+      clientLabel: _newClientLabel(kind == ChatMessageKind.voice ? 'voice_' : 'file_'),
+      conversationId: _chat.id,
+      senderId: _currentUserId,
+      senderName: _currentDisplayName,
+      senderUsername: _currentUsername,
+      senderAvatar: 'assets/images/avatar.jpg',
+      isMe: true,
+      kind: kind,
+      text: '',
+      attachment: ChatAttachment(
+        assetId: '',
+        fileName: fileName,
+        mimeType: mime,
+        sizeBytes: bytes.length,
+        uploadProgress: 0,
+        uploadState: ChatUploadState.uploading,
+        duration: duration,
+      ),
+      replyTo: reply,
+      status: ChatMessageStatus.pending,
+      seqId: null,
+      createdAt: DateTime.now(),
+    );
+
+    setState(() {
+      _messages.add(pending);
+      _replyingTo = null;
+    });
+    _scrollToBottom();
+
+    final index = _messages.indexWhere((item) => item.localId == localId);
+
+    try {
+      final uploaded = await _service.uploadConversationAsset(
+        conversationId: _chat.id,
+        ownerId: _currentUserId,
+        fileName: fileName,
+        mimeType: mime,
+        bytes: bytes,
+      );
+
+      if (!mounted) return;
+      if (index != -1) {
+        setState(() {
+          _messages[index] = _messages[index].copyWith(
+            attachment: uploaded.copyWith(
+              duration: duration,
+              uploadState: ChatUploadState.uploaded,
+              uploadProgress: 1,
+            ),
+          );
+        });
+      }
+
+      await _service.sendTextMessage(
+        localId: localId,
+        conversationId: _chat.id,
+        text: '',
+        assetId: uploaded.assetId,
+        repliedToSeqId: reply?.seqId,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final failIndex = _messages.indexWhere((item) => item.localId == localId);
+      if (failIndex == -1) return;
+      setState(() {
+        final current = _messages[failIndex];
+        _messages[failIndex] = current.copyWith(
+          status: ChatMessageStatus.failed,
+          attachment: current.attachment?.copyWith(
+            uploadState: ChatUploadState.failed,
+          ),
+        );
+      });
+      _showSnackBar(
+        e is ChatServiceException ? e.message : 'Could not send the file.',
+      );
+    }
+  }
+
+  Future<void> _downloadAttachment(ChatMessage message) async {
+    final attachment = message.attachment;
+    if (attachment == null) return;
+
+    final assetId = attachment.assetId.trim();
+    if (assetId.isEmpty || assetId.startsWith('local_file:')) return;
+
+    try {
+      final info = await _service.downloadConversationAsset(
+        conversationId: _chat.id,
+        assetId: assetId,
+        seqId: message.seqId,
+      );
+      await _service.fetchPresignedBytes(info.url);
+      _showSnackBar(
+        info.fileName.trim().isEmpty
+            ? 'File downloaded.'
+            : 'Downloaded ${info.fileName}.',
+      );
+    } catch (e) {
+      _showSnackBar(
+        e is ChatServiceException ? e.message : 'Could not download the file.',
+      );
+    }
   }
 
   Future<void> _startRecording() async {
@@ -568,7 +769,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
 
     final dir = await getTemporaryDirectory();
-    final path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    final path =
+        '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
 
     try {
       await _audioRecorder.start(
@@ -653,54 +855,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       return;
     }
 
-    _addRecordedVoiceMessage(
-      path: finalPath,
-      duration: durationBeforeStop,
-    );
-  }
+    final safeDuration = durationBeforeStop.inSeconds <= 0
+        ? const Duration(seconds: 1)
+        : durationBeforeStop;
 
-  void _addRecordedVoiceMessage({
-    required String path,
-    required Duration duration,
-  }) {
-    final safeDuration =
-        duration.inSeconds <= 0 ? const Duration(seconds: 1) : duration;
-
-    final voiceMessage = ChatMessage(
-      localId: _newLocalUuid(),
-      clientLabel: _newClientLabel('voice_'),
-      conversationId: _chat.id,
-      senderId: _currentUserId,
-      senderName: _currentDisplayName,
-      senderUsername: _currentUsername,
-      senderAvatar: 'assets/images/avatar.jpg',
-      isMe: true,
-      kind: ChatMessageKind.voice,
-      text: '',
-      attachment: ChatAttachment(
-        assetId: 'local_file:$path',
-        fileName: path.split('/').last,
+    try {
+      final bytes = await File(finalPath).readAsBytes();
+      await _sendAssetMessage(
+        bytes: bytes,
+        fileName: finalPath.split('/').last,
         mimeType: 'audio/mp4',
-        sizeBytes: 0,
-        uploadProgress: 0,
-        uploadState: ChatUploadState.uploading,
+        kind: ChatMessageKind.voice,
         duration: safeDuration,
-      ),
-      replyTo: _replyingTo,
-      status: ChatMessageStatus.pending,
-      seqId: null,
-      createdAt: DateTime.now(),
-    );
-
-    setState(() {
-      _messages.add(voiceMessage);
-      _replyingTo = null;
-    });
-
-    _scrollToBottom();
-    _showSnackBar(
-      'Voice recorded. SEND_MESSAGE with asset_id will be connected after chat file upload is provided.',
-    );
+      );
+    } catch (e) {
+      _showSnackBar(
+        e is ChatServiceException ? e.message : 'Could not send the voice message.',
+      );
+    }
   }
 
   Future<void> _toggleVoicePlayback(ChatMessage message) async {
@@ -738,15 +910,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           setState(() => _playingVoiceMessageLocalId = null);
         }
       }
-    } else {
-      _mockPlaybackTimer = Timer(
-        attachment.duration ?? const Duration(seconds: 2),
-        () {
-          if (mounted) {
-            setState(() => _playingVoiceMessageLocalId = null);
-          }
-        },
+      return;
+    }
+
+    try {
+      final info = await _service.downloadConversationAsset(
+        conversationId: _chat.id,
+        assetId: assetId,
+        seqId: message.seqId,
       );
+      final bytes = await _service.fetchPresignedBytes(info.url);
+      final dir = await getTemporaryDirectory();
+      final path = '${dir.path}/voice_${message.localId}.m4a';
+      await File(path).writeAsBytes(bytes, flush: true);
+      await _audioPlayer.play(DeviceFileSource(path));
+    } catch (_) {
+      if (mounted) {
+        setState(() => _playingVoiceMessageLocalId = null);
+      }
     }
   }
 
@@ -757,7 +938,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     if (index == -1) return;
 
-    if (message.kind != ChatMessageKind.text) {
+    final assetId = message.attachment?.assetId.trim() ?? '';
+    if (message.kind != ChatMessageKind.text &&
+        (assetId.isEmpty || assetId.startsWith('local_file:'))) {
       _showSnackBar(
         'Voice and files need an uploaded asset_id before they can be sent.',
       );
@@ -773,6 +956,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         localId: message.localId,
         conversationId: _chat.id,
         text: message.text ?? '',
+        assetId: assetId.isEmpty || assetId.startsWith('local_file:')
+            ? null
+            : assetId,
         repliedToSeqId: message.replyTo?.seqId,
       );
     } catch (e) {
@@ -814,6 +1000,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                 'local_id': message.localId,
                 'conversation_id': _chat.id,
                 'text': message.text ?? '',
+                if (message.attachment?.assetId.trim().isNotEmpty == true)
+                  'asset_id': message.attachment!.assetId.trim(),
                 if (message.replyTo?.seqId != null)
                   'replied_to_seq_id': message.replyTo!.seqId,
               },
@@ -848,7 +1036,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       final updated = await _service.getConversation(_chat.id);
       if (!mounted) return;
       setState(() => _chat = updated);
-      _loadHeaderPhotos();
+      _resolveHeaderName();
+      _loadHeaderPhoto();
     } catch (_) {}
   }
 
@@ -896,15 +1085,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           onPressed: () => Navigator.maybePop(context),
         ),
         titleSpacing: 0,
-        title: Row(
-          children: [
-            _buildHeaderAvatar(),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _buildHeaderTitle(),
-            ),
-          ],
-        ),
+        title: _buildHeaderTitle(),
         actions: [
           IconButton(
             onPressed: _openSearch,
@@ -963,7 +1144,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             onSendText: _sendTextMessage,
             onCancelReply: _cancelReply,
             onRetryAll: _retryAllPending,
-            onAttachmentPressed: _addMockAttachmentUpload,
+            onAttachmentPressed: _pickAndSendAttachment,
             onStartVoiceRecording: _startRecording,
             onCancelVoiceRecording: _cancelVoiceRecording,
             onSendVoiceRecording: _sendVoiceRecording,
@@ -1057,9 +1238,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             searchQuery: _searchText,
             onDoubleTap: () => _startReply(message),
             onRetry: () => _retryMessage(message),
-            onDownloadAttachment: () {},
+            onDownloadAttachment: () => _downloadAttachment(message),
             onPlayVoice: _toggleVoicePlayback,
             isPlayingVoice: _playingVoiceMessageLocalId == message.localId,
+            photo: _senderPhotos[message.senderId],
           ),
         );
       },
@@ -1070,106 +1252,88 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final subtitle =
         _chat.type == ChatType.group ? 'Group chat' : 'Direct chat';
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
+    return Row(
       children: [
-        Text(
-          _chat.name.isEmpty ? 'Conversation' : _chat.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Color(0xFF1A1C1E),
-            fontWeight: FontWeight.w700,
-            fontSize: 16,
-          ),
-        ),
-        const SizedBox(height: 1),
-        Text(
-          subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Color(0xFF556066),
-            fontWeight: FontWeight.w500,
-            fontSize: 11,
+        _HeaderAvatar(photo: _headerPhoto),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _chat.name.isEmpty ? 'Conversation' : _chat.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFF1A1C1E),
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFF556066),
+                  fontWeight: FontWeight.w500,
+                  fontSize: 11,
+                ),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
+}
 
-  Widget _buildHeaderAvatar() {
-    if (_chat.type == ChatType.group && _headerMemberPhotos.isNotEmpty) {
-      return SizedBox(
-        width: 42,
-        height: 36,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Positioned(
-              left: 0,
-              child: _buildPhoto(_headerMemberPhotos[0], radius: 18),
-            ),
-            if (_headerMemberPhotos.length > 1)
-              Positioned(
-                left: 16,
-                child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: const Color(0xFFFAF9FC),
-                      width: 2,
-                    ),
-                  ),
-                  child: _buildPhoto(_headerMemberPhotos[1], radius: 18),
-                ),
-              ),
-          ],
-        ),
-      );
-    }
+class _HeaderAvatar extends StatelessWidget {
+  final Uint8List? photo;
 
-    return _buildPhoto(_headerPhoto, radius: 18);
-  }
+  const _HeaderAvatar({required this.photo});
 
-  Widget _buildPhoto(Uint8List? bytes, {required double radius}) {
-    final size = radius * 2;
+  @override
+  Widget build(BuildContext context) {
+    const size = 36.0;
 
-    if (bytes != null && bytes.isNotEmpty) {
+    if (photo != null && photo!.isNotEmpty) {
       return ClipOval(
         child: Image.memory(
-          bytes,
+          photo!,
           width: size,
           height: size,
           fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) => _avatarFallback(size),
+          errorBuilder: (_, _, _) => _fallback(size),
         ),
       );
     }
 
-    return _avatarFallback(size);
+    return _fallback(size);
   }
 
-  Widget _avatarFallback(double size) {
+  Widget _fallback(double size) {
     return ClipOval(
       child: Image.asset(
         'assets/images/avatar.jpg',
         width: size,
         height: size,
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) {
+        errorBuilder: (_, _, _) {
           return Container(
             width: size,
             height: size,
+            alignment: Alignment.center,
             decoration: const BoxDecoration(
               color: Color(0xFFD8E4EB),
               shape: BoxShape.circle,
             ),
-            child: Icon(
+            child: const Icon(
               Icons.person_rounded,
               color: kChatAccentColor,
-              size: size / 2,
+              size: 18,
             ),
           );
         },

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
@@ -11,6 +13,7 @@ class ConversationMessageBubble extends StatelessWidget {
   final VoidCallback? onDownloadAttachment;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final bool isPlayingVoice;
+  final Uint8List? photo;
 
   const ConversationMessageBubble({
     super.key,
@@ -22,6 +25,7 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onDownloadAttachment,
     this.onPlayVoice,
     this.isPlayingVoice = false,
+    this.photo,
   });
 
   @override
@@ -41,7 +45,7 @@ class ConversationMessageBubble extends StatelessWidget {
             isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
         children: [
           if (!isMe) ...[
-            _MessageAvatar(path: message.senderAvatar),
+            _MessageAvatar(path: message.senderAvatar, photo: photo),
             const SizedBox(width: 8),
           ],
           Flexible(
@@ -95,7 +99,7 @@ class ConversationMessageBubble extends StatelessWidget {
           ),
           if (isMe) ...[
             const SizedBox(width: 8),
-            _MessageAvatar(path: message.senderAvatar),
+            _MessageAvatar(path: message.senderAvatar, photo: photo),
           ],
         ],
       ),
@@ -215,17 +219,27 @@ class ConversationMessageBubble extends StatelessWidget {
 
 class _MessageAvatar extends StatelessWidget {
   final String path;
+  final Uint8List? photo;
 
   const _MessageAvatar({
     required this.path,
+    this.photo,
   });
 
   static const double _size = 30;
 
   @override
   Widget build(BuildContext context) {
-    if (path.trim().isEmpty) {
-      return _fallback();
+    if (photo != null && photo!.isNotEmpty) {
+      return ClipOval(
+        child: Image.memory(
+          photo!,
+          width: _size,
+          height: _size,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) => _fallback(),
+        ),
+      );
     }
 
     if (path.startsWith('http://') || path.startsWith('https://')) {
@@ -240,30 +254,32 @@ class _MessageAvatar extends StatelessWidget {
       );
     }
 
+    return _fallback();
+  }
+
+  Widget _fallback() {
     return ClipOval(
       child: Image.asset(
-        path,
+        'assets/images/avatar.jpg',
         width: _size,
         height: _size,
         fit: BoxFit.cover,
         cacheWidth: 60,
-        errorBuilder: (context, error, stackTrace) => _fallback(),
-      ),
-    );
-  }
-
-  Widget _fallback() {
-    return Container(
-      width: _size,
-      height: _size,
-      decoration: const BoxDecoration(
-        color: Color(0xFFD8E4EB),
-        shape: BoxShape.circle,
-      ),
-      child: const Icon(
-        Icons.person_rounded,
-        color: kChatAccentColor,
-        size: 17,
+        errorBuilder: (context, error, stackTrace) {
+          return Container(
+            width: _size,
+            height: _size,
+            decoration: const BoxDecoration(
+              color: Color(0xFFD8E4EB),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.person_rounded,
+              color: kChatAccentColor,
+              size: 17,
+            ),
+          );
+        },
       ),
     );
   }

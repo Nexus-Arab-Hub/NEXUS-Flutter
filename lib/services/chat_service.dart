@@ -64,6 +64,262 @@ class ChatService {
     return _workspace.fetchUserAvatarBytes(userId);
   }
 
+  /// GET /api/v1/users/{id} — username, display_name, email, bio.
+  Future<List<ChatMember>> enrichMembers(List<ChatMember> members) async {
+    final result = <ChatMember>[];
+
+    for (final member in members) {
+      if (member.userId.trim().isEmpty) {
+        result.add(member);
+        continue;
+      }
+
+      try {
+        final headers = await _authHeaders();
+        final response = await _client
+            .get(
+              Uri.parse('$baseUrl/api/v1/users/${member.userId.trim()}'),
+              headers: headers,
+            )
+            .timeout(const Duration(seconds: 15));
+
+        _debugResponse('GET USER ${member.userId}', response);
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          result.add(member);
+          continue;
+        }
+
+        final decoded = _decodeMap(response);
+        final nested = decoded['user'];
+        final map = nested is Map
+            ? Map<String, dynamic>.from(nested)
+            : decoded;
+
+        final username = (map['username'] ?? member.username).toString().trim();
+        final display = (map['display_name'] ??
+                map['displayName'] ??
+                member.displayName)
+            .toString()
+            .trim();
+        final email = (map['email'] ?? member.email).toString().trim();
+        final bio = (map['bio'] ??
+                map['about'] ??
+                map['description'] ??
+                member.bio)
+            .toString()
+            .trim();
+
+        result.add(
+          member.copyWith(
+            username: username.isEmpty ? member.username : username,
+            displayName: display.isEmpty ? member.displayName : display,
+            email: email,
+            bio: bio,
+          ),
+        );
+      } catch (e) {
+        debugPrint('ENRICH MEMBER ${member.userId} ERROR: $e');
+        result.add(member);
+      }
+    }
+
+    return result;
+  }
+
+  String frameType(Map<String, dynamic> frame) => _wsType(frame);
+
+  Map<String, dynamic> framePayload(Map<String, dynamic> frame) {
+    return _wsPayload(frame);
+  }
+
+  // ============================================================
+  // CHAT ASSETS
+  // POST /api/v1/conversations/upload
+  // POST /api/v1/conversations/download
+  // Then PUT/GET the presigned MinIO URL. Do not call assets gRPC.
+  // ============================================================
+
+  Future<ChatAttachment> uploadConversationAsset({
+    required String conversationId,
+    required String ownerId,
+    required String fileName,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    if (conversationId.trim().isEmpty) {
+      throw ChatServiceException('Conversation id is missing.');
+    }
+    if (bytes.isEmpty) {
+      throw ChatServiceException('The file is empty.');
+    }
+
+    final mime = mimeType.trim().isEmpty
+        ? 'application/octet-stream'
+        : mimeType.trim();
+    final name = fileName.trim().isEmpty ? 'file' : fileName.trim();
+
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/conversations/upload'),
+            headers: headers,
+            body: jsonEncode({
+              'conversation_id': conversationId.trim(),
+              'owner_id': ownerId.trim(),
+              'file_name': name,
+              'mime_type': mime,
+              'size_bytes': bytes.length,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('CHAT UPLOAD URL', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['asset'];
+      final map = nested is Map
+          ? Map<String, dynamic>.from(nested)
+          : decoded;
+
+      final assetId = (map['asset_id'] ??
+              map['assetId'] ??
+              decoded['asset_id'] ??
+              decoded['assetId'] ??
+              '')
+          .toString()
+          .trim();
+      final uploadUrl = (map['upload_url'] ??
+              map['uploadUrl'] ??
+              decoded['upload_url'] ??
+              decoded['uploadUrl'] ??
+              '')
+          .toString()
+          .trim();
+
+      if (assetId.isEmpty || uploadUrl.isEmpty) {
+        throw ChatServiceException('The server did not return an upload URL.');
+      }
+
+      await _workspace.putPresignedBytes(
+        uploadUrl: uploadUrl,
+        mimeType: mime,
+        bytes: bytes,
+      );
+
+      return ChatAttachment(
+        assetId: assetId,
+        fileName: name,
+        mimeType: mime,
+        sizeBytes: bytes.length,
+        uploadProgress: 1,
+        uploadState: ChatUploadState.uploaded,
+      );
+    } on ChatServiceException {
+      rethrow;
+    } on WorkspaceServiceException catch (e) {
+      throw ChatServiceException(e.message);
+    } on http.ClientException {
+      throw ChatServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('CHAT UPLOAD ERROR: $e');
+      throw ChatServiceException('Could not upload the file.');
+    }
+  }
+
+  Future<WorkspaceAssetDownload> downloadConversationAsset({
+    required String conversationId,
+    required String assetId,
+    int? seqId,
+  }) async {
+    if (conversationId.trim().isEmpty || assetId.trim().isEmpty) {
+      throw ChatServiceException('Asset download information is missing.');
+    }
+
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/conversations/download'),
+            headers: headers,
+            body: jsonEncode({
+              'asset_id': assetId.trim(),
+              'conversation_id': conversationId.trim(),
+              if (seqId != null) 'seq_id': seqId,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('CHAT DOWNLOAD URL', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['asset'];
+      final nestedMap = nested is Map
+          ? Map<String, dynamic>.from(nested)
+          : const <String, dynamic>{};
+
+      final url = (decoded['download_url'] ??
+              decoded['downloadUrl'] ??
+              nestedMap['download_url'] ??
+              nestedMap['downloadUrl'] ??
+              '')
+          .toString()
+          .trim();
+      if (url.isEmpty) {
+        throw ChatServiceException('The server did not return a download URL.');
+      }
+
+      return WorkspaceAssetDownload(
+        assetId: (decoded['asset_id'] ??
+                decoded['assetId'] ??
+                nestedMap['asset_id'] ??
+                nestedMap['id'] ??
+                assetId)
+            .toString(),
+        url: url,
+        fileName: (decoded['file_name'] ??
+                decoded['fileName'] ??
+                nestedMap['file_name'] ??
+                nestedMap['original_filename'] ??
+                '')
+            .toString(),
+        fileType: (decoded['mime_type'] ??
+                decoded['mimeType'] ??
+                nestedMap['mime_type'] ??
+                nestedMap['file_type'] ??
+                '')
+            .toString(),
+        sizeBytes: _asInt(
+          decoded['size_bytes'] ??
+              decoded['sizeBytes'] ??
+              nestedMap['size_bytes'],
+        ),
+      );
+    } on ChatServiceException {
+      rethrow;
+    } on WorkspaceServiceException catch (e) {
+      throw ChatServiceException(e.message);
+    } on http.ClientException {
+      throw ChatServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('CHAT DOWNLOAD ERROR: $e');
+      throw ChatServiceException('Could not download the file.');
+    }
+  }
+
+  int _asInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString()) ?? 0;
+  }
+
+  Future<Uint8List> fetchPresignedBytes(String url) {
+    return _workspace.fetchPresignedBytes(url);
+  }
+
   // ============================================================
   // USER SEARCH
   // POST /api/v1/users/search  { query, page, page_size }
@@ -362,6 +618,8 @@ class ChatService {
           avatarUrl: member.avatarUrl,
           role: member.role,
           isMe: currentUserId.isNotEmpty && member.userId == currentUserId,
+          email: member.email,
+          phoneNumber: member.phoneNumber,
         );
       }).toList();
 
@@ -407,7 +665,7 @@ class ChatService {
           ? const <String, String>{}
           : await getUserNamesBatch(ids);
 
-      final members = conversation.members.map((member) {
+      var members = conversation.members.map((member) {
         final display = member.displayName.trim().isNotEmpty
             ? member.displayName
             : (names[member.userId] ?? member.username);
@@ -418,8 +676,12 @@ class ChatService {
           avatarUrl: member.avatarUrl,
           role: member.role,
           isMe: currentUserId.isNotEmpty && member.userId == currentUserId,
+          email: member.email,
+          phoneNumber: member.phoneNumber,
         );
       }).toList();
+
+      members = await enrichMembers(members);
 
       var name = conversation.name.trim();
       if (conversation.type == ChatType.direct) {
@@ -716,17 +978,21 @@ class ChatService {
   }) async {
     await connect();
 
+    final senderId = await getCurrentUserId() ?? '';
+
+    // Proto Message: sender_id, local_id, conversation_id, text,
+    // optional asset_id / replied_to_seq_id. No created_at. No reply_to.
     final frame = <String, dynamic>{
       'type': 'SEND_MESSAGE',
       'local_id': localId,
       'conversation_id': conversationId,
       'text': text,
+      if (senderId.isNotEmpty) 'sender_id': senderId,
     };
 
     if (assetId != null && assetId.trim().isNotEmpty) {
       frame['asset_id'] = assetId.trim();
     }
-    // Spec field is replied_to_seq_id. Do not send reply_to.
     if (repliedToSeqId != null) {
       frame['replied_to_seq_id'] = repliedToSeqId;
     }
@@ -1012,6 +1278,15 @@ class ChatService {
   void _debugResponse(String operation, http.Response response) {
     debugPrint('$operation STATUS: ${response.statusCode}');
     debugPrint('$operation BODY: ${_printableBody(response)}');
+  }
+
+  bool _looksBinary(List<int> bytes) {
+    final n = bytes.length < 64 ? bytes.length : 64;
+    for (var i = 0; i < n; i++) {
+      if (bytes[i] == 0) return true;
+      if (bytes[i] > 0x7F) return true;
+    }
+    return false;
   }
 
   String _printableBody(http.Response response) {

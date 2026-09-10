@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
@@ -17,6 +19,7 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final ChatService _service = ChatService();
   late Future<ChatData> _chatDataFuture;
+  final Map<String, Uint8List> _photos = {};
 
   int _selectedFilter = 0;
   final List<String> _filters = ['All', 'Unread', 'Group'];
@@ -27,7 +30,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _chatDataFuture = _service.fetchChats();
+    _chatDataFuture = _loadChats();
   }
 
   @override
@@ -37,9 +40,47 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
+  Future<ChatData> _loadChats() async {
+    final data = await _service.fetchChats();
+    _prefetchPhotos(data.conversations);
+    return data;
+  }
+
+  Future<void> _prefetchPhotos(List<ChatConversation> conversations) async {
+    final currentUserId = await _service.getCurrentUserId() ?? '';
+
+    for (final chat in conversations) {
+      for (final member in chat.members) {
+        if (member.userId.isEmpty) continue;
+        if (chat.type == ChatType.direct && member.userId == currentUserId) {
+          continue;
+        }
+        if (_photos.containsKey(member.userId)) continue;
+
+        final bytes = await _service.fetchUserAvatarBytes(member.userId);
+        if (!mounted || bytes == null || bytes.isEmpty) continue;
+        setState(() => _photos[member.userId] = bytes);
+      }
+    }
+  }
+
+  Uint8List? _photoFor(ChatConversation chat) {
+    for (final member in chat.members) {
+      if (!member.isMe && _photos.containsKey(member.userId)) {
+        return _photos[member.userId];
+      }
+    }
+    for (final member in chat.members) {
+      if (_photos.containsKey(member.userId)) {
+        return _photos[member.userId];
+      }
+    }
+    return null;
+  }
+
   void _retryLoad() {
     setState(() {
-      _chatDataFuture = _service.fetchChats();
+      _chatDataFuture = _loadChats();
     });
   }
 
@@ -291,6 +332,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       .map(
                         (c) => ChatListItem(
                           chat: c,
+                          photo: _photoFor(c),
                           onTap: () => _openChatDetails(c),
                         ),
                       )
