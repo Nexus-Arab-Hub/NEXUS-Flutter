@@ -519,7 +519,7 @@ class UserService {
       }
 
       if (birthDate != null) {
-        body['birth_date'] = birthDate.toIso8601String();
+        body['birth_date'] = birthDate.toUtc().toIso8601String();
       }
 
       // --------------------------------------------------------

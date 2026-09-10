@@ -135,7 +135,7 @@ class _OtpScreenState extends State<OtpScreen> {
     });
 
     try {
-      final tokens = await _authService.verifyOtp(
+      await _authService.verifyOtp(
         email: widget.email,
         otp: otp,
       );

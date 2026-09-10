@@ -1280,14 +1280,6 @@ class ChatService {
     debugPrint('$operation BODY: ${_printableBody(response)}');
   }
 
-  bool _looksBinary(List<int> bytes) {
-    final n = bytes.length < 64 ? bytes.length : 64;
-    for (var i = 0; i < n; i++) {
-      if (bytes[i] == 0) return true;
-      if (bytes[i] > 0x7F) return true;
-    }
-    return false;
-  }
 
   String _printableBody(http.Response response) {
     final bytes = response.bodyBytes;

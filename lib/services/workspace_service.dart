@@ -2330,7 +2330,7 @@ class WorkspaceService {
 
       final url = await getAvatarDownloadUrl(assetId);
       if (url == null || url.isEmpty) return null;
-      return fetchPresignedBytes(url);
+      return await fetchPresignedBytes(url);
     } catch (e) {
       debugPrint('FETCH USER AVATAR ERROR: $e');
       return null;

@@ -3,8 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/home_models.dart';
 import '../services/home_service.dart';
 import '../utils/date_formatting.dart';
-
-import 'profile_screen.dart';
+import '../widgets/current_user_avatar.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -14,7 +13,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final HomeService _service = LocalHomeService();
+  final HomeService _service = ApiHomeService();
   late Future<HomeData> _homeDataFuture;
 
   @override
@@ -88,24 +87,7 @@ actions: [
               ),
               Padding(
                 padding: const EdgeInsets.only(right: 16.0, left: 8.0),
-                child: ClipOval(
-                  child: InkWell(
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const ProfileScreen(),
-                        ),
-                      );
-                    },
-                    child: CircleAvatar(
-                      radius: 18,
-                      backgroundImage: AssetImage(
-                        data?.avatarUrl ?? 'assets/images/avatar.jpg',
-                      ),
-                    ),
-                  ),
-                ),
+                child: CurrentUserAvatar(radius: 18),
               ),
             ],
           ),

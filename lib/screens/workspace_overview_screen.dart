@@ -888,17 +888,6 @@ enum _OverviewMenu { archive, delete, leave }
 enum _ExploreItem { tasks, announcements, members }
 
 extension on _ExploreItem {
-  String get title {
-    switch (this) {
-      case _ExploreItem.tasks:
-        return 'Tasks';
-      case _ExploreItem.announcements:
-        return 'Announcements';
-      case _ExploreItem.members:
-        return 'Members';
-    }
-  }
-
   Color get accent {
     switch (this) {
       case _ExploreItem.tasks:
@@ -921,3 +910,4 @@ extension on _ExploreItem {
     }
   }
 }
+
