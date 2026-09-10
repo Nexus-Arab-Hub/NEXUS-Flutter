@@ -566,7 +566,7 @@ class WorkspaceService {
             body: jsonEncode({
               'title': title.trim(),
               'content': content.trim(),
-              if (materials != null) 'materials': materials,
+              'materials': ?materials,
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -2735,7 +2735,32 @@ class WorkspaceService {
 
   void _debugResponse(String operation, http.Response response) {
     debugPrint('$operation STATUS: ${response.statusCode}');
-    debugPrint('$operation BODY: ${response.body}');
+    debugPrint('$operation BODY: ${_printableBody(response)}');
+  }
+
+  String _printableBody(http.Response response) {
+    final bytes = response.bodyBytes;
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+
+    if (bytes.isEmpty) return '<empty>';
+
+    final isImage = contentType.contains('image/') ||
+        (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) ||
+        (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50);
+    final isBinary = isImage ||
+        contentType.contains('octet-stream') ||
+        contentType.contains('gzip') ||
+        contentType.contains('protobuf');
+
+    if (isBinary) {
+      return '<${contentType.isEmpty ? 'binary' : contentType} ${bytes.length} bytes>';
+    }
+
+    final body = response.body;
+    if (body.length > 2000) {
+      return '${body.substring(0, 2000)}… (${body.length} chars)';
+    }
+    return body;
   }
 
   void dispose() {

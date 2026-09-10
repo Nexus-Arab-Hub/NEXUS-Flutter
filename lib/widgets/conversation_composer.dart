@@ -229,7 +229,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
               padding: EdgeInsets.zero,
               style: IconButton.styleFrom(
                 backgroundColor: kChatAccentColor,
-                disabledBackgroundColor: kChatAccentColor.withOpacity(0.55),
+                disabledBackgroundColor: kChatAccentColor.withValues(alpha: 0.55),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                 ),
@@ -286,7 +286,7 @@ class _RecordingControlsBar extends StatelessWidget {
           color: const Color(0xFFF1EDEF),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: kChatAccentColor.withOpacity(0.22),
+            color: kChatAccentColor.withValues(alpha: 0.22),
             width: 1,
           ),
         ),
@@ -370,7 +370,7 @@ class _RecordingControlsBar extends StatelessWidget {
                 label: const Text('Send'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: kChatAccentColor,
-                  disabledBackgroundColor: kChatAccentColor.withOpacity(0.55),
+                  disabledBackgroundColor: kChatAccentColor.withValues(alpha: 0.55),
                   foregroundColor: Colors.white,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(horizontal: 13),

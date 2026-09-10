@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
-import 'profile_screen.dart';
+import '../services/chat_service.dart';
 
 class NewConversationScreen extends StatefulWidget {
   const NewConversationScreen({super.key});
@@ -16,9 +19,9 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   static const Color _inputColor = Color(0xFFEFEFF1);
   static const Color _mutedTextColor = Color(0xFF6B7075);
   static const Color _hintTextColor = Color(0xFF9A9DA0);
-  static const Color _successDotColor = Color(0xFF67D0B1);
 
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final ChatService _service = ChatService();
 
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
@@ -28,75 +31,41 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   ChatType _conversationType = ChatType.direct;
 
   List<_ConversationUser> _selectedMembers = [];
+  List<_ConversationUser> _searchResults = [];
   String _memberSearchText = '';
   String? _memberValidationMessage;
   bool _isCreating = false;
+  bool _isSearching = false;
+  String? _currentUserId;
+  Timer? _searchDebounce;
 
-  final List<_ConversationUser> _mockUsers = const [
-    _ConversationUser(
-      id: '550e8400-e29b-41d4-a716-446655440000',
-      username: '@monay_gad',
-      displayName: 'Monay Gad',
-      roleHint: 'Student',
-      avatarUrl: 'assets/images/monay.jpeg',
-    ),
-    _ConversationUser(
-      id: '7c9e6679-7425-40de-944b-e07fc1f90ae7',
-      username: '@shahd_ibrahim',
-      displayName: 'Shahd Ibrahim',
-      roleHint: 'Lab Team',
-      avatarUrl: 'assets/images/shahd.jpeg',
-    ),
-    _ConversationUser(
-      id: '11111111-1111-1111-1111-111111111111',
-      username: '@manal_mahmoud',
-      displayName: 'Manal Mahmoud',
-      roleHint: 'Professor',
-      avatarUrl: 'assets/images/avatar.jpg',
-    ),
-    _ConversationUser(
-      id: '33333333-3333-3333-3333-333333333333',
-      username: '@sandy_feras',
-      displayName: 'Sandy Feras',
-      roleHint: 'Teaching Assistant',
-      avatarUrl: 'assets/images/sandy.jpeg',
-    ),
-    _ConversationUser(
-      id: '44444444-4444-4444-4444-444444444444',
-      username: '@amgad_dev',
-      displayName: 'Amgad Elsayed',
-      roleHint: 'Project Member',
-      avatarUrl: 'assets/images/screen.png',
-    ),
-    _ConversationUser(
-      id: '55555555-5555-5555-5555-555555555555',
-      username: '@course_admin',
-      displayName: 'Course Admin',
-      roleHint: 'Workspace Admin',
-      avatarUrl: 'assets/images/course.jpeg',
-    ),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _loadCurrentUser();
+  }
+
+  Future<void> _loadCurrentUser() async {
+    final id = await _service.getCurrentUserId();
+    if (!mounted) return;
+    setState(() => _currentUserId = id);
+  }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _titleController.dispose();
     _descriptionController.dispose();
     _memberSearchController.dispose();
+    _service.dispose();
     super.dispose();
   }
 
   List<_ConversationUser> get _filteredUsers {
-    final query = _memberSearchText.trim().toLowerCase();
-
-    final filtered = query.isEmpty
-        ? _mockUsers
-        : _mockUsers.where((user) {
-            return user.displayName.toLowerCase().contains(query) ||
-                user.username.toLowerCase().contains(query) ||
-                user.roleHint.toLowerCase().contains(query);
-          }).toList();
-
-    return filtered.where((user) => !_isMemberSelected(user)).take(6).toList();
+    return _searchResults
+        .where((user) => !_isMemberSelected(user))
+        .take(6)
+        .toList();
   }
 
   bool _isMemberSelected(_ConversationUser user) {
@@ -115,10 +84,76 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   }
 
   void _onMemberSearchChanged(String value) {
+    _searchDebounce?.cancel();
+
     setState(() {
       _memberSearchText = value;
       _memberValidationMessage = null;
     });
+
+    final query = value.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _searchResults = [];
+        _isSearching = false;
+      });
+      return;
+    }
+
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+      _searchUsers(query);
+    });
+  }
+
+  Future<void> _searchUsers(String query) async {
+    setState(() => _isSearching = true);
+
+    try {
+      final users = await _service.searchUsers(query);
+      if (!mounted) return;
+
+      final mapped = <_ConversationUser>[];
+      for (final user in users) {
+        if (_currentUserId != null && user.id == _currentUserId) continue;
+        mapped.add(
+          _ConversationUser(
+            id: user.id,
+            username: user.username,
+            displayName: user.displayName.isEmpty ? user.username : user.displayName,
+            roleHint: user.roleHint,
+          ),
+        );
+      }
+
+      setState(() {
+        _searchResults = mapped;
+        _isSearching = false;
+      });
+
+      _loadSearchPhotos(mapped);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _searchResults = [];
+        _isSearching = false;
+      });
+    }
+  }
+
+  Future<void> _loadSearchPhotos(List<_ConversationUser> users) async {
+    for (final user in users) {
+      final bytes = await _service.fetchUserAvatarBytes(user.id);
+      if (!mounted || bytes == null || bytes.isEmpty) continue;
+
+      setState(() {
+        _searchResults = _searchResults
+            .map((item) => item.id == user.id ? item.copyWith(photo: bytes) : item)
+            .toList();
+        _selectedMembers = _selectedMembers
+            .map((item) => item.id == user.id ? item.copyWith(photo: bytes) : item)
+            .toList();
+      });
+    }
   }
 
   void _selectMember(_ConversationUser user) {
@@ -133,6 +168,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
 
       _memberSearchController.clear();
       _memberSearchText = '';
+      _searchResults = [];
     });
   }
 
@@ -167,64 +203,92 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     return true;
   }
 
+  String _directTitle() {
+    if (_selectedMembers.isEmpty) return '';
+
+    final person = _selectedMembers.first;
+    final name = person.displayName.trim();
+    if (name.isNotEmpty) return name;
+
+    final username = person.username.trim();
+    if (username.isNotEmpty) return username;
+
+    return person.id;
+  }
+
   Future<void> _createConversation() async {
-    final formIsValid = _formKey.currentState?.validate() ?? false;
+    final isDirect = _conversationType == ChatType.direct;
+    final formIsValid =
+        isDirect ? true : (_formKey.currentState?.validate() ?? false);
     final membersAreValid = _validateMembers();
 
     if (!formIsValid || !membersAreValid) {
       return;
     }
 
+    final title = isDirect ? _directTitle() : _titleController.text.trim();
+    final description =
+        isDirect ? '' : _descriptionController.text.trim();
+
     setState(() => _isCreating = true);
 
-    final payload = _buildCreateConversationPayload();
+    try {
+      final id = await _service.createConversation(
+        type: _conversationType,
+        title: title,
+        description: description,
+        memberIds: _selectedMembers.map((member) => member.id).toList(),
+      );
 
-    // Mock delay only.
-    // Future real implementation:
-    // POST /api/v1/conversations
-    // body: payload
-    await Future.delayed(const Duration(milliseconds: 500));
+      ChatConversation conversation;
+      try {
+        conversation = await _service.getConversation(id);
+      } catch (_) {
+        conversation = ChatConversation(
+          id: id,
+          name: title,
+          description: description,
+          avatarUrl: '',
+          lastMessage: '',
+          timestamp: DateTime.now(),
+          unreadCount: 0,
+          isOnline: false,
+          type: _conversationType,
+          members: _selectedMembers
+              .map(
+                (member) => ChatMember(
+                  userId: member.id,
+                  username: member.username,
+                  displayName: member.displayName,
+                  avatarUrl: '',
+                  role: ConversationRole.member,
+                ),
+              )
+              .toList(),
+        );
+      }
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    setState(() => _isCreating = false);
+      setState(() => _isCreating = false);
+      Navigator.pop(context, conversation);
+    } catch (e) {
+      if (!mounted) return;
 
-    debugPrint('Mock create conversation payload: $payload');
+      setState(() => _isCreating = false);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _conversationType == ChatType.direct
-              ? 'Direct conversation is ready as mock data.'
-              : 'Group conversation is ready as mock data.',
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is ChatServiceException
+                ? e.message
+                : 'Could not create the conversation.',
+          ),
+          backgroundColor: kChatAccentColor,
+          behavior: SnackBarBehavior.floating,
         ),
-        backgroundColor: kChatAccentColor,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
-  Map<String, dynamic> _buildCreateConversationPayload() {
-    final title = _titleController.text.trim();
-    final description = _descriptionController.text.trim();
-
-    return {
-      'conversation_type': _conversationType == ChatType.group
-          ? 'CONVERSATION_TYPE_GROUP'
-          : 'CONVERSATION_TYPE_DIRECT',
-      'title': title,
-      if (description.isNotEmpty) 'description': description,
-      'members_ids': _selectedMembers.map((member) => member.id).toList(),
-    };
-  }
-
-  void _openProfile() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const ProfileScreen(),
-      ),
-    );
+      );
+    }
   }
 
   @override
@@ -234,8 +298,6 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            _ChatHubBar(onProfileTap: _openProfile),
-            const Divider(height: 1, color: Color(0xFFE9E8EB)),
             _NewConversationHeader(
               isCreating: _isCreating,
               onBack: () => Navigator.maybePop(context),
@@ -256,11 +318,13 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                         selectedType: _conversationType,
                         onChanged: _setConversationType,
                       ),
-                      const SizedBox(height: 24),
-                      _ConversationInfoCard(
-                        titleController: _titleController,
-                        descriptionController: _descriptionController,
-                      ),
+                      if (_conversationType == ChatType.group) ...[
+                        const SizedBox(height: 24),
+                        _ConversationInfoCard(
+                          titleController: _titleController,
+                          descriptionController: _descriptionController,
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       _MembersCard(
                         conversationType: _conversationType,
@@ -268,6 +332,8 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                         filteredUsers: _filteredUsers,
                         searchController: _memberSearchController,
                         validationMessage: _memberValidationMessage,
+                        isSearching: _isSearching,
+                        searchText: _memberSearchText,
                         onSearchChanged: _onMemberSearchChanged,
                         onSelectMember: _selectMember,
                         onRemoveMember: _removeMember,
@@ -287,62 +353,6 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   }
 }
 
-class _ChatHubBar extends StatelessWidget {
-  final VoidCallback onProfileTap;
-
-  const _ChatHubBar({
-    required this.onProfileTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 70,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      color: _NewConversationScreenState._backgroundColor,
-      child: Row(
-        children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: const BoxDecoration(
-              color: _NewConversationScreenState._successDotColor,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 9),
-          const Text(
-            'Chat Hub',
-            style: TextStyle(
-              color: Color(0xFF151719),
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const Spacer(),
-          InkWell(
-            onTap: onProfileTap,
-            borderRadius: BorderRadius.circular(18),
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: const BoxDecoration(
-                color: kChatAccentColor,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.person_outline_rounded,
-                color: Colors.white,
-                size: 19,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _NewConversationHeader extends StatelessWidget {
   final bool isCreating;
   final VoidCallback onBack;
@@ -357,7 +367,7 @@ class _NewConversationHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 66,
+      height: 70,
       padding: const EdgeInsets.symmetric(horizontal: 20),
       color: _NewConversationScreenState._backgroundColor,
       child: Row(
@@ -387,7 +397,7 @@ class _NewConversationHeader extends StatelessWidget {
               onPressed: isCreating ? null : onCreate,
               style: ElevatedButton.styleFrom(
                 backgroundColor: kChatAccentColor,
-                disabledBackgroundColor: kChatAccentColor.withOpacity(0.55),
+                disabledBackgroundColor: kChatAccentColor.withValues(alpha: 0.55),
                 foregroundColor: Colors.white,
                 elevation: 0,
                 padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -705,6 +715,8 @@ class _MembersCard extends StatelessWidget {
   final List<_ConversationUser> filteredUsers;
   final TextEditingController searchController;
   final String? validationMessage;
+  final bool isSearching;
+  final String searchText;
   final ValueChanged<String> onSearchChanged;
   final ValueChanged<_ConversationUser> onSelectMember;
   final ValueChanged<_ConversationUser> onRemoveMember;
@@ -715,6 +727,8 @@ class _MembersCard extends StatelessWidget {
     required this.filteredUsers,
     required this.searchController,
     required this.validationMessage,
+    required this.isSearching,
+    required this.searchText,
     required this.onSearchChanged,
     required this.onSelectMember,
     required this.onRemoveMember,
@@ -799,6 +813,15 @@ class _MembersCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (isSearching)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: kChatAccentColor,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -832,9 +855,13 @@ class _MembersCard extends StatelessWidget {
                 color: _NewConversationScreenState._inputColor,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Text(
-                'No users found.',
-                style: TextStyle(
+              child: Text(
+                searchText.trim().isEmpty
+                    ? 'Search for a user to add.'
+                    : isSearching
+                        ? 'Searching...'
+                        : 'No users found.',
+                style: const TextStyle(
                   color: _NewConversationScreenState._hintTextColor,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -953,7 +980,9 @@ class _UserSearchResultTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${user.username} • ${user.roleHint}',
+                      user.roleHint.isEmpty
+                          ? user.username
+                          : '${user.username} • ${user.roleHint}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -970,7 +999,7 @@ class _UserSearchResultTile extends StatelessWidget {
                 width: 28,
                 height: 28,
                 decoration: BoxDecoration(
-                  color: kChatAccentColor.withOpacity(0.09),
+                  color: kChatAccentColor.withValues(alpha: 0.09),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
@@ -998,15 +1027,12 @@ class _UserAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (user.avatarUrl.trim().isEmpty) {
-      return _fallbackAvatar();
-    }
+    final photo = user.photo;
 
-    if (user.avatarUrl.startsWith('http://') ||
-        user.avatarUrl.startsWith('https://')) {
+    if (photo != null && photo.isNotEmpty) {
       return ClipOval(
-        child: Image.network(
-          user.avatarUrl,
+        child: Image.memory(
+          photo,
           width: size,
           height: size,
           fit: BoxFit.cover,
@@ -1015,37 +1041,39 @@ class _UserAvatar extends StatelessWidget {
       );
     }
 
-    return ClipOval(
-      child: Image.asset(
-        user.avatarUrl,
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        cacheWidth: (size * 2).round(),
-        errorBuilder: (context, error, stackTrace) => _fallbackAvatar(),
-      ),
-    );
+    return _fallbackAvatar();
   }
 
   Widget _fallbackAvatar() {
-    final initial =
-        user.displayName.trim().isEmpty ? '?' : user.displayName.trim()[0];
+    return ClipOval(
+      child: Image.asset(
+        'assets/images/avatar.jpg',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) {
+          final initial = user.displayName.trim().isEmpty
+              ? '?'
+              : user.displayName.trim()[0];
 
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: Color(0xFFD8E4EB),
-        shape: BoxShape.circle,
-      ),
-      child: Text(
-        initial.toUpperCase(),
-        style: TextStyle(
-          color: kChatAccentColor,
-          fontSize: size * 0.38,
-          fontWeight: FontWeight.w800,
-        ),
+          return Container(
+            width: size,
+            height: size,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              color: Color(0xFFD8E4EB),
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              initial.toUpperCase(),
+              style: TextStyle(
+                color: kChatAccentColor,
+                fontSize: size * 0.38,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1108,13 +1136,23 @@ class _ConversationUser {
   final String username;
   final String displayName;
   final String roleHint;
-  final String avatarUrl;
+  final Uint8List? photo;
 
   const _ConversationUser({
     required this.id,
     required this.username,
     required this.displayName,
     required this.roleHint,
-    required this.avatarUrl,
+    this.photo,
   });
+
+  _ConversationUser copyWith({Uint8List? photo}) {
+    return _ConversationUser(
+      id: id,
+      username: username,
+      displayName: displayName,
+      roleHint: roleHint,
+      photo: photo ?? this.photo,
+    );
+  }
 }

@@ -12,6 +12,12 @@ ChatType _parseChatType(String? raw) {
   return ChatType.direct;
 }
 
+String chatTypeToApi(ChatType type) {
+  return type == ChatType.group
+      ? 'CONVERSATION_TYPE_GROUP'
+      : 'CONVERSATION_TYPE_DIRECT';
+}
+
 String _asString(dynamic value, [String fallback = '']) {
   if (value == null) return fallback;
   return value.toString();
@@ -24,11 +30,27 @@ int? _asInt(dynamic value) {
   return int.tryParse(value.toString());
 }
 
+int? parseSeqId(dynamic value) => _asInt(value);
+
 double _asDouble(dynamic value, [double fallback = 0]) {
   if (value == null) return fallback;
   if (value is double) return value;
   if (value is num) return value.toDouble();
   return double.tryParse(value.toString()) ?? fallback;
+}
+
+bool _asBool(dynamic value, [bool fallback = false]) {
+  if (value == null) return fallback;
+  if (value is bool) return value;
+  if (value is num) return value != 0;
+  final normalized = value.toString().toLowerCase().trim();
+  if (normalized == 'true' || normalized == '1' || normalized == 'yes') {
+    return true;
+  }
+  if (normalized == 'false' || normalized == '0' || normalized == 'no') {
+    return false;
+  }
+  return fallback;
 }
 
 DateTime _asDateTime(dynamic value, {DateTime? fallback}) {
@@ -54,6 +76,7 @@ class ChatData {
 class ChatConversation {
   final String id;
   final String name;
+  final String description;
   final String avatarUrl;
   final String lastMessage;
   final DateTime timestamp;
@@ -64,9 +87,13 @@ class ChatConversation {
   /// Only used for group chats to render a stacked-avatar cluster.
   final List<String> memberAvatars;
 
+  /// From GET /conversations and GET /conversations/{id}.
+  final List<ChatMember> members;
+
   ChatConversation({
     required this.id,
     required this.name,
+    this.description = '',
     required this.avatarUrl,
     required this.lastMessage,
     required this.timestamp,
@@ -74,6 +101,7 @@ class ChatConversation {
     required this.isOnline,
     required this.type,
     this.memberAvatars = const [],
+    this.members = const [],
   });
 
   bool get hasUnread => unreadCount > 0;
@@ -114,37 +142,104 @@ class ChatConversation {
     }
   }
 
+  ChatConversation copyWith({
+    String? id,
+    String? name,
+    String? description,
+    String? avatarUrl,
+    String? lastMessage,
+    DateTime? timestamp,
+    int? unreadCount,
+    bool? isOnline,
+    ChatType? type,
+    List<String>? memberAvatars,
+    List<ChatMember>? members,
+  }) {
+    return ChatConversation(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      description: description ?? this.description,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      lastMessage: lastMessage ?? this.lastMessage,
+      timestamp: timestamp ?? this.timestamp,
+      unreadCount: unreadCount ?? this.unreadCount,
+      isOnline: isOnline ?? this.isOnline,
+      type: type ?? this.type,
+      memberAvatars: memberAvatars ?? this.memberAvatars,
+      members: members ?? this.members,
+    );
+  }
+
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
-    final id = _asString(json['id'] ?? json['conversation_id']);
-    final title = _asString(json['name'] ?? json['title']);
+    final nested = json['conversation'];
+    final map = nested is Map
+        ? Map<String, dynamic>.from(nested)
+        : json;
+
+    final id = _asString(map['id'] ?? map['conversation_id']);
+    final title = _asString(map['name'] ?? map['title']);
     final conversationType = _asString(
-      json['type'] ?? json['conversation_type'],
+      map['type'] ?? map['conversation_type'] ?? map['conversationType'],
     );
 
     final rawMemberAvatars =
-        json['memberAvatars'] ?? json['member_avatars'] ?? const <dynamic>[];
+        map['memberAvatars'] ?? map['member_avatars'] ?? const <dynamic>[];
+
+    final rawMembers = map['members'];
+    var members = rawMembers is List
+        ? rawMembers
+            .whereType<Map>()
+            .map(
+              (e) => ChatMember.fromJson(Map<String, dynamic>.from(e)),
+            )
+            .toList()
+        : <ChatMember>[];
+
+    if (members.isEmpty) {
+      final rawIds = map['members_ids'] ??
+          map['member_ids'] ??
+          map['membersIds'] ??
+          map['participant_ids'];
+      if (rawIds is List) {
+        members = rawIds
+            .map((id) => id.toString().trim())
+            .where((id) => id.isNotEmpty)
+            .map(
+              (id) => ChatMember(
+                userId: id,
+                username: '',
+                displayName: '',
+                avatarUrl: '',
+                role: ConversationRole.member,
+              ),
+            )
+            .toList();
+      }
+    }
 
     return ChatConversation(
       id: id,
       name: title,
+      description: _asString(map['description']),
       avatarUrl: _asString(
-        json['avatarUrl'] ??
-            json['avatar_url'] ??
-            json['profile_image_url'] ??
-            json['cover_image_url'],
+        map['avatarUrl'] ??
+            map['avatar_url'] ??
+            map['profile_image_url'] ??
+            map['cover_image_url'],
       ),
       lastMessage: _asString(
-        json['lastMessage'] ??
-            json['last_message'] ??
-            json['last_message_text'],
+        map['lastMessage'] ??
+            map['last_message'] ??
+            map['last_message_text'],
       ),
-      timestamp: _asDateTime(json['timestamp'] ?? json['created_at']),
-      unreadCount: _asInt(json['unreadCount'] ?? json['unread_count']) ?? 0,
-      isOnline: json['isOnline'] as bool? ?? json['is_online'] as bool? ?? false,
+      timestamp: _asDateTime(map['timestamp'] ?? map['created_at']),
+      unreadCount: _asInt(map['unreadCount'] ?? map['unread_count']) ?? 0,
+      isOnline: map['isOnline'] as bool? ?? map['is_online'] as bool? ?? false,
       type: _parseChatType(conversationType),
       memberAvatars: rawMemberAvatars is List
           ? rawMemberAvatars.map((e) => e.toString()).toList()
           : const [],
+      members: members,
     );
   }
 }
@@ -245,6 +340,39 @@ class ChatMember {
       avatarUrl: _asString(json['avatar_url'] ?? json['profile_image_url']),
       role: parseConversationRole(_asString(json['role'])),
       isMe: currentUserId != null && userId == currentUserId,
+    );
+  }
+}
+
+class ChatUserSummary {
+  final String id;
+  final String username;
+  final String displayName;
+  final String roleHint;
+
+  const ChatUserSummary({
+    required this.id,
+    this.username = '',
+    this.displayName = '',
+    this.roleHint = '',
+  });
+
+  factory ChatUserSummary.fromJson(Map<String, dynamic> json) {
+    final username = _asString(json['username']).trim();
+    final display = _asString(
+      json['display_name'] ?? json['displayName'] ?? json['name'] ?? username,
+    ).trim();
+    final badge = _asString(
+      json['account_badge'] ?? json['accountBadge'],
+    ).trim();
+
+    return ChatUserSummary(
+      id: _asString(json['id'] ?? json['user_id'] ?? json['userId']).trim(),
+      username: username.isEmpty
+          ? ''
+          : (username.startsWith('@') ? username : '@$username'),
+      displayName: display,
+      roleHint: badge,
     );
   }
 }
@@ -487,6 +615,7 @@ class ChatReplyPreview {
   final String? text;
   final ChatMessageKind kind;
   final String? attachmentFileName;
+  final int? seqId;
 
   const ChatReplyPreview({
     required this.localId,
@@ -495,6 +624,7 @@ class ChatReplyPreview {
     this.text,
     required this.kind,
     this.attachmentFileName,
+    this.seqId,
   });
 
   String get previewText {
@@ -527,6 +657,7 @@ class ChatReplyPreview {
       text: message.previewText,
       kind: message.kind,
       attachmentFileName: message.attachment?.fileName,
+      seqId: message.seqId,
     );
   }
 
@@ -539,6 +670,7 @@ class ChatReplyPreview {
       kind: parseChatMessageKind(_asString(json['kind'] ?? json['type'])),
       attachmentFileName: json['attachment_file_name'] as String? ??
           json['attachmentFileName'] as String?,
+      seqId: _asInt(json['seq_id'] ?? json['seqId'] ?? json['replied_to_seq_id']),
     );
   }
 
@@ -550,6 +682,7 @@ class ChatReplyPreview {
       'text': text,
       'kind': kind.name,
       'attachment_file_name': attachmentFileName,
+      if (seqId != null) 'seq_id': seqId,
     };
   }
 }
@@ -701,8 +834,14 @@ class ChatMessage {
     required String currentUserId,
     ChatMessageStatus status = ChatMessageStatus.delivered,
   }) {
-    final attachmentId = _asString(json['asset_id'] ?? json['assetId']);
-    final senderId = _asString(json['sender_id'] ?? json['senderId']);
+    final nested = json['message'];
+    final map = nested is Map ? Map<String, dynamic>.from(nested) : json;
+
+    final attachmentId = _asString(map['asset_id'] ?? map['assetId']);
+    final senderId = _asString(map['sender_id'] ?? map['senderId']);
+    final repliedTo = _asInt(
+      map['replied_to_seq_id'] ?? map['repliedToSeqId'],
+    );
 
     final attachment = attachmentId.isEmpty
         ? null
@@ -715,26 +854,35 @@ class ChatMessage {
           );
 
     return ChatMessage(
-      localId: _asString(json['local_id'] ?? json['localId']),
+      localId: _asString(map['local_id'] ?? map['localId']),
       conversationId: _asString(
-        json['conversation_id'] ?? json['conversationId'],
+        map['conversation_id'] ?? map['conversationId'],
       ),
       senderId: senderId,
-      senderName: _asString(json['sender_name'] ?? json['senderName']),
+      senderName: _asString(map['sender_name'] ?? map['senderName']),
       senderUsername: _asString(
-        json['sender_username'] ?? json['senderUsername'],
+        map['sender_username'] ?? map['senderUsername'],
       ),
-      senderAvatar: _asString(json['sender_avatar'] ?? json['senderAvatar']),
+      senderAvatar: _asString(map['sender_avatar'] ?? map['senderAvatar']),
       isMe: senderId == currentUserId,
       kind: parseChatMessageKind(
-        _asString(json['kind'] ?? json['message_kind']),
+        _asString(map['kind'] ?? map['message_kind']),
         attachment: attachment,
       ),
-      text: json['text'] as String?,
+      text: map['text'] as String?,
       attachment: attachment,
+      replyTo: repliedTo == null
+          ? null
+          : ChatReplyPreview(
+              localId: '',
+              senderId: '',
+              senderName: '',
+              kind: ChatMessageKind.text,
+              seqId: repliedTo,
+            ),
       status: status,
-      seqId: _asInt(json['seq_id'] ?? json['seqId']),
-      createdAt: _asDateTime(json['created_at'] ?? json['createdAt']),
+      seqId: _asInt(map['seq_id'] ?? map['seqId']),
+      createdAt: _asDateTime(map['created_at'] ?? map['createdAt']),
     );
   }
 
@@ -793,11 +941,9 @@ class ChatMessage {
     );
   }
 
-  /// Future WebSocket SEND_MESSAGE frame.
+  /// WebSocket SEND_MESSAGE frame.
   ///
-  /// Important:
-  /// The current backend docs do not define reply fields,
-  /// so reply metadata is intentionally not included here.
+  /// Do not send `reply_to`. Optional reply uses `replied_to_seq_id`.
   Map<String, dynamic> toSendMessageFrame() {
     return {
       'type': 'SEND_MESSAGE',
@@ -806,6 +952,7 @@ class ChatMessage {
       'text': text ?? '',
       if (attachment != null && attachment!.assetId.isNotEmpty)
         'asset_id': attachment!.assetId,
+      if (replyTo?.seqId != null) 'replied_to_seq_id': replyTo!.seqId,
     };
   }
 }

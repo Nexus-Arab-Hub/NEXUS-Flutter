@@ -73,7 +73,7 @@ class ConversationMessageBubble extends StatelessWidget {
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.035),
+                            color: Colors.black.withValues(alpha: 0.035),
                             blurRadius: 7,
                             offset: const Offset(0, 2),
                           ),
@@ -523,8 +523,8 @@ class _BubbleReplyPreview extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
       decoration: BoxDecoration(
         color: isMe
-            ? Colors.white.withOpacity(0.48)
-            : Colors.white.withOpacity(0.78),
+            ? Colors.white.withValues(alpha: 0.48)
+            : Colors.white.withValues(alpha: 0.78),
         borderRadius: BorderRadius.circular(10),
         border: const Border(
           left: BorderSide(

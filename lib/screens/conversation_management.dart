@@ -1,7 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
-import 'profile_screen.dart';
+import '../services/chat_service.dart';
+import '../widgets/current_user_avatar.dart';
 
 class ConversationManagementScreen extends StatefulWidget {
   final ChatConversation chat;
@@ -27,22 +30,28 @@ class _ConversationManagementScreenState
   static const Color _mutedTextColor = Color(0xFF5D656B);
   static const Color _dangerColor = Color(0xFFC71920);
 
+  final ChatService _service = ChatService();
+
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
 
   final TextEditingController _addMemberController = TextEditingController();
 
+  late ChatConversation _chat;
+  late ConversationRole _currentUserRole;
   late List<ChatMember> _members;
+  final Map<String, Uint8List> _photos = {};
 
   bool _isSavingInfo = false;
   bool _isAddingMember = false;
   bool _isDeleting = false;
+  bool _isLoading = true;
 
-  bool get _isGroup => widget.chat.type == ChatType.group;
+  bool get _isGroup => _chat.type == ChatType.group;
 
-  bool get _isAdminLike => widget.currentUserRole.isAdminLike;
+  bool get _isAdminLike => _currentUserRole.isAdminLike;
 
-  bool get _isModerator => widget.currentUserRole.isModerator;
+  bool get _isModerator => _currentUserRole.isModerator;
 
   bool get _canUpdateInfo => _isAdminLike;
 
@@ -56,26 +65,22 @@ class _ConversationManagementScreenState
     return _isGroup ? 'Group Conversation' : 'Direct Conversation';
   }
 
-  String get _conversationId {
-    return widget.chat.id.isEmpty ? 'fcv_882914' : widget.chat.id;
-  }
+  String get _conversationId => _chat.id;
 
   @override
   void initState() {
     super.initState();
 
-    _titleController = TextEditingController(
-      text: widget.chat.name.isEmpty
-          ? 'Graduate Thesis Study Group'
-          : widget.chat.name,
-    );
+    _chat = widget.chat;
+    _currentUserRole = widget.currentUserRole;
 
+    _titleController = TextEditingController(text: widget.chat.name);
     _descriptionController = TextEditingController(
-      text:
-          'Collaborative research workspace for comparative literature analysis, chapter peer-review sessions, and reference pooling for Spring 2025.',
+      text: widget.chat.description,
     );
 
-    _members = _buildMockMembers();
+    _members = List<ChatMember>.from(widget.chat.members);
+    _loadConversation();
   }
 
   @override
@@ -83,63 +88,53 @@ class _ConversationManagementScreenState
     _titleController.dispose();
     _descriptionController.dispose();
     _addMemberController.dispose();
+    _service.dispose();
     super.dispose();
   }
 
-  List<ChatMember> _buildMockMembers() {
-    final currentRole = widget.currentUserRole;
+  Future<void> _loadConversation() async {
+    setState(() => _isLoading = true);
 
-    if (!_isGroup) {
-      return [
-        ChatMember(
-          userId: 'usr_vance_041',
-          username: 'usr_vance_041',
-          displayName: 'Dr. Helena Vance',
-          avatarUrl: 'assets/images/monay.jpeg',
-          role: currentRole,
-          isMe: true,
-        ),
-        const ChatMember(
-          userId: 'usr_sterling_882',
-          username: 'usr_sterling_882',
-          displayName: 'Marcus Sterling',
-          avatarUrl: 'assets/images/sandy.jpeg',
-          role: ConversationRole.member,
-        ),
-      ];
+    try {
+      final conversation = await _service.getConversation(widget.chat.id);
+
+      ConversationRole myRole = _currentUserRole;
+      for (final member in conversation.members) {
+        if (member.isMe) {
+          myRole = member.role;
+          break;
+        }
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _chat = conversation;
+        _currentUserRole = myRole;
+        _members = List<ChatMember>.from(conversation.members);
+        _titleController.text = conversation.name;
+        _descriptionController.text = conversation.description;
+        _isLoading = false;
+      });
+
+      _loadPhotos();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnackBar(
+        e is ChatServiceException
+            ? e.message
+            : 'Could not load conversation details.',
+      );
     }
+  }
 
-    return [
-      ChatMember(
-        userId: 'usr_vance_041',
-        username: 'usr_vance_041',
-        displayName: 'Dr. Helena Vance',
-        avatarUrl: 'assets/images/monay.jpeg',
-        role: currentRole,
-        isMe: true,
-      ),
-      const ChatMember(
-        userId: 'usr_sterling_882',
-        username: 'usr_sterling_882',
-        displayName: 'Marcus Sterling',
-        avatarUrl: 'assets/images/sandy.jpeg',
-        role: ConversationRole.member,
-      ),
-      const ChatMember(
-        userId: 'usr_patel_304',
-        username: 'usr_patel_304',
-        displayName: 'Amina Patel',
-        avatarUrl: 'assets/images/shahd.jpeg',
-        role: ConversationRole.member,
-      ),
-      const ChatMember(
-        userId: 'usr_rossi_519',
-        username: 'usr_rossi_519',
-        displayName: 'Julian Rossi',
-        avatarUrl: 'assets/images/avatar.jpg',
-        role: ConversationRole.member,
-      ),
-    ];
+  Future<void> _loadPhotos() async {
+    for (final member in List<ChatMember>.from(_members)) {
+      final bytes = await _service.fetchUserAvatarBytes(member.userId);
+      if (!mounted || bytes == null || bytes.isEmpty) continue;
+      setState(() => _photos[member.userId] = bytes);
+    }
   }
 
   bool _canRemoveMember(ChatMember member) {
@@ -169,24 +164,33 @@ class _ConversationManagementScreenState
 
     setState(() => _isSavingInfo = true);
 
-    final payload = {
-      'title': title,
-      'description': _descriptionController.text.trim(),
-    };
+    try {
+      await _service.updateConversation(
+        id: _conversationId,
+        title: title,
+        description: _descriptionController.text.trim(),
+      );
 
-    /// Mock only.
-    ///
-    /// Future endpoint:
-    /// PUT /api/v1/conversations/{id}
-    await Future.delayed(const Duration(milliseconds: 450));
+      if (!mounted) return;
 
-    if (!mounted) return;
+      setState(() {
+        _isSavingInfo = false;
+        _chat = _chat.copyWith(
+          name: title,
+          description: _descriptionController.text.trim(),
+        );
+      });
 
-    setState(() => _isSavingInfo = false);
-
-    debugPrint('Mock update conversation payload: $payload');
-
-    _showSnackBar('Conversation information updated as mock data.');
+      _showSnackBar('Conversation information updated.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSavingInfo = false);
+      _showSnackBar(
+        e is ChatServiceException
+            ? e.message
+            : 'Could not update the conversation.',
+      );
+    }
   }
 
   Future<void> _addMember() async {
@@ -210,53 +214,25 @@ class _ConversationManagementScreenState
 
     setState(() => _isAddingMember = true);
 
-    final payload = {
-      'user_ids': [userId],
-    };
-
-    /// Mock only.
-    ///
-    /// Future endpoint:
-    /// POST /api/v1/conversations/{id}/members
-    await Future.delayed(const Duration(milliseconds: 350));
-
-    if (!mounted) return;
-
-    setState(() {
-      _isAddingMember = false;
-      _members.add(
-        ChatMember(
-          userId: userId,
-          username: userId,
-          displayName: _displayNameFromUserId(userId),
-          avatarUrl: 'assets/images/avatar.jpg',
-          role: ConversationRole.member,
-        ),
+    try {
+      await _service.addUsers(
+        conversationId: _conversationId,
+        userIds: [userId],
       );
+
+      if (!mounted) return;
+
       _addMemberController.clear();
-    });
-
-    debugPrint('Mock add member payload: $payload');
-
-    _showSnackBar('Member added as mock data.');
-  }
-
-  String _displayNameFromUserId(String userId) {
-    final cleaned = userId
-        .replaceAll('usr_', '')
-        .replaceAll('_', ' ')
-        .replaceAll('-', ' ')
-        .trim();
-
-    if (cleaned.isEmpty) return 'New Member';
-
-    return cleaned
-        .split(' ')
-        .where((part) => part.isNotEmpty)
-        .map((part) {
-      if (part.length == 1) return part.toUpperCase();
-      return '${part[0].toUpperCase()}${part.substring(1)}';
-    }).join(' ');
+      setState(() => _isAddingMember = false);
+      await _loadConversation();
+      _showSnackBar('Member added.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isAddingMember = false);
+      _showSnackBar(
+        e is ChatServiceException ? e.message : 'Could not add the member.',
+      );
+    }
   }
 
   Future<void> _removeMember(ChatMember member) async {
@@ -296,26 +272,29 @@ class _ConversationManagementScreenState
 
     if (confirmed != true) return;
 
-    final payload = {
-      'user_ids': [member.userId],
-    };
+    try {
+      await _service.removeUsers(
+        conversationId: _conversationId,
+        userIds: [member.userId],
+      );
 
-    /// Mock only.
-    ///
-    /// Future endpoint:
-    /// DELETE /api/v1/conversations/{id}/members
-    debugPrint('Mock remove member payload: $payload');
+      if (!mounted) return;
 
-    setState(() {
-      _members = _members
-          .where((existingMember) => existingMember.userId != member.userId)
-          .toList();
-    });
+      setState(() {
+        _members = _members
+            .where((existingMember) => existingMember.userId != member.userId)
+            .toList();
+      });
 
-    _showSnackBar('${member.displayName} removed as mock data.');
+      _showSnackBar('${member.displayName} removed.');
+    } catch (e) {
+      _showSnackBar(
+        e is ChatServiceException ? e.message : 'Could not remove the member.',
+      );
+    }
   }
 
-  void _changeRole(ChatMember member, ConversationRole newRole) {
+  Future<void> _changeRole(ChatMember member, ConversationRole newRole) async {
     if (!_canUpdateRoles) return;
     if (member.isMe) return;
 
@@ -325,32 +304,32 @@ class _ConversationManagementScreenState
 
     if (index == -1) return;
 
-    final updatedMember = ChatMember(
-      userId: member.userId,
-      username: member.username,
-      displayName: member.displayName,
-      avatarUrl: member.avatarUrl,
-      role: newRole,
-      isMe: member.isMe,
-    );
+    try {
+      await _service.updateMemberRole(
+        conversationId: _conversationId,
+        memberId: member.userId,
+        role: newRole,
+      );
 
-    final payload = {
-      'role': newRole.backendValue,
-    };
+      if (!mounted) return;
 
-    /// Mock only.
-    ///
-    /// Future endpoint:
-    /// PUT /api/v1/conversations/{id}/members/{memberId}/role
-    debugPrint(
-      'Mock update member role for ${member.userId}: $payload',
-    );
+      setState(() {
+        _members[index] = ChatMember(
+          userId: member.userId,
+          username: member.username,
+          displayName: member.displayName,
+          avatarUrl: member.avatarUrl,
+          role: newRole,
+          isMe: member.isMe,
+        );
+      });
 
-    setState(() {
-      _members[index] = updatedMember;
-    });
-
-    _showSnackBar('${member.displayName} role changed to ${newRole.label}.');
+      _showSnackBar('${member.displayName} role changed to ${newRole.label}.');
+    } catch (e) {
+      _showSnackBar(
+        e is ChatServiceException ? e.message : 'Could not change the role.',
+      );
+    }
   }
 
   Future<void> _deleteConversation() async {
@@ -392,36 +371,27 @@ class _ConversationManagementScreenState
 
     setState(() => _isDeleting = true);
 
-    /// Mock only.
-    ///
-    /// Future endpoint:
-    /// DELETE /api/v1/conversations/{id}
-    await Future.delayed(const Duration(milliseconds: 500));
-
-    if (!mounted) return;
-
-    setState(() => _isDeleting = false);
-
-    debugPrint('Mock delete conversation id: $_conversationId');
-
-    _showSnackBar('Conversation deleted as mock data.');
+    try {
+      await _service.deleteConversation(_conversationId);
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isDeleting = false);
+      _showSnackBar(
+        e is ChatServiceException
+            ? e.message
+            : 'Could not delete the conversation.',
+      );
+    }
   }
 
   void _openMediaDocs() {
     _showSnackBar('Media, links and docs preview will be connected later.');
   }
 
-  void _openProfile() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const ProfileScreen(),
-      ),
-    );
-  }
-
   void _showRoleInfo() {
-    _showSnackBar('Current role: ${widget.currentUserRole.label}');
+    _showSnackBar('Current role: ${_currentUserRole.label}');
   }
 
   void _showSnackBar(String message) {
@@ -472,70 +442,59 @@ class _ConversationManagementScreenState
             ),
             tooltip: 'Role information',
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: InkWell(
-              onTap: _openProfile,
-              borderRadius: BorderRadius.circular(18),
-              child: Container(
-                width: 34,
-                height: 34,
-                decoration: const BoxDecoration(
-                  color: kChatAccentColor,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.person_outline_rounded,
-                  color: Colors.white,
-                  size: 18,
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(right: 14),
+            child: CurrentUserAvatar(radius: 17),
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(8, 10, 8, 28),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _ConversationInformationSection(
-              conversationId: _conversationId,
-              titleController: _titleController,
-              descriptionController: _descriptionController,
-              canUpdate: _canUpdateInfo,
-              isSaving: _isSavingInfo,
-              onUpdate: _updateConversationInfo,
-            ),
-            const SizedBox(height: 18),
-            _MediaLinksDocsSection(
-              count: 1,
-              onTap: _openMediaDocs,
-            ),
-            const SizedBox(height: 18),
-            _MembersSection(
-              isGroup: _isGroup,
-              currentUserRole: widget.currentUserRole,
-              members: _members,
-              addMemberController: _addMemberController,
-              canAddMembers: _canAddMembers,
-              canUpdateRoles: _canUpdateRoles,
-              isAddingMember: _isAddingMember,
-              canRemoveMember: _canRemoveMember,
-              onAddMember: _addMember,
-              onRemoveMember: _removeMember,
-              onChangeRole: _changeRole,
-            ),
-            if (_canDeleteConversation) ...[
-              const SizedBox(height: 18),
-              _DangerZoneSection(
-                isDeleting: _isDeleting,
-                onDelete: _deleteConversation,
+      body: _isLoading
+          ? const Center(
+              child: CircularProgressIndicator(color: kChatAccentColor),
+            )
+          : SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(8, 10, 8, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _ConversationInformationSection(
+                    conversationId: _conversationId,
+                    titleController: _titleController,
+                    descriptionController: _descriptionController,
+                    canUpdate: _canUpdateInfo,
+                    isSaving: _isSavingInfo,
+                    onUpdate: _updateConversationInfo,
+                  ),
+                  const SizedBox(height: 18),
+                  _MediaLinksDocsSection(
+                    count: 1,
+                    onTap: _openMediaDocs,
+                  ),
+                  const SizedBox(height: 18),
+                  _MembersSection(
+                    isGroup: _isGroup,
+                    currentUserRole: _currentUserRole,
+                    members: _members,
+                    photos: _photos,
+                    addMemberController: _addMemberController,
+                    canAddMembers: _canAddMembers,
+                    canUpdateRoles: _canUpdateRoles,
+                    isAddingMember: _isAddingMember,
+                    canRemoveMember: _canRemoveMember,
+                    onAddMember: _addMember,
+                    onRemoveMember: _removeMember,
+                    onChangeRole: _changeRole,
+                  ),
+                  if (_canDeleteConversation) ...[
+                    const SizedBox(height: 18),
+                    _DangerZoneSection(
+                      isDeleting: _isDeleting,
+                      onDelete: _deleteConversation,
+                    ),
+                  ],
+                ],
               ),
-            ],
-          ],
-        ),
-      ),
+            ),
     );
   }
 }
@@ -641,7 +600,7 @@ class _ConversationInformationSection extends StatelessWidget {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: kChatAccentColor,
                     disabledBackgroundColor:
-                        kChatAccentColor.withOpacity(0.55),
+                        kChatAccentColor.withValues(alpha: 0.55),
                     foregroundColor: Colors.white,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -729,6 +688,7 @@ class _MembersSection extends StatelessWidget {
   final bool isGroup;
   final ConversationRole currentUserRole;
   final List<ChatMember> members;
+  final Map<String, Uint8List> photos;
   final TextEditingController addMemberController;
   final bool canAddMembers;
   final bool canUpdateRoles;
@@ -742,6 +702,7 @@ class _MembersSection extends StatelessWidget {
     required this.isGroup,
     required this.currentUserRole,
     required this.members,
+    required this.photos,
     required this.addMemberController,
     required this.canAddMembers,
     required this.canUpdateRoles,
@@ -824,6 +785,7 @@ class _MembersSection extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 5),
                     child: _MemberTile(
                       member: member,
+                      photo: photos[member.userId],
                       canUpdateRole: canUpdateRoles && !member.isMe,
                       canRemove: canRemoveMember(member),
                       onRemove: () => onRemoveMember(member),
@@ -938,6 +900,7 @@ class _AddMemberRow extends StatelessWidget {
 
 class _MemberTile extends StatelessWidget {
   final ChatMember member;
+  final Uint8List? photo;
   final bool canUpdateRole;
   final bool canRemove;
   final VoidCallback onRemove;
@@ -945,6 +908,7 @@ class _MemberTile extends StatelessWidget {
 
   const _MemberTile({
     required this.member,
+    required this.photo,
     required this.canUpdateRole,
     required this.canRemove,
     required this.onRemove,
@@ -963,7 +927,7 @@ class _MemberTile extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: _MemberIdentity(member: member),
+            child: _MemberIdentity(member: member, photo: photo),
           ),
           if (canUpdateRole) ...[
             _RolePopupButton(
@@ -997,16 +961,18 @@ class _MemberTile extends StatelessWidget {
 
 class _MemberIdentity extends StatelessWidget {
   final ChatMember member;
+  final Uint8List? photo;
 
   const _MemberIdentity({
     required this.member,
+    required this.photo,
   });
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
-        _MemberAvatar(member: member),
+        _MemberAvatar(member: member, photo: photo),
         const SizedBox(width: 9),
         Expanded(
           child: Column(
@@ -1054,19 +1020,30 @@ class _MemberIdentity extends StatelessWidget {
 
 class _MemberAvatar extends StatelessWidget {
   final ChatMember member;
+  final Uint8List? photo;
 
   const _MemberAvatar({
     required this.member,
+    required this.photo,
   });
 
   @override
   Widget build(BuildContext context) {
     const size = 30.0;
-    final avatarUrl = member.avatarUrl.trim();
 
-    if (avatarUrl.isEmpty) {
-      return _fallback(size);
+    if (photo != null && photo!.isNotEmpty) {
+      return ClipOval(
+        child: Image.memory(
+          photo!,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallback(size),
+        ),
+      );
     }
+
+    final avatarUrl = member.avatarUrl.trim();
 
     if (avatarUrl.startsWith('http://') || avatarUrl.startsWith('https://')) {
       return ClipOval(
@@ -1075,43 +1052,44 @@ class _MemberAvatar extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => _fallback(size),
+          errorBuilder: (_, _, _) => _fallback(size),
         ),
       );
     }
 
-    return ClipOval(
-      child: Image.asset(
-        avatarUrl,
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        cacheWidth: 60,
-        errorBuilder: (_, __, ___) => _fallback(size),
-      ),
-    );
+    return _fallback(size);
   }
 
   Widget _fallback(double size) {
-    final initial = member.displayName.trim().isEmpty
-        ? '?'
-        : member.displayName.trim()[0].toUpperCase();
+    return ClipOval(
+      child: Image.asset(
+        'assets/images/avatar.jpg',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) {
+          final initial = member.displayName.trim().isEmpty
+              ? '?'
+              : member.displayName.trim()[0].toUpperCase();
 
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: Color(0xFFD8E4EB),
-        shape: BoxShape.circle,
-      ),
-      child: Text(
-        initial,
-        style: const TextStyle(
-          color: kChatAccentColor,
-          fontSize: 12,
-          fontWeight: FontWeight.w800,
-        ),
+          return Container(
+            width: size,
+            height: size,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              color: Color(0xFFD8E4EB),
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              initial,
+              style: const TextStyle(
+                color: kChatAccentColor,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1257,7 +1235,7 @@ class _DangerZoneSection extends StatelessWidget {
                     _ConversationManagementScreenState._dangerColor,
                 disabledBackgroundColor:
                     _ConversationManagementScreenState._dangerColor
-                        .withOpacity(0.55),
+                        .withValues(alpha: 0.55),
                 foregroundColor: Colors.white,
                 elevation: 0,
                 textStyle: const TextStyle(

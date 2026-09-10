@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../widgets/chat_list_item.dart';
-import 'profile_screen.dart';
+import '../widgets/current_user_avatar.dart';
 import 'chat_detail_screen.dart';
-import 'new_conversation.dart';
+import 'new_conversation_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -15,7 +15,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final ChatService _service = LocalChatService();
+  final ChatService _service = ChatService();
   late Future<ChatData> _chatDataFuture;
 
   int _selectedFilter = 0;
@@ -33,6 +33,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _service.dispose();
     super.dispose();
   }
 
@@ -42,24 +43,28 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  void _openChatDetails(ChatConversation chat) {
-    // ignore: avoid_print
-    print('Tapped chat: ${chat.name}'); // temporary debug
-    Navigator.push(
+  Future<void> _openChatDetails(ChatConversation chat) async {
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => ChatDetailScreen(chat: chat),
       ),
     );
+    if (!mounted) return;
+    _retryLoad();
   }
 
-  void _openNewConversation() {
-    Navigator.push(
+  Future<void> _openNewConversation() async {
+    final created = await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => const NewConversationScreen(),
       ),
     );
+    if (!mounted) return;
+    if (created != null) {
+      _retryLoad();
+    }
   }
 
   List<ChatConversation> _applyFilters(List<ChatConversation> all) {
@@ -111,24 +116,9 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             onPressed: () {},
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0, left: 4.0),
-            child: ClipOval(
-              child: InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const ProfileScreen(),
-                    ),
-                  );
-                },
-                child: const CircleAvatar(
-                  radius: 18,
-                  backgroundImage: AssetImage('assets/images/avatar.jpg'),
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(right: 16.0, left: 4.0),
+            child: CurrentUserAvatar(radius: 18),
           ),
         ],
       ),
@@ -280,7 +270,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
                 final all = snapshot.data?.conversations ?? [];
 
-                final filtered = _applyFilters(all)
+                final filtered = List<ChatConversation>.from(_applyFilters(all))
                   ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
                 if (filtered.isEmpty) {

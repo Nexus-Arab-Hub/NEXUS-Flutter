@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
@@ -12,7 +13,6 @@ import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
 import '../widgets/conversation_search_bar.dart';
 import 'conversation_management.dart';
-import 'profile_screen.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final ChatConversation chat;
@@ -27,13 +27,7 @@ class ChatDetailScreen extends StatefulWidget {
 }
 
 class _ChatDetailScreenState extends State<ChatDetailScreen> {
-  static const String _currentUserId = MockConversationMessages.currentUserId;
-  static const String _currentUsername =
-      MockConversationMessages.currentUsername;
-  static const String _currentDisplayName =
-      MockConversationMessages.currentDisplayName;
-
-  final ChatService _service = LocalChatService();
+  final ChatService _service = ChatService();
 
   final TextEditingController _messageController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
@@ -48,10 +42,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   final AudioPlayer _audioPlayer = AudioPlayer();
 
   StreamSubscription<void>? _playerCompleteSubscription;
+  StreamSubscription<Map<String, dynamic>>? _frameSubscription;
   Timer? _mockPlaybackTimer;
   Timer? _recordingTimer;
 
   List<ChatMessage> _messages = [];
+  late ChatConversation _chat;
+
+  String _currentUserId = '';
+  final String _currentUsername = '';
+  String _currentDisplayName = '';
 
   bool _isLoading = true;
   String? _errorMessage;
@@ -70,9 +70,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   int _localMessageCounter = 0;
 
+  Uint8List? _headerPhoto;
+  List<Uint8List> _headerMemberPhotos = [];
+
   @override
   void initState() {
     super.initState();
+    _chat = widget.chat;
 
     _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((_) {
       if (mounted) {
@@ -94,6 +98,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     _mockPlaybackTimer?.cancel();
     _recordingTimer?.cancel();
     _playerCompleteSubscription?.cancel();
+    _frameSubscription?.cancel();
 
     if (_isRecording) {
       _audioRecorder.stop();
@@ -101,6 +106,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     _audioRecorder.dispose();
     _audioPlayer.dispose();
+    _service.dispose();
 
     super.dispose();
   }
@@ -112,7 +118,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     });
 
     try {
-      final messages = await _service.fetchConversationMessages(widget.chat);
+      _currentUserId = await _service.getCurrentUserId() ?? '';
+      if (_currentUserId.isNotEmpty) {
+        final info = await _service.getUserPublicInfo(_currentUserId);
+        _currentDisplayName = info.name ?? '';
+      }
+
+      try {
+        _chat = await _service.getConversation(widget.chat.id);
+      } catch (_) {
+        _chat = widget.chat;
+      }
+
+      await _frameSubscription?.cancel();
+      _frameSubscription = _service.frames.listen(_onFrame);
+
+      final messages = await _service.fetchConversationMessages(_chat);
 
       if (!mounted) return;
 
@@ -121,7 +142,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         _isLoading = false;
       });
 
+      _ackLatestRead();
       _scrollToBottom();
+      _loadHeaderPhotos();
     } catch (e) {
       if (!mounted) return;
 
@@ -132,6 +155,206 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             : 'Failed to load conversation messages.';
       });
     }
+  }
+
+  void _onFrame(Map<String, dynamic> frame) {
+    final type = (frame['type'] ?? '').toString();
+
+    switch (type) {
+      case 'SEND_ACK':
+        _onSendAck(frame);
+        break;
+      case 'PUSH_MESSAGE':
+        _onPushMessage(frame);
+        break;
+      case 'MESSAGE_DELETED':
+        _onMessageDeleted(frame);
+        break;
+      case 'MESSAGE_DELIVERED':
+        _onReceipt(frame, ChatMessageStatus.delivered);
+        break;
+      case 'MESSAGE_READ':
+        _onReceipt(frame, ChatMessageStatus.read);
+        break;
+      case 'CONVERSATION_UPDATED':
+        _onConversationUpdated(frame);
+        break;
+      case 'CONVERSATION_DELETED':
+        _service.ackConversationUpdate(
+          (frame['conversation_id'] ?? frame['conversationId'] ?? _chat.id)
+              .toString(),
+        );
+        if (mounted) Navigator.maybePop(context);
+        break;
+      case 'ERROR':
+        final message =
+            (frame['message'] ?? frame['code'] ?? 'Chat error').toString();
+        _showSnackBar(message);
+        break;
+    }
+  }
+
+  void _onSendAck(Map<String, dynamic> frame) {
+    final localId = (frame['local_id'] ?? frame['localId'] ?? '').toString();
+    final status = (frame['status'] ?? '').toString().toUpperCase();
+    final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
+    final failed = status == 'FAILED';
+
+    final index = _messages.indexWhere((item) => item.localId == localId);
+    if (index == -1) return;
+
+    setState(() {
+      _messages[index] = _messages[index].copyWith(
+        status: failed ? ChatMessageStatus.failed : ChatMessageStatus.sent,
+        seqId: seqId ?? _messages[index].seqId,
+      );
+    });
+  }
+
+  void _onPushMessage(Map<String, dynamic> frame) {
+    final incoming = _service.messageFromWs(
+      frame,
+      currentUserId: _currentUserId,
+    );
+
+    if (incoming.conversationId.isNotEmpty &&
+        incoming.conversationId != _chat.id) {
+      return;
+    }
+
+    final existing = _messages.indexWhere(
+      (item) =>
+          item.localId == incoming.localId ||
+          (incoming.seqId != null && item.seqId == incoming.seqId),
+    );
+
+    if (existing != -1) {
+      setState(() {
+        _messages[existing] = _messages[existing].copyWith(
+          seqId: incoming.seqId ?? _messages[existing].seqId,
+          status: ChatMessageStatus.sent,
+          text: (incoming.text ?? '').isEmpty
+              ? _messages[existing].text
+              : incoming.text,
+        );
+      });
+    } else {
+      setState(() {
+        _messages.add(incoming);
+      });
+      _scrollToBottom();
+      _resolveSenderName(incoming);
+    }
+
+    final seqId = incoming.seqId;
+    if (seqId != null && !incoming.isMe) {
+      _service.ackDelivery(conversationId: _chat.id, seqId: seqId);
+      _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
+    }
+  }
+
+  Future<void> _resolveSenderName(ChatMessage message) async {
+    if (message.senderName.isNotEmpty || message.senderId.isEmpty) return;
+    final names = await _service.getUserNamesBatch([message.senderId]);
+    final name = names[message.senderId];
+    if (!mounted || name == null || name.trim().isEmpty) return;
+
+    setState(() {
+      _messages = _messages
+          .map(
+            (item) => item.senderId == message.senderId
+                ? item.copyWith(senderName: name)
+                : item,
+          )
+          .toList();
+    });
+  }
+
+  void _onMessageDeleted(Map<String, dynamic> frame) {
+    final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
+    if (seqId == null) return;
+
+    setState(() {
+      _messages = _messages.map((message) {
+        if (message.seqId != seqId) return message;
+        return message.copyWith(
+          isDeleted: true,
+          kind: ChatMessageKind.deleted,
+          text: '',
+        );
+      }).toList();
+    });
+
+    _service.ackDelete(conversationId: _chat.id, seqId: seqId);
+  }
+
+  void _onReceipt(Map<String, dynamic> frame, ChatMessageStatus status) {
+    final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
+    if (seqId == null) return;
+
+    setState(() {
+      _messages = _messages.map((message) {
+        if (!message.isMe || message.seqId == null || message.seqId! > seqId) {
+          return message;
+        }
+        if (message.status == ChatMessageStatus.read) return message;
+        if (status == ChatMessageStatus.delivered &&
+            message.status == ChatMessageStatus.read) {
+          return message;
+        }
+        return message.copyWith(status: status);
+      }).toList();
+    });
+  }
+
+  void _onConversationUpdated(Map<String, dynamic> frame) {
+    try {
+      final updated = ChatConversation.fromJson(frame);
+      if (updated.id.isEmpty || updated.id != _chat.id) {
+        _service.ackConversationUpdate(_chat.id);
+        return;
+      }
+      setState(() => _chat = updated);
+      _service.ackConversationUpdate(_chat.id);
+      _loadHeaderPhotos();
+    } catch (_) {
+      _service.ackConversationUpdate(_chat.id);
+    }
+  }
+
+  void _ackLatestRead() {
+    var maxSeq = 0;
+    for (final message in _messages) {
+      final seq = message.seqId;
+      if (seq != null && seq > maxSeq) maxSeq = seq;
+    }
+    if (maxSeq > 0) {
+      _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
+    }
+  }
+
+  Future<void> _loadHeaderPhotos() async {
+    final ids = _chat.members
+        .map((m) => m.userId)
+        .where((id) => id.isNotEmpty && id != _currentUserId)
+        .toList();
+
+    if (ids.isEmpty) return;
+
+    if (_chat.type == ChatType.direct) {
+      final bytes = await _service.fetchUserAvatarBytes(ids.first);
+      if (!mounted) return;
+      setState(() => _headerPhoto = bytes);
+      return;
+    }
+
+    final photos = <Uint8List>[];
+    for (final id in ids.take(2)) {
+      final bytes = await _service.fetchUserAvatarBytes(id);
+      if (bytes != null && bytes.isNotEmpty) photos.add(bytes);
+    }
+    if (!mounted) return;
+    setState(() => _headerMemberPhotos = photos);
   }
 
   List<ChatMessage> get _matchedMessages {
@@ -270,15 +493,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     setState(() => _replyingTo = null);
   }
 
-  void _sendTextMessage() {
+  Future<void> _sendTextMessage() async {
     final text = _messageController.text.trim();
 
     if (text.isEmpty) return;
 
+    final reply = _replyingTo;
+
     final newMessage = ChatMessage(
       localId: _newLocalUuid(),
       clientLabel: _newClientLabel('reply_'),
-      conversationId: widget.chat.id,
+      conversationId: _chat.id,
       senderId: _currentUserId,
       senderName: _currentDisplayName,
       senderUsername: _currentUsername,
@@ -286,7 +511,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       isMe: true,
       kind: ChatMessageKind.text,
       text: text,
-      replyTo: _replyingTo,
+      replyTo: reply,
       status: ChatMessageStatus.pending,
       seqId: null,
       createdAt: DateTime.now(),
@@ -299,43 +524,37 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     });
 
     _scrollToBottom();
+
+    try {
+      await _service.sendTextMessage(
+        localId: newMessage.localId,
+        conversationId: _chat.id,
+        text: text,
+        repliedToSeqId: reply?.seqId,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final index = _messages.indexWhere(
+        (item) => item.localId == newMessage.localId,
+      );
+      if (index == -1) return;
+      setState(() {
+        _messages[index] = _messages[index].copyWith(
+          status: ChatMessageStatus.failed,
+        );
+      });
+      _showSnackBar(
+        e is ChatServiceException ? e.message : 'Could not send the message.',
+      );
+    }
   }
 
   void _addMockAttachmentUpload() {
     if (_isRecording) return;
 
-    final index = _localMessageCounter + 1;
-
-    final attachmentMessage = ChatMessage(
-      localId: _newLocalUuid(),
-      clientLabel: _newClientLabel('att_'),
-      conversationId: widget.chat.id,
-      senderId: _currentUserId,
-      senderName: _currentDisplayName,
-      senderUsername: _currentUsername,
-      senderAvatar: 'assets/images/avatar.jpg',
-      isMe: true,
-      kind: ChatMessageKind.attachment,
-      attachment: ChatAttachment(
-        assetId: 'pending_upload_mock_$index',
-        fileName: 'mock_attachment_$index.pdf',
-        mimeType: 'application/pdf',
-        sizeBytes: 820000,
-        uploadProgress: 0.36,
-        uploadState: ChatUploadState.uploading,
-      ),
-      replyTo: _replyingTo,
-      status: ChatMessageStatus.pending,
-      seqId: null,
-      createdAt: DateTime.now(),
+    _showSnackBar(
+      'File messages need an uploaded asset_id. Chat file upload is not wired yet.',
     );
-
-    setState(() {
-      _messages.add(attachmentMessage);
-      _replyingTo = null;
-    });
-
-    _scrollToBottom();
   }
 
   Future<void> _startRecording() async {
@@ -450,7 +669,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final voiceMessage = ChatMessage(
       localId: _newLocalUuid(),
       clientLabel: _newClientLabel('voice_'),
-      conversationId: widget.chat.id,
+      conversationId: _chat.id,
       senderId: _currentUserId,
       senderName: _currentDisplayName,
       senderUsername: _currentUsername,
@@ -459,10 +678,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       kind: ChatMessageKind.voice,
       text: '',
       attachment: ChatAttachment(
-        // Local-only placeholder.
-        // This is NOT the final backend asset_id.
-        // After the Assets Service upload endpoint is provided,
-        // this should be replaced by the returned asset_id.
         assetId: 'local_file:$path',
         fileName: path.split('/').last,
         mimeType: 'audio/mp4',
@@ -483,27 +698,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     });
 
     _scrollToBottom();
-    _prepareRecordedVoiceForFutureUpload(voiceMessage, path);
-  }
-
-  void _prepareRecordedVoiceForFutureUpload(
-    ChatMessage message,
-    String localFilePath,
-  ) {
-    final futureWsFrame = {
-      'type': 'SEND_MESSAGE',
-      'local_id': message.localId,
-      'conversation_id': message.conversationId,
-      'text': '',
-      'asset_id': '<asset_id_from_assets_service>',
-    };
-
-    debugPrint('Voice recording staged locally: $localFilePath');
-    debugPrint('Waiting for real Assets Service endpoint before upload.');
-    debugPrint('Future WebSocket frame after upload: $futureWsFrame');
-
     _showSnackBar(
-      'Voice recorded. Upload will be connected after the Assets endpoint is provided.',
+      'Voice recorded. SEND_MESSAGE with asset_id will be connected after chat file upload is provided.',
     );
   }
 
@@ -554,92 +750,113 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
-  void _retryMessage(ChatMessage message) {
+  Future<void> _retryMessage(ChatMessage message) async {
     final index = _messages.indexWhere(
       (item) => item.localId == message.localId,
     );
 
     if (index == -1) return;
 
-    final attachment = message.attachment;
-
-    final updatedAttachment = attachment?.copyWith(
-      uploadState: attachment.uploadState == ChatUploadState.failed
-          ? ChatUploadState.uploading
-          : attachment.uploadState,
-      uploadProgress: attachment.uploadState == ChatUploadState.failed
-          ? 0
-          : attachment.uploadProgress,
-    );
+    if (message.kind != ChatMessageKind.text) {
+      _showSnackBar(
+        'Voice and files need an uploaded asset_id before they can be sent.',
+      );
+      return;
+    }
 
     setState(() {
-      _messages[index] = message.copyWith(
-        status: ChatMessageStatus.pending,
-        attachment: updatedAttachment,
-      );
+      _messages[index] = message.copyWith(status: ChatMessageStatus.pending);
     });
 
-    if (message.kind == ChatMessageKind.voice) {
+    try {
+      await _service.sendTextMessage(
+        localId: message.localId,
+        conversationId: _chat.id,
+        text: message.text ?? '',
+        repliedToSeqId: message.replyTo?.seqId,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _messages[index] = _messages[index].copyWith(
+          status: ChatMessageStatus.failed,
+        );
+      });
+    }
+  }
+
+  Future<void> _retryAllPending() async {
+    final failed = _messages
+        .where(
+          (message) =>
+              message.status == ChatMessageStatus.failed &&
+              message.kind == ChatMessageKind.text,
+        )
+        .toList();
+
+    if (failed.isEmpty) return;
+
+    setState(() {
+      _messages = _messages.map((message) {
+        if (message.status != ChatMessageStatus.failed ||
+            message.kind != ChatMessageKind.text) {
+          return message;
+        }
+        return message.copyWith(status: ChatMessageStatus.pending);
+      }).toList();
+    });
+
+    try {
+      await _service.sendBatch(
+        failed
+            .map(
+              (message) => {
+                'local_id': message.localId,
+                'conversation_id': _chat.id,
+                'text': message.text ?? '',
+                if (message.replyTo?.seqId != null)
+                  'replied_to_seq_id': message.replyTo!.seqId,
+              },
+            )
+            .toList(),
+      );
+    } catch (e) {
       _showSnackBar(
-        'Voice retry staged. Real upload will be connected after the Assets endpoint is provided.',
+        e is ChatServiceException ? e.message : 'Could not retry messages.',
       );
     }
   }
 
-  void _retryAllPending() {
-    setState(() {
-      _messages = _messages.map((message) {
-        if (message.status != ChatMessageStatus.failed) {
-          return message;
-        }
-
-        final attachment = message.attachment;
-
-        return message.copyWith(
-          status: ChatMessageStatus.pending,
-          attachment: attachment?.copyWith(
-            uploadState: attachment.uploadState == ChatUploadState.failed
-                ? ChatUploadState.uploading
-                : attachment.uploadState,
-            uploadProgress: attachment.uploadState == ChatUploadState.failed
-                ? 0
-                : attachment.uploadProgress,
-          ),
-        );
-      }).toList();
-    });
-
-    _showSnackBar(
-      'Failed messages moved back to pending mock state.',
-    );
-  }
-
-  void _openProfile() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const ProfileScreen(),
-      ),
-    );
-  }
-
-  void _openConversationManagement() {
-    Navigator.push(
+  Future<void> _openConversationManagement() async {
+    final deleted = await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => ConversationManagementScreen(
-          chat: widget.chat,
-
-          /// Mock role for UI testing.
-          ///
-          /// Change this value to test role-based UI:
-          /// ConversationRole.admin
-          /// ConversationRole.moderator
-          /// ConversationRole.member
-          currentUserRole: ConversationRole.admin,
+          chat: _chat,
+          currentUserRole: _myRole(),
         ),
       ),
     );
+
+    if (!mounted) return;
+    if (deleted == true) {
+      Navigator.maybePop(context);
+      return;
+    }
+
+    try {
+      final updated = await _service.getConversation(_chat.id);
+      if (!mounted) return;
+      setState(() => _chat = updated);
+      _loadHeaderPhotos();
+    } catch (_) {}
+  }
+
+  ConversationRole _myRole() {
+    for (final member in _chat.members) {
+      if (member.userId == _currentUserId) return member.role;
+    }
+    return ConversationRole.member;
   }
 
   void _showSnackBar(String message) {
@@ -698,33 +915,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             ),
             tooltip: 'Search conversation',
           ),
-          IconButton(
-            onPressed: _openConversationManagement,
-            icon: const Icon(
-              Icons.info_outline_rounded,
-              color: Color(0xFF1A1C1E),
-              size: 21,
-            ),
-            tooltip: 'Conversation information',
-          ),
           Padding(
-            padding: const EdgeInsets.only(right: 14, left: 4),
-            child: InkWell(
-              onTap: _openProfile,
-              borderRadius: BorderRadius.circular(18),
-              child: Container(
-                width: 34,
-                height: 34,
-                decoration: const BoxDecoration(
-                  color: kChatAccentColor,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.person_rounded,
-                  color: Colors.white,
-                  size: 18,
-                ),
+            padding: const EdgeInsets.only(right: 8),
+            child: IconButton(
+              onPressed: _openConversationManagement,
+              icon: const Icon(
+                Icons.info_outline_rounded,
+                color: Color(0xFF1A1C1E),
+                size: 21,
               ),
+              tooltip: 'Conversation information',
             ),
           ),
         ],
@@ -867,23 +1067,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   Widget _buildHeaderTitle() {
-    final subtitle = widget.chat.type == ChatType.group
-        ? 'Group chat'
-        : widget.chat.isOnline
-            ? 'Online'
-            : 'Offline';
-
-    final subtitleColor =
-        widget.chat.type == ChatType.direct && widget.chat.isOnline
-            ? Colors.green.shade800
-            : const Color(0xFF556066);
+    final subtitle =
+        _chat.type == ChatType.group ? 'Group chat' : 'Direct chat';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          widget.chat.name.isEmpty ? 'Advanced Algorithms WG' : widget.chat.name,
+          _chat.name.isEmpty ? 'Conversation' : _chat.name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
@@ -897,8 +1089,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           subtitle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: subtitleColor,
+          style: const TextStyle(
+            color: Color(0xFF556066),
             fontWeight: FontWeight.w500,
             fontSize: 11,
           ),
@@ -908,8 +1100,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   Widget _buildHeaderAvatar() {
-    if (widget.chat.type == ChatType.group &&
-        widget.chat.memberAvatars.isNotEmpty) {
+    if (_chat.type == ChatType.group && _headerMemberPhotos.isNotEmpty) {
       return SizedBox(
         width: 42,
         height: 36,
@@ -918,12 +1109,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           children: [
             Positioned(
               left: 0,
-              child: _buildAvatarImage(
-                widget.chat.memberAvatars[0],
-                radius: 18,
-              ),
+              child: _buildPhoto(_headerMemberPhotos[0], radius: 18),
             ),
-            if (widget.chat.memberAvatars.length > 1)
+            if (_headerMemberPhotos.length > 1)
               Positioned(
                 left: 16,
                 child: Container(
@@ -934,10 +1122,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                       width: 2,
                     ),
                   ),
-                  child: _buildAvatarImage(
-                    widget.chat.memberAvatars[1],
-                    radius: 18,
-                  ),
+                  child: _buildPhoto(_headerMemberPhotos[1], radius: 18),
                 ),
               ),
           ],
@@ -945,56 +1130,49 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       );
     }
 
-    return _buildAvatarImage(widget.chat.avatarUrl, radius: 18);
+    return _buildPhoto(_headerPhoto, radius: 18);
   }
 
-  Widget _buildAvatarImage(String path, {required double radius}) {
-    if (path.trim().isEmpty) {
-      return _avatarFallback(radius);
-    }
-
+  Widget _buildPhoto(Uint8List? bytes, {required double radius}) {
     final size = radius * 2;
 
-    if (path.startsWith('http://') || path.startsWith('https://')) {
+    if (bytes != null && bytes.isNotEmpty) {
       return ClipOval(
-        child: Image.network(
-          path,
+        child: Image.memory(
+          bytes,
           width: size,
           height: size,
           fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) {
-            return _avatarFallback(radius);
-          },
+          errorBuilder: (context, error, stackTrace) => _avatarFallback(size),
         ),
       );
     }
 
+    return _avatarFallback(size);
+  }
+
+  Widget _avatarFallback(double size) {
     return ClipOval(
       child: Image.asset(
-        path,
+        'assets/images/avatar.jpg',
         width: size,
         height: size,
         fit: BoxFit.cover,
-        cacheWidth: (size * 2).round(),
         errorBuilder: (context, error, stackTrace) {
-          return _avatarFallback(radius);
+          return Container(
+            width: size,
+            height: size,
+            decoration: const BoxDecoration(
+              color: Color(0xFFD8E4EB),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.person_rounded,
+              color: kChatAccentColor,
+              size: size / 2,
+            ),
+          );
         },
-      ),
-    );
-  }
-
-  Widget _avatarFallback(double radius) {
-    return Container(
-      width: radius * 2,
-      height: radius * 2,
-      decoration: const BoxDecoration(
-        color: Color(0xFFD8E4EB),
-        shape: BoxShape.circle,
-      ),
-      child: Icon(
-        Icons.person_rounded,
-        color: kChatAccentColor,
-        size: radius,
       ),
     );
   }
