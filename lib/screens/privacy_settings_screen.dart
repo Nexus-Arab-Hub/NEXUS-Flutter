@@ -35,7 +35,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   int _avatarVisibility = 0;
   int _phoneVisibility = 2;
   int _emailVisibility = 1;
-  int _lastSeenVisibility = 3;
 
   bool _readReceiptsEnabled = true;
   bool _findByUsername = false;
@@ -96,6 +95,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
 
     try {
       final settings = await _userService.getPrivacySettings();
+      PrivacySettingsStore.update(settings);
 
       if (!mounted) return;
 
@@ -103,7 +103,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
         _avatarVisibility = settings.avatarVisibility;
         _phoneVisibility = settings.phoneVisibility;
         _emailVisibility = settings.emailVisibility;
-        _lastSeenVisibility = settings.lastSeenVisibility;
         _readReceiptsEnabled = settings.readReceiptsEnabled;
         _findByUsername = settings.findByUsername;
 
@@ -154,28 +153,38 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     });
 
     try {
+      final current = PrivacySettingsStore.current ??
+          PrivacySettings(
+            avatarVisibility: _avatarVisibility,
+            phoneVisibility: _phoneVisibility,
+            emailVisibility: _emailVisibility,
+            lastSeenVisibility: 3,
+            readReceiptsEnabled: _readReceiptsEnabled,
+            findByUsername: _findByUsername,
+          );
+
+      PrivacySettings updated = current;
       switch (fieldKey) {
         case 'avatar':
           await _userService.updatePrivacySettings(
             avatarVisibility: newValue,
           );
+          updated = current.copyWith(avatarVisibility: newValue);
           break;
         case 'phone':
           await _userService.updatePrivacySettings(
             phoneVisibility: newValue,
           );
+          updated = current.copyWith(phoneVisibility: newValue);
           break;
         case 'email':
           await _userService.updatePrivacySettings(
             emailVisibility: newValue,
           );
-          break;
-        case 'lastSeen':
-          await _userService.updatePrivacySettings(
-            lastSeenVisibility: newValue,
-          );
+          updated = current.copyWith(emailVisibility: newValue);
           break;
       }
+      PrivacySettingsStore.update(updated);
     } on UserServiceException catch (e) {
       if (!mounted) return;
 
@@ -217,18 +226,32 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     });
 
     try {
+      final current = PrivacySettingsStore.current ??
+          PrivacySettings(
+            avatarVisibility: _avatarVisibility,
+            phoneVisibility: _phoneVisibility,
+            emailVisibility: _emailVisibility,
+            lastSeenVisibility: 3,
+            readReceiptsEnabled: _readReceiptsEnabled,
+            findByUsername: _findByUsername,
+          );
+
+      PrivacySettings updated = current;
       switch (fieldKey) {
         case 'readReceipts':
           await _userService.updatePrivacySettings(
             readReceiptsEnabled: newValue,
           );
+          updated = current.copyWith(readReceiptsEnabled: newValue);
           break;
         case 'findByUsername':
           await _userService.updatePrivacySettings(
             findByUsername: newValue,
           );
+          updated = current.copyWith(findByUsername: newValue);
           break;
       }
+      PrivacySettingsStore.update(updated);
     } on UserServiceException catch (e) {
       if (!mounted) return;
 
@@ -490,28 +513,13 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   title: 'Email Address',
                   fieldKey: 'email',
                   value: _emailVisibility,
+                  isLast: true,
                   onChanged: (value) {
                     _updateVisibility(
                       fieldKey: 'email',
                       newValue: value,
                       previousValue: _emailVisibility,
                       applyLocally: (v) => _emailVisibility = v,
-                    );
-                  },
-                ),
-                _buildDivider(),
-                _buildVisibilityTile(
-                  icon: Icons.access_time_rounded,
-                  title: 'Last Seen',
-                  fieldKey: 'lastSeen',
-                  value: _lastSeenVisibility,
-                  isLast: true,
-                  onChanged: (value) {
-                    _updateVisibility(
-                      fieldKey: 'lastSeen',
-                      newValue: value,
-                      previousValue: _lastSeenVisibility,
-                      applyLocally: (v) => _lastSeenVisibility = v,
                     );
                   },
                 ),

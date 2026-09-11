@@ -24,7 +24,7 @@ class ConversationManagementScreen extends StatefulWidget {
 class _ConversationManagementScreenState
     extends State<ConversationManagementScreen> {
   static const Color _backgroundColor = Color(0xFFFAF9FC);
-  static const Color _sectionColor = Color(0xFFF4F4F6);
+  static const Color _sectionColor = Color(0xFFE5E7EB);
   static const Color _fieldColor = Color(0xFFEFEFF1);
   static const Color _textColor = Color(0xFF171A1C);
   static const Color _mutedTextColor = Color(0xFF5D656B);
@@ -709,16 +709,16 @@ class _DirectContactInfoSection extends StatelessWidget {
           if (_hasBio || _hasEmail) const SizedBox(height: 18),
           if (_hasBio)
             _DirectInfoRow(
-              icon: Icons.info_outline_rounded,
-              label: 'Bio',
+              icon: Icons.back_hand_outlined,
+              label: 'Bio :',
               value: bio,
               maxLines: 4,
             ),
-          if (_hasBio && _hasEmail) const SizedBox(height: 8),
+          if (_hasBio && _hasEmail) const SizedBox(height: 7),
           if (_hasEmail)
             _DirectInfoRow(
               icon: Icons.email_outlined,
-              label: 'Email  ',
+              label: 'Email :',
               value: email,
             ),
         ],
@@ -1869,7 +1869,7 @@ class _SectionContainer extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: _ConversationManagementScreenState._sectionColor,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: child,
     );

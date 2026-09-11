@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'token_storage.dart';
@@ -990,5 +991,81 @@ class PrivacySettings {
     }
 
     return false;
+  }
+
+  PrivacySettings copyWith({
+    int? avatarVisibility,
+    int? phoneVisibility,
+    int? emailVisibility,
+    int? lastSeenVisibility,
+    bool? readReceiptsEnabled,
+    bool? findByUsername,
+  }) {
+    return PrivacySettings(
+      avatarVisibility: avatarVisibility ?? this.avatarVisibility,
+      phoneVisibility: phoneVisibility ?? this.phoneVisibility,
+      emailVisibility: emailVisibility ?? this.emailVisibility,
+      lastSeenVisibility: lastSeenVisibility ?? this.lastSeenVisibility,
+      readReceiptsEnabled: readReceiptsEnabled ?? this.readReceiptsEnabled,
+      findByUsername: findByUsername ?? this.findByUsername,
+    );
+  }
+}
+
+// ============================================================
+// PRIVACY SETTINGS STORE
+// Shared in-memory store and notifier connecting user privacy choices
+// directly to Chat, Profile, and other parts of the application.
+// ============================================================
+
+class PrivacySettingsStore {
+  static PrivacySettings? _current;
+  static bool _loading = false;
+
+  static final ValueNotifier<PrivacySettings?> notifier = ValueNotifier(null);
+
+  static PrivacySettings? get current => _current;
+
+  static bool get readReceiptsEnabled => _current?.readReceiptsEnabled ?? true;
+
+  static bool get isAvatarNobody => (_current?.avatarVisibility ?? 0) == 3;
+
+  static bool get isPhoneNobody => (_current?.phoneVisibility ?? 0) == 3;
+
+  static bool get isEmailNobody => (_current?.emailVisibility ?? 0) == 3;
+
+  static Future<PrivacySettings> ensureLoaded({bool force = false}) async {
+    if (_current != null && !force) return _current!;
+    if (_loading && _current != null) return _current!;
+    _loading = true;
+
+    final users = UserService();
+    try {
+      final settings = await users.getPrivacySettings();
+      _current = settings;
+      notifier.value = settings;
+      return settings;
+    } catch (_) {
+      final fallback = _current ??
+          PrivacySettings(
+            avatarVisibility: 0,
+            phoneVisibility: 2,
+            emailVisibility: 1,
+            lastSeenVisibility: 3,
+            readReceiptsEnabled: true,
+            findByUsername: true,
+          );
+      _current = fallback;
+      notifier.value = fallback;
+      return fallback;
+    } finally {
+      _loading = false;
+      users.dispose();
+    }
+  }
+
+  static void update(PrivacySettings settings) {
+    _current = settings;
+    notifier.value = settings;
   }
 }
