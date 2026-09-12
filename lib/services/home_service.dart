@@ -1,7 +1,4 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
 
 import '../models/home_models.dart';
 import '../models/workspace_model.dart';
@@ -26,27 +23,17 @@ abstract class HomeService {
 
 /// ------------------------------------------------------------
 /// LOCAL SERVICE (Used while backend is NOT ready)
-/// Reads data from assets/data/home.json
 /// ------------------------------------------------------------
 class LocalHomeService implements HomeService {
   @override
   Future<HomeData> fetchHomeData() async {
-    try {
-      // Simulate network delay
-      await Future.delayed(const Duration(seconds: 1));
-
-      final jsonString =
-          await rootBundle.loadString('assets/data/home.json');
-
-      final Map<String, dynamic> json =
-          jsonDecode(jsonString) as Map<String, dynamic>;
-
-      return HomeData.fromJson(json);
-    } catch (e) {
-      throw HomeServiceException(
-        'Failed to load local mock data.\n$e',
-      );
-    }
+    return HomeData(
+      userName: 'Student',
+      avatarUrl: '',
+      hasUnreadNotifications: false,
+      upcomingDeadlines: const [],
+      announcements: const [],
+    );
   }
 }
 

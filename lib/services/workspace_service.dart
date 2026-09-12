@@ -566,7 +566,7 @@ class WorkspaceService {
             body: jsonEncode({
               'title': title.trim(),
               'content': content.trim(),
-              if (materials != null) 'materials': materials,
+              'materials': ?materials,
             }),
           )
           .timeout(const Duration(seconds: 15));

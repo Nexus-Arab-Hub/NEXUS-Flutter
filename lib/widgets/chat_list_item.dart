@@ -26,15 +26,15 @@ class ChatListItem extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(16),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal:8, vertical: 10),
             decoration: BoxDecoration(
-              color: const Color(0xFFF4F4F6),
-              borderRadius: BorderRadius.circular(16),
+              color: const Color(0xFFE5E7EB),
+              borderRadius: BorderRadius.circular(13),
             ),
             child: Row(
               children: [
                 _ChatAvatar(chat: chat, photo: photo),
-                const SizedBox(width: 12),
+                const SizedBox(width: 16),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -46,7 +46,7 @@ class ChatListItem extends StatelessWidget {
                         style: const TextStyle(
                           color: Color(0xFF1A1C1E),
                           fontWeight: FontWeight.w700,
-                          fontSize: 15,
+                          fontSize: 16,
                         ),
                       ),
                       const SizedBox(height: 3),

@@ -47,7 +47,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   StreamSubscription<void>? _playerCompleteSubscription;
   StreamSubscription<Map<String, dynamic>>? _frameSubscription;
-  Timer? _mockPlaybackTimer;
   Timer? _recordingTimer;
 
   List<ChatMessage> _messages = [];
@@ -99,7 +98,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     _searchFocusNode.dispose();
     _scrollController.dispose();
 
-    _mockPlaybackTimer?.cancel();
     _recordingTimer?.cancel();
     _playerCompleteSubscription?.cancel();
     _frameSubscription?.cancel();
@@ -892,7 +890,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     if (attachment == null) return;
 
     if (_playingVoiceMessageLocalId == message.localId) {
-      _mockPlaybackTimer?.cancel();
       await _audioPlayer.stop();
 
       if (mounted) {
@@ -902,7 +899,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       return;
     }
 
-    _mockPlaybackTimer?.cancel();
     await _audioPlayer.stop();
 
     if (!mounted) return;
