@@ -21,7 +21,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Material(
-        color: const Color(0xFFE5E7EB),
+        color: const Color(0xFFF4F3F6),
         borderRadius: BorderRadius.circular(24),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -53,19 +53,34 @@ class DetailedWorkspaceCard extends StatelessWidget {
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            const Icon(
-                              Icons.groups_rounded,
-                              size: 16,
-                              color: Color(0xFF7D0418),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '${workspace.studentsCount} '
-                              '${workspace.studentsCount == 1 ? 'Member' : 'Members'}',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: Color(0xFF7D0418),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFD8E4EB),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.groups_rounded,
+                                    size: 14,
+                                    color: Color(0xFF556066),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '${workspace.studentsCount} '
+                                    '${workspace.studentsCount == 1 ? 'Member' : 'Members'}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF556066),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -85,11 +100,12 @@ class DetailedWorkspaceCard extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: accent.badge,
                       borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.white, width: 2.5),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.08),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
+                          color: const Color(0xFF1D262E).withValues(alpha: 0.12),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
                         ),
                       ],
                     ),
@@ -113,11 +129,22 @@ class DetailedWorkspaceCard extends StatelessWidget {
 
     Widget fallback() {
       return Container(
-        color: accent.badge,
-        child: Icon(
-          accent.icon,
-          size: 48,
-          color: accent.iconColor.withValues(alpha: 0.35),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              accent.badge,
+              accent.badge.withValues(alpha: 0.55),
+            ],
+          ),
+        ),
+        child: Center(
+          child: Icon(
+            accent.icon,
+            size: 52,
+            color: accent.iconColor.withValues(alpha: 0.28),
+          ),
         ),
       );
     }
@@ -168,33 +195,83 @@ class _WorkspaceAccent {
   });
 }
 
+// Palette derived from the app's actual design tokens (secondary/tertiary
+// containers, error container, primary-fixed) instead of arbitrary grays —
+// every badge color here has a real counterpart in the design system.
 const _accentPalette = [
+  // Architecture / Design
   _WorkspaceAccent(
-    badge: Color(0xFFE4E4E7),
-    iconColor: Color(0xFF3F3F46),
-    icon: Icons.architecture,
+    badge: Color(0xFFDAE3EE), // tertiary-fixed
+    iconColor: Color(0xFF3F4851), // on-tertiary-fixed-variant
+    icon: Icons.architecture_rounded,
   ),
+  // Chemistry / Lab sciences
   _WorkspaceAccent(
-    badge: Color(0xFFD4E8EF),
+    badge: Color(0xFFD8E4EB), // secondary-container
     iconColor: Color(0xFF3E6472),
-    icon: Icons.science_outlined,
+    icon: Icons.science_rounded,
   ),
+  // Literature / Humanities
   _WorkspaceAccent(
-    badge: Color(0xFFFFDAD6),
-    iconColor: Color(0xFF7D0418),
+    badge: Color(0xFFFFDAD6), // error-container (also brand accent-adjacent)
+    iconColor: Color(0xFF7D0418), // primary
     icon: Icons.menu_book_rounded,
   ),
+  // Biology / Medicine
   _WorkspaceAccent(
     badge: Color(0xFFE4EEDC),
     iconColor: Color(0xFF3D5A3A),
-    icon: Icons.biotech_outlined,
+    icon: Icons.biotech_rounded,
   ),
+  // Math
   _WorkspaceAccent(
     badge: Color(0xFFE8DFF3),
     iconColor: Color(0xFF5B4570),
-    icon: Icons.functions,
+    icon: Icons.calculate_rounded,
+  ),
+  // Business / Economics
+  _WorkspaceAccent(
+    badge: Color(0xFFFFDAD8), // primary-fixed
+    iconColor: Color(0xFF8D1421), // on-primary-fixed-variant
+    icon: Icons.trending_up_rounded,
+  ),
+  // Language
+  _WorkspaceAccent(
+    badge: Color(0xFFEEEDF0), // surface-container
+    iconColor: Color(0xFF584140), // on-surface-variant
+    icon: Icons.translate_rounded,
+  ),
+  // History / Social studies
+  _WorkspaceAccent(
+    badge: Color(0xFFE3E2E5), // surface-container-highest
+    iconColor: Color(0xFF343D46), // tertiary
+    icon: Icons.account_balance_rounded,
   ),
 ];
+
+const _computerScienceAccent = _WorkspaceAccent(
+  badge: Color(0xFFD8E4EB),
+  iconColor: Color(0xFF2F4A6E),
+  icon: Icons.terminal_rounded,
+);
+
+const _physicsAccent = _WorkspaceAccent(
+  badge: Color(0xFFFFDAD6),
+  iconColor: Color(0xFF93000A), // on-error-container
+  icon: Icons.bolt_rounded,
+);
+
+const _artAccent = _WorkspaceAccent(
+  badge: Color(0xFFE8DFF3),
+  iconColor: Color(0xFF5B4570),
+  icon: Icons.palette_rounded,
+);
+
+const _musicAccent = _WorkspaceAccent(
+  badge: Color(0xFFDAE3EE),
+  iconColor: Color(0xFF3F4851),
+  icon: Icons.music_note_rounded,
+);
 
 _WorkspaceAccent workspaceAccentFor(WorkspaceModel workspace) {
   final haystack =
@@ -205,6 +282,7 @@ _WorkspaceAccent workspaceAccentFor(WorkspaceModel workspace) {
     'architect',
     'design studio',
     'draft',
+    'urban',
   ])) {
     return _accentPalette[0];
   }
@@ -218,24 +296,84 @@ _WorkspaceAccent workspaceAccentFor(WorkspaceModel workspace) {
     return _accentPalette[1];
   }
 
-  if (_matches(haystack, const ['physics', 'exam', 'reading'])) {
+  if (_matches(haystack, const [
+    'lit',
+    'english',
+    'reading',
+    'writing',
+    'poetry',
+  ])) {
     return _accentPalette[2];
   }
 
-  if (_matches(haystack, const ['bio', 'anatomy', 'med'])) {
+  if (_matches(haystack, const ['bio', 'anatomy', 'med', 'genetic'])) {
     return _accentPalette[3];
   }
 
-  if (_matches(haystack, const ['math', 'calculus', 'algebra'])) {
+  if (_matches(haystack, const [
+    'math',
+    'calculus',
+    'algebra',
+    'statistic',
+    'geometry',
+  ])) {
     return _accentPalette[4];
   }
 
-  if (_matches(haystack, const ['cs', 'computer', 'code', 'program'])) {
-    return const _WorkspaceAccent(
-      badge: Color(0xFFDDE7F5),
-      iconColor: Color(0xFF2F4A6E),
-      icon: Icons.computer_rounded,
-    );
+  if (_matches(haystack, const [
+    'business',
+    'econ',
+    'finance',
+    'market',
+    'account',
+  ])) {
+    return _accentPalette[5];
+  }
+
+  if (_matches(haystack, const [
+    'language',
+    'linguistic',
+    'french',
+    'spanish',
+    'arabic',
+    'german',
+  ])) {
+    return _accentPalette[6];
+  }
+
+  if (_matches(haystack, const [
+    'history',
+    'social',
+    'politic',
+    'geography',
+    'philosoph',
+  ])) {
+    return _accentPalette[7];
+  }
+
+  if (_matches(haystack, const [
+    'cs',
+    'computer',
+    'code',
+    'program',
+    'ai',
+    'software',
+    'data structur',
+    'algorithm',
+  ])) {
+    return _computerScienceAccent;
+  }
+
+  if (_matches(haystack, const ['physics', 'mechanic', 'thermo', 'quantum'])) {
+    return _physicsAccent;
+  }
+
+  if (_matches(haystack, const ['art', 'sculpture', 'photograph', 'drawing'])) {
+    return _artAccent;
+  }
+
+  if (_matches(haystack, const ['music', 'band', 'orchestra', 'sound'])) {
+    return _musicAccent;
   }
 
   final index = workspace.id.hashCode.abs() % _accentPalette.length;

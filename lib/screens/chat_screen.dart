@@ -163,185 +163,196 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          const SizedBox(height: 8),
-
-          // Search bar
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFD8E4EB),
-                borderRadius: BorderRadius.circular(14),
+      body: FutureBuilder<ChatData>(
+        future: _chatDataFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(
+                color: Color(0xFF7D0418),
               ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.search_rounded,
-                    size: 20,
-                    color: Color(0xFF556066),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchController,
-                      onChanged: (value) =>
-                          setState(() => _searchText = value),
-                      decoration: const InputDecoration(
-                        hintText: 'Search conversations...',
-                        hintStyle: TextStyle(
-                          color: Color(0xFF838786),
-                          fontSize: 13,
+            );
+          }
+
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.wifi_off_rounded,
+                      size: 40,
+                      color: Color(0xFF8C706F),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      snapshot.error is ChatServiceException
+                          ? (snapshot.error as ChatServiceException).message
+                          : 'Something went wrong.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF556066),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: _retryLoad,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF7D0418),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
                         ),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 12),
                       ),
+                      child: const Text('Retry'),
                     ),
-                  ),
-                  const Icon(
-                    Icons.tune_rounded,
-                    size: 18,
-                    color: Color(0xFF556066),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ),
+            );
+          }
 
-          const SizedBox(height: 12),
+          final all = snapshot.data?.conversations ?? [];
 
-          // Filter chips: All / Unread / Group
-          SizedBox(
-            height: 34,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: _filters.length,
-              itemBuilder: (context, index) {
-                final isSelected = _selectedFilter == index;
-                return GestureDetector(
-                  onTap: () => setState(() => _selectedFilter = index),
-                  child: Container(
-                    margin: const EdgeInsets.only(right: 80),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 6,
-                    ),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? const Color(0xFF7D0418)
-                          : const Color(0xFFD8E4EB),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      _filters[index],
-                      style: TextStyle(
-                        color: isSelected
-                            ? Colors.white
-                            : const Color.fromARGB(255, 81, 83, 82),
-                        fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.w500,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 8),
+          final filtered = List<ChatConversation>.from(_applyFilters(all))
+            ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
-          Expanded(
-            child: FutureBuilder<ChatData>(
-              future: _chatDataFuture,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(
-                    child: CircularProgressIndicator(
-                      color: Color(0xFF7D0418),
-                    ),
-                  );
-                }
+          return CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 8),
 
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.wifi_off_rounded,
-                            size: 40,
-                            color: Color(0xFF8C706F),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            snapshot.error is ChatServiceException
-                                ? (snapshot.error as ChatServiceException)
-                                    .message
-                                : 'Something went wrong.',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontSize: 13,
+                    // Search bar
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD8E4EB),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.search_rounded,
+                              size: 20,
                               color: Color(0xFF556066),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          ElevatedButton(
-                            onPressed: _retryLoad,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF7D0418),
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(20),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _searchController,
+                                onChanged: (value) =>
+                                    setState(() => _searchText = value),
+                                decoration: const InputDecoration(
+                                  hintText: 'Search conversations...',
+                                  hintStyle: TextStyle(
+                                    color: Color(0xFF838786),
+                                    fontSize: 13,
+                                  ),
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding:
+                                      EdgeInsets.symmetric(vertical: 12),
+                                ),
                               ),
                             ),
-                            child: const Text('Retry'),
-                          ),
-                        ],
+                            const Icon(
+                              Icons.tune_rounded,
+                              size: 18,
+                              color: Color(0xFF556066),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  );
-                }
 
-                final all = snapshot.data?.conversations ?? [];
+                    const SizedBox(height: 12),
 
-                final filtered = List<ChatConversation>.from(_applyFilters(all))
-                  ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-
-                if (filtered.isEmpty) {
-                  return const Center(
+                    // Filter chips: All / Unread / Group
+                    SizedBox(
+                      height: 34,
+                      child: ListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        itemCount: _filters.length,
+                        itemBuilder: (context, index) {
+                          final isSelected = _selectedFilter == index;
+                          return GestureDetector(
+                            onTap: () =>
+                                setState(() => _selectedFilter = index),
+                            child: Container(
+                              margin: const EdgeInsets.only(right: 80),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 6,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? const Color(0xFF7D0418)
+                                    : const Color(0xFFD8E4EB),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                _filters[index],
+                                style: TextStyle(
+                                  color: isSelected
+                                      ? Colors.white
+                                      : const Color.fromARGB(255, 81, 83, 82),
+                                  fontWeight: isSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.w500,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ),
+              ),
+              if (filtered.isEmpty)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
                     child: Text(
                       'No conversations found.',
                       style: TextStyle(color: Color(0xFF838786)),
                     ),
-                  );
-                }
-
-                return ListView(
+                  ),
+                )
+              else
+                SliverPadding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 20,
                     vertical: 8,
                   ),
-                  children: filtered
-                      .map(
-                        (c) => ChatListItem(
-                          chat: c,
-                          photo: _photoFor(c),
-                          onTap: () => _openChatDetails(c),
-                        ),
-                      )
-                      .toList(),
-                );
-              },
-            ),
-          ),
-        ],
+                  sliver: SliverList.builder(
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final c = filtered[index];
+                      return ChatListItem(
+                        chat: c,
+                        photo: _photoFor(c),
+                        onTap: () => _openChatDetails(c),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          );
+        },
       ),
       floatingActionButton: Tooltip(
         message: 'New Conversation',

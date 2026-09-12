@@ -15,7 +15,7 @@ class NewConversationScreen extends StatefulWidget {
 
 class _NewConversationScreenState extends State<NewConversationScreen> {
   static const Color _backgroundColor = Color(0xFFFAF9FC);
-  static const Color _surfaceColor = Color(0xFFF5F5F7);
+  static const Color _surfaceColor = Color(0xFFE5E7EB);
   static const Color _inputColor = Color(0xFFEFEFF1);
   static const Color _mutedTextColor = Color(0xFF6B7075);
   static const Color _hintTextColor = Color(0xFF9A9DA0);
@@ -1045,35 +1045,25 @@ class _UserAvatar extends StatelessWidget {
   }
 
   Widget _fallbackAvatar() {
-    return ClipOval(
-      child: Image.asset(
-        'assets/images/avatar.jpg',
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) {
-          final initial = user.displayName.trim().isEmpty
-              ? '?'
-              : user.displayName.trim()[0];
+    final initial = user.displayName.trim().isEmpty
+        ? '?'
+        : user.displayName.trim()[0];
 
-          return Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: Color(0xFFD8E4EB),
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              initial.toUpperCase(),
-              style: TextStyle(
-                color: kChatAccentColor,
-                fontSize: size * 0.38,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          );
-        },
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
+      ),
+      child: Text(
+        initial.toUpperCase(),
+        style: TextStyle(
+          color: kChatAccentColor,
+          fontSize: size * 0.38,
+          fontWeight: FontWeight.w800,
+        ),
       ),
     );
   }

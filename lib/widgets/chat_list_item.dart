@@ -225,30 +225,20 @@ class _ChatAvatar extends StatelessWidget {
   }
 
   Widget _fallback(double size) {
-    return ClipOval(
-      child: Image.asset(
-        'assets/images/avatar.jpg',
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) {
-          return Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: Color(0xFFD8E4EB),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              chat.type == ChatType.group
-                  ? Icons.groups_rounded
-                  : Icons.person_rounded,
-              color: kChatAccentColor,
-              size: size * 0.5,
-            ),
-          );
-        },
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(
+        chat.type == ChatType.group
+            ? Icons.groups_rounded
+            : Icons.person_rounded,
+        color: kChatAccentColor,
+        size: size * 0.5,
       ),
     );
   }

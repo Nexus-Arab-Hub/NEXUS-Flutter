@@ -251,7 +251,7 @@ class _MessageAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (hidePhoto) {
-      return _fallback(silhouette: true);
+      return _fallback();
     }
 
     if (photo != null && photo!.isNotEmpty) {
@@ -281,45 +281,19 @@ class _MessageAvatar extends StatelessWidget {
     return _fallback();
   }
 
-  Widget _fallback({bool silhouette = false}) {
-    if (silhouette) {
-      return Container(
-        width: _size,
-        height: _size,
-        decoration: const BoxDecoration(
-          color: Color(0xFFD8E4EB),
-          shape: BoxShape.circle,
-        ),
-        child: const Icon(
-          Icons.person_rounded,
-          color: kChatAccentColor,
-          size: 17,
-        ),
-      );
-    }
-
-    return ClipOval(
-      child: Image.asset(
-        'assets/images/avatar.jpg',
-        width: _size,
-        height: _size,
-        fit: BoxFit.cover,
-        cacheWidth: 60,
-        errorBuilder: (context, error, stackTrace) {
-          return Container(
-            width: _size,
-            height: _size,
-            decoration: const BoxDecoration(
-              color: Color(0xFFD8E4EB),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.person_rounded,
-              color: kChatAccentColor,
-              size: 17,
-            ),
-          );
-        },
+  Widget _fallback() {
+    return Container(
+      width: _size,
+      height: _size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
+      ),
+      child: const Icon(
+        Icons.person_rounded,
+        color: kChatAccentColor,
+        size: 17,
       ),
     );
   }

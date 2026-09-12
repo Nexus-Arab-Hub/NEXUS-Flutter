@@ -1489,13 +1489,13 @@ class _TaskCard extends StatelessWidget {
                   shape: BoxShape.circle,
                   border: Border.all(color: Colors.white, width: 1.5),
                 ),
-                child: ClipOval(
-                  child: Image.asset(
-                    'assets/images/avatar.jpg',
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const ColoredBox(
-                      color: Color(0xFFE3E2E5),
-                    ),
+                child: Container(
+                  color: const Color(0xFFD8E4EB),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.person_rounded,
+                    color: const Color(0xFF556066),
+                    size: size * 0.6,
                   ),
                 ),
               ),
@@ -2076,8 +2076,14 @@ class _CommentsSheetState extends State<_CommentsSheet> {
             backgroundColor: const Color(0xFFD8E4EB),
             backgroundImage: _photos[comment.userId.trim()] != null
                 ? MemoryImage(_photos[comment.userId.trim()]!)
-                : const AssetImage('assets/images/avatar.jpg')
-                    as ImageProvider,
+                : null,
+            child: _photos[comment.userId.trim()] == null
+                ? const Icon(
+                    Icons.person_rounded,
+                    color: Color(0xFF556066),
+                    size: 16,
+                  )
+                : null,
           ),
           const SizedBox(width: 10),
           Expanded(

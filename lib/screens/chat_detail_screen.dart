@@ -11,6 +11,7 @@ import 'package:record/record.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
@@ -121,6 +122,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     });
 
     try {
+      await PrivacySettingsStore.ensureLoaded();
       _currentUserId = await _service.getCurrentUserId() ?? '';
       if (_currentUserId.isNotEmpty) {
         final info = await _service.getUserPublicInfo(_currentUserId);
@@ -192,7 +194,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   /// Direct: other person's photo via Users GET + avatar download URL.
-  /// Group: no single partner photo. Fallback is avatar.jpg.
+  /// Group: no single partner photo. Fallback is default icon.
   Future<void> _loadHeaderPhoto() async {
     String? userId;
 
@@ -336,7 +338,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final seqId = incoming.seqId;
     if (seqId != null && !incoming.isMe) {
       _service.ackDelivery(conversationId: _chat.id, seqId: seqId);
-      _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
+      if (PrivacySettingsStore.readReceiptsEnabled) {
+        _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
+      }
     }
   }
 
@@ -379,17 +383,23 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
     if (seqId == null) return;
 
+    final effectiveStatus =
+        (!PrivacySettingsStore.readReceiptsEnabled &&
+                status == ChatMessageStatus.read)
+            ? ChatMessageStatus.delivered
+            : status;
+
     setState(() {
       _messages = _messages.map((message) {
         if (!message.isMe || message.seqId == null || message.seqId! > seqId) {
           return message;
         }
         if (message.status == ChatMessageStatus.read) return message;
-        if (status == ChatMessageStatus.delivered &&
+        if (effectiveStatus == ChatMessageStatus.delivered &&
             message.status == ChatMessageStatus.read) {
           return message;
         }
-        return message.copyWith(status: status);
+        return message.copyWith(status: effectiveStatus);
       }).toList();
     });
   }
@@ -411,6 +421,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _ackLatestRead() {
+    if (!PrivacySettingsStore.readReceiptsEnabled) return;
     var maxSeq = 0;
     for (final message in _messages) {
       final seq = message.seqId;
@@ -571,7 +582,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       senderId: _currentUserId,
       senderName: _currentDisplayName,
       senderUsername: _currentUsername,
-      senderAvatar: 'assets/images/avatar.jpg',
+      senderAvatar: '',
       isMe: true,
       kind: ChatMessageKind.text,
       text: text,
@@ -657,7 +668,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       senderId: _currentUserId,
       senderName: _currentDisplayName,
       senderUsername: _currentUsername,
-      senderAvatar: 'assets/images/avatar.jpg',
+      senderAvatar: '',
       isMe: true,
       kind: kind,
       text: '',
@@ -1242,6 +1253,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             onPlayVoice: _toggleVoicePlayback,
             isPlayingVoice: _playingVoiceMessageLocalId == message.localId,
             photo: _senderPhotos[message.senderId],
+            readReceiptsEnabled: PrivacySettingsStore.readReceiptsEnabled,
+            hideAvatar: message.isMe && PrivacySettingsStore.isAvatarNobody,
           ),
         );
       },
@@ -1315,28 +1328,18 @@ class _HeaderAvatar extends StatelessWidget {
   }
 
   Widget _fallback(double size) {
-    return ClipOval(
-      child: Image.asset(
-        'assets/images/avatar.jpg',
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) {
-          return Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: Color(0xFFD8E4EB),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.person_rounded,
-              color: kChatAccentColor,
-              size: 18,
-            ),
-          );
-        },
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
+      ),
+      child: const Icon(
+        Icons.person_rounded,
+        color: kChatAccentColor,
+        size: 20,
       ),
     );
   }

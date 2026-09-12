@@ -634,9 +634,14 @@ class _MemberCard extends StatelessWidget {
     return CircleAvatar(
       radius: 22,
       backgroundColor: const Color(0xFFE3E2E5),
-      backgroundImage: photo != null
-          ? MemoryImage(photo!)
-          : const AssetImage('assets/images/avatar.jpg') as ImageProvider,
+      backgroundImage: photo != null ? MemoryImage(photo!) : null,
+      child: photo == null
+          ? const Icon(
+              Icons.person_rounded,
+              color: Color(0xFF7D0418),
+              size: 22,
+            )
+          : null,
     );
   }
 
@@ -748,7 +753,7 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: Colors.white,
+      backgroundColor: const Color(0xFFFAF9FC),
       insetPadding: const EdgeInsets.symmetric(horizontal: 32),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: Padding(

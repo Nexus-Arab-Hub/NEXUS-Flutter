@@ -50,7 +50,7 @@ class CurrentUserAvatarStore {
   static Future<void> reload() => ensureLoaded(force: true);
 }
 
-/// App-bar avatar: signed-in user's photo, or `assets/images/avatar.jpg`.
+/// App-bar avatar: signed-in user's photo, or default profile icon.
 class CurrentUserAvatar extends StatefulWidget {
   final double radius;
   final bool openProfile;
@@ -70,7 +70,9 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
   void initState() {
     super.initState();
     CurrentUserAvatarStore.ensureLoaded();
+    PrivacySettingsStore.ensureLoaded();
     CurrentUserAvatarStore.photo.addListener(_onChange);
+    PrivacySettingsStore.notifier.addListener(_onChange);
   }
 
   void _onChange() {
@@ -80,6 +82,7 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
   @override
   void dispose() {
     CurrentUserAvatarStore.photo.removeListener(_onChange);
+    PrivacySettingsStore.notifier.removeListener(_onChange);
     super.dispose();
   }
 
@@ -96,6 +99,7 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
   Widget build(BuildContext context) {
     final bytes = CurrentUserAvatarStore.photo.value;
     final size = widget.radius * 2;
+    final isAvatarHidden = PrivacySettingsStore.isAvatarNobody;
 
     return ClipOval(
       child: Material(
@@ -105,7 +109,7 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
           child: SizedBox(
             width: size,
             height: size,
-            child: bytes != null
+            child: (bytes != null && bytes.isNotEmpty && !isAvatarHidden)
                 ? Image.memory(
                     bytes,
                     fit: BoxFit.cover,
@@ -119,13 +123,9 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
   }
 
   Widget _defaultPhoto(double size) {
-    return Image.asset(
-      'assets/images/avatar.jpg',
-      width: size,
-      height: size,
-      fit: BoxFit.cover,
-      errorBuilder: (_, _, _) => ColoredBox(
-        color: const Color(0xFFD8E4EB),
+    return ColoredBox(
+      color: const Color(0xFFD8E4EB),
+      child: Center(
         child: Icon(
           Icons.person_rounded,
           size: widget.radius + 2,

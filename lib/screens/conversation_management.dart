@@ -28,7 +28,7 @@ class _ConversationManagementScreenState
   static const Color _fieldColor = Color(0xFFEFEFF1);
   static const Color _textColor = Color(0xFF171A1C);
   static const Color _mutedTextColor = Color(0xFF5D656B);
-  static const Color _dangerColor = Color(0xFFC71920);
+  static const Color _dangerColor = Color(0xFF7D0418);
 
   final ChatService _service = ChatService();
 
@@ -109,6 +109,10 @@ class _ConversationManagementScreenState
 
   String get _directEmail {
     return _directOtherMember?.email.trim() ?? '';
+  }
+
+  String get _directPhone {
+    return _directOtherMember?.phoneNumber.trim() ?? '';
   }
 
   String get _directBio {
@@ -596,11 +600,11 @@ class _ConversationManagementScreenState
             displayName: _directDisplayName,
             username: _directUsername,
             email: _directEmail,
+            phoneNumber: _directPhone,
             bio: _directBio,
             userId: _directUserId,
             avatarUrl: _directAvatarUrl,
             photo: _directOtherPhoto,
-            isOnline: _chat.isOnline,
           ),
           const SizedBox(height: 18),
           _DirectSharedMediaSection(
@@ -637,24 +641,26 @@ class _DirectContactInfoSection extends StatelessWidget {
   final String displayName;
   final String username;
   final String email;
+  final String phoneNumber;
   final String bio;
   final String userId;
   final String avatarUrl;
   final Uint8List? photo;
-  final bool isOnline;
 
   const _DirectContactInfoSection({
     required this.displayName,
     required this.username,
     required this.email,
+    this.phoneNumber = '',
     required this.bio,
     required this.userId,
     required this.avatarUrl,
     required this.photo,
-    required this.isOnline,
   });
 
   bool get _hasEmail => email.trim().isNotEmpty;
+
+  bool get _hasPhone => phoneNumber.trim().isNotEmpty;
 
   bool get _hasBio => bio.trim().isNotEmpty;
 
@@ -704,9 +710,7 @@ class _DirectContactInfoSection extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
-          const SizedBox(height: 10),
-          _OnlineStatusPill(isOnline: isOnline),
-          if (_hasBio || _hasEmail) const SizedBox(height: 18),
+          if (_hasBio || _hasEmail || _hasPhone) const SizedBox(height: 18),
           if (_hasBio)
             _DirectInfoRow(
               icon: Icons.back_hand_outlined,
@@ -714,12 +718,19 @@ class _DirectContactInfoSection extends StatelessWidget {
               value: bio,
               maxLines: 4,
             ),
-          if (_hasBio && _hasEmail) const SizedBox(height: 7),
+          if (_hasBio && (_hasEmail || _hasPhone)) const SizedBox(height: 7),
           if (_hasEmail)
             _DirectInfoRow(
               icon: Icons.email_outlined,
               label: 'Email :',
               value: email,
+            ),
+          if (_hasEmail && _hasPhone) const SizedBox(height: 7),
+          if (_hasPhone)
+            _DirectInfoRow(
+              icon: Icons.phone_outlined,
+              label: 'Phone :',
+              value: phoneNumber,
             ),
         ],
       ),
@@ -772,80 +783,25 @@ class _DirectAvatar extends StatelessWidget {
   }
 
   Widget _fallback() {
-    return ClipOval(
-      child: Image.asset(
-        'assets/images/avatar.jpg',
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) {
-          final initial = fallbackLabel.trim().isEmpty
-              ? '?'
-              : fallbackLabel.trim()[0].toUpperCase();
-
-          return Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: Color(0xFFD8E4EB),
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              initial,
-              style: TextStyle(
-                color: kChatAccentColor,
-                fontSize: size * 0.36,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _OnlineStatusPill extends StatelessWidget {
-  final bool isOnline;
-
-  const _OnlineStatusPill({
-    required this.isOnline,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final color = isOnline ? const Color(0xFF1E8F5E) : const Color(0xFF687078);
-    final background =
-        isOnline ? const Color(0xFFE4F5ED) : const Color(0xFFE8E8EB);
+    final initial = fallbackLabel.trim().isEmpty
+        ? '?'
+        : fallbackLabel.trim()[0].toUpperCase();
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(16),
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            isOnline ? 'Online' : 'Offline',
-            style: TextStyle(
-              color: color,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
+      child: Text(
+        initial,
+        style: TextStyle(
+          color: kChatAccentColor,
+          fontSize: size * 0.36,
+          fontWeight: FontWeight.w800,
+        ),
       ),
     );
   }
@@ -1660,35 +1616,25 @@ class _MemberAvatar extends StatelessWidget {
   }
 
   Widget _fallback(double size) {
-    return ClipOval(
-      child: Image.asset(
-        'assets/images/avatar.jpg',
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) {
-          final initial = member.displayName.trim().isEmpty
-              ? '?'
-              : member.displayName.trim()[0].toUpperCase();
+    final initial = member.displayName.trim().isEmpty
+        ? '?'
+        : member.displayName.trim()[0].toUpperCase();
 
-          return Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: Color(0xFFD8E4EB),
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              initial,
-              style: const TextStyle(
-                color: kChatAccentColor,
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          );
-        },
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
+      ),
+      child: Text(
+        initial,
+        style: const TextStyle(
+          color: kChatAccentColor,
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+        ),
       ),
     );
   }
