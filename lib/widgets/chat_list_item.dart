@@ -1,169 +1,245 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+
 import '../models/chat_models.dart';
 
 class ChatListItem extends StatelessWidget {
   final ChatConversation chat;
   final VoidCallback onTap;
+  final Uint8List? photo;
 
   const ChatListItem({
     super.key,
     required this.chat,
     required this.onTap,
+    this.photo,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: const Color.fromARGB(255, 235, 234, 235),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
           borderRadius: BorderRadius.circular(16),
-        ),
-        child: Row(
-          children: [
-            _buildAvatar(),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          chat.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF1A1C1E),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        chat.timeLabel,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: chat.hasUnread
-                              ? kChatAccentColor
-                              : const Color(0xFF838786),
-                          fontWeight:
-                              chat.hasUnread ? FontWeight.bold : FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          chat.lastMessage,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            color: Color.fromARGB(255, 53, 60, 64),
-                          ),
-                        ),
-                      ),
-                      if (chat.hasUnread) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 2),
-                          decoration: const BoxDecoration(
-                            color: kChatAccentColor,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Text(
-                            '${chat.unreadCount}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal:8, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE5E7EB),
+              borderRadius: BorderRadius.circular(13),
             ),
-          ],
+            child: Row(
+              children: [
+                _ChatAvatar(chat: chat, photo: photo),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        chat.name.isEmpty ? 'Conversation' : chat.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF1A1C1E),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        chat.lastMessage.isEmpty
+                            ? 'No messages yet'
+                            : chat.lastMessage,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: chat.hasUnread
+                              ? const Color(0xFF1A1C1E)
+                              : const Color(0xFF838786),
+                          fontWeight: chat.hasUnread
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      chat.timeLabel,
+                      style: TextStyle(
+                        color: chat.hasUnread
+                            ? kChatAccentColor
+                            : const Color(0xFF838786),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 11,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    if (chat.hasUnread)
+                      Container(
+                        constraints: const BoxConstraints(
+                          minWidth: 18,
+                          minHeight: 18,
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 5),
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(
+                          color: kChatAccentColor,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          chat.unreadCount > 99
+                              ? '99+'
+                              : '${chat.unreadCount}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      )
+                    else
+                      const SizedBox(height: 18),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildAvatar() {
-    // Group chats with multiple members: show a stacked-avatar cluster.
-    if (chat.type == ChatType.group && chat.memberAvatars.isNotEmpty) {
+class _ChatAvatar extends StatelessWidget {
+  final ChatConversation chat;
+  final Uint8List? photo;
+
+  const _ChatAvatar({required this.chat, this.photo});
+
+  @override
+  Widget build(BuildContext context) {
+    if (chat.type == ChatType.group) {
       return SizedBox(
         width: 48,
-        height: 48,
+        height: 42,
         child: Stack(
+          clipBehavior: Clip.none,
           children: [
-            for (int i = 0; i < chat.memberAvatars.length && i < 3; i++)
-              Positioned(
-                left: i * 12.0,
-                child: CircleAvatar(
-                  radius: 16,
-                  backgroundColor: Colors.white,
-                  child: CircleAvatar(
-                    radius: 14,
-                    backgroundImage: AssetImage(chat.memberAvatars[i]),
+            Positioned(
+              left: 0,
+              top: 4,
+              child: _photo(
+                chat.memberAvatars.isNotEmpty
+                    ? chat.memberAvatars.first
+                    : chat.avatarUrl,
+                28,
+              ),
+            ),
+            Positioned(
+              left: 14,
+              top: 0,
+              child: Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: const Color(0xFFF4F4F6),
+                    width: 2,
                   ),
                 ),
+                child: _photo(
+                  chat.memberAvatars.length > 1
+                      ? chat.memberAvatars[1]
+                      : chat.avatarUrl,
+                  28,
+                ),
               ),
+            ),
           ],
         ),
       );
     }
 
-    // Course & direct chats: single avatar photo, with an online dot
-    // for direct messages when the person is online.
     return Stack(
+      clipBehavior: Clip.none,
       children: [
- ClipOval(
-  child: Image.asset(
-    chat.avatarUrl,
-    width: 48,
-    height: 48,
-    fit: BoxFit.cover,
-    cacheWidth: 96,
-    errorBuilder: (context, error, stackTrace) {
-      return Container(
-        width: 48,
-        height: 48,
-        color: const Color(0xFFD8E4EB),
-        child: const Icon(Icons.person, color: Color(0xFF7D0418)),
-      );
-    },
-  ),
-),
-        if (chat.type == ChatType.direct && chat.isOnline)
+        _photo(chat.avatarUrl, 44),
+        if (chat.isOnline)
           Positioned(
-            right: 0,
-            bottom: 0,
+            right: 1,
+            bottom: 1,
             child: Container(
-              width: 12,
-              height: 12,
+              width: 11,
+              height: 11,
               decoration: BoxDecoration(
-                color: Colors.green,
+                color: const Color(0xFF2E9E5B),
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2),
+                border: Border.all(
+                  color: const Color(0xFFF4F4F6),
+                  width: 2,
+                ),
               ),
             ),
           ),
       ],
+    );
+  }
+
+  Widget _photo(String url, double size) {
+    if (photo != null && photo!.isNotEmpty) {
+      return ClipOval(
+        child: Image.memory(
+          photo!,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallback(size),
+        ),
+      );
+    }
+
+    final trimmed = url.trim();
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return ClipOval(
+        child: Image.network(
+          trimmed,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallback(size),
+        ),
+      );
+    }
+
+    return _fallback(size);
+  }
+
+  Widget _fallback(double size) {
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(
+        chat.type == ChatType.group
+            ? Icons.groups_rounded
+            : Icons.person_rounded,
+        color: kChatAccentColor,
+        size: size * 0.5,
+      ),
     );
   }
 }

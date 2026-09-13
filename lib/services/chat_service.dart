@@ -5,11 +5,21 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../local_storage/daos/asset_cache_dao.dart';
+import '../local_storage/daos/conversation_members_dao.dart';
+import '../local_storage/daos/conversations_dao.dart';
+import '../local_storage/daos/messages_dao.dart';
+import '../local_storage/daos/users_dao.dart';
+import '../local_storage/models/message_row.dart';
+import '../local_storage/models/user_row.dart';
 import '../models/chat_models.dart';
 import '../models/workspace_model.dart';
 import 'token_storage.dart';
 import 'workspace_service.dart';
+import 'auth_service.dart';
+import 'package:uuid/uuid.dart';
 
+const String FrameTypeSendMessage = 'SEND_MESSAGE';
 class ChatServiceException implements Exception {
   final String message;
 
@@ -21,9 +31,7 @@ class ChatServiceException implements Exception {
 
 /// REST: /api/v1/conversations
 /// WS:   ws://10.0.2.2:8081/ws  (messages, sync, receipts)
-///
-/// There is no REST list-messages endpoint. Search is local on loaded
-/// messages. Presence is not in the API — do not invent it.
+/// DB:   nexus_sqlite_local_storage (local SQLite database cache)
 class ChatService {
   static const String baseUrl = WorkspaceService.baseUrl;
   static const String wsUrl = 'ws://10.0.2.2:8081/ws';
@@ -32,23 +40,48 @@ class ChatService {
   final TokenStorage _tokenStorage = TokenStorage();
   final WorkspaceService _workspace;
 
+  final ConversationsDao _conversationsDao;
+  final ConversationMembersDao _membersDao;
+  final MessagesDao _messagesDao;
+  final UsersDao _usersDao;
+  final AssetCacheDao _assetCacheDao;
+
   WebSocket? _socket;
   StreamSubscription? _socketSub;
   final StreamController<Map<String, dynamic>> _frames =
       StreamController<Map<String, dynamic>>.broadcast();
 
   Completer<Map<String, dynamic>>? _pendingSync;
+  int _activeSyncCount = 0; // Diagnostic overlap counter
+  String? _lastSentLocalId; // For ACK matching diagnostics
+  bool _isSyncing = false; // Prevent overlapping sync calls
 
   ChatService({
     http.Client? client,
     WorkspaceService? workspace,
+    ConversationsDao? conversationsDao,
+    ConversationMembersDao? membersDao,
+    MessagesDao? messagesDao,
+    UsersDao? usersDao,
+    AssetCacheDao? assetCacheDao,
   })  : _client = client ?? http.Client(),
-        _workspace = workspace ?? WorkspaceService();
+        _workspace = workspace ?? WorkspaceService(),
+        _conversationsDao = conversationsDao ?? const ConversationsDao(),
+        _membersDao = membersDao ?? const ConversationMembersDao(),
+        _messagesDao = messagesDao ?? const MessagesDao(),
+        _usersDao = usersDao ?? const UsersDao(),
+        _assetCacheDao = assetCacheDao ?? const AssetCacheDao();
 
   Stream<Map<String, dynamic>> get frames => _frames.stream;
 
   bool get isConnected =>
       _socket != null && _socket!.readyState == WebSocket.open;
+
+  ConversationsDao get conversationsDao => _conversationsDao;
+  ConversationMembersDao get membersDao => _membersDao;
+  MessagesDao get messagesDao => _messagesDao;
+  UsersDao get usersDao => _usersDao;
+  AssetCacheDao get assetCacheDao => _assetCacheDao;
 
   Future<String?> getCurrentUserId() => _workspace.getCurrentUserId();
 
@@ -62,6 +95,318 @@ class ChatService {
 
   Future<Uint8List?> fetchUserAvatarBytes(String userId) {
     return _workspace.fetchUserAvatarBytes(userId);
+  }
+
+  /// GET /api/v1/users/{id} — with local SQLite cache check first.
+  Future<List<ChatMember>> enrichMembers(List<ChatMember> members) async {
+    final result = <ChatMember>[];
+
+    for (final member in members) {
+      if (member.userId.trim().isEmpty) {
+        result.add(member);
+        continue;
+      }
+
+      final cachedUser = await _usersDao.getUserById(member.userId.trim());
+      final isStale = await _usersDao.isProfileStale(
+        member.userId.trim(),
+        const Duration(minutes: 30),
+      );
+
+      if (cachedUser != null && !isStale) {
+        final username = cachedUser.username ?? member.username;
+        final display = cachedUser.displayName ?? member.displayName;
+        final email = cachedUser.email ?? member.email;
+        final bio = cachedUser.bio ?? member.bio;
+
+        result.add(
+          member.copyWith(
+            username: username.isEmpty ? member.username : username,
+            displayName: display.isEmpty ? member.displayName : display,
+            email: email,
+            bio: bio,
+          ),
+        );
+        continue;
+      }
+
+      try {
+        final headers = await _authHeaders();
+        final response = await _client
+            .get(
+              Uri.parse('$baseUrl/api/v1/users/${member.userId.trim()}'),
+              headers: headers,
+            )
+            .timeout(const Duration(seconds: 15));
+
+        _debugResponse('GET USER ${member.userId}', response);
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          if (cachedUser != null) {
+            result.add(
+              member.copyWith(
+                username: cachedUser.username ?? member.username,
+                displayName: cachedUser.displayName ?? member.displayName,
+                email: cachedUser.email ?? member.email,
+                bio: cachedUser.bio ?? member.bio,
+              ),
+            );
+          } else {
+            result.add(member);
+          }
+          continue;
+        }
+
+        final decoded = _decodeMap(response);
+        final nested = decoded['user'];
+        final map = nested is Map
+            ? Map<String, dynamic>.from(nested)
+            : decoded;
+
+        final username = (map['username'] ?? member.username).toString().trim();
+        final display = (map['display_name'] ??
+                map['displayName'] ??
+                member.displayName)
+            .toString()
+            .trim();
+        final email = (map['email'] ?? member.email).toString().trim();
+        final bio = (map['bio'] ??
+                map['about'] ??
+                map['description'] ??
+                member.bio)
+            .toString()
+            .trim();
+
+        await _usersDao.upsertUser(
+          UserRow(
+            id: member.userId.trim(),
+            username: username,
+            displayName: display,
+            email: email,
+            bio: bio,
+            fetchedAt: DateTime.now().toUtc().toIso8601String(),
+          ),
+        );
+
+        result.add(
+          member.copyWith(
+            username: username.isEmpty ? member.username : username,
+            displayName: display.isEmpty ? member.displayName : display,
+            email: email,
+            bio: bio,
+          ),
+        );
+      } catch (e) {
+        debugPrint('ENRICH MEMBER ${member.userId} ERROR: $e');
+        if (cachedUser != null) {
+          result.add(
+            member.copyWith(
+              username: cachedUser.username ?? member.username,
+              displayName: cachedUser.displayName ?? member.displayName,
+              email: cachedUser.email ?? member.email,
+              bio: cachedUser.bio ?? member.bio,
+            ),
+          );
+        } else {
+          result.add(member);
+        }
+      }
+    }
+
+    return result;
+  }
+
+  String frameType(Map<String, dynamic> frame) => _wsType(frame);
+
+  Map<String, dynamic> framePayload(Map<String, dynamic> frame) {
+    return _wsPayload(frame);
+  }
+
+  // ============================================================
+  // CHAT ASSETS
+  // POST /api/v1/conversations/upload
+  // POST /api/v1/conversations/download
+  // Then PUT/GET the presigned MinIO URL. Do not call assets gRPC.
+  // ============================================================
+
+  Future<ChatAttachment> uploadConversationAsset({
+    required String conversationId,
+    required String ownerId,
+    required String fileName,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    if (conversationId.trim().isEmpty) {
+      throw ChatServiceException('Conversation id is missing.');
+    }
+    if (bytes.isEmpty) {
+      throw ChatServiceException('The file is empty.');
+    }
+
+    final mime = mimeType.trim().isEmpty
+        ? 'application/octet-stream'
+        : mimeType.trim();
+    final name = fileName.trim().isEmpty ? 'file' : fileName.trim();
+
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/conversations/upload'),
+            headers: headers,
+            body: jsonEncode({
+              'conversation_id': conversationId.trim(),
+              'owner_id': ownerId.trim(),
+              'file_name': name,
+              'mime_type': mime,
+              'size_bytes': bytes.length,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('CHAT UPLOAD URL', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['asset'];
+      final map = nested is Map
+          ? Map<String, dynamic>.from(nested)
+          : decoded;
+
+      final assetId = (map['asset_id'] ??
+              map['assetId'] ??
+              decoded['asset_id'] ??
+              decoded['assetId'] ??
+              '')
+          .toString()
+          .trim();
+      final uploadUrl = (map['upload_url'] ??
+              map['uploadUrl'] ??
+              decoded['upload_url'] ??
+              decoded['uploadUrl'] ??
+              '')
+          .toString()
+          .trim();
+
+      if (assetId.isEmpty || uploadUrl.isEmpty) {
+        throw ChatServiceException('The server did not return an upload URL.');
+      }
+
+      await _workspace.putPresignedBytes(
+        uploadUrl: uploadUrl,
+        mimeType: mime,
+        bytes: bytes,
+      );
+
+      return ChatAttachment(
+        assetId: assetId,
+        fileName: name,
+        mimeType: mime,
+        sizeBytes: bytes.length,
+        uploadProgress: 1,
+        uploadState: ChatUploadState.uploaded,
+      );
+    } on ChatServiceException {
+      rethrow;
+    } on WorkspaceServiceException catch (e) {
+      throw ChatServiceException(e.message);
+    } on http.ClientException {
+      throw ChatServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('CHAT UPLOAD ERROR: $e');
+      throw ChatServiceException('Could not upload the file.');
+    }
+  }
+
+  Future<WorkspaceAssetDownload> downloadConversationAsset({
+    required String conversationId,
+    required String assetId,
+    int? seqId,
+  }) async {
+    if (conversationId.trim().isEmpty || assetId.trim().isEmpty) {
+      throw ChatServiceException('Asset download information is missing.');
+    }
+
+    try {
+      final headers = await _authHeaders();
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/conversations/download'),
+            headers: headers,
+            body: jsonEncode({
+              'asset_id': assetId.trim(),
+              'conversation_id': conversationId.trim(),
+              'seq_id': ?seqId,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      _debugResponse('CHAT DOWNLOAD URL', response);
+      _ensureSuccess(response);
+
+      final decoded = _decodeMap(response);
+      final nested = decoded['asset'];
+      final nestedMap = nested is Map
+          ? Map<String, dynamic>.from(nested)
+          : const <String, dynamic>{};
+
+      final url = (decoded['download_url'] ??
+              decoded['downloadUrl'] ??
+              nestedMap['download_url'] ??
+              nestedMap['downloadUrl'] ??
+              '')
+          .toString()
+          .trim();
+      if (url.isEmpty) {
+        throw ChatServiceException('The server did not return a download URL.');
+      }
+
+      return WorkspaceAssetDownload(
+        assetId: (decoded['asset_id'] ??
+                decoded['assetId'] ??
+                nestedMap['asset_id'] ??
+                nestedMap['id'] ??
+                assetId)
+            .toString(),
+        url: url,
+        fileName: (decoded['file_name'] ??
+                decoded['fileName'] ??
+                nestedMap['file_name'] ??
+                nestedMap['original_filename'] ??
+                '')
+            .toString(),
+        fileType: (decoded['mime_type'] ??
+                decoded['mimeType'] ??
+                nestedMap['mime_type'] ??
+                nestedMap['file_type'] ??
+                '')
+            .toString(),
+        sizeBytes: _asInt(
+          decoded['size_bytes'] ??
+              decoded['sizeBytes'] ??
+              nestedMap['size_bytes'],
+        ),
+      );
+    } on ChatServiceException {
+      rethrow;
+    } on WorkspaceServiceException catch (e) {
+      throw ChatServiceException(e.message);
+    } on http.ClientException {
+      throw ChatServiceException('Could not connect to the server.');
+    } catch (e) {
+      debugPrint('CHAT DOWNLOAD ERROR: $e');
+      throw ChatServiceException('Could not download the file.');
+    }
+  }
+
+  int _asInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString()) ?? 0;
+  }
+
+  Future<Uint8List> fetchPresignedBytes(String url) {
+    return _workspace.fetchPresignedBytes(url);
   }
 
   // ============================================================
@@ -248,9 +593,62 @@ class ChatService {
   }
 
   // ============================================================
-  // GET CONVERSATIONS
+  // GET CONVERSATIONS & LOCAL DB CACHE
   // GET /api/v1/conversations
   // ============================================================
+
+  Future<List<ChatConversation>> getCachedConversations() async {
+    try {
+      final currentUserId = await getCurrentUserId() ?? '';
+      final rows = await _conversationsDao.getAllConversations();
+      if (rows.isEmpty) return const [];
+
+      final conversations = <ChatConversation>[];
+      for (final row in rows) {
+        final memberRows = await _membersDao.getMembers(row.id);
+        final names = <String, String>{};
+        for (final m in memberRows) {
+          final cachedUser = await _usersDao.getUserById(m.userId);
+          if (cachedUser != null) {
+            final display = (cachedUser.displayName ?? '').trim();
+            final username = (cachedUser.username ?? '').trim();
+            names[m.userId] = display.isNotEmpty ? display : username;
+          }
+        }
+
+        final conv = ChatConversation.fromRow(
+          row,
+          memberRows: memberRows,
+          names: names,
+          currentUserId: currentUserId,
+        );
+
+        var name = conv.name.trim();
+        if (conv.type == ChatType.direct) {
+          for (final m in conv.members) {
+            if (m.userId == currentUserId) continue;
+            final personName = (names[m.userId] ?? m.displayName).trim();
+            if (personName.isNotEmpty) {
+              name = personName;
+              break;
+            }
+          }
+        }
+        conversations.add(
+          conv.copyWith(name: name.isEmpty ? 'Conversation' : name),
+        );
+      }
+      return conversations;
+    } catch (e) {
+      debugPrint('GET CACHED CONVERSATIONS ERROR: $e');
+      return const [];
+    }
+  }
+
+  Future<ChatData> getCachedChats() async {
+    final conversations = await getCachedConversations();
+    return ChatData(conversations: conversations);
+  }
 
   Future<List<ChatConversation>> getConversations() async {
     try {
@@ -265,16 +663,16 @@ class ChatService {
       _debugResponse('GET CONVERSATIONS', response);
       _ensureSuccess(response);
 
-      if (response.body.trim().isEmpty) return const [];
+      if (response.body.trim().isEmpty) {
+        return await getCachedConversations();
+      }
 
       dynamic decoded;
       try {
         decoded = jsonDecode(response.body);
       } catch (e) {
         debugPrint('GET CONVERSATIONS JSON ERROR: $e');
-        throw ChatServiceException(
-          'Could not load conversations (invalid response).',
-        );
+        return await getCachedConversations();
       }
 
       dynamic raw;
@@ -293,7 +691,9 @@ class ChatService {
         }
       }
 
-      if (raw is! List) return const [];
+      if (raw is! List) {
+        return await getCachedConversations();
+      }
 
       final conversations = <ChatConversation>[];
       for (final item in raw) {
@@ -304,6 +704,10 @@ class ChatService {
           );
           if (conversation.id.isNotEmpty) {
             conversations.add(conversation);
+            await _conversationsDao.upsertConversation(conversation.toRow());
+            for (final member in conversation.members) {
+              await _membersDao.upsertMember(member.toRow(conversation.id));
+            }
           }
         } catch (e) {
           debugPrint('SKIP CONVERSATION PARSE ERROR: $e');
@@ -312,10 +716,10 @@ class ChatService {
       return conversations;
     } on ChatServiceException {
       rethrow;
-    } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
     } catch (e) {
-      debugPrint('GET CONVERSATIONS ERROR: $e');
+      debugPrint('GET CONVERSATIONS ERROR (falling back to cache): $e');
+      final cached = await getCachedConversations();
+      if (cached.isNotEmpty) return cached;
       throw ChatServiceException('Could not load conversations.');
     }
   }
@@ -362,6 +766,8 @@ class ChatService {
           avatarUrl: member.avatarUrl,
           role: member.role,
           isMe: currentUserId.isNotEmpty && member.userId == currentUserId,
+          email: member.email,
+          phoneNumber: member.phoneNumber,
         );
       }).toList();
 
@@ -398,6 +804,11 @@ class ChatService {
       _ensureSuccess(response);
 
       final conversation = ChatConversation.fromJson(_decodeMap(response));
+      await _conversationsDao.upsertConversation(conversation.toRow());
+      for (final member in conversation.members) {
+        await _membersDao.upsertMember(member.toRow(conversation.id));
+      }
+
       final currentUserId = await getCurrentUserId() ?? '';
       final ids = conversation.members
           .map((m) => m.userId)
@@ -407,7 +818,7 @@ class ChatService {
           ? const <String, String>{}
           : await getUserNamesBatch(ids);
 
-      final members = conversation.members.map((member) {
+      var members = conversation.members.map((member) {
         final display = member.displayName.trim().isNotEmpty
             ? member.displayName
             : (names[member.userId] ?? member.username);
@@ -418,8 +829,12 @@ class ChatService {
           avatarUrl: member.avatarUrl,
           role: member.role,
           isMe: currentUserId.isNotEmpty && member.userId == currentUserId,
+          email: member.email,
+          phoneNumber: member.phoneNumber,
         );
       }).toList();
+
+      members = await enrichMembers(members);
 
       var name = conversation.name.trim();
       if (conversation.type == ChatType.direct) {
@@ -437,12 +852,28 @@ class ChatService {
         name: name.isEmpty ? conversation.name : name,
         members: members,
       );
-    } on ChatServiceException {
-      rethrow;
-    } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
     } catch (e) {
-      debugPrint('GET CONVERSATION ERROR: $e');
+      debugPrint('GET CONVERSATION ERROR (falling back to cache): $e');
+      final cachedRow = await _conversationsDao.getConversationById(id);
+      if (cachedRow != null) {
+        final memberRows = await _membersDao.getMembers(id);
+        final currentUserId = await getCurrentUserId() ?? '';
+        final names = <String, String>{};
+        for (final m in memberRows) {
+          final cachedUser = await _usersDao.getUserById(m.userId);
+          if (cachedUser != null) {
+            names[m.userId] =
+                cachedUser.displayName ?? cachedUser.username ?? '';
+          }
+        }
+        return ChatConversation.fromRow(
+          cachedRow,
+          memberRows: memberRows,
+          names: names,
+          currentUserId: currentUserId,
+        );
+      }
+      if (e is ChatServiceException) rethrow;
       throw ChatServiceException('Could not load the conversation.');
     }
   }
@@ -496,6 +927,8 @@ class ChatService {
     } catch (e) {
       debugPrint('DELETE CONVERSATION ERROR: $e');
       throw ChatServiceException('Could not delete the conversation.');
+    } finally {
+      await _conversationsDao.deleteConversation(id);
     }
   }
 
@@ -609,18 +1042,41 @@ class ChatService {
     }
 
     try {
+      debugPrint('CHAT_DIAG: CONNECT START');
+      debugPrint('CHAT_DIAG: AUTH TOKEN AVAILABLE = ${token.isNotEmpty}');
+      debugPrint('CHAT_DIAG: WS URL = $wsUrl');
       _socket = await WebSocket.connect(
         wsUrl,
         headers: {'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 15));
-    } on SocketException {
+      debugPrint('CHAT_DIAG: WS CONNECTED');
+    }
+    on SocketException {
       throw ChatServiceException(
         'Could not connect to the chat server (ws://10.0.2.2:8081/ws).',
       );
     } on TimeoutException {
       throw ChatServiceException('Chat connection timed out.');
-    } catch (e) {
+    } catch (e, stack) {
       debugPrint('CHAT WS CONNECT ERROR: $e');
+      debugPrint('CHAT_DIAG: ORIGINAL EXCEPTION = $e');
+      debugPrint('CHAT_DIAG: ORIGINAL STACK TRACE = $stack');
+      final errStr = e.toString();
+      if (errStr.contains('401') || errStr.contains('UNAUTHENTICATED')) {
+        try {
+          final authService = AuthService();
+          final newTokens = await authService.refreshToken();
+          await _tokenStorage.saveTokens(
+            accessToken: newTokens.accessToken,
+            refreshToken: newTokens.refreshToken,
+          );
+          // Retry connection with refreshed token
+          await connect();
+          return;
+        } catch (refreshErr) {
+          debugPrint('TOKEN REFRESH FAILED: $refreshErr');
+        }
+      }
       throw ChatServiceException('Could not open the chat connection.');
     }
 
@@ -656,6 +1112,8 @@ class ChatService {
         'CHAT WS IN: $type ${raw.length > 400 ? raw.substring(0, 400) : raw}',
       );
 
+      _handleIncomingFrame(frame, type);
+
       if (_isSyncReply(type)) {
         final pending = _pendingSync;
         if (pending != null && !pending.isCompleted) {
@@ -668,6 +1126,59 @@ class ChatService {
       }
     } catch (e) {
       debugPrint('CHAT WS PARSE ERROR: $e');
+    }
+  }
+
+  Future<void> _handleIncomingFrame(
+    Map<String, dynamic> frame,
+    String type,
+  ) async {
+    try {
+      final currentUserId = await getCurrentUserId() ?? '';
+      final payload = _wsPayload(frame);
+
+      if (type == 'SEND_ACK') {
+        final localId = (frame['local_id'] ??
+                frame['localId'] ??
+                payload['local_id'] ??
+                '')
+            .toString();
+        final status = (frame['status'] ??
+                frame['error_code'] ??
+                payload['status'] ??
+                '')
+            .toString()
+            .toUpperCase();
+        final seqId = parseSeqId(
+          frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
+        );
+        if (status.contains('FAILED')) {
+          if (localId.isNotEmpty) {
+            await _messagesDao.markMessageFailed(localId);
+          }
+        } else if (seqId != null && localId.isNotEmpty) {
+          await _messagesDao.markMessageSent(localId, seqId);
+        }
+      } else if (type == 'PUSH_MESSAGE') {
+        final msg = messageFromWs(frame, currentUserId: currentUserId);
+        if (msg.localId.isNotEmpty) {
+          await _messagesDao.upsertIncomingMessage(msg.toRow());
+        }
+      } else if (type == 'MESSAGE_DELETED') {
+        final convId = (frame['conversation_id'] ??
+                frame['conversationId'] ??
+                payload['conversation_id'] ??
+                '')
+            .toString();
+        final seqId = parseSeqId(
+          frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
+        );
+        if (convId.isNotEmpty && seqId != null) {
+          await _messagesDao.deleteMessagesBySeqIds(convId, [seqId]);
+        }
+      }
+    } catch (e) {
+      debugPrint('PERSIST INCOMING FRAME ERROR: $e');
     }
   }
 
@@ -717,28 +1228,81 @@ class ChatService {
     String? assetId,
     int? repliedToSeqId,
   }) async {
-    await connect();
+    final senderId = await getCurrentUserId() ?? '';
 
-    final frame = <String, dynamic>{
-      'type': 'SEND_MESSAGE',
-      'local_id': localId,
-      'conversation_id': conversationId,
-      'text': text,
-    };
+    final safeText = text.trim().isEmpty && (assetId != null && assetId.trim().isNotEmpty)
+        ? ' '
+        : text;
 
-    if (assetId != null && assetId.trim().isNotEmpty) {
-      frame['asset_id'] = assetId.trim();
-    }
-    // Spec field is replied_to_seq_id. Do not send reply_to.
-    if (repliedToSeqId != null) {
-      frame['replied_to_seq_id'] = repliedToSeqId;
-    }
-
-    debugPrint(
-      '[CHAT_DIAG] SEND_MESSAGE frame constructed: local_id=$localId, conversation_id=$conversationId, text_length=${text.length}, has_asset=${frame.containsKey('asset_id')}, replied_to_seq_id=$repliedToSeqId',
+    // Diagnostic: start of send
+    debugPrint('CHAT_DIAG: SEND START');
+    debugPrint('CHAT_DIAG: WS STATE = ${isConnected ? "CONNECTED" : "DISCONNECTED"}');
+    debugPrint('CHAT_DIAG: conversationId = $conversationId');
+    debugPrint('CHAT_DIAG: localId = $localId');
+    debugPrint('CHAT_DIAG: textLength = ${text.length}');
+    debugPrint('CHAT_DIAG: senderId = $senderId');
+    debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT START');
+    // Insert pending message into SQLite immediately
+    final pendingRow = MessageRow(
+      localId: localId,
+      conversationId: conversationId,
+      senderId: senderId,
+      text: safeText,
+      assetId: assetId,
+      replyToSeqId: repliedToSeqId,
+      status: 'PENDING',
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
     );
+    try {
+      await _messagesDao.insertPendingMessage(pendingRow);
+      debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT SUCCESS');
+    } catch (e) {
+      debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT FAILED');
+      debugPrint('CHAT_DIAG: SQLITE ERROR TYPE = ${e.runtimeType}');
+      debugPrint('CHAT_DIAG: SQLITE ERROR MESSAGE = $e');
+      rethrow;
+    }
 
-    sendFrame(frame);
+    try {
+      await connect();
+
+      // Build WebSocket frame
+      final frame = <String, dynamic>{
+        'type': FrameTypeSendMessage,
+        'local_id': localId,
+        'conversation_id': conversationId,
+        'text': safeText,
+      };
+      if (assetId != null && assetId.trim().isNotEmpty) {
+        frame['asset_id'] = assetId.trim();
+      }
+      if (repliedToSeqId != null) {
+        frame['replied_to_seq_id'] = repliedToSeqId;
+      }
+
+      // Store last sent id for ACK matching diagnostics
+      _lastSentLocalId = localId;
+
+      // Diagnostic before WS send
+      debugPrint('CHAT_DIAG: WS SEND START');
+      debugPrint('CHAT_DIAG: WS SEND TYPE = SEND_MESSAGE');
+      debugPrint('CHAT_DIAG: WS SEND conversationId = $conversationId');
+      debugPrint('CHAT_DIAG: WS SEND localId = $localId');
+      debugPrint(
+        '[CHAT_DIAG] SEND_MESSAGE frame constructed: local_id=$localId, conversation_id=$conversationId, text_length=${text.length}, has_asset=${frame.containsKey('asset_id')}, replied_to_seq_id=$repliedToSeqId',
+      );
+
+      sendFrame(frame);
+
+      debugPrint('CHAT_DIAG: WS SEND SUCCESS');
+    } catch (e) {
+      debugPrint('CHAT_DIAG: EXCEPTION IN sendTextMessage');
+      debugPrint('CHAT_DIAG: ERROR TYPE = ${e.runtimeType}');
+      debugPrint('CHAT_DIAG: ERROR = $e');
+      await _messagesDao.markMessageFailed(localId);
+      rethrow;
+    }
   }
 
   Future<void> sendBatch(List<Map<String, dynamic>> messages) async {
@@ -747,6 +1311,38 @@ class ChatService {
       'type': 'SEND_BATCH',
       'messages': messages,
     });
+  }
+
+  Future<List<ChatMessage>> loadCachedMessages(String conversationId) async {
+    final currentUserId = await getCurrentUserId() ?? '';
+    final rows =
+        await _messagesDao.getMessagesForConversation(conversationId);
+    if (rows.isEmpty) return const [];
+
+    final senderIds = rows
+        .map((r) => r.senderId)
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    final names = <String, String>{};
+    for (final id in senderIds) {
+      final cached = await _usersDao.getUserById(id);
+      if (cached != null) {
+        final display = (cached.displayName ?? '').trim();
+        final username = (cached.username ?? '').trim();
+        names[id] = display.isNotEmpty ? display : username;
+      }
+    }
+
+    final messages = rows.map((r) {
+      return ChatMessage.fromRow(
+        r,
+        currentUserId: currentUserId,
+        names: names,
+      );
+    }).toList();
+
+    return messages;
   }
 
   Future<List<ChatMessage>> fetchConversationMessages(
@@ -759,117 +1355,152 @@ class ChatService {
     String conversationId, {
     int lastSeqId = 0,
   }) async {
-    await connect();
-
     final currentUserId = await getCurrentUserId() ?? '';
-    final collected = <ChatMessage>[];
     var cursor = lastSeqId;
-    var hasMore = true;
-    var pages = 0;
-
-    while (hasMore && pages < 20) {
-      pages++;
-      _pendingSync = Completer<Map<String, dynamic>>();
-
-      sendFrame({
-        'type': 'SYNC_CONVERSATION',
-        'conversation_id': conversationId,
-        'last_seq_id': cursor,
-      });
-
-      Map<String, dynamic> batch;
-      try {
-        batch = await _pendingSync!.future.timeout(
-          const Duration(seconds: 12),
-        );
-      } on TimeoutException {
-        debugPrint(
-          'CHAT SYNC TIMEOUT conversation=$conversationId last_seq_id=$cursor',
-        );
-        // A brand-new direct chat has no history. Open it anyway.
-        if (collected.isEmpty) return collected;
-        throw ChatServiceException(
-          'Timed out waiting for conversation messages.',
-        );
-      } finally {
-        _pendingSync = null;
-      }
-
-      final type = _wsType(batch);
-      final payload = _wsPayload(batch);
-
-      if (type == 'ERROR' || type.contains('ERROR') || type.contains('FAIL')) {
-        final message = (batch['message'] ??
-                payload['message'] ??
-                batch['code'] ??
-                payload['code'] ??
-                'Failed to synchronize conversation.')
-            .toString();
-        debugPrint('CHAT SYNC ERROR: $message');
-        if (collected.isEmpty) return collected;
-        throw ChatServiceException(message);
-      }
-
-      final rawMessages = payload['messages'] ??
-          batch['messages'] ??
-          payload['data'] ??
-          batch['data'];
-      final list = rawMessages is List ? rawMessages : const [];
-      final pageItems = <ChatMessage>[];
-
-      for (final item in list.whereType<Map>()) {
-        pageItems.add(
-          messageFromWs(
-            Map<String, dynamic>.from(item),
-            currentUserId: currentUserId,
-          ),
-        );
-      }
-
-      collected.addAll(pageItems);
-
-      final deleted = payload['deleted_seq_ids'] ??
-          payload['deletedSeqIds'] ??
-          batch['deleted_seq_ids'] ??
-          batch['deletedSeqIds'];
-      final deletedIds = <int>[];
-      if (deleted is List) {
-        for (final value in deleted) {
-          final seq = parseSeqId(value);
-          if (seq != null) deletedIds.add(seq);
-        }
-      }
-
-      hasMore = payload['has_more'] == true ||
-          payload['hasMore'] == true ||
-          batch['has_more'] == true ||
-          batch['hasMore'] == true;
-
-      var maxSeq = cursor;
-      for (final message in pageItems) {
-        final seq = message.seqId;
-        if (seq != null && seq > maxSeq) maxSeq = seq;
-      }
-
-      sendFrame({
-        'type': 'SYNC_ACK',
-        'conversation_id': conversationId,
-        'updated_last_seq_id': maxSeq,
-        'acked_deleted_seq_ids': deletedIds,
-      });
-
-      cursor = maxSeq;
-      if (list.isEmpty) hasMore = false;
+    if (cursor == 0 && currentUserId.isNotEmpty) {
+      cursor =
+          await _membersDao.getLastSyncedSeqId(conversationId, currentUserId);
     }
 
-    collected.sort((a, b) {
-      final as = a.seqId ?? 0;
-      final bs = b.seqId ?? 0;
-      if (as != bs) return as.compareTo(bs);
-      return a.createdAt.compareTo(b.createdAt);
-    });
+    // Prevent overlapping sync calls
+    if (_isSyncing) {
+      debugPrint('CHAT SYNC SKIPPED: already syncing.');
+      return [];
+    }
+    _isSyncing = true;
+    try {
+    // Diagnostic start of syncConversation
+    debugPrint('CHAT_DIAG: SYNC START conversationId=$conversationId cursor=$cursor');
+    _activeSyncCount++;
+    debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
+    if (_activeSyncCount > 1) {
+      debugPrint('CHAT_DIAG: WARNING overlapping sync detected');
+    }
 
-    return _withSenderNames(collected);
+      final collected = <ChatMessage>[];
+      var hasMore = true;
+      var pages = 0;
+
+      while (hasMore && pages < 20) {
+        pages++;
+        _pendingSync = Completer<Map<String, dynamic>>();
+        debugPrint('CHAT_DIAG: PENDING SYNC CREATED');
+
+        sendFrame({
+          'type': 'SYNC_CONVERSATION',
+          'conversation_id': conversationId,
+          'last_seq_id': cursor,
+        });
+
+        Map<String, dynamic> batch;
+        try {
+          batch = await _pendingSync!.future.timeout(
+            const Duration(seconds: 12),
+          );
+        } on TimeoutException {
+          debugPrint(
+            'CHAT SYNC TIMEOUT conversation=$conversationId last_seq_id=$cursor',
+          );
+          break;
+        } finally {
+          _pendingSync = null;
+        }
+
+        final type = _wsType(batch);
+        final payload = _wsPayload(batch);
+
+        if (type == 'ERROR' ||
+            type.contains('ERROR') ||
+            type.contains('FAIL')) {
+          final code = (batch['code'] ?? payload['code'] ?? 'UNKNOWN').toString();
+          final message = (batch['message'] ?? payload['message'] ?? 'Failed to synchronize conversation.').toString();
+          debugPrint('CHAT SYNC ERROR (code=$code): $message');
+          // Complete the pending sync with an error so callers can react.
+          _pendingSync?.completeError(ChatServiceException('Sync error: $message (code=$code)'));
+          break;
+        }
+
+
+        final rawMessages = payload['messages'] ??
+            batch['messages'] ??
+            payload['data'] ??
+            batch['data'];
+        final list = rawMessages is List ? rawMessages : const [];
+        final pageItems = <ChatMessage>[];
+
+        for (final item in list.whereType<Map>()) {
+          final incoming = messageFromWs(
+            Map<String, dynamic>.from(item),
+            currentUserId: currentUserId,
+          );
+          pageItems.add(incoming);
+          await _messagesDao.upsertIncomingMessage(incoming.toRow());
+        }
+
+        collected.addAll(pageItems);
+
+        final deleted = payload['deleted_seq_ids'] ??
+            payload['deletedSeqIds'] ??
+            batch['deleted_seq_ids'] ??
+            batch['deletedSeqIds'];
+        final deletedIds = <int>[];
+        if (deleted is List) {
+          for (final value in deleted) {
+            final seq = parseSeqId(value);
+            if (seq != null) deletedIds.add(seq);
+          }
+        }
+
+        if (deletedIds.isNotEmpty) {
+          await _messagesDao.deleteMessagesBySeqIds(
+            conversationId,
+            deletedIds,
+          );
+        }
+
+        hasMore = payload['has_more'] == true ||
+            payload['hasMore'] == true ||
+            batch['has_more'] == true ||
+            batch['hasMore'] == true;
+
+        var maxSeq = cursor;
+        for (final message in pageItems) {
+          final seq = message.seqId;
+          if (seq != null && seq > maxSeq) maxSeq = seq;
+        }
+
+        if (currentUserId.isNotEmpty && maxSeq > cursor) {
+          await _membersDao.updateLastSyncedSeqId(
+            conversationId,
+            currentUserId,
+            maxSeq,
+          );
+        }
+
+        sendFrame({
+          'type': 'SYNC_ACK',
+          'conversation_id': conversationId,
+          'updated_last_seq_id': maxSeq,
+          'acked_deleted_seq_ids': deletedIds,
+        });
+
+        cursor = maxSeq;
+        if (list.isEmpty) hasMore = false;
+      }
+    } catch (e) {
+      debugPrint('SYNC CONVERSATION ERROR: $e');
+    } finally {
+        // Decrement active sync counter and log
+        _activeSyncCount--;
+        debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
+        if (_activeSyncCount < 0) {
+          debugPrint('CHAT_DIAG: WARNING active sync count negative');
+        }
+        _isSyncing = false;
+    }
+
+    final allCached = await loadCachedMessages(conversationId);
+    return _withSenderNames(allCached);
   }
 
   Future<List<ChatMessage>> _withSenderNames(List<ChatMessage> messages) async {
@@ -1020,6 +1651,7 @@ class ChatService {
     debugPrint('$operation STATUS: ${response.statusCode}');
     debugPrint('$operation BODY: ${_printableBody(response)}');
   }
+
 
   String _printableBody(http.Response response) {
     final bytes = response.bodyBytes;

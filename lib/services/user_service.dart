@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../local_storage/daos/users_dao.dart';
+import '../local_storage/models/user_row.dart';
 import 'token_storage.dart';
 
 // ============================================================
@@ -120,6 +123,46 @@ class UserProfile {
       birthDate: _parseDateTime(
         json['birth_date'],
       ),
+    );
+  }
+
+  UserRow toRow() {
+    return UserRow(
+      id: id,
+      username: username,
+      displayName: displayName,
+      phone: phone,
+      email: email,
+      profileImageId: profileImageId,
+      bio: bio,
+      bioStatus: bioStatus,
+      accountBadge: accountBadge.toString(),
+      friendsCount: friendsCount,
+      followersCount: followersCount,
+      followingCount: followingCount,
+      postsCount: postsCount,
+      birthDate: birthDate?.toIso8601String(),
+      fetchedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+  }
+
+  factory UserProfile.fromRow(UserRow row) {
+    return UserProfile(
+      id: row.id,
+      username: row.username ?? '',
+      displayName: row.displayName ?? '',
+      email: row.email ?? '',
+      phone: row.phone ?? '',
+      profileImageId: row.profileImageId ?? '',
+      bio: row.bio ?? '',
+      bioStatus: row.bioStatus ?? '',
+      accountBadge: int.tryParse(row.accountBadge ?? '0') ?? 0,
+      friendsCount: row.friendsCount ?? 0,
+      followersCount: row.followersCount ?? 0,
+      followingCount: row.followingCount ?? 0,
+      postsCount: row.postsCount ?? 0,
+      birthDate:
+          row.birthDate != null ? DateTime.tryParse(row.birthDate!) : null,
     );
   }
 
@@ -270,13 +313,16 @@ class UserService {
       'http://10.0.2.2:8080';
 
   final http.Client _client;
+  final UsersDao _usersDao;
 
   final TokenStorage _tokenStorage =
       TokenStorage();
 
   UserService({
     http.Client? client,
-  }) : _client = client ?? http.Client();
+    UsersDao? usersDao,
+  })  : _client = client ?? http.Client(),
+        _usersDao = usersDao ?? const UsersDao();
 
 
 
@@ -457,9 +503,17 @@ class UserService {
       // 6. Convert JSON -> UserProfile
       // --------------------------------------------------------
 
-      return UserProfile.fromJson(
+      final profile = UserProfile.fromJson(
         decoded,
       );
+
+      try {
+        await _usersDao.upsertUser(profile.toRow());
+      } catch (e) {
+        debugPrint('USERS DAO UPSERT ERROR: $e');
+      }
+
+      return profile;
     } on UserServiceException {
       rethrow;
     } on http.ClientException {
@@ -519,7 +573,7 @@ class UserService {
       }
 
       if (birthDate != null) {
-        body['birth_date'] = birthDate.toIso8601String();
+        body['birth_date'] = birthDate.toUtc().toIso8601String();
       }
 
       // --------------------------------------------------------
@@ -990,5 +1044,81 @@ class PrivacySettings {
     }
 
     return false;
+  }
+
+  PrivacySettings copyWith({
+    int? avatarVisibility,
+    int? phoneVisibility,
+    int? emailVisibility,
+    int? lastSeenVisibility,
+    bool? readReceiptsEnabled,
+    bool? findByUsername,
+  }) {
+    return PrivacySettings(
+      avatarVisibility: avatarVisibility ?? this.avatarVisibility,
+      phoneVisibility: phoneVisibility ?? this.phoneVisibility,
+      emailVisibility: emailVisibility ?? this.emailVisibility,
+      lastSeenVisibility: lastSeenVisibility ?? this.lastSeenVisibility,
+      readReceiptsEnabled: readReceiptsEnabled ?? this.readReceiptsEnabled,
+      findByUsername: findByUsername ?? this.findByUsername,
+    );
+  }
+}
+
+// ============================================================
+// PRIVACY SETTINGS STORE
+// Shared in-memory store and notifier connecting user privacy choices
+// directly to Chat, Profile, and other parts of the application.
+// ============================================================
+
+class PrivacySettingsStore {
+  static PrivacySettings? _current;
+  static bool _loading = false;
+
+  static final ValueNotifier<PrivacySettings?> notifier = ValueNotifier(null);
+
+  static PrivacySettings? get current => _current;
+
+  static bool get readReceiptsEnabled => _current?.readReceiptsEnabled ?? true;
+
+  static bool get isAvatarNobody => (_current?.avatarVisibility ?? 0) == 3;
+
+  static bool get isPhoneNobody => (_current?.phoneVisibility ?? 0) == 3;
+
+  static bool get isEmailNobody => (_current?.emailVisibility ?? 0) == 3;
+
+  static Future<PrivacySettings> ensureLoaded({bool force = false}) async {
+    if (_current != null && !force) return _current!;
+    if (_loading && _current != null) return _current!;
+    _loading = true;
+
+    final users = UserService();
+    try {
+      final settings = await users.getPrivacySettings();
+      _current = settings;
+      notifier.value = settings;
+      return settings;
+    } catch (_) {
+      final fallback = _current ??
+          PrivacySettings(
+            avatarVisibility: 0,
+            phoneVisibility: 2,
+            emailVisibility: 1,
+            lastSeenVisibility: 3,
+            readReceiptsEnabled: true,
+            findByUsername: true,
+          );
+      _current = fallback;
+      notifier.value = fallback;
+      return fallback;
+    } finally {
+      _loading = false;
+      users.dispose();
+    }
+  }
+
+  static void update(PrivacySettings settings) {
+    _current = settings;
+    notifier.value = settings;
   }
 }

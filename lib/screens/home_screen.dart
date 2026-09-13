@@ -3,8 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/home_models.dart';
 import '../services/home_service.dart';
 import '../utils/date_formatting.dart';
-
-import 'profile_screen.dart';
+import '../widgets/current_user_avatar.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -14,7 +13,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final HomeService _service = LocalHomeService();
+  final HomeService _service = ApiHomeService();
   late Future<HomeData> _homeDataFuture;
 
   @override
@@ -88,24 +87,7 @@ actions: [
               ),
               Padding(
                 padding: const EdgeInsets.only(right: 16.0, left: 8.0),
-                child: ClipOval(
-                  child: InkWell(
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const ProfileScreen(),
-                        ),
-                      );
-                    },
-                    child: CircleAvatar(
-                      radius: 18,
-                      backgroundImage: AssetImage(
-                        data?.avatarUrl ?? 'assets/images/avatar.jpg',
-                      ),
-                    ),
-                  ),
-                ),
+                child: CurrentUserAvatar(radius: 18),
               ),
             ],
           ),
@@ -482,18 +464,18 @@ actions: [
               Row(
                 children: [
                   const Icon(Icons.campaign_outlined,
-                      color: Color(0xFF7D0418), size: 20),
+                      color: Color(0xFF7D0418), size: 24),
                   const SizedBox(width: 8),
                   Text(announcement.category,
                       style: const TextStyle(
                           color: Color(0xFF7D0418),
-                          fontSize: 11,
+                          fontSize: 14,
                           fontWeight: FontWeight.bold)),
                 ],
               ),
               Text(announcement.postedAgoLabel,
                   style: const TextStyle(
-                      fontSize: 11, color: Color(0xFF838786))),
+                      fontSize: 14, color: Color(0xFF838786))),
             ],
           ),
           const SizedBox(height: 8),
@@ -506,7 +488,7 @@ actions: [
           Text(
             announcement.body,
             style: const TextStyle(
-                fontSize: 12, color: Color(0xFF556066), height: 1.3),
+                fontSize: 14, color: Color(0xFF1A1C1E), height: 1.3),
           ),
         ],
       ),

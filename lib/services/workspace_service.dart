@@ -5,6 +5,12 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../local_storage/daos/asset_cache_dao.dart';
+import '../local_storage/daos/users_dao.dart';
+import '../local_storage/daos/workspace_asset_cache_dao.dart';
+import '../local_storage/models/asset_cache_row.dart';
+import '../local_storage/models/user_row.dart';
+import '../local_storage/models/workspace_asset_cache_row.dart';
 import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
 import 'token_storage.dart';
@@ -197,10 +203,43 @@ class WorkspaceService {
 
   final http.Client _client;
   final TokenStorage _tokenStorage = TokenStorage();
+  final UsersDao _usersDao;
+  final AssetCacheDao _assetCacheDao;
+  final WorkspaceAssetCacheDao _workspaceAssetCacheDao;
 
   WorkspaceService({
     http.Client? client,
-  }) : _client = client ?? http.Client();
+    UsersDao? usersDao,
+    AssetCacheDao? assetCacheDao,
+    WorkspaceAssetCacheDao? workspaceAssetCacheDao,
+  })  : _client = client ?? http.Client(),
+        _usersDao = usersDao ?? const UsersDao(),
+        _assetCacheDao = assetCacheDao ?? const AssetCacheDao(),
+        _workspaceAssetCacheDao =
+            workspaceAssetCacheDao ?? const WorkspaceAssetCacheDao();
+
+  UsersDao get usersDao => _usersDao;
+  AssetCacheDao get assetCacheDao => _assetCacheDao;
+  WorkspaceAssetCacheDao get workspaceAssetCacheDao => _workspaceAssetCacheDao;
+
+  Future<void> cacheWorkspaceAssetReference({
+    required String workspaceId,
+    required String assetId,
+  }) async {
+    try {
+      final now = DateTime.now().toUtc();
+      await _workspaceAssetCacheDao.upsertWorkspaceAssetReference(
+        WorkspaceAssetCacheRow(
+          workspaceId: workspaceId,
+          assetId: assetId,
+          cachedAt: now.toIso8601String(),
+          expiresAt: now.add(const Duration(days: 30)).toIso8601String(),
+        ),
+      );
+    } catch (e) {
+      debugPrint('CACHE WORKSPACE ASSET REF ERROR: $e');
+    }
+  }
 
   // ============================================================
   // LIST MY WORKSPACES
@@ -993,6 +1032,38 @@ class WorkspaceService {
               item['name'];
           if (name != null && name.toString().trim().isNotEmpty) {
             result[id] = name.toString().trim();
+          }
+
+          final username = (item['username'] ?? '').toString().trim();
+          final displayName = (item['display_name'] ??
+                  item['displayName'] ??
+                  item['name'] ??
+                  '')
+              .toString()
+              .trim();
+          final email = (item['email'] ?? '').toString().trim();
+          final phone = (item['phone'] ?? '').toString().trim();
+          final profileImageId = (item['profile_image_id'] ??
+                  item['profileImageId'] ??
+                  '')
+              .toString()
+              .trim();
+
+          try {
+            await _usersDao.upsertUser(
+              UserRow(
+                id: id,
+                username: username.isNotEmpty ? username : null,
+                displayName: displayName.isNotEmpty ? displayName : null,
+                email: email.isNotEmpty ? email : null,
+                phone: phone.isNotEmpty ? phone : null,
+                profileImageId:
+                    profileImageId.isNotEmpty ? profileImageId : null,
+                fetchedAt: DateTime.now().toUtc().toIso8601String(),
+              ),
+            );
+          } catch (e) {
+            debugPrint('USERS DAO UPSERT BATCH ERROR: $e');
           }
         }
       }
@@ -2028,6 +2099,20 @@ class WorkspaceService {
     return _client.get(uri).timeout(const Duration(seconds: 120));
   }
 
+  /// PUT raw bytes to a MinIO/S3 presigned upload URL.
+  /// Chat uses the same transport as workspace/avatar uploads.
+  Future<void> putPresignedBytes({
+    required String uploadUrl,
+    required String mimeType,
+    required List<int> bytes,
+  }) {
+    return _putBytesToPresignedUrl(
+      uploadUrl: uploadUrl,
+      mimeType: mimeType,
+      bytes: bytes,
+    );
+  }
+
   /// Downloads a presigned URL's bytes (same host-preserving transport as
   /// the upload). Used when the signed host is internal and the browser
   /// cannot reach it — the app fetches the file and opens it locally.
@@ -2036,9 +2121,11 @@ class WorkspaceService {
       method: 'GET',
       presignedUrl: presignedUrl,
     );
-    debugPrint('FETCH PRESIGNED STATUS: ${response.statusCode}');
+    debugPrint(
+      'FETCH PRESIGNED STATUS: ${response.statusCode} '
+      '(${response.bodyBytes.length} bytes)',
+    );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      debugPrint('FETCH PRESIGNED BODY: ${response.body}');
       throw WorkspaceServiceException(
           'Could not download the file (HTTP ${response.statusCode}).');
     }
@@ -2094,7 +2181,7 @@ class WorkspaceService {
       final text = url.toString().trim();
       if (text.isEmpty) return null;
 
-      return WorkspaceAssetDownload(
+      final downloadInfo = WorkspaceAssetDownload(
         assetId: (decoded['asset_id'] ??
                 decoded['assetId'] ??
                 nestedMap['id'] ??
@@ -2118,6 +2205,28 @@ class WorkspaceService {
             decoded['sizeBytes'] ??
             nestedMap['size_bytes']),
       );
+
+      if (downloadInfo.assetId.isNotEmpty) {
+        try {
+          await _assetCacheDao.upsertAssetMetadata(
+            AssetCacheRow(
+              assetId: downloadInfo.assetId,
+              fileName: downloadInfo.fileName.isNotEmpty
+                  ? downloadInfo.fileName
+                  : null,
+              mimeType: downloadInfo.fileType.isNotEmpty
+                  ? downloadInfo.fileType
+                  : null,
+              sizeBytes:
+                  downloadInfo.sizeBytes > 0 ? downloadInfo.sizeBytes : null,
+              downloadState: 'PENDING',
+              fetchedAt: DateTime.now().toUtc().toIso8601String(),
+            ),
+          );
+        } catch (_) {}
+      }
+
+      return downloadInfo;
     } on WorkspaceServiceException {
       if (strict) rethrow; // let the screen show the server's real error
       return null; // avatar path: "no photo" — soft
@@ -2314,7 +2423,7 @@ class WorkspaceService {
 
       final url = await getAvatarDownloadUrl(assetId);
       if (url == null || url.isEmpty) return null;
-      return fetchPresignedBytes(url);
+      return await fetchPresignedBytes(url);
     } catch (e) {
       debugPrint('FETCH USER AVATAR ERROR: $e');
       return null;
@@ -2738,19 +2847,40 @@ class WorkspaceService {
     debugPrint('$operation BODY: ${_printableBody(response)}');
   }
 
+  bool _looksBinary(List<int> bytes) {
+    final n = bytes.length < 64 ? bytes.length : 64;
+    for (var i = 0; i < n; i++) {
+      if (bytes[i] == 0) return true;
+      if (bytes[i] > 0x7F) return true;
+    }
+    return false;
+  }
+
   String _printableBody(http.Response response) {
     final bytes = response.bodyBytes;
     final contentType = (response.headers['content-type'] ?? '').toLowerCase();
 
     if (bytes.isEmpty) return '<empty>';
 
-    final isImage = contentType.contains('image/') ||
-        (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) ||
-        (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50);
+    final looksLikeImage = bytes.length >= 2 &&
+        ((bytes[0] == 0xFF && bytes[1] == 0xD8) ||
+            (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50) ||
+            (bytes.length >= 4 &&
+                bytes[0] == 0x52 &&
+                bytes[1] == 0x49 &&
+                bytes[2] == 0x46 &&
+                bytes[3] == 0x46) ||
+            (bytes.length >= 3 &&
+                bytes[0] == 0x47 &&
+                bytes[1] == 0x49 &&
+                bytes[2] == 0x46));
+    final isImage = contentType.contains('image/') || looksLikeImage;
     final isBinary = isImage ||
         contentType.contains('octet-stream') ||
         contentType.contains('gzip') ||
-        contentType.contains('protobuf');
+        contentType.contains('protobuf') ||
+        contentType.contains('minio') ||
+        _looksBinary(bytes);
 
     if (isBinary) {
       return '<${contentType.isEmpty ? 'binary' : contentType} ${bytes.length} bytes>';

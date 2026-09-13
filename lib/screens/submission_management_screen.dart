@@ -66,7 +66,7 @@ class _SubmissionManagementScreenState
   /// Real member names: user_id → display name (POST /users/summaries).
   final Map<String, String> _names = {};
 
-  /// Real member photos: user_id → bytes. Missing = default avatar.jpg.
+  /// Real member photos: user_id → bytes. Missing = default profile icon.
   final Map<String, Uint8List> _photos = {};
 
   /// Submission ids whose details we already fetched (GET /submissions/{id})
@@ -887,9 +887,14 @@ class _SubmissionManagementScreenState
     return CircleAvatar(
       radius: 20,
       backgroundColor: const Color(0xFFD8E4EB),
-      backgroundImage: bytes != null
-          ? MemoryImage(bytes)
-          : const AssetImage('assets/images/avatar.jpg') as ImageProvider,
+      backgroundImage: bytes != null ? MemoryImage(bytes) : null,
+      child: bytes == null
+          ? const Icon(
+              Icons.person_rounded,
+              color: Color(0xFF556066),
+              size: 20,
+            )
+          : null,
     );
   }
 

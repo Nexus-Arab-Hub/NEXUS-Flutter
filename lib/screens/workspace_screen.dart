@@ -278,97 +278,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8,10, 4),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _openJoinSheet,
-                  icon: const Icon(Icons.login_rounded, size: 16),
-                  label: const Text('Join'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF1A1C1E),
-                    side: const BorderSide(color: Color(0xFFC9CDD1)),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal:16,
-                      vertical: 10,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    shape: const StadiumBorder(),
-                    textStyle: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Material(
-                  color: const Color(0xFF7D0418),
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: _openCreateSheet,
-                    child: const SizedBox(
-                      width: 40,
-                      height: 40,
-                      child: Icon(
-                        Icons.add_rounded,
-                        color: Colors.white,
-                        size: 26,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 32,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              itemCount: _filters.length,
-              itemBuilder: (context, index) {
-                final isSelected = _selectedFilter == index;
-                return GestureDetector(
-                  onTap: () => setState(() => _selectedFilter = index),
-                  child: Container(
-                    margin: const EdgeInsets.only(right: 28),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal:18, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? const Color(0xFF7D0418)
-                          : const Color(0xFFD8E4EB),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Text(
-                      _filters[index],
-                      style: TextStyle(
-                        color:
-                            isSelected ? Colors.white : const Color(0xFF556066),
-                        fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.w500,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 16),
-          Expanded(child: _buildList()),
-        ],
-      ),
+      body: _buildBody(),
     );
   }
 
-  Widget _buildList() {
+  Widget _buildBody() {
     if (_isLoading) {
       return const Center(
         child: CircularProgressIndicator(
@@ -406,22 +320,123 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
     final workspaces = _visibleWorkspaces;
 
-    if (workspaces.isEmpty) {
-      return const Center(
-        child: Text('No workspaces found'),
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
-      itemCount: workspaces.length,
-      itemBuilder: (context, index) {
-        final workspace = workspaces[index];
-        return DetailedWorkspaceCard(
-          workspace: workspace,
-          onTap: () => _openOverview(workspace),
-        );
-      },
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 10, 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _openJoinSheet,
+                      icon: const Icon(Icons.login_rounded, size: 16),
+                      label: const Text('Join'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF1A1C1E),
+                        side: const BorderSide(color: Color(0xFFC9CDD1)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        shape: const StadiumBorder(),
+                        textStyle: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Material(
+                      color: const Color(0xFF7D0418),
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: _openCreateSheet,
+                        child: const SizedBox(
+                          width: 40,
+                          height: 40,
+                          child: Icon(
+                            Icons.add_rounded,
+                            color: Colors.white,
+                            size: 26,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 32,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  itemCount: _filters.length,
+                  itemBuilder: (context, index) {
+                    final isSelected = _selectedFilter == index;
+                    return GestureDetector(
+                      onTap: () => setState(() => _selectedFilter = index),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 28),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? const Color(0xFF7D0418)
+                              : const Color(0xFFD8E4EB),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          _filters[index],
+                          style: TextStyle(
+                            color: isSelected
+                                ? Colors.white
+                                : const Color(0xFF556066),
+                            fontWeight:
+                                isSelected ? FontWeight.bold : FontWeight.w500,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
+        ),
+        if (workspaces.isEmpty)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Text('No workspaces found'),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+            sliver: SliverList.builder(
+              itemCount: workspaces.length,
+              itemBuilder: (context, index) {
+                final workspace = workspaces[index];
+                return DetailedWorkspaceCard(
+                  workspace: workspace,
+                  onTap: () => _openOverview(workspace),
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 }

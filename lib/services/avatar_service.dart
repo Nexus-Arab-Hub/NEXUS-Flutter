@@ -505,8 +505,42 @@ class AvatarService {
     );
 
     debugPrint(
-      '$operation BODY: ${response.body}',
+      '$operation BODY: ${_printableBody(response)}',
     );
+  }
+
+  String _printableBody(http.Response response) {
+    final bytes = response.bodyBytes;
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+
+    if (bytes.isEmpty) return '<empty>';
+
+    final looksLikeImage = bytes.length >= 2 &&
+        ((bytes[0] == 0xFF && bytes[1] == 0xD8) ||
+            (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50) ||
+            (bytes.length >= 4 &&
+                bytes[0] == 0x52 &&
+                bytes[1] == 0x49 &&
+                bytes[2] == 0x46 &&
+                bytes[3] == 0x46) ||
+            (bytes.length >= 3 &&
+                bytes[0] == 0x47 &&
+                bytes[1] == 0x49 &&
+                bytes[2] == 0x46));
+    final isImage = contentType.contains('image/') || looksLikeImage;
+    final isBinary = isImage ||
+        contentType.contains('application/octet-stream') ||
+        contentType.contains('application/pdf');
+
+    if (isBinary) {
+      return '<binary ${bytes.length} bytes, type=${contentType.isEmpty ? "unknown" : contentType}>';
+    }
+
+    try {
+      return utf8.decode(bytes);
+    } catch (_) {
+      return response.body;
+    }
   }
 
   // ============================================================

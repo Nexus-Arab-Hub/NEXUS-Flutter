@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../local_storage/models/conversation_member_row.dart';
+import '../local_storage/models/conversation_row.dart';
+import '../local_storage/models/message_row.dart';
+
 enum ChatType { direct, group }
 
 ChatType _parseChatType(String? raw) {
-  final normalized = (raw ?? '').toLowerCase();
+  final normalized = (raw ?? '').toUpperCase();
 
-  if (normalized.contains('group')) {
+  if (normalized.contains('GROUP')) {
     return ChatType.group;
   }
 
@@ -244,6 +248,48 @@ class ChatConversation {
       members: members,
     );
   }
+
+  ConversationRow toRow() {
+    return ConversationRow(
+      id: id,
+      type: chatTypeToApi(type),
+      title: name,
+      description: description,
+      createdAt: timestamp.toUtc().toIso8601String(),
+    );
+  }
+
+  factory ChatConversation.fromRow(
+    ConversationRow row, {
+    List<ConversationMemberRow> memberRows = const [],
+    Map<String, String> names = const {},
+    String currentUserId = '',
+  }) {
+    final type = _parseChatType(row.type);
+    final members = memberRows.map((m) {
+      return ChatMember(
+        userId: m.userId,
+        username: '',
+        displayName: names[m.userId] ?? '',
+        avatarUrl: '',
+        role: parseConversationRole(m.role),
+        isMe: currentUserId.isNotEmpty && m.userId == currentUserId,
+      );
+    }).toList();
+
+    return ChatConversation(
+      id: row.id,
+      name: row.title ?? '',
+      description: row.description ?? '',
+      avatarUrl: '',
+      lastMessage: '',
+      timestamp: DateTime.tryParse(row.createdAt) ?? DateTime.now(),
+      unreadCount: 0,
+      isOnline: false,
+      type: type,
+      members: members,
+    );
+  }
 }
 
 /// Frontend-only accent color for unread badges / active chat indicators.
@@ -326,6 +372,7 @@ class ChatMember {
   /// They are displayed only when the existing service/API data provides them.
   final String email;
   final String phoneNumber;
+  final String bio;
 
   const ChatMember({
     required this.userId,
@@ -336,6 +383,7 @@ class ChatMember {
     this.isMe = false,
     this.email = '',
     this.phoneNumber = '',
+    this.bio = '',
   });
 
   factory ChatMember.fromJson(
@@ -368,6 +416,7 @@ class ChatMember {
       phoneNumber: _asString(
         json['phone_number'] ?? json['phoneNumber'] ?? json['phone'],
       ),
+      bio: _asString(json['bio'] ?? json['about'] ?? json['description']),
     );
   }
 
@@ -380,6 +429,7 @@ class ChatMember {
     bool? isMe,
     String? email,
     String? phoneNumber,
+    String? bio,
   }) {
     return ChatMember(
       userId: userId ?? this.userId,
@@ -390,6 +440,16 @@ class ChatMember {
       isMe: isMe ?? this.isMe,
       email: email ?? this.email,
       phoneNumber: phoneNumber ?? this.phoneNumber,
+      bio: bio ?? this.bio,
+    );
+  }
+
+  ConversationMemberRow toRow(String conversationId) {
+    return ConversationMemberRow(
+      conversationId: conversationId,
+      userId: userId,
+      role: role.backendValue,
+      joinedAt: DateTime.now().toUtc().toIso8601String(),
     );
   }
 }
@@ -436,20 +496,17 @@ enum ChatMessageStatus {
 }
 
 ChatMessageStatus parseChatMessageStatus(String? raw) {
-  switch ((raw ?? '').toUpperCase()) {
-    case 'PENDING':
-      return ChatMessageStatus.pending;
-    case 'SENT':
-      return ChatMessageStatus.sent;
-    case 'DELIVERED':
-      return ChatMessageStatus.delivered;
-    case 'READ':
-      return ChatMessageStatus.read;
-    case 'FAILED':
-      return ChatMessageStatus.failed;
-    default:
-      return ChatMessageStatus.sent;
+  final value = (raw ?? '').toUpperCase();
+
+  if (value.contains('PENDING')) return ChatMessageStatus.pending;
+  if (value.contains('FAILED')) return ChatMessageStatus.failed;
+  if (value.contains('DELIVERED')) return ChatMessageStatus.delivered;
+  if (value.contains('READ')) return ChatMessageStatus.read;
+  if (value.contains('SUCCESS') || value.contains('SENT')) {
+    return ChatMessageStatus.sent;
   }
+
+  return ChatMessageStatus.sent;
 }
 
 extension ChatMessageStatusX on ChatMessageStatus {
@@ -1006,5 +1063,68 @@ class ChatMessage {
         'asset_id': attachment!.assetId,
       if (replyTo?.seqId != null) 'replied_to_seq_id': replyTo!.seqId,
     };
+  }
+
+  MessageRow toRow() {
+    return MessageRow(
+      localId: localId,
+      conversationId: conversationId,
+      senderId: senderId,
+      seqId: seqId,
+      text: text,
+      assetId: attachment?.assetId,
+      replyToSeqId: replyTo?.seqId,
+      status: isDeleted ? 'DELETED' : status.backendValue,
+      createdAt: createdAt.toUtc().toIso8601String(),
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+  }
+
+  factory ChatMessage.fromRow(
+    MessageRow row, {
+    required String currentUserId,
+    Map<String, String> names = const {},
+  }) {
+    final attachmentId = row.assetId ?? '';
+    final attachment = attachmentId.isEmpty
+        ? null
+        : ChatAttachment(
+            assetId: attachmentId,
+            fileName: attachmentId,
+            mimeType: '',
+            sizeBytes: 0,
+            uploadState: ChatUploadState.uploaded,
+          );
+
+    final repliedTo = row.replyToSeqId;
+    final isDeleted = row.status.toUpperCase() == 'DELETED';
+
+    return ChatMessage(
+      localId: row.localId,
+      conversationId: row.conversationId,
+      senderId: row.senderId,
+      senderName: names[row.senderId] ?? '',
+      senderUsername: '',
+      senderAvatar: '',
+      isMe: row.senderId == currentUserId,
+      kind: isDeleted
+          ? ChatMessageKind.deleted
+          : parseChatMessageKind(null, attachment: attachment),
+      text: row.text,
+      attachment: attachment,
+      replyTo: repliedTo == null
+          ? null
+          : ChatReplyPreview(
+              localId: '',
+              senderId: '',
+              senderName: '',
+              kind: ChatMessageKind.text,
+              seqId: repliedTo,
+            ),
+      status: parseChatMessageStatus(row.status),
+      seqId: row.seqId,
+      createdAt: DateTime.tryParse(row.createdAt) ?? DateTime.now(),
+      isDeleted: isDeleted,
+    );
   }
 }

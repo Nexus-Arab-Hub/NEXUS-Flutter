@@ -24,11 +24,11 @@ class ConversationManagementScreen extends StatefulWidget {
 class _ConversationManagementScreenState
     extends State<ConversationManagementScreen> {
   static const Color _backgroundColor = Color(0xFFFAF9FC);
-  static const Color _sectionColor = Color(0xFFF4F4F6);
+  static const Color _sectionColor = Color(0xFFE5E7EB);
   static const Color _fieldColor = Color(0xFFEFEFF1);
   static const Color _textColor = Color(0xFF171A1C);
   static const Color _mutedTextColor = Color(0xFF5D656B);
-  static const Color _dangerColor = Color(0xFFC71920);
+  static const Color _dangerColor = Color(0xFF7D0418);
 
   final ChatService _service = ChatService();
 
@@ -111,8 +111,12 @@ class _ConversationManagementScreenState
     return _directOtherMember?.email.trim() ?? '';
   }
 
-  String get _directPhoneNumber {
+  String get _directPhone {
     return _directOtherMember?.phoneNumber.trim() ?? '';
+  }
+
+  String get _directBio {
+    return _directOtherMember?.bio.trim() ?? '';
   }
 
   String get _directUserId {
@@ -385,6 +389,7 @@ class _ConversationManagementScreenState
           isMe: member.isMe,
           email: member.email,
           phoneNumber: member.phoneNumber,
+          bio: member.bio,
         );
       });
 
@@ -536,17 +541,6 @@ class _ConversationManagementScreenState
           fontWeight: FontWeight.w700,
         ),
       ),
-      actions: [
-        Padding(
-          padding: const EdgeInsets.only(right: 14),
-          child: _DirectAvatar(
-            photo: _directOtherPhoto,
-            avatarUrl: _directAvatarUrl,
-            size: 34,
-            fallbackLabel: _directDisplayName,
-          ),
-        ),
-      ],
     );
   }
 
@@ -606,11 +600,11 @@ class _ConversationManagementScreenState
             displayName: _directDisplayName,
             username: _directUsername,
             email: _directEmail,
-            phoneNumber: _directPhoneNumber,
+            phoneNumber: _directPhone,
+            bio: _directBio,
             userId: _directUserId,
             avatarUrl: _directAvatarUrl,
             photo: _directOtherPhoto,
-            isOnline: _chat.isOnline,
           ),
           const SizedBox(height: 18),
           _DirectSharedMediaSection(
@@ -648,36 +642,32 @@ class _DirectContactInfoSection extends StatelessWidget {
   final String username;
   final String email;
   final String phoneNumber;
+  final String bio;
   final String userId;
   final String avatarUrl;
   final Uint8List? photo;
-  final bool isOnline;
 
   const _DirectContactInfoSection({
     required this.displayName,
     required this.username,
     required this.email,
-    required this.phoneNumber,
+    this.phoneNumber = '',
+    required this.bio,
     required this.userId,
     required this.avatarUrl,
     required this.photo,
-    required this.isOnline,
   });
 
   bool get _hasEmail => email.trim().isNotEmpty;
 
   bool get _hasPhone => phoneNumber.trim().isNotEmpty;
 
+  bool get _hasBio => bio.trim().isNotEmpty;
+
   bool get _hasUsername => username.trim().isNotEmpty;
 
   @override
   Widget build(BuildContext context) {
-    final missing = <String>[];
-
-    if (!_hasUsername) missing.add('username');
-    if (!_hasEmail) missing.add('email');
-    if (!_hasPhone) missing.add('phone number');
-
     return _SectionContainer(
       padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
       child: Column(
@@ -716,35 +706,32 @@ class _DirectContactInfoSection extends StatelessWidget {
               textAlign: TextAlign.center,
               style: const TextStyle(
                 color: Color(0xFF5D656B),
-                fontSize: 12,
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
               ),
             ),
-          const SizedBox(height: 10),
-          _OnlineStatusPill(isOnline: isOnline),
-          const SizedBox(height: 18),
-          if (_hasEmail || _hasPhone)
-            Column(
-              children: [
-                if (_hasEmail)
-                  _DirectInfoRow(
-                    icon: Icons.email_outlined,
-                    label: 'Email',
-                    value: email,
-                  ),
-                if (_hasEmail && _hasPhone) const SizedBox(height: 8),
-                if (_hasPhone)
-                  _DirectInfoRow(
-                    icon: Icons.phone_outlined,
-                    label: 'Phone',
-                    value: phoneNumber,
-                  ),
-              ],
+          if (_hasBio || _hasEmail || _hasPhone) const SizedBox(height: 18),
+          if (_hasBio)
+            _DirectInfoRow(
+              icon: Icons.back_hand_outlined,
+              label: 'Bio :',
+              value: bio,
+              maxLines: 4,
             ),
-          if (missing.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            _MissingDirectDataNotice(missingLabels: missing),
-          ],
+          if (_hasBio && (_hasEmail || _hasPhone)) const SizedBox(height: 7),
+          if (_hasEmail)
+            _DirectInfoRow(
+              icon: Icons.email_outlined,
+              label: 'Email :',
+              value: email,
+            ),
+          if (_hasEmail && _hasPhone) const SizedBox(height: 7),
+          if (_hasPhone)
+            _DirectInfoRow(
+              icon: Icons.phone_outlined,
+              label: 'Phone :',
+              value: phoneNumber,
+            ),
         ],
       ),
     );
@@ -792,19 +779,6 @@ class _DirectAvatar extends StatelessWidget {
       );
     }
 
-    if (trimmedUrl.isNotEmpty) {
-      return ClipOval(
-        child: Image.asset(
-          trimmedUrl,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          cacheWidth: (size * 2).round(),
-          errorBuilder: (_, _, _) => _fallback(),
-        ),
-      );
-    }
-
     return _fallback();
   }
 
@@ -833,67 +807,24 @@ class _DirectAvatar extends StatelessWidget {
   }
 }
 
-class _OnlineStatusPill extends StatelessWidget {
-  final bool isOnline;
-
-  const _OnlineStatusPill({
-    required this.isOnline,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final color = isOnline ? const Color(0xFF1E8F5E) : const Color(0xFF687078);
-    final background =
-        isOnline ? const Color(0xFFE4F5ED) : const Color(0xFFE8E8EB);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            isOnline ? 'Online' : 'Offline',
-            style: TextStyle(
-              color: color,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _DirectInfoRow extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
+  final int maxLines;
 
   const _DirectInfoRow({
     required this.icon,
     required this.label,
     required this.value,
+    this.maxLines = 1,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 11),
       decoration: BoxDecoration(
         color: const Color(0xFFEFEFF1),
         borderRadius: BorderRadius.circular(10),
@@ -905,75 +836,28 @@ class _DirectInfoRow extends StatelessWidget {
             color: const Color(0xFF4D555B),
             size: 18,
           ),
-          const SizedBox(width: 10),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Color(0xFF5D656B),
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          const SizedBox(width: 8),
+          if (label.trim().isNotEmpty) ...[
+            Text(
+              label,
               style: const TextStyle(
-                color: Color(0xFF171A1C),
-                fontSize: 12.5,
+                color: Color(0xFF5D656B),
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MissingDirectDataNotice extends StatelessWidget {
-  final List<String> missingLabels;
-
-  const _MissingDirectDataNotice({
-    required this.missingLabels,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final missingText = missingLabels.join(', ');
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF7E8),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: const Color(0xFFE9D7AD),
-          width: 1,
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(
-            Icons.info_outline_rounded,
-            color: Color(0xFF9A6B00),
-            size: 17,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
+            const SizedBox(width: 9),
+          ],
+          Flexible(
             child: Text(
-              'Missing from current conversation/member data: $missingText. '
-              'The User profile API documents some of these fields, but this screen only displays them when they are provided by the existing data/service.',
+              value,
+              maxLines: maxLines,
+              overflow: TextOverflow.visible,
               style: const TextStyle(
-                color: Color(0xFF6F5200),
-                fontSize: 11.2,
-                height: 1.35,
-                fontWeight: FontWeight.w600,
+                color: Color(0xFF171A1C),
+                fontSize:13,
+                fontWeight: FontWeight.w700,
+                height: 1.2,
               ),
             ),
           ),
@@ -1728,52 +1612,29 @@ class _MemberAvatar extends StatelessWidget {
       );
     }
 
-    if (avatarUrl.isNotEmpty) {
-      return ClipOval(
-        child: Image.asset(
-          avatarUrl,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          cacheWidth: 60,
-          errorBuilder: (_, _, _) => _fallback(size),
-        ),
-      );
-    }
-
     return _fallback(size);
   }
 
   Widget _fallback(double size) {
-    return ClipOval(
-      child: Image.asset(
-        'assets/images/avatar.jpg',
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) {
-          final initial = member.displayName.trim().isEmpty
-              ? '?'
-              : member.displayName.trim()[0].toUpperCase();
+    final initial = member.displayName.trim().isEmpty
+        ? '?'
+        : member.displayName.trim()[0].toUpperCase();
 
-          return Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: Color(0xFFD8E4EB),
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              initial,
-              style: const TextStyle(
-                color: kChatAccentColor,
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          );
-        },
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
+      ),
+      child: Text(
+        initial,
+        style: const TextStyle(
+          color: kChatAccentColor,
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+        ),
       ),
     );
   }
@@ -1954,7 +1815,7 @@ class _SectionContainer extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: _ConversationManagementScreenState._sectionColor,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: child,
     );

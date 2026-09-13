@@ -23,19 +23,37 @@ class HomeData {
   });
 
   factory HomeData.fromJson(Map<String, dynamic> json) {
-    return HomeData(
-      userName: json['userName'] as String? ?? 'Student',
-      avatarUrl:
-          json['avatarUrl'] as String? ?? 'https://i.pravatar.cc/150?img=32',
-      hasUnreadNotifications:
-          json['hasUnreadNotifications'] as bool? ?? false,
+    final nested = json['data'] ?? json['home'];
+    final map = nested is Map
+        ? Map<String, dynamic>.from(nested)
+        : json;
 
-      upcomingDeadlines: (json['upcomingDeadlines'] as List<dynamic>? ?? [])
-          .map((e) => DeadlineItem.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      announcements: (json['announcements'] as List<dynamic>? ?? [])
-          .map((e) => Announcement.fromJson(e as Map<String, dynamic>))
-          .toList(),
+    return HomeData(
+      userName: _asString(
+            map['userName'] ??
+                map['user_name'] ??
+                map['display_name'] ??
+                map['displayName'],
+          ).isEmpty
+          ? 'Student'
+          : _asString(
+              map['userName'] ??
+                  map['user_name'] ??
+                  map['display_name'] ??
+                  map['displayName'],
+            ),
+      avatarUrl: _asString(
+        map['avatarUrl'] ?? map['avatar_url'],
+      ),
+      hasUnreadNotifications: map['hasUnreadNotifications'] == true ||
+          map['has_unread_notifications'] == true,
+
+      upcomingDeadlines: _asMapList(
+        map['upcomingDeadlines'] ?? map['upcoming_deadlines'],
+      ).map(DeadlineItem.fromJson).toList(),
+      announcements: _asMapList(
+        map['announcements'],
+      ).map(Announcement.fromJson).toList(),
 
     );
   }
@@ -63,12 +81,12 @@ class StuffItem {
 
   factory StuffItem.fromJson(Map<String, dynamic> json) {
     return StuffItem(
-      id: json['id'] as String? ?? '',
-      title: json['title'] as String? ?? '',
-      location: json['location'] as String? ?? '',
-      startTime: DateTime.parse(json['startTime'] as String),
-      endTime: DateTime.parse(json['endTime'] as String),
-      isActive: json['isActive'] as bool? ?? false,
+      id: _asString(json['id']),
+      title: _asString(json['title']),
+      location: _asString(json['location']),
+      startTime: _asDateTime(json['startTime'] ?? json['start_time']),
+      endTime: _asDateTime(json['endTime'] ?? json['end_time']),
+      isActive: json['isActive'] == true || json['is_active'] == true,
     );
   }
 }
@@ -91,9 +109,9 @@ class DeadlineItem {
 
   factory DeadlineItem.fromJson(Map<String, dynamic> json) {
     return DeadlineItem(
-      id: json['id'] as String? ?? '',
-      title: json['title'] as String? ?? '',
-      dueDate: DateTime.parse(json['dueDate'] as String),
+      id: _asString(json['id']),
+      title: _asString(json['title']),
+      dueDate: _asDateTime(json['dueDate'] ?? json['due_date']),
     );
   }
 }
@@ -114,11 +132,12 @@ class Announcement {
   String get postedAgoLabel => formatTimeAgo(postedAt);
 
   factory Announcement.fromJson(Map<String, dynamic> json) {
+    final category = _asString(json['category']);
     return Announcement(
-      category: json['category'] as String? ?? 'ANNOUNCEMENT',
-      title: json['title'] as String? ?? '',
-      body: json['body'] as String? ?? '',
-      postedAt: DateTime.parse(json['postedAt'] as String),
+      category: category.isEmpty ? 'ANNOUNCEMENT' : category,
+      title: _asString(json['title']),
+      body: _asString(json['body']),
+      postedAt: _asDateTime(json['postedAt'] ?? json['posted_at']),
     );
   }
 }
@@ -136,9 +155,28 @@ class CourseSummary {
 
   factory CourseSummary.fromJson(Map<String, dynamic> json) {
     return CourseSummary(
-      code: json['code'] as String? ?? '',
-      name: json['name'] as String? ?? '',
-      imageUrl: json['imageUrl'] as String? ?? '',
+      code: _asString(json['code']),
+      name: _asString(json['name']),
+      imageUrl: _asString(json['imageUrl'] ?? json['image_url']),
     );
   }
+}
+
+String _asString(dynamic value) {
+  if (value == null) return '';
+  return value.toString().trim();
+}
+
+DateTime _asDateTime(dynamic value) {
+  if (value is DateTime) return value;
+  if (value == null) return DateTime.now();
+  return DateTime.tryParse(value.toString()) ?? DateTime.now();
+}
+
+List<Map<String, dynamic>> _asMapList(dynamic raw) {
+  if (raw is! List) return const [];
+  return raw
+      .whereType<Map>()
+      .map((e) => Map<String, dynamic>.from(e))
+      .toList();
 }

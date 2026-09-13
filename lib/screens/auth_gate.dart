@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../local_storage/daos/workspace_asset_cache_dao.dart';
 import '../services/auth_service.dart';
 import '../services/token_storage.dart';
 import 'login_screen.dart';
@@ -78,9 +80,26 @@ class _AuthGateState extends State<AuthGate> {
   void _goToApp() {
     if (!mounted) return;
 
+    _runPeriodicCleanup();
+
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (context) => const MainLayout()),
     );
+  }
+
+  Future<void> _runPeriodicCleanup() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lastRunMs = prefs.getInt('last_workspace_asset_cleanup') ?? 0;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (nowMs - lastRunMs > 24 * 60 * 60 * 1000) {
+        const dao = WorkspaceAssetCacheDao();
+        await dao.cleanupExpiredWorkspaceAssets();
+        await prefs.setInt('last_workspace_asset_cleanup', nowMs);
+      }
+    } catch (e) {
+      debugPrint('PERIODIC ASSET CLEANUP ERROR: $e');
+    }
   }
 
   void _goToLogin() {

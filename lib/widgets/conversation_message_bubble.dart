@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
@@ -11,6 +13,9 @@ class ConversationMessageBubble extends StatelessWidget {
   final VoidCallback? onDownloadAttachment;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final bool isPlayingVoice;
+  final Uint8List? photo;
+  final bool readReceiptsEnabled;
+  final bool hideAvatar;
 
   const ConversationMessageBubble({
     super.key,
@@ -22,6 +27,9 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onDownloadAttachment,
     this.onPlayVoice,
     this.isPlayingVoice = false,
+    this.photo,
+    this.readReceiptsEnabled = true,
+    this.hideAvatar = false,
   });
 
   @override
@@ -41,17 +49,22 @@ class ConversationMessageBubble extends StatelessWidget {
             isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
         children: [
           if (!isMe) ...[
-            _MessageAvatar(path: message.senderAvatar),
+            _MessageAvatar(
+              path: message.senderAvatar,
+              photo: photo,
+              hidePhoto: hideAvatar,
+            ),
             const SizedBox(width: 8),
           ],
-          Flexible(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-              child: Column(
-                crossAxisAlignment:
-                    isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
+          IntrinsicWidth(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+          child: Column(
+            crossAxisAlignment:
+                isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+
                   _SenderMetaLine(message: message),
                   const SizedBox(height: 4),
                   GestureDetector(
@@ -59,8 +72,8 @@ class ConversationMessageBubble extends StatelessWidget {
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       padding: EdgeInsets.symmetric(
-                        horizontal: message.isDeleted ? 14 : 16,
-                        vertical: message.isDeleted ? 9 : 12,
+                        horizontal: message.isDeleted ? 8 : 12,
+                        vertical: message.isDeleted ? 6 : 8,
                       ),
                       decoration: BoxDecoration(
                         color: _bubbleColor,
@@ -95,7 +108,11 @@ class ConversationMessageBubble extends StatelessWidget {
           ),
           if (isMe) ...[
             const SizedBox(width: 8),
-            _MessageAvatar(path: message.senderAvatar),
+            _MessageAvatar(
+              path: message.senderAvatar,
+              photo: photo,
+              hidePhoto: hideAvatar,
+            ),
           ],
         ],
       ),
@@ -135,7 +152,10 @@ class ConversationMessageBubble extends StatelessWidget {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       children.add(const _DeletedMessageContent());
       children.add(const SizedBox(height: 5));
-      children.add(_BubbleFooter(message: message));
+      children.add(_BubbleFooter(
+        message: message,
+        readReceiptsEnabled: readReceiptsEnabled,
+      ));
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -203,7 +223,10 @@ class ConversationMessageBubble extends StatelessWidget {
     }
 
     children.add(const SizedBox(height: 5));
-    children.add(_BubbleFooter(message: message));
+    children.add(_BubbleFooter(
+      message: message,
+      readReceiptsEnabled: readReceiptsEnabled,
+    ));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -215,17 +238,33 @@ class ConversationMessageBubble extends StatelessWidget {
 
 class _MessageAvatar extends StatelessWidget {
   final String path;
+  final Uint8List? photo;
+  final bool hidePhoto;
 
   const _MessageAvatar({
     required this.path,
+    this.photo,
+    this.hidePhoto = false,
   });
 
   static const double _size = 30;
 
   @override
   Widget build(BuildContext context) {
-    if (path.trim().isEmpty) {
+    if (hidePhoto) {
       return _fallback();
+    }
+
+    if (photo != null && photo!.isNotEmpty) {
+      return ClipOval(
+        child: Image.memory(
+          photo!,
+          width: _size,
+          height: _size,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) => _fallback(),
+        ),
+      );
     }
 
     if (path.startsWith('http://') || path.startsWith('https://')) {
@@ -240,22 +279,14 @@ class _MessageAvatar extends StatelessWidget {
       );
     }
 
-    return ClipOval(
-      child: Image.asset(
-        path,
-        width: _size,
-        height: _size,
-        fit: BoxFit.cover,
-        cacheWidth: 60,
-        errorBuilder: (context, error, stackTrace) => _fallback(),
-      ),
-    );
+    return _fallback();
   }
 
   Widget _fallback() {
     return Container(
       width: _size,
       height: _size,
+      alignment: Alignment.center,
       decoration: const BoxDecoration(
         color: Color(0xFFD8E4EB),
         shape: BoxShape.circle,
@@ -282,14 +313,15 @@ class _SenderMetaLine extends StatelessWidget {
       return Text.rich(
         TextSpan(
           children: [
-            TextSpan(
-              text: '${message.senderId} ${message.senderUsername} ',
-              style: const TextStyle(
-                color: Color(0xFF6C7378),
-                fontSize: 10.5,
-                fontWeight: FontWeight.w500,
+            if (message.senderUsername.isNotEmpty)
+              TextSpan(
+                text: '${message.senderUsername} ',
+                style: const TextStyle(
+                  color: Color(0xFF6C7378),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-            ),
             const TextSpan(
               text: 'You',
               style: TextStyle(
@@ -315,14 +347,15 @@ class _SenderMetaLine extends StatelessWidget {
               fontWeight: FontWeight.w800,
             ),
           ),
-          TextSpan(
-            text: ' ${message.senderUsername} ${message.senderId}'.trimRight(),
-            style: const TextStyle(
-              color: Color(0xFF6C7378),
-              fontSize: 10.5,
-              fontWeight: FontWeight.w500,
+          if (message.senderUsername.isNotEmpty)
+            TextSpan(
+              text: ' ${message.senderUsername}'.trimRight(),
+              style: const TextStyle(
+                color: Color(0xFF6C7378),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w500,
+              ),
             ),
-          ),
         ],
       ),
       textAlign: TextAlign.left,
@@ -332,9 +365,11 @@ class _SenderMetaLine extends StatelessWidget {
 
 class _BubbleFooter extends StatelessWidget {
   final ChatMessage message;
+  final bool readReceiptsEnabled;
 
   const _BubbleFooter({
     required this.message,
+    this.readReceiptsEnabled = true,
   });
 
   @override
@@ -344,7 +379,7 @@ class _BubbleFooter extends StatelessWidget {
       message.seqId == null,
     );
 
-    final metaText = '$timeLabel  •  ${message.timelineIdLabel}';
+    final metaText = timeLabel;
 
     return Align(
       alignment: Alignment.bottomRight,
@@ -364,7 +399,10 @@ class _BubbleFooter extends StatelessWidget {
           ),
           if (message.isMe) ...[
             const SizedBox(width: 5),
-            _MessageStatusIndicator(status: message.status),
+            _MessageStatusIndicator(
+              status: message.status,
+              readReceiptsEnabled: readReceiptsEnabled,
+            ),
           ],
         ],
       ),
@@ -382,9 +420,11 @@ class _BubbleFooter extends StatelessWidget {
 
 class _MessageStatusIndicator extends StatelessWidget {
   final ChatMessageStatus status;
+  final bool readReceiptsEnabled;
 
   const _MessageStatusIndicator({
     required this.status,
+    this.readReceiptsEnabled = true,
   });
 
   @override
@@ -412,9 +452,9 @@ class _MessageStatusIndicator extends StatelessWidget {
         );
 
       case ChatMessageStatus.read:
-        return const Icon(
+        return Icon(
           Icons.done_all_rounded,
-          color: kChatAccentColor,
+          color: readReceiptsEnabled ? kChatAccentColor : const Color(0xFF6C7378),
           size: 14,
         );
 
