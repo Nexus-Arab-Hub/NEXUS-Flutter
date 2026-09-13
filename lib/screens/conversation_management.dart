@@ -59,13 +59,75 @@ class _ConversationManagementScreenState
 
   bool get _canUpdateRoles => _isGroup && _isAdminLike;
 
-  bool get _canDeleteConversation => _isAdminLike;
+  /// GROUP deletion remains admin-like.
+  /// DIRECT deletion is not group-management. The documented endpoint only
+  /// says authenticated conversation deletion/archive, so the direct screen can
+  /// show this as a normal conversation action.
+  bool get _canDeleteConversation => _isGroup ? _isAdminLike : true;
 
   String get _screenTitle {
     return _isGroup ? 'Group Conversation' : 'Direct Conversation';
   }
 
   String get _conversationId => _chat.id;
+
+  ChatMember? get _directOtherMember {
+    for (final member in _members) {
+      if (!member.isMe) {
+        return member;
+      }
+    }
+
+    if (_members.isNotEmpty) {
+      return _members.first;
+    }
+
+    return null;
+  }
+
+  Uint8List? get _directOtherPhoto {
+    final member = _directOtherMember;
+    if (member == null) return null;
+    return _photos[member.userId];
+  }
+
+  String get _directDisplayName {
+    final memberName = _directOtherMember?.displayName.trim() ?? '';
+    if (memberName.isNotEmpty) return memberName;
+
+    final chatName = _chat.name.trim();
+    if (chatName.isNotEmpty) return chatName;
+
+    return 'Contact';
+  }
+
+  String get _directUsername {
+    final username = _directOtherMember?.username.trim() ?? '';
+    if (username.isEmpty) return '';
+    return username.startsWith('@') ? username : '@$username';
+  }
+
+  String get _directEmail {
+    return _directOtherMember?.email.trim() ?? '';
+  }
+
+  String get _directPhoneNumber {
+    return _directOtherMember?.phoneNumber.trim() ?? '';
+  }
+
+  String get _directUserId {
+    return _directOtherMember?.userId.trim() ?? '';
+  }
+
+  String get _directAvatarUrl {
+    final memberAvatar = _directOtherMember?.avatarUrl.trim() ?? '';
+    if (memberAvatar.isNotEmpty) return memberAvatar;
+
+    final chatAvatar = _chat.avatarUrl.trim();
+    if (chatAvatar.isNotEmpty) return chatAvatar;
+
+    return '';
+  }
 
   @override
   void initState() {
@@ -321,6 +383,8 @@ class _ConversationManagementScreenState
           avatarUrl: member.avatarUrl,
           role: newRole,
           isMe: member.isMe,
+          email: member.email,
+          phoneNumber: member.phoneNumber,
         );
       });
 
@@ -342,7 +406,7 @@ class _ConversationManagementScreenState
           backgroundColor: _backgroundColor,
           title: const Text('Delete conversation?'),
           content: const Text(
-            'This will archive/delete the conversation from the local chat list in the future real implementation.',
+            'This will delete/archive this conversation.',
           ),
           actions: [
             TextButton(
@@ -387,7 +451,9 @@ class _ConversationManagementScreenState
   }
 
   void _openMediaDocs() {
-    _showSnackBar('Media, links and docs preview will be connected later.');
+    _showSnackBar(
+      'Chat messages support asset_id attachments, but a shared-media listing endpoint is not documented yet.',
+    );
   }
 
   void _showRoleInfo() {
@@ -406,95 +472,700 @@ class _ConversationManagementScreenState
     );
   }
 
+  PreferredSizeWidget _buildGroupAppBar() {
+    return AppBar(
+      backgroundColor: _backgroundColor,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      toolbarHeight: 52,
+      leading: IconButton(
+        icon: const Icon(
+          Icons.arrow_back_rounded,
+          color: _textColor,
+          size: 22,
+        ),
+        onPressed: () => Navigator.maybePop(context),
+      ),
+      titleSpacing: 0,
+      title: Text(
+        _screenTitle,
+        style: const TextStyle(
+          color: _textColor,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      actions: [
+        IconButton(
+          onPressed: _showRoleInfo,
+          icon: const Icon(
+            Icons.info_outline_rounded,
+            color: Color(0xFF2D3338),
+            size: 19,
+          ),
+          tooltip: 'Role information',
+        ),
+        const Padding(
+          padding: EdgeInsets.only(right: 14),
+          child: CurrentUserAvatar(radius: 17),
+        ),
+      ],
+    );
+  }
+
+  PreferredSizeWidget _buildDirectAppBar() {
+    return AppBar(
+      backgroundColor: _backgroundColor,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      toolbarHeight: 52,
+      centerTitle: true,
+      leading: IconButton(
+        icon: const Icon(
+          Icons.arrow_back_rounded,
+          color: _textColor,
+          size: 22,
+        ),
+        onPressed: () => Navigator.maybePop(context),
+      ),
+      title: const Text(
+        'Direct Conversation',
+        style: TextStyle(
+          color: _textColor,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(right: 14),
+          child: _DirectAvatar(
+            photo: _directOtherPhoto,
+            avatarUrl: _directAvatarUrl,
+            size: 34,
+            fallbackLabel: _directDisplayName,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGroupBody() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(8, 10, 8, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _ConversationInformationSection(
+            conversationId: _conversationId,
+            titleController: _titleController,
+            descriptionController: _descriptionController,
+            canUpdate: _canUpdateInfo,
+            isSaving: _isSavingInfo,
+            onUpdate: _updateConversationInfo,
+          ),
+          const SizedBox(height: 18),
+          _MediaLinksDocsSection(
+            count: 1,
+            onTap: _openMediaDocs,
+          ),
+          const SizedBox(height: 18),
+          _MembersSection(
+            isGroup: _isGroup,
+            currentUserRole: _currentUserRole,
+            members: _members,
+            photos: _photos,
+            addMemberController: _addMemberController,
+            canAddMembers: _canAddMembers,
+            canUpdateRoles: _canUpdateRoles,
+            isAddingMember: _isAddingMember,
+            canRemoveMember: _canRemoveMember,
+            onAddMember: _addMember,
+            onRemoveMember: _removeMember,
+            onChangeRole: _changeRole,
+          ),
+          if (_canDeleteConversation) ...[
+            const SizedBox(height: 18),
+            _DangerZoneSection(
+              isDeleting: _isDeleting,
+              onDelete: _deleteConversation,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDirectBody() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _DirectContactInfoSection(
+            displayName: _directDisplayName,
+            username: _directUsername,
+            email: _directEmail,
+            phoneNumber: _directPhoneNumber,
+            userId: _directUserId,
+            avatarUrl: _directAvatarUrl,
+            photo: _directOtherPhoto,
+            isOnline: _chat.isOnline,
+          ),
+          const SizedBox(height: 18),
+          _DirectSharedMediaSection(
+            onTap: _openMediaDocs,
+          ),
+          const SizedBox(height: 18),
+          _DirectActionsSection(
+            canDeleteConversation: _canDeleteConversation,
+            isDeleting: _isDeleting,
+            onDeleteConversation: _deleteConversation,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _backgroundColor,
-      appBar: AppBar(
-        backgroundColor: _backgroundColor,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        toolbarHeight: 52,
-        leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back_rounded,
-            color: _textColor,
-            size: 22,
-          ),
-          onPressed: () => Navigator.maybePop(context),
-        ),
-        titleSpacing: 0,
-        title: Text(
-          _screenTitle,
-          style: const TextStyle(
-            color: _textColor,
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        actions: [
-          IconButton(
-            onPressed: _showRoleInfo,
-            icon: const Icon(
-              Icons.info_outline_rounded,
-              color: Color(0xFF2D3338),
-              size: 19,
-            ),
-            tooltip: 'Role information',
-          ),
-          const Padding(
-            padding: EdgeInsets.only(right: 14),
-            child: CurrentUserAvatar(radius: 17),
-          ),
-        ],
-      ),
+      appBar: _isGroup ? _buildGroupAppBar() : _buildDirectAppBar(),
       body: _isLoading
           ? const Center(
               child: CircularProgressIndicator(color: kChatAccentColor),
             )
-          : SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(8, 10, 8, 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _ConversationInformationSection(
-                    conversationId: _conversationId,
-                    titleController: _titleController,
-                    descriptionController: _descriptionController,
-                    canUpdate: _canUpdateInfo,
-                    isSaving: _isSavingInfo,
-                    onUpdate: _updateConversationInfo,
-                  ),
-                  const SizedBox(height: 18),
-                  _MediaLinksDocsSection(
-                    count: 1,
-                    onTap: _openMediaDocs,
-                  ),
-                  const SizedBox(height: 18),
-                  _MembersSection(
-                    isGroup: _isGroup,
-                    currentUserRole: _currentUserRole,
-                    members: _members,
-                    photos: _photos,
-                    addMemberController: _addMemberController,
-                    canAddMembers: _canAddMembers,
-                    canUpdateRoles: _canUpdateRoles,
-                    isAddingMember: _isAddingMember,
-                    canRemoveMember: _canRemoveMember,
-                    onAddMember: _addMember,
-                    onRemoveMember: _removeMember,
-                    onChangeRole: _changeRole,
-                  ),
-                  if (_canDeleteConversation) ...[
-                    const SizedBox(height: 18),
-                    _DangerZoneSection(
-                      isDeleting: _isDeleting,
-                      onDelete: _deleteConversation,
-                    ),
-                  ],
-                ],
+          : _isGroup
+              ? _buildGroupBody()
+              : _buildDirectBody(),
+    );
+  }
+}
+
+class _DirectContactInfoSection extends StatelessWidget {
+  final String displayName;
+  final String username;
+  final String email;
+  final String phoneNumber;
+  final String userId;
+  final String avatarUrl;
+  final Uint8List? photo;
+  final bool isOnline;
+
+  const _DirectContactInfoSection({
+    required this.displayName,
+    required this.username,
+    required this.email,
+    required this.phoneNumber,
+    required this.userId,
+    required this.avatarUrl,
+    required this.photo,
+    required this.isOnline,
+  });
+
+  bool get _hasEmail => email.trim().isNotEmpty;
+
+  bool get _hasPhone => phoneNumber.trim().isNotEmpty;
+
+  bool get _hasUsername => username.trim().isNotEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    final missing = <String>[];
+
+    if (!_hasUsername) missing.add('username');
+    if (!_hasEmail) missing.add('email');
+    if (!_hasPhone) missing.add('phone number');
+
+    return _SectionContainer(
+      padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _DirectAvatar(
+            photo: photo,
+            avatarUrl: avatarUrl,
+            size: 96,
+            fallbackLabel: displayName,
+          ),
+          const SizedBox(height: 14),
+          Text(
+            displayName,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xFF171A1C),
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          if (_hasUsername)
+            Text(
+              username,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: kChatAccentColor,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+            )
+          else if (userId.isNotEmpty)
+            Text(
+              userId,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF5D656B),
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
               ),
             ),
+          const SizedBox(height: 10),
+          _OnlineStatusPill(isOnline: isOnline),
+          const SizedBox(height: 18),
+          if (_hasEmail || _hasPhone)
+            Column(
+              children: [
+                if (_hasEmail)
+                  _DirectInfoRow(
+                    icon: Icons.email_outlined,
+                    label: 'Email',
+                    value: email,
+                  ),
+                if (_hasEmail && _hasPhone) const SizedBox(height: 8),
+                if (_hasPhone)
+                  _DirectInfoRow(
+                    icon: Icons.phone_outlined,
+                    label: 'Phone',
+                    value: phoneNumber,
+                  ),
+              ],
+            ),
+          if (missing.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            _MissingDirectDataNotice(missingLabels: missing),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DirectAvatar extends StatelessWidget {
+  final Uint8List? photo;
+  final String avatarUrl;
+  final double size;
+  final String fallbackLabel;
+
+  const _DirectAvatar({
+    required this.photo,
+    required this.avatarUrl,
+    required this.size,
+    required this.fallbackLabel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (photo != null && photo!.isNotEmpty) {
+      return ClipOval(
+        child: Image.memory(
+          photo!,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallback(),
+        ),
+      );
+    }
+
+    final trimmedUrl = avatarUrl.trim();
+
+    if (trimmedUrl.startsWith('http://') || trimmedUrl.startsWith('https://')) {
+      return ClipOval(
+        child: Image.network(
+          trimmedUrl,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallback(),
+        ),
+      );
+    }
+
+    if (trimmedUrl.isNotEmpty) {
+      return ClipOval(
+        child: Image.asset(
+          trimmedUrl,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          cacheWidth: (size * 2).round(),
+          errorBuilder: (_, _, _) => _fallback(),
+        ),
+      );
+    }
+
+    return _fallback();
+  }
+
+  Widget _fallback() {
+    final initial = fallbackLabel.trim().isEmpty
+        ? '?'
+        : fallbackLabel.trim()[0].toUpperCase();
+
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFD8E4EB),
+        shape: BoxShape.circle,
+      ),
+      child: Text(
+        initial,
+        style: TextStyle(
+          color: kChatAccentColor,
+          fontSize: size * 0.36,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
+class _OnlineStatusPill extends StatelessWidget {
+  final bool isOnline;
+
+  const _OnlineStatusPill({
+    required this.isOnline,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isOnline ? const Color(0xFF1E8F5E) : const Color(0xFF687078);
+    final background =
+        isOnline ? const Color(0xFFE4F5ED) : const Color(0xFFE8E8EB);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            isOnline ? 'Online' : 'Offline',
+            style: TextStyle(
+              color: color,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DirectInfoRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const _DirectInfoRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFEFF1),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            color: const Color(0xFF4D555B),
+            size: 18,
+          ),
+          const SizedBox(width: 10),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Color(0xFF5D656B),
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xFF171A1C),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MissingDirectDataNotice extends StatelessWidget {
+  final List<String> missingLabels;
+
+  const _MissingDirectDataNotice({
+    required this.missingLabels,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final missingText = missingLabels.join(', ');
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7E8),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: const Color(0xFFE9D7AD),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.info_outline_rounded,
+            color: Color(0xFF9A6B00),
+            size: 17,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Missing from current conversation/member data: $missingText. '
+              'The User profile API documents some of these fields, but this screen only displays them when they are provided by the existing data/service.',
+              style: const TextStyle(
+                color: Color(0xFF6F5200),
+                fontSize: 11.2,
+                height: 1.35,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DirectSharedMediaSection extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _DirectSharedMediaSection({
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _SectionContainer(
+      padding: EdgeInsets.zero,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(11),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(11),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.collections_bookmark_outlined,
+                      color: Color(0xFF334047),
+                      size: 18,
+                    ),
+                    const SizedBox(width: 7),
+                    const Text(
+                      'Media, links and docs',
+                      style: TextStyle(
+                        color: Color(0xFF171A1C),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE8E8EB),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Text(
+                        'Not available',
+                        style: TextStyle(
+                          color: Color(0xFF5D656B),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      color: Color(0xFF5D656B),
+                      size: 19,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Chat messages can reference files through asset_id. '
+                    'A dedicated shared-media listing endpoint is not documented yet, so no fake media items are shown here.',
+                    style: TextStyle(
+                      color: Color(0xFF5D656B),
+                      fontSize: 11.5,
+                      height: 1.35,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DirectActionsSection extends StatelessWidget {
+  final bool canDeleteConversation;
+  final bool isDeleting;
+  final VoidCallback onDeleteConversation;
+
+  const _DirectActionsSection({
+    required this.canDeleteConversation,
+    required this.isDeleting,
+    required this.onDeleteConversation,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _SectionContainer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.tune_rounded,
+                color: Color(0xFF334047),
+                size: 18,
+              ),
+              SizedBox(width: 6),
+              Text(
+                'Conversation actions',
+                style: TextStyle(
+                  color: Color(0xFF171A1C),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (canDeleteConversation) ...[
+            const Text(
+              'Delete or archive this direct conversation.',
+              style: TextStyle(
+                color: Color(0xFF5D656B),
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: 38,
+              child: ElevatedButton.icon(
+                onPressed: isDeleting ? null : onDeleteConversation,
+                icon: isDeleting
+                    ? const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.delete_outline_rounded,
+                        size: 16,
+                      ),
+                label: Text(
+                  isDeleting ? 'Deleting...' : 'Delete Conversation',
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor:
+                      _ConversationManagementScreenState._dangerColor,
+                  disabledBackgroundColor:
+                      _ConversationManagementScreenState._dangerColor
+                          .withValues(alpha: 0.55),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  textStyle: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+            ),
+          ] else
+            const Text(
+              'No direct conversation actions are available for your current role.',
+              style: TextStyle(
+                color: Color(0xFF5D656B),
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1057,6 +1728,19 @@ class _MemberAvatar extends StatelessWidget {
       );
     }
 
+    if (avatarUrl.isNotEmpty) {
+      return ClipOval(
+        child: Image.asset(
+          avatarUrl,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          cacheWidth: 60,
+          errorBuilder: (_, _, _) => _fallback(size),
+        ),
+      );
+    }
+
     return _fallback(size);
   }
 
@@ -1233,9 +1917,9 @@ class _DangerZoneSection extends StatelessWidget {
               style: ElevatedButton.styleFrom(
                 backgroundColor:
                     _ConversationManagementScreenState._dangerColor,
-                disabledBackgroundColor:
-                    _ConversationManagementScreenState._dangerColor
-                        .withValues(alpha: 0.55),
+                disabledBackgroundColor: _ConversationManagementScreenState
+                    ._dangerColor
+                    .withValues(alpha: 0.55),
                 foregroundColor: Colors.white,
                 elevation: 0,
                 textStyle: const TextStyle(

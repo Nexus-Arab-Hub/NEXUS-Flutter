@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -198,10 +199,31 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final localId = (frame['local_id'] ?? frame['localId'] ?? '').toString();
     final status = (frame['status'] ?? '').toString().toUpperCase();
     final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
+    final errorCode = frame['error_code'] ?? frame['errorCode'];
     final failed = status == 'FAILED';
 
+    debugPrint(
+      '[CHAT_DIAG] SEND_ACK received: local_id=$localId, status=$status, seq_id=$seqId, error_code=$errorCode',
+    );
+
     final index = _messages.indexWhere((item) => item.localId == localId);
-    if (index == -1) return;
+    if (index == -1) {
+      debugPrint(
+        '[CHAT_DIAG] ACK match result: local_id=$localId not found in messages list',
+      );
+      return;
+    }
+
+    if (_messages[index].conversationId != _chat.id) {
+      debugPrint(
+        '[CHAT_DIAG] ACK match rejected: message conversationId ${_messages[index].conversationId} != current conversation ${_chat.id}',
+      );
+      return;
+    }
+
+    debugPrint(
+      '[CHAT_DIAG] ACK match success: local_id=$localId matched index=$index, new_status=${failed ? 'FAILED' : 'SENT'}, seq_id=$seqId',
+    );
 
     setState(() {
       _messages[index] = _messages[index].copyWith(
@@ -381,19 +403,20 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   int get _pendingOfflineCount {
     return _messages.where((message) {
-      return message.status == ChatMessageStatus.pending ||
-          message.status == ChatMessageStatus.failed;
+      return message.status == ChatMessageStatus.pending;
     }).length;
   }
 
   String _newLocalUuid() {
-    _localMessageCounter++;
+    final random = math.Random.secure();
+    final values = List<int>.generate(16, (i) => random.nextInt(256));
+    // Set version to 4 (0100 in upper 4 bits)
+    values[6] = (values[6] & 0x0f) | 0x40;
+    // Set variant to RFC 4122 (10 in upper 2 bits)
+    values[8] = (values[8] & 0x3f) | 0x80;
 
-    final tail = (DateTime.now().microsecondsSinceEpoch + _localMessageCounter)
-        .toRadixString(16)
-        .padLeft(12, '0');
-
-    return '7d041800-0000-4000-8000-${tail.substring(tail.length - 12)}';
+    final hex = values.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}';
   }
 
   String _newClientLabel(String prefix) {
@@ -524,6 +547,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     });
 
     _scrollToBottom();
+
+    debugPrint(
+      '[CHAT_DIAG] Preparing SEND_MESSAGE: local_id=${newMessage.localId}, conv_id=${_chat.id}',
+    );
 
     try {
       await _service.sendTextMessage(
@@ -767,6 +794,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     setState(() {
       _messages[index] = message.copyWith(status: ChatMessageStatus.pending);
     });
+
+    debugPrint(
+      '[CHAT_DIAG] Retrying SEND_MESSAGE: local_id=${message.localId}, conv_id=${_chat.id}',
+    );
 
     try {
       await _service.sendTextMessage(

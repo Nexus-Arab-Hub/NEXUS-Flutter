@@ -705,6 +705,9 @@ class ChatService {
     final encoded = jsonEncode(frame);
     debugPrint('CHAT WS OUT: $encoded');
     socket.add(encoded);
+    debugPrint(
+      '[CHAT_DIAG] WS write success: type=${frame['type']}, local_id=${frame['local_id'] ?? ''}',
+    );
   }
 
   Future<void> sendTextMessage({
@@ -730,6 +733,10 @@ class ChatService {
     if (repliedToSeqId != null) {
       frame['replied_to_seq_id'] = repliedToSeqId;
     }
+
+    debugPrint(
+      '[CHAT_DIAG] SEND_MESSAGE frame constructed: local_id=$localId, conversation_id=$conversationId, text_length=${text.length}, has_asset=${frame.containsKey('asset_id')}, replied_to_seq_id=$repliedToSeqId',
+    );
 
     sendFrame(frame);
   }
