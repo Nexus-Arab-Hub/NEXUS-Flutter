@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -9,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
+import '../local_storage/models/asset_cache_row.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/user_service.dart';
@@ -115,7 +117,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   Future<void> _loadMessages() async {
     setState(() {
-      _isLoading = true;
+      _isLoading = _messages.isEmpty;
       _errorMessage = null;
     });
 
@@ -131,6 +133,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         }
       }
 
+      // Fast initial render from SQLite cache
+      final initialCached = await _service.loadCachedMessages(widget.chat.id);
+      if (initialCached.isNotEmpty && mounted) {
+        setState(() {
+          _messages = List<ChatMessage>.from(initialCached);
+          _isLoading = false;
+        });
+        _loadSenderPhotos(initialCached);
+        _scrollToBottom();
+      }
+
       try {
         _chat = await _service.getConversation(widget.chat.id);
       } catch (_) {
@@ -144,11 +157,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       _frameSubscription = _service.frames.listen(_onFrame);
 
       final messages = await _service.fetchConversationMessages(_chat);
+      // Ensure the messages list is mutable for later modifications
+      _messages = List<ChatMessage>.from(_messages);
 
       if (!mounted) return;
 
       setState(() {
-        _messages = messages;
+        _messages = List<ChatMessage>.from(messages);
         _isLoading = false;
       });
 
@@ -270,11 +285,25 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _onSendAck(Map<String, dynamic> frame) {
-    final localId = (frame['local_id'] ?? frame['localId'] ?? '').toString();
-    final status = (frame['status'] ?? frame['error_code'] ?? frame['errorCode'] ?? '')
+    final payload = _service.framePayload(frame);
+    final localId = (frame['local_id'] ??
+            frame['localId'] ??
+            payload['local_id'] ??
+            payload['localId'] ??
+            '')
+        .toString();
+    final status = (frame['status'] ??
+            frame['error_code'] ??
+            frame['errorCode'] ??
+            payload['status'] ??
+            payload['error_code'] ??
+            payload['errorCode'] ??
+            '')
         .toString()
         .toUpperCase();
-    final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
+    final seqId = parseSeqId(
+      frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'] ?? payload['seqId'],
+    );
     final failed = status.contains('FAILED');
 
     final index = _messages.indexWhere((item) => item.localId == localId);
@@ -288,7 +317,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     });
 
     if (failed) {
-      final code = (frame['error_code'] ?? frame['errorCode'] ?? '').toString();
+      final code = (frame['error_code'] ??
+              frame['errorCode'] ??
+              payload['error_code'] ??
+              payload['errorCode'] ??
+              '')
+          .toString();
       _showSnackBar(
         code.trim().isEmpty
             ? 'Could not send the message.'
@@ -461,12 +495,21 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   String _newLocalUuid() {
     _localMessageCounter++;
+    final random = Random.secure();
+    final values = List<int>.generate(16, (_) => random.nextInt(256));
+    // Set version to 4 -> 0100xxxx
+    values[6] = (values[6] & 0x0f) | 0x40;
+    // Set variant to RFC4122 -> 10xxxxxx
+    values[8] = (values[8] & 0x3f) | 0x80;
 
-    final tail = (DateTime.now().microsecondsSinceEpoch + _localMessageCounter)
-        .toRadixString(16)
-        .padLeft(12, '0');
-
-    return '7d041800-0000-4000-8000-${tail.substring(tail.length - 12)}';
+    final buffer = StringBuffer();
+    for (int i = 0; i < 16; i++) {
+      if (i == 4 || i == 6 || i == 8 || i == 10) {
+        buffer.write('-');
+      }
+      buffer.write(values[i].toRadixString(16).padLeft(2, '0'));
+    }
+    return buffer.toString();
   }
 
   String _newClientLabel(String prefix) {
@@ -718,7 +761,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       await _service.sendTextMessage(
         localId: localId,
         conversationId: _chat.id,
-        text: '',
+        text: fileName.trim().isNotEmpty ? fileName.trim() : 'Attachment',
         assetId: uploaded.assetId,
         repliedToSeqId: reply?.seqId,
       );
@@ -749,18 +792,52 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     if (assetId.isEmpty || assetId.startsWith('local_file:')) return;
 
     try {
+      final cachedAsset = await _service.assetCacheDao.getAssetCache(assetId);
+      if (cachedAsset != null &&
+          cachedAsset.localPath != null &&
+          cachedAsset.downloadState == 'DOWNLOADED') {
+        final localFile = File(cachedAsset.localPath!);
+        if (await localFile.exists()) {
+          _showSnackBar('File is already downloaded.');
+          return;
+        }
+      }
+
+      await _service.assetCacheDao.markDownloading(assetId);
+
       final info = await _service.downloadConversationAsset(
         conversationId: _chat.id,
         assetId: assetId,
         seqId: message.seqId,
       );
-      await _service.fetchPresignedBytes(info.url);
+      final bytes = await _service.fetchPresignedBytes(info.url);
+
+      final dir = await getApplicationDocumentsDirectory();
+      final sanitizedFileName = info.fileName.trim().isEmpty
+          ? '$assetId.bin'
+          : info.fileName.trim();
+      final filePath = '${dir.path}/$sanitizedFileName';
+      final file = File(filePath);
+      await file.writeAsBytes(bytes);
+
+      await _service.assetCacheDao.upsertAssetMetadata(
+        AssetCacheRow(
+          assetId: assetId,
+          fileName: info.fileName,
+          mimeType: info.fileType,
+          sizeBytes: info.sizeBytes,
+          fetchedAt: DateTime.now().toUtc().toIso8601String(),
+        ),
+      );
+      await _service.assetCacheDao.markDownloaded(assetId, filePath);
+
       _showSnackBar(
         info.fileName.trim().isEmpty
             ? 'File downloaded.'
             : 'Downloaded ${info.fileName}.',
       );
     } catch (e) {
+      await _service.assetCacheDao.markFailed(assetId);
       _showSnackBar(
         e is ChatServiceException ? e.message : 'Could not download the file.',
       );

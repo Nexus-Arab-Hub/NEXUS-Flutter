@@ -56,14 +56,15 @@ class ConversationMessageBubble extends StatelessWidget {
             ),
             const SizedBox(width: 8),
           ],
-          Flexible(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-              child: Column(
-                crossAxisAlignment:
-                    isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
+          IntrinsicWidth(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+          child: Column(
+            crossAxisAlignment:
+                isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+
                   _SenderMetaLine(message: message),
                   const SizedBox(height: 4),
                   GestureDetector(
@@ -71,8 +72,8 @@ class ConversationMessageBubble extends StatelessWidget {
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       padding: EdgeInsets.symmetric(
-                        horizontal: message.isDeleted ? 14 : 16,
-                        vertical: message.isDeleted ? 9 : 12,
+                        horizontal: message.isDeleted ? 8 : 12,
+                        vertical: message.isDeleted ? 6 : 8,
                       ),
                       decoration: BoxDecoration(
                         color: _bubbleColor,
@@ -312,14 +313,15 @@ class _SenderMetaLine extends StatelessWidget {
       return Text.rich(
         TextSpan(
           children: [
-            TextSpan(
-              text: '${message.senderId} ${message.senderUsername} ',
-              style: const TextStyle(
-                color: Color(0xFF6C7378),
-                fontSize: 10.5,
-                fontWeight: FontWeight.w500,
+            if (message.senderUsername.isNotEmpty)
+              TextSpan(
+                text: '${message.senderUsername} ',
+                style: const TextStyle(
+                  color: Color(0xFF6C7378),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-            ),
             const TextSpan(
               text: 'You',
               style: TextStyle(
@@ -345,14 +347,15 @@ class _SenderMetaLine extends StatelessWidget {
               fontWeight: FontWeight.w800,
             ),
           ),
-          TextSpan(
-            text: ' ${message.senderUsername} ${message.senderId}'.trimRight(),
-            style: const TextStyle(
-              color: Color(0xFF6C7378),
-              fontSize: 10.5,
-              fontWeight: FontWeight.w500,
+          if (message.senderUsername.isNotEmpty)
+            TextSpan(
+              text: ' ${message.senderUsername}'.trimRight(),
+              style: const TextStyle(
+                color: Color(0xFF6C7378),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w500,
+              ),
             ),
-          ),
         ],
       ),
       textAlign: TextAlign.left,
@@ -376,7 +379,7 @@ class _BubbleFooter extends StatelessWidget {
       message.seqId == null,
     );
 
-    final metaText = '$timeLabel  •  ${message.timelineIdLabel}';
+    final metaText = timeLabel;
 
     return Align(
       alignment: Alignment.bottomRight,

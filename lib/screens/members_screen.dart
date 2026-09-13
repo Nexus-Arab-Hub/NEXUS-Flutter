@@ -13,7 +13,8 @@ import '../widgets/current_user_avatar.dart';
 ///   DELETE /api/v1/workspaces/{id}/members/{userId}   ADMIN
 ///   POST   /api/v1/workspaces/{id}/leave
 ///
-/// Invite types an email; Flutter looks up GET /api/v1/users?email=
+/// Invite types an email; Flutter resolves User ID via
+/// WorkspaceService.findUserIdByEmail (POST /api/v1/users/search)
 /// then sends add-member with that user's id.
 /// List payload has no name/email. Names come from GET /api/v1/users/{id}.
 class MembersScreen extends StatefulWidget {
@@ -157,31 +158,17 @@ class _MembersScreenState extends State<MembersScreen> {
   Future<void> _onInvite() async {
     if (!_isAdmin) return;
 
-    final result = await showDialog<_AddMemberResult>(
+    final created = await showDialog<WorkspaceMember>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.35),
-      builder: (context) => const _AddMemberDialog(),
+      builder: (context) => _AddMemberDialog(
+        workspaceId: widget.workspace.id,
+        service: _service,
+      ),
     );
-    if (result == null || !mounted) return;
+    if (created == null || !mounted) return;
 
     try {
-      final typed = result.email.trim();
-      String userId = typed;
-      if (typed.contains('@')) {
-        final found = await _service.findUserIdByEmail(typed);
-        if (found == null || found.isEmpty) {
-          if (!mounted) return;
-          _showMessage('No user with that email.');
-          return;
-        }
-        userId = found;
-      }
-
-      var created = await _service.addMember(
-        workspaceId: widget.workspace.id,
-        userId: userId,
-        role: result.role,
-      );
       final enriched = (await _enrich([created])).first;
       if (!mounted) return;
       setState(() {
@@ -194,9 +181,17 @@ class _MembersScreenState extends State<MembersScreen> {
       });
       _loadPhotos([enriched]);
       _showMessage('${enriched.displayName} added.');
-    } on WorkspaceServiceException catch (e) {
+    } catch (_) {
       if (!mounted) return;
-      _showMessage(e.message);
+      setState(() {
+        final index = _members.indexWhere((m) => m.id == created.id);
+        if (index == -1) {
+          _members.add(created);
+        } else {
+          _members[index] = created;
+        }
+      });
+      _showMessage('${created.displayName} added.');
     }
   }
 
@@ -726,15 +721,14 @@ class _MemberCard extends StatelessWidget {
   }
 }
 
-class _AddMemberResult {
-  final String email;
-  final WorkspaceRole role;
-
-  const _AddMemberResult({required this.email, required this.role});
-}
-
 class _AddMemberDialog extends StatefulWidget {
-  const _AddMemberDialog();
+  final String workspaceId;
+  final WorkspaceService service;
+
+  const _AddMemberDialog({
+    required this.workspaceId,
+    required this.service,
+  });
 
   @override
   State<_AddMemberDialog> createState() => _AddMemberDialogState();
@@ -743,11 +737,73 @@ class _AddMemberDialog extends StatefulWidget {
 class _AddMemberDialogState extends State<_AddMemberDialog> {
   final _controller = TextEditingController();
   WorkspaceRole _role = WorkspaceRole.member;
+  bool _isLoading = false;
+  String? _errorMessage;
+
+  static final RegExp _emailRegExp = RegExp(
+    r'^[a-zA-Z0-9.!#$%&’*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$',
+  );
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isLoading) return;
+
+    final email = _controller.text.trim();
+    if (email.isEmpty) {
+      setState(() => _errorMessage = 'Email address is required.');
+      return;
+    }
+
+    if (!_emailRegExp.hasMatch(email)) {
+      setState(() => _errorMessage = 'Please enter a valid email address.');
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      // Resolve email to User ID using backend user search
+      final userId = await widget.service.findUserIdByEmail(email);
+
+      if (userId == null || userId.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'No user found with that email address.';
+        });
+        return;
+      }
+
+      // Add member using the resolved User ID
+      final member = await widget.service.addMember(
+        workspaceId: widget.workspaceId,
+        userId: userId,
+        role: _role,
+      );
+
+      if (!mounted) return;
+      Navigator.pop(context, member);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Could not add member. Please try again.';
+      });
+    }
   }
 
   @override
@@ -776,6 +832,14 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
             TextField(
               controller: _controller,
               keyboardType: TextInputType.emailAddress,
+              enabled: !_isLoading,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              onChanged: (_) {
+                if (_errorMessage != null) {
+                  setState(() => _errorMessage = null);
+                }
+              },
               decoration: InputDecoration(
                 hintText: 'Email',
                 filled: true,
@@ -805,11 +869,25 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
                     ),
                   )
                   .toList(),
-              onChanged: (value) {
-                if (value == null) return;
-                setState(() => _role = value);
-              },
+              onChanged: _isLoading
+                  ? null
+                  : (value) {
+                      if (value == null) return;
+                      setState(() => _role = value);
+                    },
             ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                style: const TextStyle(
+                  color: Color(0xFFB42335),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
             const SizedBox(height: 16),
             Row(
               children: [
@@ -817,24 +895,30 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
                   child: SizedBox(
                     height: 46,
                     child: ElevatedButton(
-                      onPressed: () {
-                        final email = _controller.text.trim();
-                        if (email.isEmpty) return;
-                        Navigator.pop(
-                          context,
-                          _AddMemberResult(email: email, role: _role),
-                        );
-                      },
+                      onPressed: _isLoading ? null : _submit,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF7D0418),
                         foregroundColor: Colors.white,
+                        disabledBackgroundColor:
+                            const Color(0xFF7D0418).withValues(alpha: 0.6),
+                        disabledForegroundColor: Colors.white70,
                         elevation: 0,
                         shape: const StadiumBorder(),
                       ),
-                      child: const Text(
-                        'Add',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
+                      child: _isLoading
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(Colors.white),
+                              ),
+                            )
+                          : const Text(
+                              'Add',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
                     ),
                   ),
                 ),
@@ -843,7 +927,8 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
                   child: SizedBox(
                     height: 46,
                     child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed:
+                          _isLoading ? null : () => Navigator.pop(context),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: const Color(0xFF1A1C1E),
                         side: const BorderSide(color: Color(0xFFC9CDD1)),

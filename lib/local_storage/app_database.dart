@@ -1,0 +1,65 @@
+import 'dart:io';
+
+import 'package:path/path.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
+
+import 'tables.dart';
+
+/// Opens (and creates, on first run) the local chat database, and gives
+/// access to the on-disk folder where cached asset files are kept.
+///
+/// This class only knows how to open the database and run the schema.
+/// It does not know anything about REST, WebSocket, or the rest of the app.
+class AppDatabase {
+  AppDatabase._internal();
+
+  static final AppDatabase instance = AppDatabase._internal();
+
+  Database? _db;
+
+  Future<Database> get database async {
+    final existing = _db;
+    if (existing != null) return existing;
+    final opened = await _open();
+    _db = opened;
+    return opened;
+  }
+
+  Future<Database> _open() async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final dbPath = join(appDir.path, 'nexus_chat.db');
+
+    return openDatabase(
+      dbPath,
+      version: 1,
+      onConfigure: (db) async {
+        await db.execute('PRAGMA foreign_keys = ON');
+      },
+      onCreate: (db, version) async {
+        for (final statement in Tables.createStatements) {
+          await db.execute(statement);
+        }
+      },
+    );
+  }
+
+  /// Folder where downloaded asset files should be saved.
+  /// Creates the folder if it does not exist yet.
+  Future<Directory> assetsDirectory() async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final dir = Directory(join(appDir.path, 'assets'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<void> close() async {
+    final db = _db;
+    if (db != null) {
+      await db.close();
+      _db = null;
+    }
+  }
+}

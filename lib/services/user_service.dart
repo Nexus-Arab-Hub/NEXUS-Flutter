@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../local_storage/daos/users_dao.dart';
+import '../local_storage/models/user_row.dart';
 import 'token_storage.dart';
 
 // ============================================================
@@ -121,6 +123,46 @@ class UserProfile {
       birthDate: _parseDateTime(
         json['birth_date'],
       ),
+    );
+  }
+
+  UserRow toRow() {
+    return UserRow(
+      id: id,
+      username: username,
+      displayName: displayName,
+      phone: phone,
+      email: email,
+      profileImageId: profileImageId,
+      bio: bio,
+      bioStatus: bioStatus,
+      accountBadge: accountBadge.toString(),
+      friendsCount: friendsCount,
+      followersCount: followersCount,
+      followingCount: followingCount,
+      postsCount: postsCount,
+      birthDate: birthDate?.toIso8601String(),
+      fetchedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+  }
+
+  factory UserProfile.fromRow(UserRow row) {
+    return UserProfile(
+      id: row.id,
+      username: row.username ?? '',
+      displayName: row.displayName ?? '',
+      email: row.email ?? '',
+      phone: row.phone ?? '',
+      profileImageId: row.profileImageId ?? '',
+      bio: row.bio ?? '',
+      bioStatus: row.bioStatus ?? '',
+      accountBadge: int.tryParse(row.accountBadge ?? '0') ?? 0,
+      friendsCount: row.friendsCount ?? 0,
+      followersCount: row.followersCount ?? 0,
+      followingCount: row.followingCount ?? 0,
+      postsCount: row.postsCount ?? 0,
+      birthDate:
+          row.birthDate != null ? DateTime.tryParse(row.birthDate!) : null,
     );
   }
 
@@ -271,13 +313,16 @@ class UserService {
       'http://10.0.2.2:8080';
 
   final http.Client _client;
+  final UsersDao _usersDao;
 
   final TokenStorage _tokenStorage =
       TokenStorage();
 
   UserService({
     http.Client? client,
-  }) : _client = client ?? http.Client();
+    UsersDao? usersDao,
+  })  : _client = client ?? http.Client(),
+        _usersDao = usersDao ?? const UsersDao();
 
 
 
@@ -458,9 +503,17 @@ class UserService {
       // 6. Convert JSON -> UserProfile
       // --------------------------------------------------------
 
-      return UserProfile.fromJson(
+      final profile = UserProfile.fromJson(
         decoded,
       );
+
+      try {
+        await _usersDao.upsertUser(profile.toRow());
+      } catch (e) {
+        debugPrint('USERS DAO UPSERT ERROR: $e');
+      }
+
+      return profile;
     } on UserServiceException {
       rethrow;
     } on http.ClientException {

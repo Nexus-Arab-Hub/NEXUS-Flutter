@@ -5,6 +5,12 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../local_storage/daos/asset_cache_dao.dart';
+import '../local_storage/daos/users_dao.dart';
+import '../local_storage/daos/workspace_asset_cache_dao.dart';
+import '../local_storage/models/asset_cache_row.dart';
+import '../local_storage/models/user_row.dart';
+import '../local_storage/models/workspace_asset_cache_row.dart';
 import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
 import 'token_storage.dart';
@@ -197,10 +203,43 @@ class WorkspaceService {
 
   final http.Client _client;
   final TokenStorage _tokenStorage = TokenStorage();
+  final UsersDao _usersDao;
+  final AssetCacheDao _assetCacheDao;
+  final WorkspaceAssetCacheDao _workspaceAssetCacheDao;
 
   WorkspaceService({
     http.Client? client,
-  }) : _client = client ?? http.Client();
+    UsersDao? usersDao,
+    AssetCacheDao? assetCacheDao,
+    WorkspaceAssetCacheDao? workspaceAssetCacheDao,
+  })  : _client = client ?? http.Client(),
+        _usersDao = usersDao ?? const UsersDao(),
+        _assetCacheDao = assetCacheDao ?? const AssetCacheDao(),
+        _workspaceAssetCacheDao =
+            workspaceAssetCacheDao ?? const WorkspaceAssetCacheDao();
+
+  UsersDao get usersDao => _usersDao;
+  AssetCacheDao get assetCacheDao => _assetCacheDao;
+  WorkspaceAssetCacheDao get workspaceAssetCacheDao => _workspaceAssetCacheDao;
+
+  Future<void> cacheWorkspaceAssetReference({
+    required String workspaceId,
+    required String assetId,
+  }) async {
+    try {
+      final now = DateTime.now().toUtc();
+      await _workspaceAssetCacheDao.upsertWorkspaceAssetReference(
+        WorkspaceAssetCacheRow(
+          workspaceId: workspaceId,
+          assetId: assetId,
+          cachedAt: now.toIso8601String(),
+          expiresAt: now.add(const Duration(days: 30)).toIso8601String(),
+        ),
+      );
+    } catch (e) {
+      debugPrint('CACHE WORKSPACE ASSET REF ERROR: $e');
+    }
+  }
 
   // ============================================================
   // LIST MY WORKSPACES
@@ -993,6 +1032,38 @@ class WorkspaceService {
               item['name'];
           if (name != null && name.toString().trim().isNotEmpty) {
             result[id] = name.toString().trim();
+          }
+
+          final username = (item['username'] ?? '').toString().trim();
+          final displayName = (item['display_name'] ??
+                  item['displayName'] ??
+                  item['name'] ??
+                  '')
+              .toString()
+              .trim();
+          final email = (item['email'] ?? '').toString().trim();
+          final phone = (item['phone'] ?? '').toString().trim();
+          final profileImageId = (item['profile_image_id'] ??
+                  item['profileImageId'] ??
+                  '')
+              .toString()
+              .trim();
+
+          try {
+            await _usersDao.upsertUser(
+              UserRow(
+                id: id,
+                username: username.isNotEmpty ? username : null,
+                displayName: displayName.isNotEmpty ? displayName : null,
+                email: email.isNotEmpty ? email : null,
+                phone: phone.isNotEmpty ? phone : null,
+                profileImageId:
+                    profileImageId.isNotEmpty ? profileImageId : null,
+                fetchedAt: DateTime.now().toUtc().toIso8601String(),
+              ),
+            );
+          } catch (e) {
+            debugPrint('USERS DAO UPSERT BATCH ERROR: $e');
           }
         }
       }
@@ -2110,7 +2181,7 @@ class WorkspaceService {
       final text = url.toString().trim();
       if (text.isEmpty) return null;
 
-      return WorkspaceAssetDownload(
+      final downloadInfo = WorkspaceAssetDownload(
         assetId: (decoded['asset_id'] ??
                 decoded['assetId'] ??
                 nestedMap['id'] ??
@@ -2134,6 +2205,28 @@ class WorkspaceService {
             decoded['sizeBytes'] ??
             nestedMap['size_bytes']),
       );
+
+      if (downloadInfo.assetId.isNotEmpty) {
+        try {
+          await _assetCacheDao.upsertAssetMetadata(
+            AssetCacheRow(
+              assetId: downloadInfo.assetId,
+              fileName: downloadInfo.fileName.isNotEmpty
+                  ? downloadInfo.fileName
+                  : null,
+              mimeType: downloadInfo.fileType.isNotEmpty
+                  ? downloadInfo.fileType
+                  : null,
+              sizeBytes:
+                  downloadInfo.sizeBytes > 0 ? downloadInfo.sizeBytes : null,
+              downloadState: 'PENDING',
+              fetchedAt: DateTime.now().toUtc().toIso8601String(),
+            ),
+          );
+        } catch (_) {}
+      }
+
+      return downloadInfo;
     } on WorkspaceServiceException {
       if (strict) rethrow; // let the screen show the server's real error
       return null; // avatar path: "no photo" — soft
