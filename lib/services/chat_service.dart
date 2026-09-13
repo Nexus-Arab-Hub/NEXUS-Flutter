@@ -17,9 +17,11 @@ import '../models/workspace_model.dart';
 import 'token_storage.dart';
 import 'workspace_service.dart';
 import 'auth_service.dart';
-import 'package:uuid/uuid.dart';
 
-const String FrameTypeSendMessage = 'SEND_MESSAGE';
+const String frameTypeSendMessage = 'SEND_MESSAGE';
+// Alias to keep backward compatibility with PascalCase usage
+const String FrameTypeSendMessage = frameTypeSendMessage;
+
 class ChatServiceException implements Exception {
   final String message;
 
@@ -53,8 +55,8 @@ class ChatService {
 
   Completer<Map<String, dynamic>>? _pendingSync;
   int _activeSyncCount = 0; // Diagnostic overlap counter
-  String? _lastSentLocalId; // For ACK matching diagnostics
   bool _isSyncing = false; // Prevent overlapping sync calls
+  String? _lastSentLocalId; // Last sent local ID for ACK matching diagnostics
 
   ChatService({
     http.Client? client,
@@ -1269,7 +1271,7 @@ class ChatService {
 
       // Build WebSocket frame
       final frame = <String, dynamic>{
-        'type': FrameTypeSendMessage,
+        'type': frameTypeSendMessage,
         'local_id': localId,
         'conversation_id': conversationId,
         'text': safeText,
