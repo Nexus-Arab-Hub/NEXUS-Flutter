@@ -14,11 +14,12 @@ import '../local_storage/models/message_row.dart';
 import '../local_storage/models/user_row.dart';
 import '../models/chat_models.dart';
 import '../models/workspace_model.dart';
+import 'auth_service.dart';
 import 'token_storage.dart';
 import 'workspace_service.dart';
-import 'auth_service.dart';
 
 const String frameTypeSendMessage = 'SEND_MESSAGE';
+
 // Alias to keep backward compatibility with PascalCase usage
 const String FrameTypeSendMessage = frameTypeSendMessage;
 
@@ -50,13 +51,14 @@ class ChatService {
 
   WebSocket? _socket;
   StreamSubscription? _socketSub;
+
   final StreamController<Map<String, dynamic>> _frames =
       StreamController<Map<String, dynamic>>.broadcast();
 
   Completer<Map<String, dynamic>>? _pendingSync;
-  int _activeSyncCount = 0; // Diagnostic overlap counter
-  bool _isSyncing = false; // Prevent overlapping sync calls
-  String? _lastSentLocalId; // Last sent local ID for ACK matching diagnostics
+  int _activeSyncCount = 0;
+  bool _isSyncing = false;
+  String? _lastSentLocalId;
 
   ChatService({
     http.Client? client,
@@ -134,6 +136,7 @@ class ChatService {
 
       try {
         final headers = await _authHeaders();
+
         final response = await _client
             .get(
               Uri.parse('$baseUrl/api/v1/users/${member.userId.trim()}'),
@@ -142,6 +145,7 @@ class ChatService {
             .timeout(const Duration(seconds: 15));
 
         _debugResponse('GET USER ${member.userId}', response);
+
         if (response.statusCode < 200 || response.statusCode >= 300) {
           if (cachedUser != null) {
             result.add(
@@ -160,23 +164,23 @@ class ChatService {
 
         final decoded = _decodeMap(response);
         final nested = decoded['user'];
-        final map = nested is Map
-            ? Map<String, dynamic>.from(nested)
-            : decoded;
+        final map =
+            nested is Map ? Map<String, dynamic>.from(nested) : decoded;
 
         final username = (map['username'] ?? member.username).toString().trim();
+
         final display = (map['display_name'] ??
                 map['displayName'] ??
                 member.displayName)
             .toString()
             .trim();
+
         final email = (map['email'] ?? member.email).toString().trim();
-        final bio = (map['bio'] ??
-                map['about'] ??
-                map['description'] ??
-                member.bio)
-            .toString()
-            .trim();
+
+        final bio =
+            (map['bio'] ?? map['about'] ?? map['description'] ?? member.bio)
+                .toString()
+                .trim();
 
         await _usersDao.upsertUser(
           UserRow(
@@ -199,6 +203,7 @@ class ChatService {
         );
       } catch (e) {
         debugPrint('ENRICH MEMBER ${member.userId} ERROR: $e');
+
         if (cachedUser != null) {
           result.add(
             member.copyWith(
@@ -240,17 +245,18 @@ class ChatService {
     if (conversationId.trim().isEmpty) {
       throw ChatServiceException('Conversation id is missing.');
     }
+
     if (bytes.isEmpty) {
       throw ChatServiceException('The file is empty.');
     }
 
-    final mime = mimeType.trim().isEmpty
-        ? 'application/octet-stream'
-        : mimeType.trim();
+    final mime =
+        mimeType.trim().isEmpty ? 'application/octet-stream' : mimeType.trim();
     final name = fileName.trim().isEmpty ? 'file' : fileName.trim();
 
     try {
       final headers = await _authHeaders();
+
       final response = await _client
           .post(
             Uri.parse('$baseUrl/api/v1/conversations/upload'),
@@ -270,9 +276,8 @@ class ChatService {
 
       final decoded = _decodeMap(response);
       final nested = decoded['asset'];
-      final map = nested is Map
-          ? Map<String, dynamic>.from(nested)
-          : decoded;
+      final map =
+          nested is Map ? Map<String, dynamic>.from(nested) : decoded;
 
       final assetId = (map['asset_id'] ??
               map['assetId'] ??
@@ -281,6 +286,7 @@ class ChatService {
               '')
           .toString()
           .trim();
+
       final uploadUrl = (map['upload_url'] ??
               map['uploadUrl'] ??
               decoded['upload_url'] ??
@@ -330,6 +336,7 @@ class ChatService {
 
     try {
       final headers = await _authHeaders();
+
       final response = await _client
           .post(
             Uri.parse('$baseUrl/api/v1/conversations/download'),
@@ -337,7 +344,7 @@ class ChatService {
             body: jsonEncode({
               'asset_id': assetId.trim(),
               'conversation_id': conversationId.trim(),
-              'seq_id': ?seqId,
+              if (seqId != null) 'seq_id': seqId,
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -358,6 +365,7 @@ class ChatService {
               '')
           .toString()
           .trim();
+
       if (url.isEmpty) {
         throw ChatServiceException('The server did not return a download URL.');
       }
@@ -426,6 +434,7 @@ class ChatService {
 
     try {
       final headers = await _authHeaders();
+
       final response = await _client
           .post(
             Uri.parse('$baseUrl/api/v1/users/search'),
@@ -443,9 +452,11 @@ class ChatService {
 
       final decoded = _decodeMap(response);
       dynamic raw = decoded['users'] ?? decoded['data'];
+
       if (raw is Map) {
         raw = raw['users'] ?? raw['data'];
       }
+
       if (raw is! List) return const [];
 
       return raw
@@ -499,8 +510,6 @@ class ChatService {
       };
     }
 
-    // Direct chats are identified by members, not a custom title.
-    // Group chats send title/description. Direct omits them first.
     final bodies = <Map<String, dynamic>>[
       buildBody(
         typeKey: 'conversation_type',
@@ -534,6 +543,7 @@ class ChatService {
             .timeout(const Duration(seconds: 15));
 
         _debugResponse('CREATE CONVERSATION', response);
+
         last = response;
 
         final id = _conversationIdFromResponse(response);
@@ -542,9 +552,11 @@ class ChatService {
         final retryable = response.statusCode == 400 ||
             response.statusCode == 409 ||
             response.statusCode == 422;
+
         if (retryable && body != bodies.last) {
           continue;
         }
+
         break;
       }
 
@@ -568,9 +580,8 @@ class ChatService {
     try {
       final decoded = _decodeMap(response);
       final nested = decoded['conversation'];
-      final map = nested is Map
-          ? Map<String, dynamic>.from(nested)
-          : decoded;
+      final map =
+          nested is Map ? Map<String, dynamic>.from(nested) : decoded;
 
       final id = (map['conversation_id'] ??
               map['conversationId'] ??
@@ -581,10 +592,12 @@ class ChatService {
               '')
           .toString()
           .trim();
+
       if (id.isNotEmpty) return id;
     } catch (_) {}
 
     final location = response.headers['location'] ?? response.headers['Location'];
+
     if (location != null && location.trim().isNotEmpty) {
       final parts = location.split('/');
       final tail = parts.isEmpty ? '' : parts.last.trim();
@@ -603,14 +616,18 @@ class ChatService {
     try {
       final currentUserId = await getCurrentUserId() ?? '';
       final rows = await _conversationsDao.getAllConversations();
+
       if (rows.isEmpty) return const [];
 
       final conversations = <ChatConversation>[];
+
       for (final row in rows) {
         final memberRows = await _membersDao.getMembers(row.id);
         final names = <String, String>{};
+
         for (final m in memberRows) {
           final cachedUser = await _usersDao.getUserById(m.userId);
+
           if (cachedUser != null) {
             final display = (cachedUser.displayName ?? '').trim();
             final username = (cachedUser.username ?? '').trim();
@@ -626,20 +643,25 @@ class ChatService {
         );
 
         var name = conv.name.trim();
+
         if (conv.type == ChatType.direct) {
           for (final m in conv.members) {
             if (m.userId == currentUserId) continue;
+
             final personName = (names[m.userId] ?? m.displayName).trim();
+
             if (personName.isNotEmpty) {
               name = personName;
               break;
             }
           }
         }
+
         conversations.add(
           conv.copyWith(name: name.isEmpty ? 'Conversation' : name),
         );
       }
+
       return conversations;
     } catch (e) {
       debugPrint('GET CACHED CONVERSATIONS ERROR: $e');
@@ -655,6 +677,7 @@ class ChatService {
   Future<List<ChatConversation>> getConversations() async {
     try {
       final headers = await _authHeaders();
+
       final response = await _client
           .get(
             Uri.parse('$baseUrl/api/v1/conversations'),
@@ -670,6 +693,7 @@ class ChatService {
       }
 
       dynamic decoded;
+
       try {
         decoded = jsonDecode(response.body);
       } catch (e) {
@@ -678,6 +702,7 @@ class ChatService {
       }
 
       dynamic raw;
+
       if (decoded is List) {
         raw = decoded;
       } else if (decoded is Map) {
@@ -685,11 +710,10 @@ class ChatService {
             decoded['data'] ??
             decoded['items'] ??
             decoded['chats'];
+
         if (raw is Map) {
-          raw = raw['conversations'] ??
-              raw['data'] ??
-              raw['items'] ??
-              raw['chats'];
+          raw =
+              raw['conversations'] ?? raw['data'] ?? raw['items'] ?? raw['chats'];
         }
       }
 
@@ -698,15 +722,19 @@ class ChatService {
       }
 
       final conversations = <ChatConversation>[];
+
       for (final item in raw) {
         if (item is! Map) continue;
+
         try {
           final conversation = ChatConversation.fromJson(
             Map<String, dynamic>.from(item),
           );
+
           if (conversation.id.isNotEmpty) {
             conversations.add(conversation);
             await _conversationsDao.upsertConversation(conversation.toRow());
+
             for (final member in conversation.members) {
               await _membersDao.upsertMember(member.toRow(conversation.id));
             }
@@ -715,13 +743,16 @@ class ChatService {
           debugPrint('SKIP CONVERSATION PARSE ERROR: $e');
         }
       }
+
       return conversations;
     } on ChatServiceException {
       rethrow;
     } catch (e) {
       debugPrint('GET CONVERSATIONS ERROR (falling back to cache): $e');
+
       final cached = await getCachedConversations();
       if (cached.isNotEmpty) return cached;
+
       throw ChatServiceException('Could not load conversations.');
     }
   }
@@ -732,22 +763,25 @@ class ChatService {
     var conversations = await getConversations();
 
     final ids = <String>{};
+
     for (final conversation in conversations) {
       for (final member in conversation.members) {
         if (member.userId.isNotEmpty) ids.add(member.userId);
       }
     }
 
-    final names = ids.isEmpty
-        ? const <String, String>{}
-        : await getUserNamesBatch(ids.toList());
+    final names =
+        ids.isEmpty ? const <String, String>{} : await getUserNamesBatch(ids.toList());
 
     conversations = conversations.map((conversation) {
       var name = conversation.name.trim();
+
       if (conversation.type == ChatType.direct) {
         for (final member in conversation.members) {
           if (member.userId == currentUserId) continue;
+
           final personName = (names[member.userId] ?? member.displayName).trim();
+
           if (personName.isNotEmpty) {
             name = personName;
             break;
@@ -761,6 +795,7 @@ class ChatService {
         final display = member.displayName.trim().isNotEmpty
             ? member.displayName
             : (names[member.userId] ?? member.username);
+
         return ChatMember(
           userId: member.userId,
           username: member.username,
@@ -795,6 +830,7 @@ class ChatService {
   Future<ChatConversation> getConversation(String id) async {
     try {
       final headers = await _authHeaders();
+
       final response = await _client
           .get(
             Uri.parse('$baseUrl/api/v1/conversations/$id'),
@@ -806,24 +842,28 @@ class ChatService {
       _ensureSuccess(response);
 
       final conversation = ChatConversation.fromJson(_decodeMap(response));
+
       await _conversationsDao.upsertConversation(conversation.toRow());
+
       for (final member in conversation.members) {
         await _membersDao.upsertMember(member.toRow(conversation.id));
       }
 
       final currentUserId = await getCurrentUserId() ?? '';
+
       final ids = conversation.members
           .map((m) => m.userId)
           .where((userId) => userId.isNotEmpty)
           .toList();
-      final names = ids.isEmpty
-          ? const <String, String>{}
-          : await getUserNamesBatch(ids);
+
+      final names =
+          ids.isEmpty ? const <String, String>{} : await getUserNamesBatch(ids);
 
       var members = conversation.members.map((member) {
         final display = member.displayName.trim().isNotEmpty
             ? member.displayName
             : (names[member.userId] ?? member.username);
+
         return ChatMember(
           userId: member.userId,
           username: member.username,
@@ -839,10 +879,13 @@ class ChatService {
       members = await enrichMembers(members);
 
       var name = conversation.name.trim();
+
       if (conversation.type == ChatType.direct) {
         for (final member in members) {
           if (member.userId == currentUserId) continue;
+
           final personName = member.displayName.trim();
+
           if (personName.isNotEmpty) {
             name = personName;
             break;
@@ -856,18 +899,22 @@ class ChatService {
       );
     } catch (e) {
       debugPrint('GET CONVERSATION ERROR (falling back to cache): $e');
+
       final cachedRow = await _conversationsDao.getConversationById(id);
+
       if (cachedRow != null) {
         final memberRows = await _membersDao.getMembers(id);
         final currentUserId = await getCurrentUserId() ?? '';
         final names = <String, String>{};
+
         for (final m in memberRows) {
           final cachedUser = await _usersDao.getUserById(m.userId);
+
           if (cachedUser != null) {
-            names[m.userId] =
-                cachedUser.displayName ?? cachedUser.username ?? '';
+            names[m.userId] = cachedUser.displayName ?? cachedUser.username ?? '';
           }
         }
+
         return ChatConversation.fromRow(
           cachedRow,
           memberRows: memberRows,
@@ -875,7 +922,9 @@ class ChatService {
           currentUserId: currentUserId,
         );
       }
+
       if (e is ChatServiceException) rethrow;
+
       throw ChatServiceException('Could not load the conversation.');
     }
   }
@@ -887,6 +936,7 @@ class ChatService {
   }) async {
     try {
       final headers = await _authHeaders();
+
       final response = await _client
           .put(
             Uri.parse('$baseUrl/api/v1/conversations/$id'),
@@ -913,6 +963,7 @@ class ChatService {
   Future<void> deleteConversation(String id) async {
     try {
       final headers = await _authHeaders();
+
       final response = await _client
           .delete(
             Uri.parse('$baseUrl/api/v1/conversations/$id'),
@@ -940,6 +991,7 @@ class ChatService {
   }) async {
     try {
       final headers = await _authHeaders();
+
       final response = await _client
           .post(
             Uri.parse('$baseUrl/api/v1/conversations/$conversationId/members'),
@@ -971,10 +1023,12 @@ class ChatService {
   }) async {
     try {
       final headers = await _authHeaders();
+
       final request = http.Request(
         'DELETE',
         Uri.parse('$baseUrl/api/v1/conversations/$conversationId/members'),
       );
+
       request.headers.addAll(headers);
       request.body = jsonEncode({
         'user_ids': userIds
@@ -986,6 +1040,7 @@ class ChatService {
       final streamed = await _client.send(request).timeout(
             const Duration(seconds: 15),
           );
+
       final response = await http.Response.fromStream(streamed);
 
       _debugResponse('REMOVE CONVERSATION USERS', response);
@@ -1007,6 +1062,7 @@ class ChatService {
   }) async {
     try {
       final headers = await _authHeaders();
+
       final response = await _client
           .put(
             Uri.parse(
@@ -1037,6 +1093,7 @@ class ChatService {
     if (isConnected) return;
 
     final token = await _tokenStorage.getAccessToken();
+
     if (token == null || token.isEmpty) {
       throw ChatServiceException(
         'Authentication token was not found. Please login again.',
@@ -1047,13 +1104,14 @@ class ChatService {
       debugPrint('CHAT_DIAG: CONNECT START');
       debugPrint('CHAT_DIAG: AUTH TOKEN AVAILABLE = ${token.isNotEmpty}');
       debugPrint('CHAT_DIAG: WS URL = $wsUrl');
+
       _socket = await WebSocket.connect(
         wsUrl,
         headers: {'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 15));
+
       debugPrint('CHAT_DIAG: WS CONNECTED');
-    }
-    on SocketException {
+    } on SocketException {
       throw ChatServiceException(
         'Could not connect to the chat server (ws://10.0.2.2:8081/ws).',
       );
@@ -1063,22 +1121,26 @@ class ChatService {
       debugPrint('CHAT WS CONNECT ERROR: $e');
       debugPrint('CHAT_DIAG: ORIGINAL EXCEPTION = $e');
       debugPrint('CHAT_DIAG: ORIGINAL STACK TRACE = $stack');
+
       final errStr = e.toString();
+
       if (errStr.contains('401') || errStr.contains('UNAUTHENTICATED')) {
         try {
           final authService = AuthService();
           final newTokens = await authService.refreshToken();
+
           await _tokenStorage.saveTokens(
             accessToken: newTokens.accessToken,
             refreshToken: newTokens.refreshToken,
           );
-          // Retry connection with refreshed token
+
           await connect();
           return;
         } catch (refreshErr) {
           debugPrint('TOKEN REFRESH FAILED: $refreshErr');
         }
       }
+
       throw ChatServiceException('Could not open the chat connection.');
     }
 
@@ -1103,10 +1165,13 @@ class ChatService {
           : data is List<int>
               ? utf8.decode(data)
               : data.toString();
+
       if (raw.trim().isEmpty) return;
 
       final decoded = jsonDecode(raw);
+
       if (decoded is! Map) return;
+
       final frame = Map<String, dynamic>.from(decoded);
       final type = _wsType(frame);
 
@@ -1118,6 +1183,7 @@ class ChatService {
 
       if (_isSyncReply(type)) {
         final pending = _pendingSync;
+
         if (pending != null && !pending.isCompleted) {
           pending.complete(frame);
         }
@@ -1140,20 +1206,19 @@ class ChatService {
       final payload = _wsPayload(frame);
 
       if (type == 'SEND_ACK') {
-        final localId = (frame['local_id'] ??
-                frame['localId'] ??
-                payload['local_id'] ??
-                '')
-            .toString();
-        final status = (frame['status'] ??
-                frame['error_code'] ??
-                payload['status'] ??
-                '')
-            .toString()
-            .toUpperCase();
+        final localId =
+            (frame['local_id'] ?? frame['localId'] ?? payload['local_id'] ?? '')
+                .toString();
+
+        final status =
+            (frame['status'] ?? frame['error_code'] ?? payload['status'] ?? '')
+                .toString()
+                .toUpperCase();
+
         final seqId = parseSeqId(
           frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
         );
+
         if (status.contains('FAILED')) {
           if (localId.isNotEmpty) {
             await _messagesDao.markMessageFailed(localId);
@@ -1163,6 +1228,7 @@ class ChatService {
         }
       } else if (type == 'PUSH_MESSAGE') {
         final msg = messageFromWs(frame, currentUserId: currentUserId);
+
         if (msg.localId.isNotEmpty) {
           await _messagesDao.upsertIncomingMessage(msg.toRow());
         }
@@ -1170,13 +1236,24 @@ class ChatService {
         final convId = (frame['conversation_id'] ??
                 frame['conversationId'] ??
                 payload['conversation_id'] ??
+                payload['conversationId'] ??
                 '')
             .toString();
+
         final seqId = parseSeqId(
-          frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
+          frame['seq_id'] ??
+              frame['seqId'] ??
+              payload['seq_id'] ??
+              payload['seqId'],
         );
+
         if (convId.isNotEmpty && seqId != null) {
           await _messagesDao.deleteMessagesBySeqIds(convId, [seqId]);
+
+          // Documented protocol:
+          // after receiving and processing MESSAGE_DELETED,
+          // the client sends DELETE_ACK.
+          ackDelete(conversationId: convId, seqId: seqId);
         }
       }
     } catch (e) {
@@ -1185,10 +1262,7 @@ class ChatService {
   }
 
   String _wsType(Map<String, dynamic> frame) {
-    return (frame['type'] ??
-            frame['event'] ??
-            frame['message_type'] ??
-            '')
+    return (frame['type'] ?? frame['event'] ?? frame['message_type'] ?? '')
         .toString()
         .toUpperCase()
         .replaceAll('-', '_')
@@ -1197,9 +1271,11 @@ class ChatService {
 
   Map<String, dynamic> _wsPayload(Map<String, dynamic> frame) {
     final payload = frame['payload'] ?? frame['body'];
+
     if (payload is Map) {
       return Map<String, dynamic>.from(payload);
     }
+
     return frame;
   }
 
@@ -1212,12 +1288,17 @@ class ChatService {
 
   void sendFrame(Map<String, dynamic> frame) {
     final socket = _socket;
+
     if (socket == null || socket.readyState != WebSocket.open) {
       throw ChatServiceException('Chat is not connected.');
     }
+
     final encoded = jsonEncode(frame);
+
     debugPrint('CHAT WS OUT: $encoded');
+
     socket.add(encoded);
+
     debugPrint(
       '[CHAT_DIAG] WS write success: type=${frame['type']}, local_id=${frame['local_id'] ?? ''}',
     );
@@ -1232,19 +1313,21 @@ class ChatService {
   }) async {
     final senderId = await getCurrentUserId() ?? '';
 
-    final safeText = text.trim().isEmpty && (assetId != null && assetId.trim().isNotEmpty)
-        ? ' '
-        : text;
+    final safeText =
+        text.trim().isEmpty && (assetId != null && assetId.trim().isNotEmpty)
+            ? ' '
+            : text;
 
-    // Diagnostic: start of send
     debugPrint('CHAT_DIAG: SEND START');
-    debugPrint('CHAT_DIAG: WS STATE = ${isConnected ? "CONNECTED" : "DISCONNECTED"}');
+    debugPrint(
+      'CHAT_DIAG: WS STATE = ${isConnected ? "CONNECTED" : "DISCONNECTED"}',
+    );
     debugPrint('CHAT_DIAG: conversationId = $conversationId');
     debugPrint('CHAT_DIAG: localId = $localId');
     debugPrint('CHAT_DIAG: textLength = ${text.length}');
     debugPrint('CHAT_DIAG: senderId = $senderId');
     debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT START');
-    // Insert pending message into SQLite immediately
+
     final pendingRow = MessageRow(
       localId: localId,
       conversationId: conversationId,
@@ -1256,6 +1339,7 @@ class ChatService {
       createdAt: DateTime.now().toUtc().toIso8601String(),
       updatedAt: DateTime.now().toUtc().toIso8601String(),
     );
+
     try {
       await _messagesDao.insertPendingMessage(pendingRow);
       debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT SUCCESS');
@@ -1269,28 +1353,28 @@ class ChatService {
     try {
       await connect();
 
-      // Build WebSocket frame
       final frame = <String, dynamic>{
         'type': frameTypeSendMessage,
         'local_id': localId,
         'conversation_id': conversationId,
         'text': safeText,
       };
+
       if (assetId != null && assetId.trim().isNotEmpty) {
         frame['asset_id'] = assetId.trim();
       }
+
       if (repliedToSeqId != null) {
         frame['replied_to_seq_id'] = repliedToSeqId;
       }
 
-      // Store last sent id for ACK matching diagnostics
       _lastSentLocalId = localId;
 
-      // Diagnostic before WS send
       debugPrint('CHAT_DIAG: WS SEND START');
       debugPrint('CHAT_DIAG: WS SEND TYPE = SEND_MESSAGE');
       debugPrint('CHAT_DIAG: WS SEND conversationId = $conversationId');
       debugPrint('CHAT_DIAG: WS SEND localId = $localId');
+
       debugPrint(
         '[CHAT_DIAG] SEND_MESSAGE frame constructed: local_id=$localId, conversation_id=$conversationId, text_length=${text.length}, has_asset=${frame.containsKey('asset_id')}, replied_to_seq_id=$repliedToSeqId',
       );
@@ -1302,13 +1386,16 @@ class ChatService {
       debugPrint('CHAT_DIAG: EXCEPTION IN sendTextMessage');
       debugPrint('CHAT_DIAG: ERROR TYPE = ${e.runtimeType}');
       debugPrint('CHAT_DIAG: ERROR = $e');
+
       await _messagesDao.markMessageFailed(localId);
+
       rethrow;
     }
   }
 
   Future<void> sendBatch(List<Map<String, dynamic>> messages) async {
     await connect();
+
     sendFrame({
       'type': 'SEND_BATCH',
       'messages': messages,
@@ -1317,8 +1404,8 @@ class ChatService {
 
   Future<List<ChatMessage>> loadCachedMessages(String conversationId) async {
     final currentUserId = await getCurrentUserId() ?? '';
-    final rows =
-        await _messagesDao.getMessagesForConversation(conversationId);
+    final rows = await _messagesDao.getMessagesForConversation(conversationId);
+
     if (rows.isEmpty) return const [];
 
     final senderIds = rows
@@ -1326,9 +1413,12 @@ class ChatService {
         .where((id) => id.isNotEmpty)
         .toSet()
         .toList();
+
     final names = <String, String>{};
+
     for (final id in senderIds) {
       final cached = await _usersDao.getUserById(id);
+
       if (cached != null) {
         final display = (cached.displayName ?? '').trim();
         final username = (cached.username ?? '').trim();
@@ -1358,26 +1448,35 @@ class ChatService {
     int lastSeqId = 0,
   }) async {
     final currentUserId = await getCurrentUserId() ?? '';
+
     var cursor = lastSeqId;
+
     if (cursor == 0 && currentUserId.isNotEmpty) {
-      cursor =
-          await _membersDao.getLastSyncedSeqId(conversationId, currentUserId);
+      cursor = await _membersDao.getLastSyncedSeqId(
+        conversationId,
+        currentUserId,
+      );
     }
 
-    // Prevent overlapping sync calls
     if (_isSyncing) {
       debugPrint('CHAT SYNC SKIPPED: already syncing.');
       return [];
     }
+
     _isSyncing = true;
+
     try {
-    // Diagnostic start of syncConversation
-    debugPrint('CHAT_DIAG: SYNC START conversationId=$conversationId cursor=$cursor');
-    _activeSyncCount++;
-    debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
-    if (_activeSyncCount > 1) {
-      debugPrint('CHAT_DIAG: WARNING overlapping sync detected');
-    }
+      debugPrint(
+        'CHAT_DIAG: SYNC START conversationId=$conversationId cursor=$cursor',
+      );
+
+      _activeSyncCount++;
+
+      debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
+
+      if (_activeSyncCount > 1) {
+        debugPrint('CHAT_DIAG: WARNING overlapping sync detected');
+      }
 
       final collected = <ChatMessage>[];
       var hasMore = true;
@@ -1385,7 +1484,9 @@ class ChatService {
 
       while (hasMore && pages < 20) {
         pages++;
+
         _pendingSync = Completer<Map<String, dynamic>>();
+
         debugPrint('CHAT_DIAG: PENDING SYNC CREATED');
 
         sendFrame({
@@ -1395,6 +1496,7 @@ class ChatService {
         });
 
         Map<String, dynamic> batch;
+
         try {
           batch = await _pendingSync!.future.timeout(
             const Duration(seconds: 12),
@@ -1415,18 +1517,26 @@ class ChatService {
             type.contains('ERROR') ||
             type.contains('FAIL')) {
           final code = (batch['code'] ?? payload['code'] ?? 'UNKNOWN').toString();
-          final message = (batch['message'] ?? payload['message'] ?? 'Failed to synchronize conversation.').toString();
+
+          final message = (batch['message'] ??
+                  payload['message'] ??
+                  'Failed to synchronize conversation.')
+              .toString();
+
           debugPrint('CHAT SYNC ERROR (code=$code): $message');
-          // Complete the pending sync with an error so callers can react.
-          _pendingSync?.completeError(ChatServiceException('Sync error: $message (code=$code)'));
+
+          _pendingSync?.completeError(
+            ChatServiceException('Sync error: $message (code=$code)'),
+          );
+
           break;
         }
-
 
         final rawMessages = payload['messages'] ??
             batch['messages'] ??
             payload['data'] ??
             batch['data'];
+
         final list = rawMessages is List ? rawMessages : const [];
         final pageItems = <ChatMessage>[];
 
@@ -1435,7 +1545,9 @@ class ChatService {
             Map<String, dynamic>.from(item),
             currentUserId: currentUserId,
           );
+
           pageItems.add(incoming);
+
           await _messagesDao.upsertIncomingMessage(incoming.toRow());
         }
 
@@ -1445,7 +1557,9 @@ class ChatService {
             payload['deletedSeqIds'] ??
             batch['deleted_seq_ids'] ??
             batch['deletedSeqIds'];
+
         final deletedIds = <int>[];
+
         if (deleted is List) {
           for (final value in deleted) {
             final seq = parseSeqId(value);
@@ -1466,6 +1580,7 @@ class ChatService {
             batch['hasMore'] == true;
 
         var maxSeq = cursor;
+
         for (final message in pageItems) {
           final seq = message.seqId;
           if (seq != null && seq > maxSeq) maxSeq = seq;
@@ -1487,18 +1602,21 @@ class ChatService {
         });
 
         cursor = maxSeq;
+
         if (list.isEmpty) hasMore = false;
       }
     } catch (e) {
       debugPrint('SYNC CONVERSATION ERROR: $e');
     } finally {
-        // Decrement active sync counter and log
-        _activeSyncCount--;
-        debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
-        if (_activeSyncCount < 0) {
-          debugPrint('CHAT_DIAG: WARNING active sync count negative');
-        }
-        _isSyncing = false;
+      _activeSyncCount--;
+
+      debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
+
+      if (_activeSyncCount < 0) {
+        debugPrint('CHAT_DIAG: WARNING active sync count negative');
+      }
+
+      _isSyncing = false;
     }
 
     final allCached = await loadCachedMessages(conversationId);
@@ -1511,14 +1629,18 @@ class ChatService {
         .where((id) => id.isNotEmpty)
         .toSet()
         .toList();
+
     if (ids.isEmpty) return messages;
 
     final names = await getUserNamesBatch(ids);
+
     if (names.isEmpty) return messages;
 
     return messages.map((message) {
       final name = names[message.senderId];
+
       if (name == null || name.trim().isEmpty) return message;
+
       return message.copyWith(senderName: name);
     }).toList();
   }
@@ -1535,7 +1657,9 @@ class ChatService {
     );
 
     final name = names[message.senderId];
+
     if (name == null || name.trim().isEmpty) return message;
+
     return message.copyWith(senderName: name);
   }
 
@@ -1544,6 +1668,7 @@ class ChatService {
     required int seqId,
   }) {
     if (!isConnected) return;
+
     sendFrame({
       'type': 'ACK_DELIVERY',
       'conversation_id': conversationId,
@@ -1556,6 +1681,7 @@ class ChatService {
     required int lastReadSeqId,
   }) {
     if (!isConnected) return;
+
     sendFrame({
       'type': 'ACK_READ',
       'conversation_id': conversationId,
@@ -1563,13 +1689,25 @@ class ChatService {
     });
   }
 
-  void deleteMessage({
+  Future<void> deleteMessage({
     required String conversationId,
     required int seqId,
-  }) {
+  }) async {
+    if (conversationId.trim().isEmpty) {
+      throw ChatServiceException('Conversation id is missing.');
+    }
+
+    if (seqId <= 0) {
+      throw ChatServiceException(
+        'Only sent messages can be deleted after the server assigns a sequence id.',
+      );
+    }
+
+    await connect();
+
     sendFrame({
       'type': 'DELETE_MESSAGE',
-      'conversation_id': conversationId,
+      'conversation_id': conversationId.trim(),
       'seq_id': seqId,
     });
   }
@@ -1579,6 +1717,7 @@ class ChatService {
     required int seqId,
   }) {
     if (!isConnected) return;
+
     sendFrame({
       'type': 'DELETE_ACK',
       'conversation_id': conversationId,
@@ -1588,6 +1727,7 @@ class ChatService {
 
   void ackConversationUpdate(String conversationId) {
     if (!isConnected) return;
+
     sendFrame({
       'type': 'ACK_CONVERSATION_UPDATE',
       'conversation_id': conversationId,
@@ -1597,9 +1737,11 @@ class ChatService {
   Future<void> disconnect() async {
     await _socketSub?.cancel();
     _socketSub = null;
+
     try {
       await _socket?.close();
     } catch (_) {}
+
     _socket = null;
   }
 
@@ -1621,9 +1763,12 @@ class ChatService {
 
   Map<String, dynamic> _decodeMap(http.Response response) {
     if (response.body.isEmpty) return <String, dynamic>{};
+
     final decoded = jsonDecode(response.body);
+
     if (decoded is Map<String, dynamic>) return decoded;
     if (decoded is Map) return Map<String, dynamic>.from(decoded);
+
     throw ChatServiceException('Invalid response received from the server.');
   }
 
@@ -1632,14 +1777,18 @@ class ChatService {
       if (response.body.isEmpty) {
         return 'Request failed (${response.statusCode})';
       }
+
       final decoded = jsonDecode(response.body);
+
       if (decoded is Map) {
         final error = decoded['error'] ?? decoded['message'];
+
         if (error != null && error.toString().isNotEmpty) {
           return error.toString();
         }
       }
     } catch (_) {}
+
     return 'Request failed (${response.statusCode})';
   }
 
@@ -1654,7 +1803,6 @@ class ChatService {
     debugPrint('$operation BODY: ${_printableBody(response)}');
   }
 
-
   String _printableBody(http.Response response) {
     final bytes = response.bodyBytes;
     final contentType = (response.headers['content-type'] ?? '').toLowerCase();
@@ -1664,6 +1812,7 @@ class ChatService {
     final isImage = contentType.contains('image/') ||
         (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) ||
         (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50);
+
     final isBinary = isImage ||
         contentType.contains('octet-stream') ||
         contentType.contains('gzip') ||
@@ -1674,17 +1823,21 @@ class ChatService {
     }
 
     final body = response.body;
+
     if (body.length > 2000) {
       return '${body.substring(0, 2000)}… (${body.length} chars)';
     }
+
     return body;
   }
 
   Future<void> dispose() async {
     await disconnect();
+
     if (!_frames.isClosed) {
       await _frames.close();
     }
+
     _client.close();
     _workspace.dispose();
   }

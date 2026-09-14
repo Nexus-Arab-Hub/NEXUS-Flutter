@@ -10,6 +10,7 @@ class ConversationMessageBubble extends StatelessWidget {
   final String searchQuery;
   final VoidCallback onDoubleTap;
   final VoidCallback onRetry;
+  final ValueChanged<ChatMessage>? onDeleteMessage;
   final VoidCallback? onDownloadAttachment;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final bool isPlayingVoice;
@@ -24,6 +25,7 @@ class ConversationMessageBubble extends StatelessWidget {
     required this.searchQuery,
     required this.onDoubleTap,
     required this.onRetry,
+    this.onDeleteMessage,
     this.onDownloadAttachment,
     this.onPlayVoice,
     this.isPlayingVoice = false,
@@ -57,18 +59,19 @@ class ConversationMessageBubble extends StatelessWidget {
             const SizedBox(width: 8),
           ],
           IntrinsicWidth(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-          child: Column(
-            crossAxisAlignment:
-                isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+              child: Column(
+                crossAxisAlignment:
+                    isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   _SenderMetaLine(message: message),
                   const SizedBox(height: 4),
                   GestureDetector(
+                    behavior: HitTestBehavior.opaque,
                     onDoubleTap: message.isDeleted ? null : onDoubleTap,
+                    onLongPress: () => _showMessageActions(context),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       padding: EdgeInsets.symmetric(
@@ -119,6 +122,88 @@ class ConversationMessageBubble extends StatelessWidget {
     );
   }
 
+  void _showMessageActions(BuildContext context) {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return;
+    }
+
+    final canDeleteWithApi = message.seqId != null;
+    final hasDeleteHandler = onDeleteMessage != null;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD4D6DA),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  enabled: canDeleteWithApi && hasDeleteHandler,
+                  leading: Icon(
+                    Icons.delete_outline_rounded,
+                    color: canDeleteWithApi && hasDeleteHandler
+                        ? kChatAccentColor
+                        : const Color(0xFF9AA0A6),
+                  ),
+                  title: Text(
+                    'Delete Message',
+                    style: TextStyle(
+                      color: canDeleteWithApi && hasDeleteHandler
+                          ? const Color(0xFF1A1C1E)
+                          : const Color(0xFF9AA0A6),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: canDeleteWithApi
+                      ? null
+                      : const Text(
+                          'Message is not sent yet',
+                          style: TextStyle(
+                            color: Color(0xFF7A8086),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                  onTap: canDeleteWithApi && hasDeleteHandler
+                      ? () {
+                          Navigator.pop(sheetContext);
+                          onDeleteMessage!.call(message);
+                        }
+                      : null,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Color get _bubbleColor {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       return const Color(0xFFE7E7EA);
@@ -152,10 +237,13 @@ class ConversationMessageBubble extends StatelessWidget {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       children.add(const _DeletedMessageContent());
       children.add(const SizedBox(height: 5));
-      children.add(_BubbleFooter(
-        message: message,
-        readReceiptsEnabled: readReceiptsEnabled,
-      ));
+      children.add(
+        _BubbleFooter(
+          message: message,
+          readReceiptsEnabled: readReceiptsEnabled,
+        ),
+      );
+
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -223,10 +311,12 @@ class ConversationMessageBubble extends StatelessWidget {
     }
 
     children.add(const SizedBox(height: 5));
-    children.add(_BubbleFooter(
-      message: message,
-      readReceiptsEnabled: readReceiptsEnabled,
-    ));
+    children.add(
+      _BubbleFooter(
+        message: message,
+        readReceiptsEnabled: readReceiptsEnabled,
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -454,7 +544,9 @@ class _MessageStatusIndicator extends StatelessWidget {
       case ChatMessageStatus.read:
         return Icon(
           Icons.done_all_rounded,
-          color: readReceiptsEnabled ? kChatAccentColor : const Color(0xFF6C7378),
+          color: readReceiptsEnabled
+              ? kChatAccentColor
+              : const Color(0xFF6C7378),
           size: 14,
         );
 
