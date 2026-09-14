@@ -81,7 +81,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   @override
   void initState() {
     super.initState();
-
     _chat = widget.chat;
 
     _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((_) {
@@ -124,28 +123,23 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     try {
       await PrivacySettingsStore.ensureLoaded();
-
       _currentUserId = await _service.getCurrentUserId() ?? '';
-
       if (_currentUserId.isNotEmpty) {
         final info = await _service.getUserPublicInfo(_currentUserId);
         _currentDisplayName = info.name ?? '';
-
         final myPhoto = await _service.fetchUserAvatarBytes(_currentUserId);
-
         if (myPhoto != null && myPhoto.isNotEmpty) {
           _senderPhotos[_currentUserId] = myPhoto;
         }
       }
 
+      // Fast initial render from SQLite cache
       final initialCached = await _service.loadCachedMessages(widget.chat.id);
-
       if (initialCached.isNotEmpty && mounted) {
         setState(() {
           _messages = List<ChatMessage>.from(initialCached);
           _isLoading = false;
         });
-
         _loadSenderPhotos(initialCached);
         _scrollToBottom();
       }
@@ -160,11 +154,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       _loadHeaderPhoto();
 
       await _frameSubscription?.cancel();
-
       _frameSubscription = _service.frames.listen(_onFrame);
 
       final messages = await _service.fetchConversationMessages(_chat);
-
+      // Ensure the messages list is mutable for later modifications
       _messages = List<ChatMessage>.from(_messages);
 
       if (!mounted) return;
@@ -189,23 +182,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
+  /// Direct chats: name comes from Users GET /api/v1/users/{id}
+  /// (display_name / username), not from the conversation title.
   Future<void> _resolveHeaderName() async {
     if (_chat.type != ChatType.direct) return;
 
     String? otherUserId;
-
     for (final member in _chat.members) {
       if (member.userId.isNotEmpty && member.userId != _currentUserId) {
         otherUserId = member.userId;
         break;
       }
     }
-
     if (otherUserId == null || otherUserId.isEmpty) return;
 
     final info = await _service.getUserPublicInfo(otherUserId);
     final name = (info.name ?? '').trim();
-
     if (name.isEmpty) return;
     if (!mounted) return;
 
@@ -214,6 +206,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     });
   }
 
+  /// Direct: other person's photo via Users GET + avatar download URL.
+  /// Group: no single partner photo. Fallback is default icon.
   Future<void> _loadHeaderPhoto() async {
     String? userId;
 
@@ -232,9 +226,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
 
     final bytes = await _service.fetchUserAvatarBytes(userId);
-
     if (!mounted) return;
-
     setState(() {
       _headerPhoto = (bytes == null || bytes.isEmpty) ? null : bytes;
     });
@@ -242,61 +234,48 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   Future<void> _loadSenderPhotos(List<ChatMessage> messages) async {
     final ids = <String>{};
-
     for (final message in messages) {
       final id = message.senderId.trim();
-
       if (id.isEmpty || _senderPhotos.containsKey(id)) continue;
-
       ids.add(id);
     }
 
     for (final userId in ids) {
       final bytes = await _service.fetchUserAvatarBytes(userId);
-
       if (!mounted || bytes == null || bytes.isEmpty) continue;
-
       setState(() => _senderPhotos[userId] = bytes);
     }
   }
 
   void _onFrame(Map<String, dynamic> frame) {
-    final type = _service.frameType(frame);
+    final type = (frame['type'] ?? '').toString().toUpperCase();
 
     switch (type) {
       case 'SEND_ACK':
         _onSendAck(frame);
         break;
-
       case 'PUSH_MESSAGE':
         _onPushMessage(frame);
         break;
-
       case 'MESSAGE_DELETED':
         _onMessageDeleted(frame);
         break;
-
       case 'MESSAGE_DELIVERED':
         _onReceipt(frame, ChatMessageStatus.delivered);
         break;
-
       case 'MESSAGE_READ':
         _onReceipt(frame, ChatMessageStatus.read);
         break;
-
       case 'CONVERSATION_UPDATED':
         _onConversationUpdated(frame);
         break;
-
       case 'CONVERSATION_DELETED':
         _service.ackConversationUpdate(
           (frame['conversation_id'] ?? frame['conversationId'] ?? _chat.id)
               .toString(),
         );
-
         if (mounted) Navigator.maybePop(context);
         break;
-
       case 'ERROR':
         final message =
             (frame['message'] ?? frame['code'] ?? 'Chat error').toString();
@@ -307,14 +286,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   void _onSendAck(Map<String, dynamic> frame) {
     final payload = _service.framePayload(frame);
-
     final localId = (frame['local_id'] ??
             frame['localId'] ??
             payload['local_id'] ??
             payload['localId'] ??
             '')
         .toString();
-
     final status = (frame['status'] ??
             frame['error_code'] ??
             frame['errorCode'] ??
@@ -324,16 +301,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             '')
         .toString()
         .toUpperCase();
-
     final seqId = parseSeqId(
       frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'] ?? payload['seqId'],
     );
-
     final errorCode = frame['error_code'] ??
         frame['errorCode'] ??
         payload['error_code'] ??
         payload['errorCode'];
-
     final failed = status.contains('FAILED');
 
     debugPrint(
@@ -341,7 +315,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     );
 
     final index = _messages.indexWhere((item) => item.localId == localId);
-
     if (index == -1) {
       debugPrint(
         '[CHAT_DIAG] ACK match result: local_id=$localId not found in messages list',
@@ -374,7 +347,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
               payload['errorCode'] ??
               '')
           .toString();
-
       _showSnackBar(
         code.trim().isEmpty
             ? 'Could not send the message.'
@@ -414,17 +386,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       setState(() {
         _messages.add(incoming);
       });
-
       _scrollToBottom();
       _resolveSenderName(incoming);
       _loadSenderPhotos([incoming]);
     }
 
     final seqId = incoming.seqId;
-
     if (seqId != null && !incoming.isMe) {
       _service.ackDelivery(conversationId: _chat.id, seqId: seqId);
-
       if (PrivacySettingsStore.readReceiptsEnabled) {
         _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
       }
@@ -433,10 +402,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   Future<void> _resolveSenderName(ChatMessage message) async {
     if (message.senderName.isNotEmpty || message.senderId.isEmpty) return;
-
     final names = await _service.getUserNamesBatch([message.senderId]);
     final name = names[message.senderId];
-
     if (!mounted || name == null || name.trim().isEmpty) return;
 
     setState(() {
@@ -451,51 +418,25 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _onMessageDeleted(Map<String, dynamic> frame) {
-    final payload = _service.framePayload(frame);
-
-    final conversationId = (frame['conversation_id'] ??
-            frame['conversationId'] ??
-            payload['conversation_id'] ??
-            payload['conversationId'] ??
-            '')
-        .toString();
-
-    if (conversationId.isNotEmpty && conversationId != _chat.id) {
-      return;
-    }
-
-    final seqId = parseSeqId(
-      frame['seq_id'] ??
-          frame['seqId'] ??
-          payload['seq_id'] ??
-          payload['seqId'],
-    );
-
+    final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
     if (seqId == null) return;
 
     setState(() {
       _messages = _messages.map((message) {
         if (message.seqId != seqId) return message;
-
         return message.copyWith(
           isDeleted: true,
           kind: ChatMessageKind.deleted,
           text: '',
         );
       }).toList();
-
-      if (_replyingTo?.seqId == seqId) {
-        _replyingTo = null;
-      }
     });
 
-    // DELETE_ACK is sent centrally by ChatService after MESSAGE_DELETED
-    // is received and persisted. Do not send duplicate ACK here.
+    _service.ackDelete(conversationId: _chat.id, seqId: seqId);
   }
 
   void _onReceipt(Map<String, dynamic> frame, ChatMessageStatus status) {
     final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
-
     if (seqId == null) return;
 
     final effectiveStatus =
@@ -509,14 +450,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         if (!message.isMe || message.seqId == null || message.seqId! > seqId) {
           return message;
         }
-
         if (message.status == ChatMessageStatus.read) return message;
-
         if (effectiveStatus == ChatMessageStatus.delivered &&
             message.status == ChatMessageStatus.read) {
           return message;
         }
-
         return message.copyWith(status: effectiveStatus);
       }).toList();
     });
@@ -525,14 +463,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   void _onConversationUpdated(Map<String, dynamic> frame) {
     try {
       final updated = ChatConversation.fromJson(frame);
-
       if (updated.id.isEmpty || updated.id != _chat.id) {
         _service.ackConversationUpdate(_chat.id);
         return;
       }
-
       setState(() => _chat = updated);
-
       _service.ackConversationUpdate(_chat.id);
       _resolveHeaderName();
       _loadHeaderPhoto();
@@ -543,15 +478,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   void _ackLatestRead() {
     if (!PrivacySettingsStore.readReceiptsEnabled) return;
-
     var maxSeq = 0;
-
     for (final message in _messages) {
       final seq = message.seqId;
-
       if (seq != null && seq > maxSeq) maxSeq = seq;
     }
-
     if (maxSeq > 0) {
       _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
     }
@@ -588,18 +519,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   String _newLocalUuid() {
     final random = Random.secure();
     final values = List<int>.generate(16, (i) => random.nextInt(256));
-
+    // Set version to 4 (0100 in upper 4 bits)
     values[6] = (values[6] & 0x0f) | 0x40;
+    // Set variant to RFC 4122 (10 in upper 2 bits)
     values[8] = (values[8] & 0x3f) | 0x80;
 
     final hex = values.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}';
   }
 
   String _newClientLabel(String prefix) {
     _localMessageCounter++;
-
     return 'local#$prefix${_localMessageCounter.toString().padLeft(4, '0')}';
   }
 
@@ -740,19 +670,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-
       final index = _messages.indexWhere(
         (item) => item.localId == newMessage.localId,
       );
-
       if (index == -1) return;
-
       setState(() {
         _messages[index] = _messages[index].copyWith(
           status: ChatMessageStatus.failed,
         );
       });
-
       _showSnackBar(
         e is ChatServiceException ? e.message : 'Could not send the message.',
       );
@@ -763,17 +689,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     if (_isRecording) return;
 
     final result = await FilePicker.platform.pickFiles(withData: true);
-
     if (result == null || result.files.isEmpty) return;
 
     final file = result.files.first;
-
     List<int>? bytes = file.bytes;
-
     if ((bytes == null || bytes.isEmpty) && file.path != null) {
       bytes = await File(file.path!).readAsBytes();
     }
-
     if (bytes == null || bytes.isEmpty) {
       _showSnackBar('Could not read the file.');
       return;
@@ -796,14 +718,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }) async {
     final reply = _replyingTo;
     final localId = _newLocalUuid();
-
-    final mime =
-        mimeType.trim().isEmpty ? 'application/octet-stream' : mimeType.trim();
+    final mime = mimeType.trim().isEmpty
+        ? 'application/octet-stream'
+        : mimeType.trim();
 
     final pending = ChatMessage(
       localId: localId,
-      clientLabel:
-          _newClientLabel(kind == ChatMessageKind.voice ? 'voice_' : 'file_'),
+      clientLabel: _newClientLabel(kind == ChatMessageKind.voice ? 'voice_' : 'file_'),
       conversationId: _chat.id,
       senderId: _currentUserId,
       senderName: _currentDisplayName,
@@ -831,7 +752,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       _messages.add(pending);
       _replyingTo = null;
     });
-
     _scrollToBottom();
 
     final index = _messages.indexWhere((item) => item.localId == localId);
@@ -846,7 +766,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       );
 
       if (!mounted) return;
-
       if (index != -1) {
         setState(() {
           _messages[index] = _messages[index].copyWith(
@@ -868,14 +787,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-
       final failIndex = _messages.indexWhere((item) => item.localId == localId);
-
       if (failIndex == -1) return;
-
       setState(() {
         final current = _messages[failIndex];
-
         _messages[failIndex] = current.copyWith(
           status: ChatMessageStatus.failed,
           attachment: current.attachment?.copyWith(
@@ -883,7 +798,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           ),
         );
       });
-
       _showSnackBar(
         e is ChatServiceException ? e.message : 'Could not send the file.',
       );
@@ -892,21 +806,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   Future<void> _downloadAttachment(ChatMessage message) async {
     final attachment = message.attachment;
-
     if (attachment == null) return;
 
     final assetId = attachment.assetId.trim();
-
     if (assetId.isEmpty || assetId.startsWith('local_file:')) return;
 
     try {
       final cachedAsset = await _service.assetCacheDao.getAssetCache(assetId);
-
       if (cachedAsset != null &&
           cachedAsset.localPath != null &&
           cachedAsset.downloadState == 'DOWNLOADED') {
         final localFile = File(cachedAsset.localPath!);
-
         if (await localFile.exists()) {
           _showSnackBar('File is already downloaded.');
           return;
@@ -920,17 +830,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         assetId: assetId,
         seqId: message.seqId,
       );
-
       final bytes = await _service.fetchPresignedBytes(info.url);
 
       final dir = await getApplicationDocumentsDirectory();
-
-      final sanitizedFileName =
-          info.fileName.trim().isEmpty ? '$assetId.bin' : info.fileName.trim();
-
+      final sanitizedFileName = info.fileName.trim().isEmpty
+          ? '$assetId.bin'
+          : info.fileName.trim();
       final filePath = '${dir.path}/$sanitizedFileName';
       final file = File(filePath);
-
       await file.writeAsBytes(bytes);
 
       await _service.assetCacheDao.upsertAssetMetadata(
@@ -942,7 +849,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           fetchedAt: DateTime.now().toUtc().toIso8601String(),
         ),
       );
-
       await _service.assetCacheDao.markDownloaded(assetId, filePath);
 
       _showSnackBar(
@@ -952,7 +858,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       );
     } catch (e) {
       await _service.assetCacheDao.markFailed(assetId);
-
       _showSnackBar(
         e is ChatServiceException ? e.message : 'Could not download the file.',
       );
@@ -970,7 +875,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
 
     final dir = await getTemporaryDirectory();
-    final path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    final path =
+        '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
 
     try {
       await _audioRecorder.start(
@@ -1006,7 +912,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     try {
       await _audioRecorder.stop();
-    } catch (_) {}
+    } catch (_) {
+      // Ignore recorder stop errors while cancelling.
+    }
 
     if (!mounted) return;
 
@@ -1059,7 +967,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     try {
       final bytes = await File(finalPath).readAsBytes();
-
       await _sendAssetMessage(
         bytes: bytes,
         fileName: finalPath.split('/').last,
@@ -1069,9 +976,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       );
     } catch (e) {
       _showSnackBar(
-        e is ChatServiceException
-            ? e.message
-            : 'Could not send the voice message.',
+        e is ChatServiceException ? e.message : 'Could not send the voice message.',
       );
     }
   }
@@ -1109,7 +1014,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           setState(() => _playingVoiceMessageLocalId = null);
         }
       }
-
       return;
     }
 
@@ -1119,45 +1023,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         assetId: assetId,
         seqId: message.seqId,
       );
-
       final bytes = await _service.fetchPresignedBytes(info.url);
       final dir = await getTemporaryDirectory();
       final path = '${dir.path}/voice_${message.localId}.m4a';
-
       await File(path).writeAsBytes(bytes, flush: true);
       await _audioPlayer.play(DeviceFileSource(path));
     } catch (_) {
       if (mounted) {
         setState(() => _playingVoiceMessageLocalId = null);
       }
-    }
-  }
-
-  Future<void> _deleteMessage(ChatMessage message) async {
-    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-      return;
-    }
-
-    final seqId = message.seqId;
-
-    if (seqId == null) {
-      _showSnackBar(
-        'Only sent messages can be deleted after the server assigns a sequence id.',
-      );
-      return;
-    }
-
-    try {
-      await _service.deleteMessage(
-        conversationId: _chat.id,
-        seqId: seqId,
-      );
-
-      _showSnackBar('Delete request sent.');
-    } catch (e) {
-      _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not delete the message.',
-      );
     }
   }
 
@@ -1169,7 +1043,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     if (index == -1) return;
 
     final assetId = message.attachment?.assetId.trim() ?? '';
-
     if (message.kind != ChatMessageKind.text &&
         (assetId.isEmpty || assetId.startsWith('local_file:'))) {
       _showSnackBar(
@@ -1191,13 +1064,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         localId: message.localId,
         conversationId: _chat.id,
         text: message.text ?? '',
-        assetId:
-            assetId.isEmpty || assetId.startsWith('local_file:') ? null : assetId,
+        assetId: assetId.isEmpty || assetId.startsWith('local_file:')
+            ? null
+            : assetId,
         repliedToSeqId: message.replyTo?.seqId,
       );
     } catch (e) {
       if (!mounted) return;
-
       setState(() {
         _messages[index] = _messages[index].copyWith(
           status: ChatMessageStatus.failed,
@@ -1223,7 +1096,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             message.kind != ChatMessageKind.text) {
           return message;
         }
-
         return message.copyWith(status: ChatMessageStatus.pending);
       }).toList();
     });
@@ -1263,7 +1135,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     );
 
     if (!mounted) return;
-
     if (deleted == true) {
       Navigator.maybePop(context);
       return;
@@ -1271,11 +1142,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     try {
       final updated = await _service.getConversation(_chat.id);
-
       if (!mounted) return;
-
       setState(() => _chat = updated);
-
       _resolveHeaderName();
       _loadHeaderPhoto();
     } catch (_) {}
@@ -1285,7 +1153,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     for (final member in _chat.members) {
       if (member.userId == _currentUserId) return member.role;
     }
-
     return ConversationRole.member;
   }
 
@@ -1305,8 +1172,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   Widget build(BuildContext context) {
     final matches = _matchedMessages;
 
-    final safeMatchIndex =
-        matches.isEmpty ? 0 : _currentMatchIndex.clamp(0, matches.length - 1).toInt();
+    final safeMatchIndex = matches.isEmpty
+        ? 0
+        : _currentMatchIndex.clamp(0, matches.length - 1).toInt();
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAF9FC),
@@ -1478,7 +1346,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             searchQuery: _searchText,
             onDoubleTap: () => _startReply(message),
             onRetry: () => _retryMessage(message),
-            onDeleteMessage: _deleteMessage,
             onDownloadAttachment: () => _downloadAttachment(message),
             onPlayVoice: _toggleVoicePlayback,
             isPlayingVoice: _playingVoiceMessageLocalId == message.localId,
@@ -1492,7 +1359,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   Widget _buildHeaderTitle() {
-    final subtitle = _chat.type == ChatType.group ? 'Group chat' : 'Direct chat';
+    final subtitle =
+        _chat.type == ChatType.group ? 'Group chat' : 'Direct chat';
 
     return Row(
       children: [
