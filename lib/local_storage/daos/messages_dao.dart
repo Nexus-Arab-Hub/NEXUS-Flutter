@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../../models/chat_models.dart';
 import '../app_database.dart';
 import '../models/message_row.dart';
 import 'asset_cache_dao.dart';
@@ -42,11 +43,47 @@ Future<void> insertPendingMessage(MessageRow message) async {
   /// proof the server actually accepted the message. DELIVERED/READ are
   /// deliberately excluded so a stale or duplicate SEND_ACK can never
   /// regress a message that has already advanced further.
-  Future<void> markMessageSent(String localId, int seqId) async {
+  Future<MessageRow?> getMessageByLocalId(String localId) async {
     final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'messages',
+      where: 'local_id = ?',
+      whereArgs: [localId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return MessageRow.fromMap(rows.first);
+  }
+
+  /// Allowed starting statuses: PENDING (normal path), SENT (idempotent
+  /// duplicate SEND_ACK), and FAILED. FAILED is included so that a message
+  /// wrongly marked FAILED by an unreliable SEND_ACK signal can still be
+  /// corrected once a later, authoritative SEND_ACK confirms a seq_id —
+  /// proof the server actually accepted the message. DELIVERED/READ are
+  /// deliberately excluded so a stale or duplicate SEND_ACK can never
+  /// regress a message that has already advanced further.
+  ///
+  /// If a [readWatermark] or [deliveredWatermark] is provided and already
+  /// covers [seqId] (e.g. because MESSAGE_DELIVERED or MESSAGE_READ arrived
+  /// before SEND_ACK), the message immediately advances to READ or
+  /// DELIVERED instead of staying stuck at SENT.
+  Future<void> markMessageSent(
+    String localId,
+    int seqId, {
+    int? deliveredWatermark,
+    int? readWatermark,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    var targetStatus = 'SENT';
+    if (readWatermark != null && seqId <= readWatermark) {
+      targetStatus = 'READ';
+    } else if (deliveredWatermark != null && seqId <= deliveredWatermark) {
+      targetStatus = 'DELIVERED';
+    }
+
     await db.update(
       'messages',
-      {'seq_id': seqId, 'status': 'SENT', 'updated_at': _now()},
+      {'seq_id': seqId, 'status': targetStatus, 'updated_at': _now()},
       where: 'local_id = ? AND status IN (?, ?, ?)',
       whereArgs: [localId, 'PENDING', 'SENT', 'FAILED'],
     );
@@ -74,6 +111,77 @@ Future<void> insertPendingMessage(MessageRow message) async {
     );
   }
 
+  /// Safely persists an own message returned by server sync (SYNC_CONVERSATION
+  /// or BATCH_PUSH) or a server push echo. If the message was already present
+  /// locally (e.g. sent from this device as PENDING), backfills seq_id and
+  /// advances status to at least SENT (or DELIVERED/READ if watermarks match)
+  /// without regressing already-advanced states. If the message does not exist
+  /// locally (e.g. sent from another device, or app reinstalled/cache cleared),
+  /// inserts it so it is never dropped from the local chat history.
+  Future<void> upsertOwnSyncedMessage(
+    MessageRow message, {
+    int? deliveredWatermark,
+    int? readWatermark,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final existing = await db.query(
+      'messages',
+      columns: ['status', 'seq_id'],
+      where: 'local_id = ?',
+      whereArgs: [message.localId],
+      limit: 1,
+    );
+
+    if (existing.isNotEmpty) {
+      final currentStatus = existing.first['status'] as String? ?? 'SENT';
+      if (currentStatus == 'PENDING' || currentStatus == 'FAILED') {
+        var targetStatus = 'SENT';
+        final seq = message.seqId ?? (existing.first['seq_id'] as int?);
+        if (seq != null) {
+          if (readWatermark != null && seq <= readWatermark) {
+            targetStatus = 'READ';
+          } else if (deliveredWatermark != null && seq <= deliveredWatermark) {
+            targetStatus = 'DELIVERED';
+          }
+        }
+        await db.update(
+          'messages',
+          {
+            if (message.seqId != null) 'seq_id': message.seqId,
+            'status': targetStatus,
+            'updated_at': _now(),
+          },
+          where: 'local_id = ?',
+          whereArgs: [message.localId],
+        );
+      } else if (existing.first['seq_id'] == null && message.seqId != null) {
+        await db.update(
+          'messages',
+          {'seq_id': message.seqId, 'updated_at': _now()},
+          where: 'local_id = ?',
+          whereArgs: [message.localId],
+        );
+      }
+      return;
+    }
+
+    final map = message.toMap();
+    var targetStatus = 'SENT';
+    if (message.seqId != null) {
+      if (readWatermark != null && message.seqId! <= readWatermark) {
+        targetStatus = 'READ';
+      } else if (deliveredWatermark != null && message.seqId! <= deliveredWatermark) {
+        targetStatus = 'DELIVERED';
+      }
+    }
+    map['status'] = targetStatus;
+    await db.insert(
+      'messages',
+      map,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
   /// Only downgrades a PENDING message to FAILED, and only when it has no
   /// seq_id yet (defense in depth: every code path that sets a seq_id also
   /// sets status in the same statement, so a PENDING row should never
@@ -90,45 +198,83 @@ Future<void> insertPendingMessage(MessageRow message) async {
 
   /// Bulk-advances the CALLER'S OWN messages (sender_id = [senderId]) in
   /// [conversationId] up to [seqId] from SENT to DELIVERED. Guarded so a
-  /// message already at READ can never be downgraded.
-  Future<void> markMessagesDelivered(
+  /// message already at READ can never be downgraded. FAILED messages that
+  /// demonstrably have a valid seq_id are also recovered to DELIVERED.
+  ///
+  /// Returns the number of rows actually updated. A return value of 0
+  /// means no local row matched (conversation_id, sender_id, seq_id <=,
+  /// status = 'SENT') — most commonly because [senderId] does not match
+  /// the sender_id the backend stamped on this device's own messages.
+  /// Callers log this for diagnostics; the matching logic itself is
+  /// unchanged.
+  Future<int> markMessagesDelivered(
     String conversationId,
     int seqId,
     String senderId,
   ) async {
     final db = await AppDatabase.instance.database;
-    await db.update(
+    return db.update(
       'messages',
       {'status': 'DELIVERED', 'updated_at': _now()},
       where: 'conversation_id = ? AND sender_id = ? AND seq_id IS NOT NULL '
-          'AND seq_id <= ? AND status = ?',
-      whereArgs: [conversationId, senderId, seqId, 'SENT'],
+          'AND seq_id <= ? AND status IN (?, ?)',
+      whereArgs: [conversationId, senderId, seqId, 'SENT', 'FAILED'],
     );
   }
 
   /// Bulk-advances the CALLER'S OWN messages (sender_id = [senderId]) in
   /// [conversationId] up to [seqId] to READ, from either SENT or
-  /// DELIVERED.
-  Future<void> markMessagesRead(
+  /// DELIVERED. FAILED messages that demonstrably have a valid seq_id are
+  /// also recovered to READ.
+  ///
+  /// Returns the number of rows actually updated (see
+  /// [markMessagesDelivered] for why this matters diagnostically).
+  Future<int> markMessagesRead(
     String conversationId,
     int seqId,
     String senderId,
   ) async {
     final db = await AppDatabase.instance.database;
-    await db.update(
+    return db.update(
       'messages',
       {'status': 'READ', 'updated_at': _now()},
       where: 'conversation_id = ? AND sender_id = ? AND seq_id IS NOT NULL '
-          'AND seq_id <= ? AND status IN (?, ?)',
-      whereArgs: [conversationId, senderId, seqId, 'SENT', 'DELIVERED'],
+          'AND seq_id <= ? AND status IN (?, ?, ?)',
+      whereArgs: [conversationId, senderId, seqId, 'SENT', 'DELIVERED', 'FAILED'],
     );
   }
 
-  /// A message arriving from the server (PUSH_MESSAGE / BATCH_PUSH) is
-  /// fully authoritative, including its own updated_at, so the whole row
-  /// is safe to replace by local_id.
+  /// A message arriving from the server (PUSH_MESSAGE / BATCH_PUSH) for
+  /// another sender. Safely preserves local status to ensure monotonic
+  /// progression (e.g. never overwriting a locally READ message back to
+  /// DELIVERED).
   Future<void> upsertIncomingMessage(MessageRow message) async {
     final db = await AppDatabase.instance.database;
+    final existing = await db.query(
+      'messages',
+      columns: ['status'],
+      where: 'local_id = ?',
+      whereArgs: [message.localId],
+      limit: 1,
+    );
+
+    if (existing.isNotEmpty) {
+      final currentStatus =
+          parseChatMessageStatus(existing.first['status'] as String?);
+      final incomingStatus = parseChatMessageStatus(message.status);
+      final merged = mergeChatMessageStatus(currentStatus, incomingStatus);
+
+      final map = message.toMap();
+      map['status'] = merged.backendValue;
+      await db.update(
+        'messages',
+        map,
+        where: 'local_id = ?',
+        whereArgs: [message.localId],
+      );
+      return;
+    }
+
     await db.insert(
       'messages',
       message.toMap(),

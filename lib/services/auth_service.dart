@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:jwt_decoder/jwt_decoder.dart';
 
 import 'token_storage.dart';
+import 'chat_service.dart';
 
 class AuthServiceException implements Exception {
   final String message;
@@ -759,6 +760,7 @@ class AuthService {
 
   Future<void> logout() async {
     await _tokenStorage.clearTokens();
+    ChatService.clearAllCachedIdentities();
     print('LOGGED OUT — TOKENS CLEARED');
   }
 

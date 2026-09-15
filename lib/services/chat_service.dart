@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -21,6 +22,7 @@ import 'auth_service.dart';
 
 const String frameTypeSendMessage = 'SEND_MESSAGE';
 // Alias to keep backward compatibility with PascalCase usage
+// ignore: constant_identifier_names
 const String FrameTypeSendMessage = frameTypeSendMessage;
 
 class ChatServiceException implements Exception {
@@ -69,6 +71,18 @@ class ChatService {
   // has the message.
   final Map<String, int> _pendingDeliveryAcks = {};
   final Map<String, int> _pendingReadAcks = {};
+
+  // Highest delivery and read sequence watermarks received from the server
+  // per conversation for other members' receipts of OUR messages.
+  // Used to reconcile the race where MESSAGE_DELIVERED or MESSAGE_READ
+  // arrives before SEND_ACK confirms the local message's seq_id.
+  static final Map<String, int> _deliveredWatermarks = {};
+  static final Map<String, int> _readWatermarks = {};
+
+  int? getDeliveredWatermark(String conversationId) =>
+      _deliveredWatermarks[conversationId];
+  int? getReadWatermark(String conversationId) =>
+      _readWatermarks[conversationId];
 
   // DELETE_ACK is NOT cumulative the way ACK_DELIVERY/ACK_READ are: per
   // spec 4.5.4 the backend clears one pending tombstone per seq_id, so
@@ -151,7 +165,7 @@ class ChatService {
         _membersDao = membersDao ?? const ConversationMembersDao(),
         _messagesDao = messagesDao ?? const MessagesDao(),
         _usersDao = usersDao ?? const UsersDao(),
-        _assetCacheDao = assetCacheDao ?? const AssetCacheDao();
+        _assetCacheDao = assetCacheDao ?? AssetCacheDao();
 
   Stream<Map<String, dynamic>> get frames => _frames.stream;
 
@@ -164,22 +178,76 @@ class ChatService {
   UsersDao get usersDao => _usersDao;
   AssetCacheDao get assetCacheDao => _assetCacheDao;
 
-    String? _cachedUserId;
+  /// Last identity successfully resolved from the access token. Used ONLY
+  /// as a fallback while the token is momentarily unavailable — never as
+  /// the primary source. See [getCurrentUserId].
+  static String? _cachedUserId;
 
-  /// Resolves and caches the current user id. Once successfully resolved,
-  /// the cached value is reused for the rest of this ChatService's
-  /// lifetime instead of re-reading/re-decoding the JWT on every call —
-  /// this prevents a transient token-refresh window from making
-  /// getCurrentUserId() return null/empty for a moment and corrupting
-  /// isMe computation for messages that are genuinely the caller's own.
+  /// Explicitly clears all cached identities and watermarks (e.g. on logout).
+  static void clearAllCachedIdentities() {
+    _cachedUserId = null;
+    _deliveredWatermarks.clear();
+    _readWatermarks.clear();
+    debugPrint('CHAT_DIAG: Stored identities and watermarks cleared');
+  }
+
+  /// Resolves the current user id from the ACCESS TOKEN CURRENTLY IN
+  /// STORAGE, which is by construction the same identity the backend
+  /// authenticates this device's REST calls and WebSocket with.
+  ///
+  /// This must be re-derived on every call rather than pinned for the
+  /// object's lifetime. A ChatService instance is created per screen and
+  /// is not disposed on logout, so a previously cached id can outlive the
+  /// session that produced it. When a different user then logs in on the
+  /// same device, a pinned id makes this method report the PREVIOUS
+  /// user's identity while the socket is authenticated as the new one.
+  /// Every receipt update is filtered by `sender_id = currentUserId`
+  /// (MessagesDao.markMessagesDelivered/markMessagesRead), so a mismatched
+  /// id silently matches zero rows and MESSAGE_DELIVERED / MESSAGE_READ
+  /// stop advancing the message status entirely — the message is stuck at
+  /// SENT forever. It also inverts `isMe`, causing this device to treat
+  /// its own messages as incoming (persisting them as DELIVERED and
+  /// sending spurious ACK_DELIVERY/ACK_READ for them) while failing to
+  /// ack the other party's real messages.
+  ///
+  /// The cache is still consulted, but only as a FALLBACK when the token
+  /// cannot be read/decoded right now. That preserves the original
+  /// protection against a transient token-refresh window briefly yielding
+  /// null/empty, without letting a stale identity survive a user switch.
   Future<String?> getCurrentUserId() async {
-    final cached = _cachedUserId;
-    if (cached != null && cached.isNotEmpty) return cached;
-
     final resolved = await _workspace.getCurrentUserId();
-    if (resolved != null && resolved.isNotEmpty) {
-      _cachedUserId = resolved;
+
+    if (resolved == null || resolved.isEmpty) {
+      // Check if user is genuinely logged out (no access token in storage)
+      final token = await TokenStorage().getAccessToken();
+      if (token == null || token.isEmpty) {
+        if (_cachedUserId != null) {
+          debugPrint('CHAT_DIAG: IDENTITY_CLEARED user is logged out');
+          _cachedUserId = null;
+        }
+        return null;
+      }
+
+      // Token exists in storage but is momentarily unreadable (e.g. mid-refresh).
+      // Fall back to the last known good identity rather than reporting "no user".
+      final cached = _cachedUserId;
+      if (cached != null && cached.isNotEmpty) {
+        debugPrint(
+          'CHAT_DIAG: IDENTITY_FALLBACK using last resolved id '
+          '(access token temporarily unavailable)',
+        );
+      }
+      return cached;
     }
+
+    final cached = _cachedUserId;
+    if (cached != null && cached.isNotEmpty && cached != resolved) {
+      debugPrint(
+        'CHAT_DIAG: IDENTITY_CHANGED old=$cached new=$resolved '
+        '— adopting the identity of the current access token',
+      );
+    }
+    _cachedUserId = resolved;
     return resolved;
   }
 
@@ -1292,23 +1360,71 @@ class ChatService {
         final seqId = parseSeqId(
           frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
         );
+
+        // Diagnostic: confirm this ACK corresponds to the most recently
+        // sent message, useful when triaging out-of-order or duplicate
+        // ACK reports from the gateway.
+        if (_lastSentLocalId != null && _lastSentLocalId != localId) {
+          debugPrint(
+            '[CHAT_DIAG] SEND_ACK local_id=$localId does not match last '
+            'sent local_id=$_lastSentLocalId (out-of-order ack or a retry)',
+          );
+        }
+
         if (status.contains('FAILED')) {
           if (localId.isNotEmpty) {
             await _messagesDao.markMessageFailed(localId);
           }
         } else if (seqId != null && localId.isNotEmpty) {
-          await _messagesDao.markMessageSent(localId, seqId);
+          // F1 fix: look up the message's conversation so we can pass
+          // any watermarks that arrived before this SEND_ACK. This lets
+          // markMessageSent advance straight to DELIVERED or READ
+          // instead of getting stuck at SENT.
+          String? convId;
+          final row = await _messagesDao.getMessageByLocalId(localId);
+          if (row != null) {
+            convId = row.conversationId;
+          }
+          await _messagesDao.markMessageSent(
+            localId,
+            seqId,
+            deliveredWatermark: convId != null
+                ? _deliveredWatermarks[convId]
+                : null,
+            readWatermark: convId != null
+                ? _readWatermarks[convId]
+                : null,
+          );
         }
       } else if (type == 'PUSH_MESSAGE') {
+        // Without a known identity, isMe cannot be computed: senderId ==
+        // '' is false for every real message, so EVERY message — including
+        // this device's own — would be misclassified as incoming, stored
+        // as DELIVERED, and acked back to the server. Skipping is strictly
+        // safer than writing wrong rows; the message is recovered by the
+        // next SYNC_CONVERSATION once the identity is known again.
+        if (currentUserId.isEmpty) {
+          debugPrint(
+            'CHAT_DIAG: READ_PATH PUSH_MESSAGE skipped — currentUserId is '
+            'empty, cannot classify isMe safely',
+          );
+          return;
+        }
+
         final msg = messageFromWs(frame, currentUserId: currentUserId);
         if (msg.localId.isNotEmpty) {
           if (msg.isMe) {
-            // Own message being echoed/replayed: only backfill seq_id if
-            // the local row doesn't have one yet. Never touch status
-            // here — that is only ever advanced by SEND_ACK /
-            // MESSAGE_DELIVERED / MESSAGE_READ, which are the
-            // authoritative signals.
-            await _messagesDao.backfillSeqIdIfMissing(msg.localId, msg.seqId);
+            // F2 fix: use upsertOwnSyncedMessage instead of
+            // backfillSeqIdIfMissing so that an own message echoed by
+            // the server that doesn't exist locally (e.g. sent from
+            // another device or after cache clear) gets inserted
+            // rather than silently dropped. Watermarks let it
+            // immediately advance past SENT if receipts already arrived.
+            await _messagesDao.upsertOwnSyncedMessage(
+              msg.toRow(),
+              deliveredWatermark: _deliveredWatermarks[msg.conversationId],
+              readWatermark: _readWatermarks[msg.conversationId],
+            );
           } else {
             // Per spec 4.4 an incoming message is persisted as
             // DELIVERED, not SENT. messageFromWs always defaults to
@@ -1339,7 +1455,36 @@ class ChatService {
           frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
         );
         if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
-          await _messagesDao.markMessagesDelivered(convId, seqId, currentUserId);
+          // F1 fix: record the highest delivered watermark for this
+          // conversation. If the local row's seq_id isn't set yet
+          // (SEND_ACK hasn't arrived), markMessagesDelivered will match
+          // 0 rows — but when SEND_ACK does arrive, markMessageSent
+          // checks this watermark and immediately advances to DELIVERED.
+          _deliveredWatermarks[convId] = math.max(
+            _deliveredWatermarks[convId] ?? 0,
+            seqId,
+          );
+          final rows = await _messagesDao.markMessagesDelivered(
+            convId,
+            seqId,
+            currentUserId,
+          );
+          debugPrint(
+            'CHAT_DIAG: READ_PATH MESSAGE_DELIVERED applied conversationId=$convId '
+            'seqId=$seqId currentUserId=$currentUserId rows_affected=$rows',
+          );
+          if (rows == 0) {
+            debugPrint(
+              'CHAT_DIAG: READ_PATH WARNING no local row matched for '
+              'MESSAGE_DELIVERED — check that currentUserId equals the '
+              'sender_id the backend stamped on this device\'s messages',
+            );
+          }
+        } else {
+          debugPrint(
+            'CHAT_DIAG: READ_PATH MESSAGE_DELIVERED ignored conversationId=$convId '
+            'seqId=$seqId currentUserIdEmpty=${currentUserId.isEmpty}',
+          );
         }
       } else if (type == 'MESSAGE_READ') {
         final convId = (frame['conversation_id'] ??
@@ -1351,7 +1496,34 @@ class ChatService {
           frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
         );
         if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
-          await _messagesDao.markMessagesRead(convId, seqId, currentUserId);
+          // F1 fix: record the highest read watermark — same principle
+          // as delivered. If SEND_ACK hasn't arrived yet for a message,
+          // this watermark lets markMessageSent advance it to READ.
+          _readWatermarks[convId] = math.max(
+            _readWatermarks[convId] ?? 0,
+            seqId,
+          );
+          final rows = await _messagesDao.markMessagesRead(
+            convId,
+            seqId,
+            currentUserId,
+          );
+          debugPrint(
+            'CHAT_DIAG: READ_PATH MESSAGE_READ applied conversationId=$convId '
+            'seqId=$seqId currentUserId=$currentUserId rows_affected=$rows',
+          );
+          if (rows == 0) {
+            debugPrint(
+              'CHAT_DIAG: READ_PATH WARNING no local row matched for '
+              'MESSAGE_READ — check that currentUserId equals the sender_id '
+              'the backend stamped on this device\'s messages',
+            );
+          }
+        } else {
+          debugPrint(
+            'CHAT_DIAG: READ_PATH MESSAGE_READ ignored conversationId=$convId '
+            'seqId=$seqId currentUserIdEmpty=${currentUserId.isEmpty}',
+          );
         }
       } else if (type == 'MESSAGE_DELETED') {
         final convId = (frame['conversation_id'] ??
@@ -1562,8 +1734,28 @@ class ChatService {
     }
 
     final currentUserId = await getCurrentUserId() ?? '';
+
+    // Every persistence decision in this loop (isMe -> upsert vs
+    // upsert-as-DELIVERED, and which messages get an ACK_DELIVERY) is
+    // derived from currentUserId. With an empty identity, senderId == ''
+    // is false for every real message, so the device would classify its
+    // OWN messages as incoming: storing them as DELIVERED and sending the
+    // server a delivery ack for messages it sent itself. The sync cursor
+    // (getLastSyncedSeqId / updateLastSyncedSeqId) is also keyed by user
+    // id and would be written against the wrong row. Bail out and return
+    // whatever is already cached; the next sync with a known identity
+    // recovers everything.
+    if (currentUserId.isEmpty) {
+      debugPrint(
+        'CHAT_DIAG: READ_PATH SYNC_CONVERSATION aborted — currentUserId is '
+        'empty, cannot classify senders or resolve the sync cursor safely '
+        '(conversationId=$conversationId)',
+      );
+      return loadCachedMessages(conversationId);
+    }
+
     var cursor = lastSeqId;
-    if (cursor == 0 && currentUserId.isNotEmpty) {
+    if (cursor == 0) {
       cursor =
           await _membersDao.getLastSyncedSeqId(conversationId, currentUserId);
     }
@@ -1641,9 +1833,13 @@ class ChatService {
           );
           pageItems.add(incoming);
           if (incoming.isMe) {
-            await _messagesDao.backfillSeqIdIfMissing(
-              incoming.localId,
-              incoming.seqId,
+            // F2 fix: upsertOwnSyncedMessage inserts the message if it
+            // doesn't exist locally (e.g. sent from another device),
+            // and only backfills seq_id + advances status if it does.
+            await _messagesDao.upsertOwnSyncedMessage(
+              incoming.toRow(),
+              deliveredWatermark: _deliveredWatermarks[conversationId],
+              readWatermark: _readWatermarks[conversationId],
             );
           } else {
             // Same spec 4.4 rule as the live PUSH_MESSAGE path: the other
@@ -1710,7 +1906,7 @@ class ChatService {
           if (seq != null && seq > maxSeq) maxSeq = seq;
         }
 
-        if (currentUserId.isNotEmpty && maxSeq > cursor) {
+        if (maxSeq > cursor) {
           await _membersDao.updateLastSyncedSeqId(
             conversationId,
             currentUserId,

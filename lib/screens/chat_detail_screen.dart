@@ -340,8 +340,23 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
 
     final current = _messages[index];
-    final incomingStatus =
+    var incomingStatus =
         failed ? ChatMessageStatus.failed : ChatMessageStatus.sent;
+
+    // F1 UI fix: if SEND_ACK provides a seq_id, check watermarks from
+    // ChatService to see if MESSAGE_DELIVERED or MESSAGE_READ already
+    // arrived for this conversation. If so, advance the in-memory
+    // status immediately (mirrors markMessageSent's watermark logic).
+    if (!failed && seqId != null) {
+      final readWm = _service.getReadWatermark(_chat.id);
+      final deliveredWm = _service.getDeliveredWatermark(_chat.id);
+      if (readWm != null && seqId <= readWm) {
+        incomingStatus = ChatMessageStatus.read;
+      } else if (deliveredWm != null && seqId <= deliveredWm) {
+        incomingStatus = ChatMessageStatus.delivered;
+      }
+    }
+
     final resolvedStatus = mergeChatMessageStatus(current.status, incomingStatus);
 
     debugPrint(
