@@ -18,6 +18,7 @@ import 'token_storage.dart';
 import 'workspace_service.dart';
 import 'auth_service.dart';
 
+
 const String frameTypeSendMessage = 'SEND_MESSAGE';
 // Alias to keep backward compatibility with PascalCase usage
 const String FrameTypeSendMessage = frameTypeSendMessage;
@@ -85,7 +86,24 @@ class ChatService {
   UsersDao get usersDao => _usersDao;
   AssetCacheDao get assetCacheDao => _assetCacheDao;
 
-  Future<String?> getCurrentUserId() => _workspace.getCurrentUserId();
+    String? _cachedUserId;
+
+  /// Resolves and caches the current user id. Once successfully resolved,
+  /// the cached value is reused for the rest of this ChatService's
+  /// lifetime instead of re-reading/re-decoding the JWT on every call —
+  /// this prevents a transient token-refresh window from making
+  /// getCurrentUserId() return null/empty for a moment and corrupting
+  /// isMe computation for messages that are genuinely the caller's own.
+  Future<String?> getCurrentUserId() async {
+    final cached = _cachedUserId;
+    if (cached != null && cached.isNotEmpty) return cached;
+
+    final resolved = await _workspace.getCurrentUserId();
+    if (resolved != null && resolved.isNotEmpty) {
+      _cachedUserId = resolved;
+    }
+    return resolved;
+  }
 
   Future<UserPublicInfo> getUserPublicInfo(String userId) {
     return _workspace.getUserPublicInfo(userId);
@@ -599,6 +617,36 @@ class ChatService {
   // GET /api/v1/conversations
   // ============================================================
 
+  /// Merges each conversation's latest locally-cached message into its
+  /// `lastMessage`/`timestamp` fields. The backend's GET /conversations
+  /// response has no last-message field, so this is derived entirely from
+  /// what has already been synced into the local `messages` table.
+  Future<List<ChatConversation>> _withLastMessagePreviews(
+    List<ChatConversation> conversations,
+  ) async {
+    final ids = conversations
+        .map((c) => c.id)
+        .where((id) => id.isNotEmpty)
+        .toList();
+    if (ids.isEmpty) return conversations;
+
+    final latestMessages =
+        await _messagesDao.getLatestMessagesForConversations(ids);
+    if (latestMessages.isEmpty) return conversations;
+
+    return conversations.map((conversation) {
+      final row = latestMessages[conversation.id];
+      if (row == null) return conversation;
+
+      final preview = ChatMessage.fromRow(row, currentUserId: '').previewText;
+      final timestamp = DateTime.tryParse(row.updatedAt) ??
+          DateTime.tryParse(row.createdAt) ??
+          conversation.timestamp;
+
+      return conversation.copyWith(lastMessage: preview, timestamp: timestamp);
+    }).toList();
+  }
+
   Future<List<ChatConversation>> getCachedConversations() async {
     try {
       final currentUserId = await getCurrentUserId() ?? '';
@@ -640,7 +688,7 @@ class ChatService {
           conv.copyWith(name: name.isEmpty ? 'Conversation' : name),
         );
       }
-      return conversations;
+      return await _withLastMessagePreviews(conversations);
     } catch (e) {
       debugPrint('GET CACHED CONVERSATIONS ERROR: $e');
       return const [];
@@ -779,6 +827,8 @@ class ChatService {
         isOnline: false,
       );
     }).toList();
+
+    conversations = await _withLastMessagePreviews(conversations);
 
     return ChatData(conversations: conversations);
   }
@@ -1164,7 +1214,50 @@ class ChatService {
       } else if (type == 'PUSH_MESSAGE') {
         final msg = messageFromWs(frame, currentUserId: currentUserId);
         if (msg.localId.isNotEmpty) {
-          await _messagesDao.upsertIncomingMessage(msg.toRow());
+          if (msg.isMe) {
+            // Own message being echoed/replayed: only backfill seq_id if
+            // the local row doesn't have one yet. Never touch status
+            // here — that is only ever advanced by SEND_ACK /
+            // MESSAGE_DELIVERED / MESSAGE_READ, which are the
+            // authoritative signals.
+            await _messagesDao.backfillSeqIdIfMissing(msg.localId, msg.seqId);
+          } else {
+            await _messagesDao.upsertIncomingMessage(msg.toRow());
+          }
+        }
+        // Per contract: ANY incoming push for another member's message
+        // must be ack'd immediately, regardless of whether that
+        // conversation's screen happens to be open right now. Centralizing
+        // this here (instead of leaving it to ChatDetailScreen) ensures
+        // delivery is acked even when the user is on the chat list or a
+        // different conversation.
+        final pushSeqId = msg.seqId;
+        if (!msg.isMe && pushSeqId != null && msg.conversationId.isNotEmpty) {
+          ackDelivery(conversationId: msg.conversationId, seqId: pushSeqId);
+        }
+      } else if (type == 'MESSAGE_DELIVERED') {
+        final convId = (frame['conversation_id'] ??
+                frame['conversationId'] ??
+                payload['conversation_id'] ??
+                '')
+            .toString();
+        final seqId = parseSeqId(
+          frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
+        );
+        if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
+          await _messagesDao.markMessagesDelivered(convId, seqId, currentUserId);
+        }
+      } else if (type == 'MESSAGE_READ') {
+        final convId = (frame['conversation_id'] ??
+                frame['conversationId'] ??
+                payload['conversation_id'] ??
+                '')
+            .toString();
+        final seqId = parseSeqId(
+          frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
+        );
+        if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
+          await _messagesDao.markMessagesRead(convId, seqId, currentUserId);
         }
       } else if (type == 'MESSAGE_DELETED') {
         final convId = (frame['conversation_id'] ??
@@ -1357,6 +1450,15 @@ class ChatService {
     String conversationId, {
     int lastSeqId = 0,
   }) async {
+    try {
+      await connect();
+    } catch (e) {
+      debugPrint('CHAT_DIAG: syncConversation connect failed: $e');
+      // Fall through — loadCachedMessages below still returns whatever
+      // was already cached locally, and callers already treat this
+      // method as best-effort.
+    }
+
     final currentUserId = await getCurrentUserId() ?? '';
     var cursor = lastSeqId;
     if (cursor == 0 && currentUserId.isNotEmpty) {
@@ -1436,7 +1538,14 @@ class ChatService {
             currentUserId: currentUserId,
           );
           pageItems.add(incoming);
-          await _messagesDao.upsertIncomingMessage(incoming.toRow());
+          if (incoming.isMe) {
+            await _messagesDao.backfillSeqIdIfMissing(
+              incoming.localId,
+              incoming.seqId,
+            );
+          } else {
+            await _messagesDao.upsertIncomingMessage(incoming.toRow());
+          }
         }
 
         collected.addAll(pageItems);

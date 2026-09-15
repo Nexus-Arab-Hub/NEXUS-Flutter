@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -21,6 +22,12 @@ class _ChatScreenState extends State<ChatScreen> {
   late Future<ChatData> _chatDataFuture;
   final Map<String, Uint8List> _photos = {};
 
+  // Holds the last resolved conversation list so incoming WS frames can
+  // patch individual conversation previews in place, without a full
+  // network refetch on every message.
+  List<ChatConversation>? _liveConversations;
+  StreamSubscription<Map<String, dynamic>>? _frameSubscription;
+
   int _selectedFilter = 0;
   final List<String> _filters = ['All', 'Unread', 'Group'];
 
@@ -31,19 +38,129 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _chatDataFuture = _loadChats();
+    _connectForLiveUpdates();
   }
 
   @override
   void dispose() {
+    _frameSubscription?.cancel();
     _searchController.dispose();
     _service.dispose();
     super.dispose();
   }
 
+  /// Opens a WebSocket connection for this screen so the conversation
+  /// list can react to PUSH_MESSAGE / MESSAGE_DELETED in real time while
+  /// it is visible. Note: each screen currently owns its own ChatService
+  /// instance/socket (a pre-existing architectural choice, not something
+  /// changed here), so this connection exists only while ChatScreen is
+  /// the active screen — it is not a single persistent background
+  /// connection spanning the whole app lifecycle. A true app-wide
+  /// persistent connection would require a shared/singleton ChatService,
+  /// which is a larger change outside this task's scope.
+  Future<void> _connectForLiveUpdates() async {
+    try {
+      await _service.connect();
+      await _frameSubscription?.cancel();
+      _frameSubscription = _service.frames.listen(_onFrame);
+    } catch (e) {
+      debugPrint('CHAT_DIAG: ChatScreen live connect failed: $e');
+    }
+  }
+
   Future<ChatData> _loadChats() async {
     final data = await _service.fetchChats();
+    _liveConversations = List<ChatConversation>.from(data.conversations);
     _prefetchPhotos(data.conversations);
     return data;
+  }
+
+  void _onFrame(Map<String, dynamic> frame) {
+    final type = _service.frameType(frame);
+    switch (type) {
+      case 'PUSH_MESSAGE':
+        _handlePushMessagePreview(frame);
+        break;
+      case 'MESSAGE_DELETED':
+        _handleMessageDeletedPreview(frame);
+        break;
+    }
+  }
+
+  Future<void> _handlePushMessagePreview(Map<String, dynamic> frame) async {
+    final currentUserId = await _service.getCurrentUserId() ?? '';
+    final incoming = _service.messageFromWs(frame, currentUserId: currentUserId);
+    if (incoming.conversationId.isEmpty) return;
+
+    _patchConversationPreview(
+      incoming.conversationId,
+      previewText: incoming.previewText,
+      timestamp: incoming.createdAt,
+    );
+  }
+
+  Future<void> _handleMessageDeletedPreview(Map<String, dynamic> frame) async {
+    final payload = _service.framePayload(frame);
+    final convId = (frame['conversation_id'] ??
+            frame['conversationId'] ??
+            payload['conversation_id'] ??
+            '')
+        .toString();
+    if (convId.isEmpty) return;
+
+    // A deletion may have removed the conversation's latest message, so
+    // re-derive the preview from local storage rather than guessing.
+    await _refreshSingleConversationPreview(convId);
+  }
+
+  Future<void> _refreshSingleConversationPreview(String conversationId) async {
+    final rows = await _service.messagesDao
+        .getLatestMessagesForConversations([conversationId]);
+    final row = rows[conversationId];
+
+    if (!mounted) return;
+
+    setState(() {
+      final list = _liveConversations;
+      if (list == null) return;
+      final index = list.indexWhere((c) => c.id == conversationId);
+      if (index == -1) return;
+
+      if (row == null) {
+        list[index] = list[index].copyWith(lastMessage: '');
+        return;
+      }
+
+      final preview = ChatMessage.fromRow(row, currentUserId: '').previewText;
+      final timestamp = DateTime.tryParse(row.updatedAt) ??
+          DateTime.tryParse(row.createdAt) ??
+          list[index].timestamp;
+
+      list[index] = list[index].copyWith(
+        lastMessage: preview,
+        timestamp: timestamp,
+      );
+    });
+  }
+
+  void _patchConversationPreview(
+    String conversationId, {
+    required String previewText,
+    required DateTime timestamp,
+  }) {
+    if (!mounted) return;
+
+    setState(() {
+      final list = _liveConversations;
+      if (list == null) return;
+      final index = list.indexWhere((c) => c.id == conversationId);
+      if (index == -1) return;
+
+      list[index] = list[index].copyWith(
+        lastMessage: previewText,
+        timestamp: timestamp,
+      );
+    });
   }
 
   Future<void> _prefetchPhotos(List<ChatConversation> conversations) async {
@@ -166,7 +283,8 @@ class _ChatScreenState extends State<ChatScreen> {
       body: FutureBuilder<ChatData>(
         future: _chatDataFuture,
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
+          if (snapshot.connectionState == ConnectionState.waiting &&
+              _liveConversations == null) {
             return const Center(
               child: CircularProgressIndicator(
                 color: Color(0xFF7D0418),
@@ -174,7 +292,7 @@ class _ChatScreenState extends State<ChatScreen> {
             );
           }
 
-          if (snapshot.hasError) {
+          if (snapshot.hasError && _liveConversations == null) {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -215,7 +333,7 @@ class _ChatScreenState extends State<ChatScreen> {
             );
           }
 
-          final all = snapshot.data?.conversations ?? [];
+          final all = _liveConversations ?? snapshot.data?.conversations ?? [];
 
           final filtered = List<ChatConversation>.from(_applyFilters(all))
             ..sort((a, b) => b.timestamp.compareTo(a.timestamp));

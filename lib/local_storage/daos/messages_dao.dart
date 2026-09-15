@@ -1,8 +1,7 @@
-import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../app_database.dart';
 import '../models/message_row.dart';
-import 'package:sqflite/sqflite.dart';
 import 'asset_cache_dao.dart';
 
 class MessagesDao {
@@ -13,31 +12,103 @@ class MessagesDao {
   /// Always stored as status = PENDING and seq_id = NULL, regardless of
   /// what the passed-in row contains, since a message that hasn't been
   /// acknowledged by the server cannot have a real seq_id yet.
-  Future<void> insertPendingMessage(MessageRow message) async {
-    final db = await AppDatabase.instance.database;
-    final map = message.toMap();
-    map['status'] = 'PENDING';
-    map['seq_id'] = null;
-    await db.insert('messages', map);
+Future<void> insertPendingMessage(MessageRow message) async {
+  final db = await AppDatabase.instance.database;
+  final existing = await db.query(
+    'messages',
+    columns: ['status'],
+    where: 'local_id = ?',
+    whereArgs: [message.localId],
+    limit: 1,
+  );
+
+  if (existing.isNotEmpty && existing.first['status'] != 'FAILED') {
+    // Row already exists and isn't FAILED (e.g. SENT/DELIVERED/READ) —
+    // do not clobber it back to PENDING. This can happen if a retry is
+    // triggered for a message whose ACK arrived just before the retry.
+    return;
   }
 
-  Future<void> markMessageSent(String localId, int seqId) async {
+  final map = message.toMap();
+  map['status'] = 'PENDING';
+  map['seq_id'] = null;
+  await db.insert('messages', map, conflictAlgorithm: ConflictAlgorithm.replace);
+}
+
+Future<void> markMessageSent(String localId, int seqId) async {
+  final db = await AppDatabase.instance.database;
+  await db.update(
+    'messages',
+    {'seq_id': seqId, 'status': 'SENT', 'updated_at': _now()},
+    where: 'local_id = ? AND status IN (?, ?)',
+    whereArgs: [localId, 'PENDING', 'SENT'],
+  );
+}
+
+  /// Backfills seq_id for an own-message row only if it currently has
+  /// none, and only advances status PENDING -> SENT if it was still
+  /// pending. Never overwrites an existing seq_id or downgrades
+  /// DELIVERED/READ. Used when an own message is echoed/replayed back to
+  /// us (e.g. PUSH_MESSAGE or a SYNC batch item) so that a replay can
+  /// never regress a message's already-advanced status.
+  Future<void> backfillSeqIdIfMissing(String localId, int? seqId) async {
+    if (seqId == null) return;
     final db = await AppDatabase.instance.database;
     await db.update(
       'messages',
       {'seq_id': seqId, 'status': 'SENT', 'updated_at': _now()},
-      where: 'local_id = ?',
-      whereArgs: [localId],
+      where: 'local_id = ? AND seq_id IS NULL AND status = ?',
+      whereArgs: [localId, 'PENDING'],
     );
   }
 
+  /// Only downgrades a PENDING message to FAILED. A message that has
+  /// already been confirmed SENT/DELIVERED/READ by an authoritative
+  /// server event must never be pulled back to FAILED by a stray or
+  /// duplicate failure signal (e.g. a late SEND_ACK retry).
   Future<void> markMessageFailed(String localId) async {
     final db = await AppDatabase.instance.database;
     await db.update(
       'messages',
       {'status': 'FAILED', 'updated_at': _now()},
-      where: 'local_id = ?',
-      whereArgs: [localId],
+      where: 'local_id = ? AND status = ?',
+      whereArgs: [localId, 'PENDING'],
+    );
+  }
+
+  /// Bulk-advances the CALLER'S OWN messages (sender_id = [senderId]) in
+  /// [conversationId] up to [seqId] from SENT to DELIVERED. Guarded so a
+  /// message already at READ can never be downgraded.
+  Future<void> markMessagesDelivered(
+    String conversationId,
+    int seqId,
+    String senderId,
+  ) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      'messages',
+      {'status': 'DELIVERED', 'updated_at': _now()},
+      where: 'conversation_id = ? AND sender_id = ? AND seq_id IS NOT NULL '
+          'AND seq_id <= ? AND status = ?',
+      whereArgs: [conversationId, senderId, seqId, 'SENT'],
+    );
+  }
+
+  /// Bulk-advances the CALLER'S OWN messages (sender_id = [senderId]) in
+  /// [conversationId] up to [seqId] to READ, from either SENT or
+  /// DELIVERED.
+  Future<void> markMessagesRead(
+    String conversationId,
+    int seqId,
+    String senderId,
+  ) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      'messages',
+      {'status': 'READ', 'updated_at': _now()},
+      where: 'conversation_id = ? AND sender_id = ? AND seq_id IS NOT NULL '
+          'AND seq_id <= ? AND status IN (?, ?)',
+      whereArgs: [conversationId, senderId, seqId, 'SENT', 'DELIVERED'],
     );
   }
 
@@ -46,13 +117,11 @@ class MessagesDao {
   /// is safe to replace by local_id.
   Future<void> upsertIncomingMessage(MessageRow message) async {
     final db = await AppDatabase.instance.database;
-    debugPrint('CHAT_DIAG: UPSERT INCOMING MESSAGE START id=${message.localId}');
     await db.insert(
       'messages',
       message.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
-    debugPrint('CHAT_DIAG: UPSERT INCOMING MESSAGE SUCCESS');
   }
 
   /// Server-acknowledged messages first, ordered by seq_id ascending, then
@@ -79,6 +148,37 @@ class MessagesDao {
       orderBy: 'created_at ASC',
     );
     return rows.map(MessageRow.fromMap).toList();
+  }
+
+  /// Returns the latest message (by seq_id, falling back to created_at for
+  /// still-pending messages) for each of the given conversation ids, using
+  /// a single query. Used to build the chat list preview from the locally
+  /// cached message history, since the backend's GET /conversations
+  /// response does not include a last-message field.
+  Future<Map<String, MessageRow>> getLatestMessagesForConversations(
+    List<String> conversationIds,
+  ) async {
+    if (conversationIds.isEmpty) return {};
+    final db = await AppDatabase.instance.database;
+    final placeholders = List.filled(conversationIds.length, '?').join(', ');
+
+    final rows = await db.query(
+      'messages',
+      where: 'conversation_id IN ($placeholders)',
+      whereArgs: conversationIds,
+      orderBy: 'conversation_id ASC, '
+          'CASE WHEN seq_id IS NULL THEN 1 ELSE 0 END ASC, '
+          'seq_id ASC, created_at ASC',
+    );
+
+    final latest = <String, MessageRow>{};
+    for (final row in rows) {
+      final message = MessageRow.fromMap(row);
+      // Rows arrive ordered ascending within each conversation_id, so the
+      // last one seen for a given id is the latest one — plain overwrite.
+      latest[message.conversationId] = message;
+    }
+    return latest;
   }
 
   /// Used for tombstones coming back from BATCH_PUSH. Any asset that was
@@ -127,5 +227,29 @@ class MessagesDao {
       const assetCacheDao = AssetCacheDao();
       await assetCacheDao.cleanupOrphanedAsset(assetId);
     }
+  }
+
+  /// Count of messages from other members, per conversation, with
+  /// seq_id > the caller's last_read_seq_id for that conversation.
+  /// conversationMemberSeqIds maps conversation_id -> the caller's
+  /// last_read_seq_id (0 if never read / not cached yet).
+  Future<Map<String, int>> getUnreadCounts(
+    Map<String, int> conversationLastReadSeqIds,
+    String currentUserId,
+  ) async {
+    if (conversationLastReadSeqIds.isEmpty) return {};
+    final db = await AppDatabase.instance.database;
+    final result = <String, int>{};
+
+    for (final entry in conversationLastReadSeqIds.entries) {
+      final rows = await db.rawQuery(
+        'SELECT COUNT(*) as cnt FROM messages '
+        'WHERE conversation_id = ? AND sender_id != ? '
+        'AND seq_id IS NOT NULL AND seq_id > ? AND status != ?',
+        [entry.key, currentUserId, entry.value, 'DELETED'],
+      );
+      result[entry.key] = Sqflite.firstIntValue(rows) ?? 0;
+    }
+    return result;
   }
 }

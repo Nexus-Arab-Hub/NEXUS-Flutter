@@ -89,6 +89,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       }
     });
 
+      _audioPlayer.onPlayerStateChanged.listen((state) {
+      debugPrint('VOICE PLAY STATE: $state');
+    });
+    _audioPlayer.onLog.listen((message) {
+      debugPrint('VOICE PLAY LOG: $message');
+    });
+    _audioPlayer.onPlayerComplete.listen((_) {
+      debugPrint('VOICE PLAY COMPLETE');
+    });
+
     _loadMessages();
   }
 
@@ -335,7 +345,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     setState(() {
       _messages[index] = _messages[index].copyWith(
-        status: failed ? ChatMessageStatus.failed : ChatMessageStatus.sent,
+         status: failed ? ChatMessageStatus.failed : ChatMessageStatus.sent,
         seqId: seqId ?? _messages[index].seqId,
       );
     });
@@ -391,12 +401,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       _loadSenderPhotos([incoming]);
     }
 
+    // ACK_DELIVERY is now sent centrally from ChatService for every
+    // incoming push, regardless of which screen (if any) is open — see
+    // ChatService._handleIncomingFrame. This screen only needs to send
+    // ACK_READ, since "read" is inherently tied to the message actually
+    // being visible on screen right now.
     final seqId = incoming.seqId;
-    if (seqId != null && !incoming.isMe) {
-      _service.ackDelivery(conversationId: _chat.id, seqId: seqId);
-      if (PrivacySettingsStore.readReceiptsEnabled) {
-        _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
-      }
+    if (seqId != null &&
+        !incoming.isMe &&
+        PrivacySettingsStore.readReceiptsEnabled) {
+      _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
     }
   }
 
@@ -434,6 +448,43 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     _service.ackDelete(conversationId: _chat.id, seqId: seqId);
   }
+
+   /// Deletes a message this user owns. The backend intentionally does NOT
+  /// echo MESSAGE_DELETED back to the user who performed the deletion (it
+  /// only broadcasts to the other members), so the deleter's own UI must
+  /// update immediately rather than waiting for a push that will never
+  /// arrive. Hard-deletes locally, matching the existing MESSAGE_DELETED
+  /// handling for messages deleted by other members — no tombstone is
+  /// kept.
+  Future<void> _deleteMessage(ChatMessage message) async {
+    final seqId = message.seqId;
+    if (seqId == null) return;
+
+    setState(() {
+      _messages = _messages.map((item) {
+        if (item.seqId != seqId) return item;
+        return item.copyWith(
+          isDeleted: true,
+          kind: ChatMessageKind.deleted,
+          text: '',
+        );
+      }).toList();
+    });
+
+    try {
+      await _service.messagesDao.deleteMessagesBySeqIds(_chat.id, [seqId]);
+    } catch (e) {
+      debugPrint('CHAT_DIAG: local delete persistence failed: $e');
+    }
+
+    try {
+      _service.deleteMessage(conversationId: _chat.id, seqId: seqId);
+    } catch (e) {
+      debugPrint('CHAT_DIAG: DELETE_MESSAGE send failed: $e');
+      if (mounted) _showSnackBar('Could not delete the message.');
+    }
+  }
+
 
   void _onReceipt(Map<String, dynamic> frame, ChatMessageStatus status) {
     final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
@@ -1346,6 +1397,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             searchQuery: _searchText,
             onDoubleTap: () => _startReply(message),
             onRetry: () => _retryMessage(message),
+            onDeleteMessage: _deleteMessage,
             onDownloadAttachment: () => _downloadAttachment(message),
             onPlayVoice: _toggleVoicePlayback,
             isPlayingVoice: _playingVoiceMessageLocalId == message.localId,
