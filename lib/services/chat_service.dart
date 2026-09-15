@@ -59,6 +59,84 @@ class ChatService {
   bool _isSyncing = false; // Prevent overlapping sync calls
   String? _lastSentLocalId; // Last sent local ID for ACK matching diagnostics
 
+  // Cumulative, so only the highest seqId per conversation needs to be
+  // retained. Populated when an ACK_DELIVERY/ACK_READ cannot be sent
+  // immediately (socket not connected at that instant), and flushed as
+  // soon as the connection is re-established. Without this, a delivery/
+  // read event that genuinely happened locally could be silently lost
+  // forever if the socket was mid-reconnect at that moment — leaving the
+  // sender stuck showing a single checkmark even though the recipient
+  // has the message.
+  final Map<String, int> _pendingDeliveryAcks = {};
+  final Map<String, int> _pendingReadAcks = {};
+
+  // DELETE_ACK is NOT cumulative the way ACK_DELIVERY/ACK_READ are: per
+  // spec 4.5.4 the backend clears one pending tombstone per seq_id, so
+  // collapsing this queue to the highest seq_id would silently drop the
+  // others and leave those tombstones retransmitting forever. Hence a
+  // Set of seq_ids per conversation instead of a single int.
+  final Map<String, Set<int>> _pendingDeleteAcks = {};
+
+  void _queueAck(Map<String, int> queue, String conversationId, int seqId) {
+    final current = queue[conversationId];
+    if (current == null || seqId > current) {
+      queue[conversationId] = seqId;
+    }
+  }
+
+  void _queueDeleteAck(String conversationId, int seqId) {
+    _pendingDeleteAcks.putIfAbsent(conversationId, () => <int>{}).add(seqId);
+  }
+
+  void _flushPendingAcks() {
+    if (!isConnected) return;
+
+    if (_pendingDeliveryAcks.isNotEmpty) {
+      for (final entry in _pendingDeliveryAcks.entries) {
+        debugPrint(
+          '[CHAT_DIAG] Flushing queued ACK_DELIVERY: conv=${entry.key} seq=${entry.value}',
+        );
+        sendFrame({
+          'type': 'ACK_DELIVERY',
+          'conversation_id': entry.key,
+          'seq_id': entry.value,
+        });
+      }
+      _pendingDeliveryAcks.clear();
+    }
+
+    if (_pendingReadAcks.isNotEmpty) {
+      for (final entry in _pendingReadAcks.entries) {
+        debugPrint(
+          '[CHAT_DIAG] Flushing queued ACK_READ: conv=${entry.key} seq=${entry.value}',
+        );
+        sendFrame({
+          'type': 'ACK_READ',
+          'conversation_id': entry.key,
+          'last_read_seq_id': entry.value,
+        });
+      }
+      _pendingReadAcks.clear();
+    }
+
+    if (_pendingDeleteAcks.isNotEmpty) {
+      final queued = Map<String, Set<int>>.from(_pendingDeleteAcks);
+      _pendingDeleteAcks.clear();
+      for (final entry in queued.entries) {
+        for (final seqId in entry.value) {
+          debugPrint(
+            '[CHAT_DIAG] Flushing queued DELETE_ACK: conv=${entry.key} seq=$seqId',
+          );
+          sendFrame({
+            'type': 'DELETE_ACK',
+            'conversation_id': entry.key,
+            'seq_id': seqId,
+          });
+        }
+      }
+    }
+  }
+
   ChatService({
     http.Client? client,
     WorkspaceService? workspace,
@@ -830,9 +908,6 @@ class ChatService {
     }).toList();
 
     conversations = await _withLastMessagePreviews(conversations);
-    
-
-       conversations = await _withLastMessagePreviews(conversations);
 
     final unreadCounts = await getUnreadCounts(
       conversations.map((c) => c.id).toList(),
@@ -1155,6 +1230,8 @@ class ChatService {
       },
       cancelOnError: false,
     );
+
+    _flushPendingAcks();
   }
 
   void _onSocketData(dynamic data) {
@@ -1233,7 +1310,13 @@ class ChatService {
             // authoritative signals.
             await _messagesDao.backfillSeqIdIfMissing(msg.localId, msg.seqId);
           } else {
-            await _messagesDao.upsertIncomingMessage(msg.toRow());
+            // Per spec 4.4 an incoming message is persisted as
+            // DELIVERED, not SENT. messageFromWs always defaults to
+            // SENT (it can't know which side the row belongs to), so the
+            // status is overridden here for the other party's messages.
+            await _messagesDao.upsertIncomingMessage(
+              msg.copyWith(status: ChatMessageStatus.delivered).toRow(),
+            );
           }
         }
         // Per contract: ANY incoming push for another member's message
@@ -1281,6 +1364,14 @@ class ChatService {
         );
         if (convId.isNotEmpty && seqId != null) {
           await _messagesDao.deleteMessagesBySeqIds(convId, [seqId]);
+          // Per spec 4.5.4, DELETE_ACK is what clears the backend's
+          // pending-tombstone state, so it has to fire for every
+          // MESSAGE_DELETED regardless of which screen (if any) is open.
+          // Previously this only happened in ChatDetailScreen, meaning a
+          // deletion arriving while the user was elsewhere in the app was
+          // never acked and the tombstone would be retransmitted
+          // indefinitely. Queued if the socket is momentarily down.
+          ackDelete(conversationId: convId, seqId: seqId);
         }
       }
     } catch (e) {
@@ -1555,11 +1646,39 @@ class ChatService {
               incoming.seqId,
             );
           } else {
-            await _messagesDao.upsertIncomingMessage(incoming.toRow());
+            // Same spec 4.4 rule as the live PUSH_MESSAGE path: the other
+            // party's messages are persisted as DELIVERED, not SENT.
+            await _messagesDao.upsertIncomingMessage(
+              incoming.copyWith(status: ChatMessageStatus.delivered).toRow(),
+            );
           }
         }
 
         collected.addAll(pageItems);
+
+        // Messages arriving here came from a SYNC_CONVERSATION replay
+        // (history catch-up), not a live PUSH_MESSAGE — that path is
+        // handled separately in _handleIncomingFrame and never runs for
+        // synced batches. Without this, any message received only via
+        // sync (e.g. because this device wasn't connected at send time)
+        // would never get a delivery ack, leaving the sender stuck on a
+        // single checkmark forever even though the message is already
+        // safely stored here. ACK_DELIVERY is cumulative, so only the
+        // highest seq_id among the other party's messages in this batch
+        // needs to be sent.
+        int? deliveredSeqId;
+        for (final message in pageItems) {
+          if (message.isMe || message.seqId == null) continue;
+          if (deliveredSeqId == null || message.seqId! > deliveredSeqId) {
+            deliveredSeqId = message.seqId;
+          }
+        }
+        if (deliveredSeqId != null) {
+          debugPrint(
+            '[CHAT_DIAG] Acking delivery for synced messages: conv=$conversationId seq=$deliveredSeqId',
+          );
+          ackDelivery(conversationId: conversationId, seqId: deliveredSeqId);
+        }
 
         final deleted = payload['deleted_seq_ids'] ??
             payload['deletedSeqIds'] ??
@@ -1663,7 +1782,14 @@ class ChatService {
     required String conversationId,
     required int seqId,
   }) {
-    if (!isConnected) return;
+    if (!isConnected) {
+      debugPrint(
+        '[CHAT_DIAG] ACK_DELIVERY queued (socket not connected): conv=$conversationId seq=$seqId',
+      );
+      _queueAck(_pendingDeliveryAcks, conversationId, seqId);
+      return;
+    }
+    debugPrint('[CHAT_DIAG] ACK_DELIVERY sent: conv=$conversationId seq=$seqId');
     sendFrame({
       'type': 'ACK_DELIVERY',
       'conversation_id': conversationId,
@@ -1675,7 +1801,14 @@ class ChatService {
     required String conversationId,
     required int lastReadSeqId,
   }) {
-    if (!isConnected) return;
+    if (!isConnected) {
+      debugPrint(
+        '[CHAT_DIAG] ACK_READ queued (socket not connected): conv=$conversationId seq=$lastReadSeqId',
+      );
+      _queueAck(_pendingReadAcks, conversationId, lastReadSeqId);
+      return;
+    }
+    debugPrint('[CHAT_DIAG] ACK_READ sent: conv=$conversationId seq=$lastReadSeqId');
     sendFrame({
       'type': 'ACK_READ',
       'conversation_id': conversationId,
@@ -1726,11 +1859,23 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
     });
   }
 
+  /// Acks a tombstone received via MESSAGE_DELETED. Called centrally from
+  /// [_handleIncomingFrame] for every deletion, so it must survive a
+  /// momentarily-down socket: an unsent DELETE_ACK leaves the backend
+  /// retransmitting that tombstone, so the seq_id is queued and flushed on
+  /// reconnect instead of being dropped.
   void ackDelete({
     required String conversationId,
     required int seqId,
   }) {
-    if (!isConnected) return;
+    if (!isConnected) {
+      debugPrint(
+        '[CHAT_DIAG] DELETE_ACK queued (socket not connected): conv=$conversationId seq=$seqId',
+      );
+      _queueDeleteAck(conversationId, seqId);
+      return;
+    }
+    debugPrint('[CHAT_DIAG] DELETE_ACK sent: conv=$conversationId seq=$seqId');
     sendFrame({
       'type': 'DELETE_ACK',
       'conversation_id': conversationId,

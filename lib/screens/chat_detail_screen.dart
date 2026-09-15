@@ -449,6 +449,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     });
   }
 
+  /// DELETE_ACK is now sent centrally from ChatService for every
+  /// MESSAGE_DELETED frame, regardless of which screen (if any) is open —
+  /// see ChatService._handleIncomingFrame, which also queues the ack if
+  /// the socket is momentarily down. This screen therefore only updates
+  /// its in-memory list; sending the ack here too would just double-send.
   void _onMessageDeleted(Map<String, dynamic> frame) {
     final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
     if (seqId == null) return;
@@ -463,8 +468,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         );
       }).toList();
     });
-
-    _service.ackDelete(conversationId: _chat.id, seqId: seqId);
   }
 
    /// Deletes a message this user owns. The backend intentionally does NOT
@@ -507,6 +510,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   void _onReceipt(Map<String, dynamic> frame, ChatMessageStatus status) {
     final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
     if (seqId == null) return;
+
+    debugPrint(
+      '[CHAT_DIAG] Receipt frame received: status=${status.name}, seq_id=$seqId, conv=${_chat.id}',
+    );
 
     final effectiveStatus =
         (!PrivacySettingsStore.readReceiptsEnabled &&
