@@ -66,15 +66,20 @@ class ConversationMembersDao {
     );
   }
 
-  Future<void> updateLastReadSeqId(String conversationId, String userId, int seqId) async {
-    final db = await AppDatabase.instance.database;
-    await db.update(
-      'conversation_members',
-      {'last_read_seq_id': seqId},
-      where: 'conversation_id = ? AND user_id = ?',
-      whereArgs: [conversationId, userId],
-    );
-  }
+/// Only ever advances last_read_seq_id forward. Guards against a
+/// stale/out-of-order read-ack (e.g. a delayed PUSH_MESSAGE handled after
+/// a later one) overwriting a more recent read position with a smaller
+/// seq_id, which would incorrectly resurrect already-read messages as
+/// unread.
+Future<void> updateLastReadSeqId(String conversationId, String userId, int seqId) async {
+  final db = await AppDatabase.instance.database;
+  await db.update(
+    'conversation_members',
+    {'last_read_seq_id': seqId},
+    where: 'conversation_id = ? AND user_id = ? AND last_read_seq_id < ?',
+    whereArgs: [conversationId, userId, seqId],
+  );
+}
 
 Future<void> updateLastSyncedSeqId(String conversationId, String userId, int seqId) async {
   debugPrint('CHAT_DIAG: UPDATE LAST SYNCED START conversationId=$conversationId userId=$userId seqId=$seqId');

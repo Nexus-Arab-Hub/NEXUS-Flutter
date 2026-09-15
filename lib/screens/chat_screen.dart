@@ -96,6 +96,7 @@ class _ChatScreenState extends State<ChatScreen> {
       incoming.conversationId,
       previewText: incoming.previewText,
       timestamp: incoming.createdAt,
+      incrementUnread: !incoming.isMe,
     );
   }
 
@@ -117,6 +118,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final rows = await _service.messagesDao
         .getLatestMessagesForConversations([conversationId]);
     final row = rows[conversationId];
+    final unreadCounts = await _service.getUnreadCounts([conversationId]);
 
     if (!mounted) return;
 
@@ -126,8 +128,10 @@ class _ChatScreenState extends State<ChatScreen> {
       final index = list.indexWhere((c) => c.id == conversationId);
       if (index == -1) return;
 
+      final unread = unreadCounts[conversationId] ?? 0;
+
       if (row == null) {
-        list[index] = list[index].copyWith(lastMessage: '');
+        list[index] = list[index].copyWith(lastMessage: '', unreadCount: unread);
         return;
       }
 
@@ -139,6 +143,7 @@ class _ChatScreenState extends State<ChatScreen> {
       list[index] = list[index].copyWith(
         lastMessage: preview,
         timestamp: timestamp,
+        unreadCount: unread,
       );
     });
   }
@@ -147,6 +152,7 @@ class _ChatScreenState extends State<ChatScreen> {
     String conversationId, {
     required String previewText,
     required DateTime timestamp,
+    bool incrementUnread = false,
   }) {
     if (!mounted) return;
 
@@ -159,6 +165,9 @@ class _ChatScreenState extends State<ChatScreen> {
       list[index] = list[index].copyWith(
         lastMessage: previewText,
         timestamp: timestamp,
+        unreadCount: incrementUnread
+            ? list[index].unreadCount + 1
+            : list[index].unreadCount,
       );
     });
   }

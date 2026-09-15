@@ -694,6 +694,7 @@ class ChatService {
       return const [];
     }
   }
+  
 
   Future<ChatData> getCachedChats() async {
     final conversations = await getCachedConversations();
@@ -829,6 +830,16 @@ class ChatService {
     }).toList();
 
     conversations = await _withLastMessagePreviews(conversations);
+    
+
+       conversations = await _withLastMessagePreviews(conversations);
+
+    final unreadCounts = await getUnreadCounts(
+      conversations.map((c) => c.id).toList(),
+    );
+    conversations = conversations
+        .map((c) => c.copyWith(unreadCount: unreadCounts[c.id] ?? 0))
+        .toList();
 
     return ChatData(conversations: conversations);
   }
@@ -1671,6 +1682,38 @@ class ChatService {
       'last_read_seq_id': lastReadSeqId,
     });
   }
+
+
+   /// Persists locally that [conversationId] has been read up to [seqId] by
+/// the current user. Purely local bookkeeping for the client-side unread
+/// badge — independent of whether a read receipt is sent to the server.
+/// Callers still gate the actual [ackRead] WS notification on the
+/// read-receipts privacy setting; this method should NOT be gated, since
+/// it only affects what *this device* shows itself.
+Future<void> markConversationRead(String conversationId, int seqId) async {
+  if (conversationId.trim().isEmpty) return;
+  final currentUserId = await getCurrentUserId() ?? '';
+  if (currentUserId.isEmpty) return;
+  await _membersDao.updateLastReadSeqId(conversationId, currentUserId, seqId);
+}
+
+/// For each of [conversationIds], counts messages from other members with
+/// seq_id greater than this user's locally recorded last_read_seq_id.
+/// Source of truth: the existing MessagesDao.getUnreadCounts, driven by
+/// the per-member last_read_seq_id already tracked in conversation_members.
+Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
+  final currentUserId = await getCurrentUserId() ?? '';
+  final ids = conversationIds.where((id) => id.isNotEmpty).toList();
+  if (currentUserId.isEmpty || ids.isEmpty) return {};
+
+  final lastReadSeqIds = <String, int>{};
+  for (final id in ids) {
+    final member = await _membersDao.getMember(id, currentUserId);
+    lastReadSeqIds[id] = member?.lastReadSeqId ?? 0;
+  }
+
+  return _messagesDao.getUnreadCounts(lastReadSeqIds, currentUserId);
+}
 
   void deleteMessage({
     required String conversationId,

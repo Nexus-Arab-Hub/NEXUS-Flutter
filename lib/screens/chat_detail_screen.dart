@@ -339,18 +339,28 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       return;
     }
 
+    final current = _messages[index];
+    final incomingStatus =
+        failed ? ChatMessageStatus.failed : ChatMessageStatus.sent;
+    final resolvedStatus = mergeChatMessageStatus(current.status, incomingStatus);
+
     debugPrint(
-      '[CHAT_DIAG] ACK match success: local_id=$localId matched index=$index, new_status=${failed ? 'FAILED' : 'SENT'}, seq_id=$seqId',
+      '[CHAT_DIAG] ACK match success: local_id=$localId matched index=$index, '
+      'ack_status=${incomingStatus.name}, resolved_status=${resolvedStatus.name}, seq_id=$seqId',
     );
 
     setState(() {
-      _messages[index] = _messages[index].copyWith(
-         status: failed ? ChatMessageStatus.failed : ChatMessageStatus.sent,
-        seqId: seqId ?? _messages[index].seqId,
+      _messages[index] = current.copyWith(
+        status: resolvedStatus,
+        seqId: seqId ?? current.seqId,
       );
     });
 
-    if (failed) {
+    // Only surface a failure to the user if the FAILED ack actually took
+    // effect. If the message had already advanced past PENDING via other
+    // evidence (e.g. a PUSH_MESSAGE echo), the FAILED signal was stale/
+    // incorrect and must not be shown as a delivery failure.
+    if (failed && resolvedStatus == ChatMessageStatus.failed) {
       final code = (frame['error_code'] ??
               frame['errorCode'] ??
               payload['error_code'] ??
@@ -361,6 +371,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         code.trim().isEmpty
             ? 'Could not send the message.'
             : 'Could not send the message ($code).',
+      );
+    } else if (failed) {
+      debugPrint(
+        '[CHAT_DIAG] Ignoring stale SEND_ACK FAILED for local_id=$localId: '
+        'message already advanced to ${current.status.name}',
       );
     }
   }
@@ -383,13 +398,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     );
 
     if (existing != -1) {
+      final current = _messages[existing];
+      final resolvedStatus =
+          mergeChatMessageStatus(current.status, ChatMessageStatus.sent);
       setState(() {
-        _messages[existing] = _messages[existing].copyWith(
-          seqId: incoming.seqId ?? _messages[existing].seqId,
-          status: ChatMessageStatus.sent,
-          text: (incoming.text ?? '').isEmpty
-              ? _messages[existing].text
-              : incoming.text,
+        _messages[existing] = current.copyWith(
+          seqId: current.seqId ?? incoming.seqId,
+          status: resolvedStatus,
+          text: (incoming.text ?? '').isEmpty ? current.text : incoming.text,
         );
       });
     } else {
@@ -406,11 +422,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     // ChatService._handleIncomingFrame. This screen only needs to send
     // ACK_READ, since "read" is inherently tied to the message actually
     // being visible on screen right now.
-    final seqId = incoming.seqId;
-    if (seqId != null &&
-        !incoming.isMe &&
-        PrivacySettingsStore.readReceiptsEnabled) {
-      _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
+   final seqId = incoming.seqId;
+    if (seqId != null && !incoming.isMe) {
+      _service.markConversationRead(_chat.id, seqId);
+
+      if (PrivacySettingsStore.readReceiptsEnabled) {
+        _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
+    }
     }
   }
 
@@ -501,12 +519,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         if (!message.isMe || message.seqId == null || message.seqId! > seqId) {
           return message;
         }
-        if (message.status == ChatMessageStatus.read) return message;
-        if (effectiveStatus == ChatMessageStatus.delivered &&
-            message.status == ChatMessageStatus.read) {
-          return message;
-        }
-        return message.copyWith(status: effectiveStatus);
+        return message.copyWith(
+          status: mergeChatMessageStatus(message.status, effectiveStatus),
+        );
       }).toList();
     });
   }
@@ -527,17 +542,20 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
-  void _ackLatestRead() {
-    if (!PrivacySettingsStore.readReceiptsEnabled) return;
-    var maxSeq = 0;
-    for (final message in _messages) {
-      final seq = message.seqId;
-      if (seq != null && seq > maxSeq) maxSeq = seq;
-    }
-    if (maxSeq > 0) {
-      _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
-    }
+void _ackLatestRead() {
+  var maxSeq = 0;
+  for (final message in _messages) {
+    final seq = message.seqId;
+    if (seq != null && seq > maxSeq) maxSeq = seq;
   }
+  if (maxSeq == 0) return;
+
+  _service.markConversationRead(_chat.id, maxSeq);
+
+  if (PrivacySettingsStore.readReceiptsEnabled) {
+    _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
+  }
+}
 
   List<ChatMessage> get _matchedMessages {
     final query = _searchText.trim();

@@ -1128,3 +1128,40 @@ class ChatMessage {
     );
   }
 }
+/// Ordering used to guard against stale/out-of-order WebSocket events
+/// downgrading a message's already-more-advanced status. FAILED sits at
+/// the same rank as PENDING: a message can only become FAILED while still
+/// PENDING, and any evidence advancing it to SENT/DELIVERED/READ always
+/// takes precedence over — and clears — an earlier FAILED marking, since
+/// SEND_ACK's FAILED signal has been observed to not always reflect
+/// whether the message was actually persisted/delivered.
+extension _ChatMessageStatusRank on ChatMessageStatus {
+  int get _rank {
+    switch (this) {
+      case ChatMessageStatus.pending:
+      case ChatMessageStatus.failed:
+        return 0;
+      case ChatMessageStatus.sent:
+        return 1;
+      case ChatMessageStatus.delivered:
+        return 2;
+      case ChatMessageStatus.read:
+        return 3;
+    }
+  }
+}
+
+/// Resolves what a message's status should become when [incoming] status
+/// evidence arrives on top of [current]. Never lets [incoming] regress an
+/// already more-advanced status (e.g. a late SEND_ACK FAILED arriving
+/// after PUSH_MESSAGE/delivery/read evidence already moved the message
+/// past PENDING) — while still allowing forward progress, including
+/// recovering a wrongly-FAILED message once real evidence (a seq_id from
+/// PUSH_MESSAGE/SYNC, or a later successful SEND_ACK) shows it was
+/// actually sent.
+ChatMessageStatus mergeChatMessageStatus(
+  ChatMessageStatus current,
+  ChatMessageStatus incoming,
+) {
+  return incoming._rank > current._rank ? incoming : current;
+}

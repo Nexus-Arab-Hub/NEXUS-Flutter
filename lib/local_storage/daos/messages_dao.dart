@@ -35,43 +35,55 @@ Future<void> insertPendingMessage(MessageRow message) async {
   await db.insert('messages', map, conflictAlgorithm: ConflictAlgorithm.replace);
 }
 
-Future<void> markMessageSent(String localId, int seqId) async {
-  final db = await AppDatabase.instance.database;
-  await db.update(
-    'messages',
-    {'seq_id': seqId, 'status': 'SENT', 'updated_at': _now()},
-    where: 'local_id = ? AND status IN (?, ?)',
-    whereArgs: [localId, 'PENDING', 'SENT'],
-  );
-}
+  /// Allowed starting statuses: PENDING (normal path), SENT (idempotent
+  /// duplicate SEND_ACK), and FAILED. FAILED is included so that a message
+  /// wrongly marked FAILED by an unreliable SEND_ACK signal can still be
+  /// corrected once a later, authoritative SEND_ACK confirms a seq_id —
+  /// proof the server actually accepted the message. DELIVERED/READ are
+  /// deliberately excluded so a stale or duplicate SEND_ACK can never
+  /// regress a message that has already advanced further.
+  Future<void> markMessageSent(String localId, int seqId) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      'messages',
+      {'seq_id': seqId, 'status': 'SENT', 'updated_at': _now()},
+      where: 'local_id = ? AND status IN (?, ?, ?)',
+      whereArgs: [localId, 'PENDING', 'SENT', 'FAILED'],
+    );
+  }
 
   /// Backfills seq_id for an own-message row only if it currently has
-  /// none, and only advances status PENDING -> SENT if it was still
-  /// pending. Never overwrites an existing seq_id or downgrades
-  /// DELIVERED/READ. Used when an own message is echoed/replayed back to
-  /// us (e.g. PUSH_MESSAGE or a SYNC batch item) so that a replay can
-  /// never regress a message's already-advanced status.
+  /// none, and advances status to SENT if it was still PENDING **or**
+  /// FAILED. FAILED is included here because a SEND_ACK "FAILED" signal
+  /// has been observed not to reliably mean the message was rejected: the
+  /// message can still be persisted and fanned out by the backend, and an
+  /// echo of it arriving here (via PUSH_MESSAGE or a SYNC_CONVERSATION
+  /// replay) is direct proof of that. Without recovering from FAILED, a
+  /// message wrongly marked failed by a bad SEND_ACK could never be
+  /// corrected even though it demonstrably reached the recipient. Never
+  /// overwrites an existing seq_id or touches DELIVERED/READ rows, so a
+  /// replay can never regress a message's already-advanced status.
   Future<void> backfillSeqIdIfMissing(String localId, int? seqId) async {
     if (seqId == null) return;
     final db = await AppDatabase.instance.database;
     await db.update(
       'messages',
       {'seq_id': seqId, 'status': 'SENT', 'updated_at': _now()},
-      where: 'local_id = ? AND seq_id IS NULL AND status = ?',
-      whereArgs: [localId, 'PENDING'],
+      where: 'local_id = ? AND seq_id IS NULL AND status IN (?, ?)',
+      whereArgs: [localId, 'PENDING', 'FAILED'],
     );
   }
 
-  /// Only downgrades a PENDING message to FAILED. A message that has
-  /// already been confirmed SENT/DELIVERED/READ by an authoritative
-  /// server event must never be pulled back to FAILED by a stray or
-  /// duplicate failure signal (e.g. a late SEND_ACK retry).
+  /// Only downgrades a PENDING message to FAILED, and only when it has no
+  /// seq_id yet (defense in depth: every code path that sets a seq_id also
+  /// sets status in the same statement, so a PENDING row should never
+  /// already have one — this just makes that invariant explicit).
   Future<void> markMessageFailed(String localId) async {
     final db = await AppDatabase.instance.database;
     await db.update(
       'messages',
       {'status': 'FAILED', 'updated_at': _now()},
-      where: 'local_id = ? AND status = ?',
+      where: 'local_id = ? AND status = ? AND seq_id IS NULL',
       whereArgs: [localId, 'PENDING'],
     );
   }
