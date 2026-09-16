@@ -160,7 +160,28 @@ class ConversationMessageBubble extends StatelessWidget {
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
-                const SizedBox(height: 8),
+                if (message.isMe &&
+                    message.seqId == null &&
+                    (message.status == ChatMessageStatus.pending ||
+                        message.status == ChatMessageStatus.failed))
+                  ListTile(
+                    leading: const Icon(
+                      Icons.refresh_rounded,
+                      color: kChatAccentColor,
+                    ),
+                    title: const Text(
+                      'Retry Send',
+                      style: TextStyle(
+                        color: Color(0xFF1A1C1E),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onRetry.call();
+                    },
+                  ),
                 ListTile(
                   enabled: canDeleteWithApi && hasDeleteHandler,
                   leading: Icon(
@@ -541,14 +562,8 @@ class _MessageStatusIndicator extends StatelessWidget {
           size: 14,
         );
 
-      case ChatMessageStatus.read:
-        return Icon(
-          Icons.done_all_rounded,
-          color: readReceiptsEnabled
-              ? kChatAccentColor
-              : const Color(0xFF6C7378),
-          size: 14,
-        );
+case ChatMessageStatus.read:
+  return const Icon(Icons.done_all_rounded, color: kChatAccentColor, size: 14);
 
       case ChatMessageStatus.failed:
         return const Icon(

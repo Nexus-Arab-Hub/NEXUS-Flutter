@@ -1313,14 +1313,32 @@ class ChatService {
 
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
-      final frame = Map<String, dynamic>.from(decoded);
-      final type = _wsType(frame);
+final frame = Map<String, dynamic>.from(decoded);
+final type = _wsType(frame);
 
-      debugPrint(
-        'CHAT WS IN: $type ${raw.length > 400 ? raw.substring(0, 400) : raw}',
-      );
+if (type == 'MESSAGE_DELIVERED' || type == 'MESSAGE_READ') {
+  final payload = _wsPayload(frame);
+  final convId = (frame['conversation_id'] ??
+          frame['conversationId'] ??
+          payload['conversation_id'] ??
+          payload['conversationId'] ??
+          '')
+      .toString();
+  final seqId = parseSeqId(
+    frame['seq_id'] ??
+        frame['seqId'] ??
+        payload['seq_id'] ??
+        payload['seqId'],
+  );
+  if (convId.isNotEmpty && seqId != null) {
+    _deliveredWatermarks[convId] = math.max(_deliveredWatermarks[convId] ?? 0, seqId);
+    if (type == 'MESSAGE_READ') {
+      _readWatermarks[convId] = math.max(_readWatermarks[convId] ?? 0, seqId);
+    }
+  }
+}
 
-      _handleIncomingFrame(frame, type);
+_handleIncomingFrame(frame, type);
 
       if (_isSyncReply(type)) {
         final pending = _pendingSync;
@@ -1449,10 +1467,14 @@ class ChatService {
         final convId = (frame['conversation_id'] ??
                 frame['conversationId'] ??
                 payload['conversation_id'] ??
+                payload['conversationId'] ??
                 '')
             .toString();
         final seqId = parseSeqId(
-          frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
+          frame['seq_id'] ??
+              frame['seqId'] ??
+              payload['seq_id'] ??
+              payload['seqId'],
         );
         if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
           // F1 fix: record the highest delivered watermark for this
@@ -1490,10 +1512,14 @@ class ChatService {
         final convId = (frame['conversation_id'] ??
                 frame['conversationId'] ??
                 payload['conversation_id'] ??
+                payload['conversationId'] ??
                 '')
             .toString();
         final seqId = parseSeqId(
-          frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
+          frame['seq_id'] ??
+              frame['seqId'] ??
+              payload['seq_id'] ??
+              payload['seqId'],
         );
         if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
           // F1 fix: record the highest read watermark — same principle
@@ -1529,10 +1555,14 @@ class ChatService {
         final convId = (frame['conversation_id'] ??
                 frame['conversationId'] ??
                 payload['conversation_id'] ??
+                payload['conversationId'] ??
                 '')
             .toString();
         final seqId = parseSeqId(
-          frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
+          frame['seq_id'] ??
+              frame['seqId'] ??
+              payload['seq_id'] ??
+              payload['seqId'],
         );
         if (convId.isNotEmpty && seqId != null) {
           await _messagesDao.deleteMessagesBySeqIds(convId, [seqId]);

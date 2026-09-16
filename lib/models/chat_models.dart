@@ -941,7 +941,7 @@ class ChatMessage {
   factory ChatMessage.fromGatewayMessage(
     Map<String, dynamic> json, {
     required String currentUserId,
-    ChatMessageStatus status = ChatMessageStatus.delivered,
+    ChatMessageStatus status = ChatMessageStatus.sent,
   }) {
     final nested = json['message'];
     final map = nested is Map ? Map<String, dynamic>.from(nested) : json;

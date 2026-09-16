@@ -601,7 +601,11 @@ class _MemberCard extends StatelessWidget {
                     ],
                   ],
                 ),
-                if (member.email.trim().isNotEmpty) ...[
+                // Only render email for the "You" row.  The backend
+                // GET /api/v1/users/{id} returns email unconditionally and
+                // Flutter cannot check another user's email_visibility setting
+                // (privacy-settings is a self-only endpoint).
+                if (member.isYou && member.email.trim().isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(
                     member.email,

@@ -437,13 +437,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     // ChatService._handleIncomingFrame. This screen only needs to send
     // ACK_READ, since "read" is inherently tied to the message actually
     // being visible on screen right now.
-   final seqId = incoming.seqId;
+    final seqId = incoming.seqId;
     if (seqId != null && !incoming.isMe) {
       _service.markConversationRead(_chat.id, seqId);
 
-      if (PrivacySettingsStore.readReceiptsEnabled) {
+      if (_chat.type == ChatType.group || PrivacySettingsStore.readReceiptsEnabled) {
         _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
-    }
+      }
     }
   }
 
@@ -470,7 +470,21 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   /// the socket is momentarily down. This screen therefore only updates
   /// its in-memory list; sending the ack here too would just double-send.
   void _onMessageDeleted(Map<String, dynamic> frame) {
-    final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
+    final payload = _service.framePayload(frame);
+    final convId = (frame['conversation_id'] ??
+            frame['conversationId'] ??
+            payload['conversation_id'] ??
+            payload['conversationId'] ??
+            '')
+        .toString();
+
+    if (convId.isNotEmpty && convId != _chat.id) return;
+    final seqId = parseSeqId(
+      frame['seq_id'] ??
+          frame['seqId'] ??
+          payload['seq_id'] ??
+          payload['seqId'],
+    );
     if (seqId == null) return;
 
     setState(() {
@@ -485,7 +499,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     });
   }
 
-   /// Deletes a message this user owns. The backend intentionally does NOT
+  /// Deletes a message this user owns. The backend intentionally does NOT
   /// echo MESSAGE_DELETED back to the user who performed the deletion (it
   /// only broadcasts to the other members), so the deleter's own UI must
   /// update immediately rather than waiting for a push that will never
@@ -521,28 +535,35 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
-
   void _onReceipt(Map<String, dynamic> frame, ChatMessageStatus status) {
-    final seqId = parseSeqId(frame['seq_id'] ?? frame['seqId']);
-    if (seqId == null) return;
+    final payload = _service.framePayload(frame);
+    final convId = (frame['conversation_id'] ??
+            frame['conversationId'] ??
+            payload['conversation_id'] ??
+            payload['conversationId'] ??
+            '')
+        .toString();
 
-    debugPrint(
-      '[CHAT_DIAG] Receipt frame received: status=${status.name}, seq_id=$seqId, conv=${_chat.id}',
+    if (convId.isNotEmpty && convId != _chat.id) return;
+
+    final seqId = parseSeqId(
+      frame['seq_id'] ??
+          frame['seqId'] ??
+          payload['seq_id'] ??
+          payload['seqId'],
     );
-
-    final effectiveStatus =
-        (!PrivacySettingsStore.readReceiptsEnabled &&
-                status == ChatMessageStatus.read)
-            ? ChatMessageStatus.delivered
-            : status;
+    if (seqId == null) return;
 
     setState(() {
       _messages = _messages.map((message) {
-        if (!message.isMe || message.seqId == null || message.seqId! > seqId) {
+        if (!message.isMe ||
+            message.seqId == null ||
+            message.seqId! > seqId) {
           return message;
         }
+
         return message.copyWith(
-          status: mergeChatMessageStatus(message.status, effectiveStatus),
+          status: mergeChatMessageStatus(message.status, status),
         );
       }).toList();
     });
@@ -574,7 +595,7 @@ void _ackLatestRead() {
 
   _service.markConversationRead(_chat.id, maxSeq);
 
-  if (PrivacySettingsStore.readReceiptsEnabled) {
+  if (_chat.type == ChatType.group || PrivacySettingsStore.readReceiptsEnabled) {
     _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
   }
 }
@@ -1171,46 +1192,62 @@ void _ackLatestRead() {
   }
 
   Future<void> _retryAllPending() async {
-    final failed = _messages
+    final pendingOrFailed = _messages
         .where(
           (message) =>
-              message.status == ChatMessageStatus.failed &&
-              message.kind == ChatMessageKind.text,
+              message.isMe &&
+              message.seqId == null &&
+              (message.status == ChatMessageStatus.pending ||
+                  message.status == ChatMessageStatus.failed),
         )
         .toList();
 
-    if (failed.isEmpty) return;
+    if (pendingOrFailed.isEmpty) return;
 
     setState(() {
       _messages = _messages.map((message) {
-        if (message.status != ChatMessageStatus.failed ||
-            message.kind != ChatMessageKind.text) {
+        if (!pendingOrFailed.any((m) => m.localId == message.localId)) {
           return message;
         }
         return message.copyWith(status: ChatMessageStatus.pending);
       }).toList();
     });
 
-    try {
-      await _service.sendBatch(
-        failed
-            .map(
-              (message) => {
-                'local_id': message.localId,
-                'conversation_id': _chat.id,
-                'text': message.text ?? '',
-                if (message.attachment?.assetId.trim().isNotEmpty == true)
-                  'asset_id': message.attachment!.assetId.trim(),
-                if (message.replyTo?.seqId != null)
-                  'replied_to_seq_id': message.replyTo!.seqId,
-              },
-            )
-            .toList(),
+    for (final message in pendingOrFailed) {
+      final assetId = message.attachment?.assetId.trim() ?? '';
+      if (message.kind != ChatMessageKind.text &&
+          (assetId.isEmpty || assetId.startsWith('local_file:'))) {
+        continue;
+      }
+
+      debugPrint(
+        '[CHAT_DIAG] Retrying message: local_id=${message.localId}, conv_id=${_chat.id}',
       );
-    } catch (e) {
-      _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not retry messages.',
-      );
+
+      try {
+        await _service.sendTextMessage(
+          localId: message.localId,
+          conversationId: _chat.id,
+          text: message.text ?? '',
+          assetId: assetId.isEmpty || assetId.startsWith('local_file:')
+              ? null
+              : assetId,
+          repliedToSeqId: message.replyTo?.seqId,
+        );
+      } catch (e) {
+        debugPrint('[CHAT_DIAG] Retry failed for local_id=${message.localId}: $e');
+        if (mounted) {
+          setState(() {
+            final idx =
+                _messages.indexWhere((m) => m.localId == message.localId);
+            if (idx != -1) {
+              _messages[idx] = _messages[idx].copyWith(
+                status: ChatMessageStatus.failed,
+              );
+            }
+          });
+        }
+      }
     }
   }
 
