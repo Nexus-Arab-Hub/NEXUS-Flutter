@@ -70,8 +70,14 @@ bool _asBool(dynamic value, [bool fallback = false]) {
 
 DateTime _asDateTime(dynamic value, {DateTime? fallback}) {
   if (value == null) return fallback ?? DateTime.now();
-  if (value is DateTime) return value;
-  return DateTime.tryParse(value.toString()) ?? fallback ?? DateTime.now();
+  if (value is DateTime) return value.isUtc ? value.toLocal() : value;
+
+  final parsed = DateTime.tryParse(value.toString());
+  if (parsed != null) {
+    return parsed.isUtc ? parsed.toLocal() : parsed;
+  }
+
+  return fallback ?? DateTime.now();
 }
 
 /// Frontend-only accent color for unread badges / active chat indicators.
@@ -308,7 +314,7 @@ class ChatConversation {
       description: row.description ?? '',
       avatarUrl: '',
       lastMessage: '',
-      timestamp: DateTime.tryParse(row.createdAt) ?? DateTime.now(),
+      timestamp: _asDateTime(row.createdAt),
       unreadCount: 0,
       isOnline: false,
       type: type,
@@ -1011,6 +1017,30 @@ class ChatMessage {
             uploadState: ChatUploadState.uploaded,
           );
 
+    // CHAT_DIAG timestamp fix: the raw created_at is pulled out first so
+    // a missing/unparseable value can be logged BEFORE _asDateTime silently
+    // substitutes DateTime.now() (the moment this frame happened to be
+    // parsed) as the message's creation time. This affects both
+    // PUSH_MESSAGE and BATCH_PUSH, since both funnel through this factory
+    // via ChatService.messageFromWs. Logged rather than silently guessed,
+    // so a real payload can be inspected to confirm whether the backend
+    // truly omits this field (under any key) before deciding on a deeper
+    // fix (e.g. a nullable createdAt with DAO-side "first insert wins"
+    // stamping).
+    final rawCreatedAt = map['created_at'] ?? map['createdAt'];
+
+    if (rawCreatedAt == null ||
+        DateTime.tryParse(rawCreatedAt.toString()) == null) {
+      debugPrint(
+        'CHAT_DIAG: gateway message local_id='
+        '${_asString(map['local_id'] ?? map['localId'])} '
+        'seq_id=${_asString(map['seq_id'] ?? map['seqId'])} has '
+        '${rawCreatedAt == null ? 'no created_at field' : 'an unparseable created_at ("$rawCreatedAt")'} '
+        '— falling back to receive time (DateTime.now()) instead of the '
+        'true send time. Raw keys present: ${map.keys.toList()}',
+      );
+    }
+
     return ChatMessage(
       localId: _asString(map['local_id'] ?? map['localId']),
       conversationId: _asString(
@@ -1040,7 +1070,7 @@ class ChatMessage {
             ),
       status: status,
       seqId: _asInt(map['seq_id'] ?? map['seqId']),
-      createdAt: _asDateTime(map['created_at'] ?? map['createdAt']),
+      createdAt: _asDateTime(rawCreatedAt),
     );
   }
 
@@ -1176,7 +1206,7 @@ class ChatMessage {
             ),
       status: parseChatMessageStatus(row.status),
       seqId: row.seqId,
-      createdAt: DateTime.tryParse(row.createdAt) ?? DateTime.now(),
+      createdAt: _asDateTime(row.createdAt),
       isDeleted: isDeleted,
     );
   }

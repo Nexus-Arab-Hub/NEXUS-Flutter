@@ -2606,6 +2606,7 @@ class ChatService {
     required String text,
     String? assetId,
     int? repliedToSeqId,
+    int? durationMs,
   }) async {
     final senderId = await getCurrentUserId() ?? '';
     final safeText = text;
@@ -2627,6 +2628,7 @@ class ChatService {
       text: safeText,
       assetId: assetId,
       replyToSeqId: repliedToSeqId,
+      durationMs: durationMs,
       status: 'PENDING',
       createdAt: DateTime.now().toUtc().toIso8601String(),
       updatedAt: DateTime.now().toUtc().toIso8601String(),

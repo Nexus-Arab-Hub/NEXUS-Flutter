@@ -12,6 +12,7 @@ class ConversationManagementScreen extends StatefulWidget {
 
   const ConversationManagementScreen({
     super.key,
+    required this.chat,
     // Least-privilege default: callers that do not know the viewer's role
     // must not get an admin UI. The loaded conversation overrides this
     // with the real role in _loadConversation() anyway.

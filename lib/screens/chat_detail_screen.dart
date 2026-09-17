@@ -404,14 +404,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         attachment.fileName.trim() == assetId ||
         attachment.sizeBytes <= 0;
 
+// REPLACE WITH THIS:
+    final metadataSeqId = message.seqId;
+
     if (stillMissingMetadata &&
         resolveMissingMetadata &&
-        message.seqId != null) {
+        metadataSeqId != null) {
       try {
         final info = await _service.downloadConversationAsset(
           conversationId: message.conversationId,
           assetId: assetId,
-          seqId: message.seqId,
+          seqId: metadataSeqId,        // now a promoted, non-null local int
         );
 
         final resolvedName = info.fileName.trim().isNotEmpty
@@ -552,9 +555,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       throw ChatServiceException('Attachment information is missing.');
     }
 
-    final assetId = attachment.assetId.trim();
+final assetId = attachment.assetId.trim();
 
     if (assetId.isEmpty || assetId.startsWith('local_file:')) {
+      throw ChatServiceException('Attachment is not available on the server.');
+    }
+
+    final downloadSeqId = message.seqId;
+
+    if (downloadSeqId == null) {
       throw ChatServiceException('Attachment is not available on the server.');
     }
 
@@ -567,7 +576,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final info = await _service.downloadConversationAsset(
       conversationId: message.conversationId,
       assetId: assetId,
-      seqId: message.seqId,
+      seqId: downloadSeqId,
     );
 
     final bytes = await _service.fetchPresignedBytes(info.url);
@@ -588,13 +597,63 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     final sizeBytes = info.sizeBytes > 0 ? info.sizeBytes : bytes.length;
 
-    final localPath = await _writeAssetBytesToCache(
+ final localPath = await _writeAssetBytesToCache(
       assetId: assetId,
       fileName: fileName,
       mimeType: mimeType,
       sizeBytes: sizeBytes,
       bytes: bytes,
     );
+
+    // Lazy duration policy (see parseM4aDuration's doc comment in
+    // chat_models.dart): the backend contract carries no audio duration
+    // field, so a voice attachment whose duration is still unknown gets
+    // it computed here, the first moment its bytes are actually local —
+    // this is what turns a permanent 0:00 on another user's voice note
+    // into a real duration once it has been opened/downloaded at least
+    // once, and persists it so future reloads show it immediately.
+    if (attachment.duration == null && _metadataLooksAudio(mimeType, fileName)) {
+      Duration? computedDuration;
+
+      try {
+        computedDuration = parseM4aDuration(bytes);
+      } catch (e) {
+        debugPrint('CHAT_DIAG: local duration parse failed: $e');
+      }
+
+      if (computedDuration != null) {
+        try {
+          await _service.messagesDao.updateMessageDuration(
+            message.localId,
+            computedDuration.inMilliseconds,
+          );
+        } catch (e) {
+          debugPrint('CHAT_DIAG: persisting computed duration failed: $e');
+        }
+
+        if (mounted) {
+          final index =
+              _messages.indexWhere((item) => item.localId == message.localId);
+
+          if (index != -1) {
+            final current = _messages[index];
+            final currentAttachment = current.attachment;
+
+            if (currentAttachment != null) {
+              setState(() {
+                final updatedMessages = List<ChatMessage>.from(_messages);
+                updatedMessages[index] = current.copyWith(
+                  attachment: currentAttachment.copyWith(
+                    duration: computedDuration,
+                  ),
+                );
+                _messages = _prepareMessages(updatedMessages);
+              });
+            }
+          }
+        }
+      }
+    }
 
     return _DownloadedAttachmentFile(
       info: WorkspaceAssetDownload(
@@ -1637,15 +1696,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       await _service.sendTextMessage(
         localId: localId,
         conversationId: _chat.id,
-        // Voice notes must carry non-empty text like every other
-        // attachment: the backend skips envelope encryption for empty
-        // text, leaving nonce/encrypted_text NULL, which violates the
-        // NOT NULL constraint (backend limitation B-6) — an empty-text
-        // voice send always fails. The file name is what the attachment
-        // path already sends, and hydration reads it back from the text.
         text: fileName.trim().isNotEmpty ? fileName.trim() : 'Attachment',
         assetId: uploadedAttachment.assetId,
         repliedToSeqId: reply?.seqId,
+        durationMs: duration?.inMilliseconds,
       );
     } catch (e) {
       if (!mounted) return;
