@@ -6,12 +6,14 @@ import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
 import '../local_storage/models/asset_cache_row.dart';
 import '../models/chat_models.dart';
+import '../models/workspace_model.dart';
 import '../services/chat_service.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
@@ -50,6 +52,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   StreamSubscription<void>? _playerCompleteSubscription;
   StreamSubscription<Map<String, dynamic>>? _frameSubscription;
   Timer? _recordingTimer;
+  Timer? _replyJumpHighlightTimer;
 
   List<ChatMessage> _messages = [];
   late ChatConversation _chat;
@@ -60,6 +63,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   Uint8List? _headerPhoto;
   final Map<String, Uint8List> _senderPhotos = {};
+
+  /// Inline image bytes keyed by either asset_id or local_id.
+  ///
+  /// asset_id is used for persisted/reopened messages.
+  /// local_id is used only while an outgoing image is uploading before the
+  /// backend returns the asset_id.
+  final Map<String, Uint8List> _inlineImageBytes = {};
 
   bool _isLoading = true;
   String? _errorMessage;
@@ -75,28 +85,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   String? _recordingPath;
 
   String? _playingVoiceMessageLocalId;
+  int? _replyJumpHighlightedSeqId;
 
   int _localMessageCounter = 0;
 
   @override
   void initState() {
     super.initState();
+
     _chat = widget.chat;
+
+    unawaited(_configureAudioPlayback());
 
     _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((_) {
       if (mounted) {
         setState(() => _playingVoiceMessageLocalId = null);
       }
-    });
-
-      _audioPlayer.onPlayerStateChanged.listen((state) {
-      debugPrint('VOICE PLAY STATE: $state');
-    });
-    _audioPlayer.onLog.listen((message) {
-      debugPrint('VOICE PLAY LOG: $message');
-    });
-    _audioPlayer.onPlayerComplete.listen((_) {
-      debugPrint('VOICE PLAY COMPLETE');
     });
 
     _loadMessages();
@@ -111,11 +115,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     _scrollController.dispose();
 
     _recordingTimer?.cancel();
+    _replyJumpHighlightTimer?.cancel();
     _playerCompleteSubscription?.cancel();
     _frameSubscription?.cancel();
 
     if (_isRecording) {
-      _audioRecorder.stop();
+      unawaited(_audioRecorder.stop());
     }
 
     _audioRecorder.dispose();
@@ -123,6 +128,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     _service.dispose();
 
     super.dispose();
+  }
+
+  Future<void> _configureAudioPlayback() async {
+    try {
+      await _audioPlayer.setReleaseMode(ReleaseMode.stop);
+      await _audioPlayer.setVolume(1.0);
+    } catch (e) {
+      debugPrint('CHAT_DIAG: audio playback configuration failed: $e');
+    }
   }
 
   Future<void> _loadMessages() async {
@@ -133,24 +147,36 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     try {
       await PrivacySettingsStore.ensureLoaded();
+
       _currentUserId = await _service.getCurrentUserId() ?? '';
+
       if (_currentUserId.isNotEmpty) {
         final info = await _service.getUserPublicInfo(_currentUserId);
         _currentDisplayName = info.name ?? '';
+
         final myPhoto = await _service.fetchUserAvatarBytes(_currentUserId);
         if (myPhoto != null && myPhoto.isNotEmpty) {
           _senderPhotos[_currentUserId] = myPhoto;
         }
       }
 
-      // Fast initial render from SQLite cache
+      // Fast initial render from SQLite cache.
       final initialCached = await _service.loadCachedMessages(widget.chat.id);
       if (initialCached.isNotEmpty && mounted) {
+        final hydratedCached = await _hydrateMessageAttachments(
+          initialCached,
+          resolveMissingMetadata: false,
+        );
+
+        if (!mounted) return;
+
         setState(() {
-          _messages = List<ChatMessage>.from(initialCached);
+          _messages = _prepareMessages(hydratedCached);
           _isLoading = false;
         });
-        _loadSenderPhotos(initialCached);
+
+        _loadSenderPhotos(hydratedCached);
+        _preloadInlineImages(hydratedCached, allowDownload: false);
         _scrollToBottom();
       }
 
@@ -166,18 +192,21 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       await _frameSubscription?.cancel();
       _frameSubscription = _service.frames.listen(_onFrame);
 
-      final messages = await _service.fetchConversationMessages(_chat);
-      // Ensure the messages list is mutable for later modifications
-      _messages = List<ChatMessage>.from(_messages);
+      final syncedMessages = await _service.fetchConversationMessages(_chat);
+      final hydratedMessages = await _hydrateMessageAttachments(
+        syncedMessages,
+        resolveMissingMetadata: true,
+      );
 
       if (!mounted) return;
 
       setState(() {
-        _messages = List<ChatMessage>.from(messages);
+        _messages = _prepareMessages(hydratedMessages);
         _isLoading = false;
       });
 
-      _loadSenderPhotos(messages);
+      _loadSenderPhotos(hydratedMessages);
+      _preloadInlineImages(hydratedMessages, allowDownload: true);
       _ackLatestRead();
       _scrollToBottom();
     } catch (e) {
@@ -192,22 +221,70 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
+  List<ChatMessage> _prepareMessages(List<ChatMessage> messages) {
+    final prepared = _withResolvedReplyPreviews(messages);
+    _syncMessageKeys(prepared);
+    return prepared;
+  }
+
+  void _syncMessageKeys(List<ChatMessage> messages) {
+    final ids = messages.map((message) => message.localId).toSet();
+
+    _messageKeys.removeWhere((localId, _) => !ids.contains(localId));
+
+    for (final message in messages) {
+      _messageKeys.putIfAbsent(message.localId, () => GlobalKey());
+    }
+  }
+
+  List<ChatMessage> _withResolvedReplyPreviews(List<ChatMessage> messages) {
+    final bySeqId = <int, ChatMessage>{};
+
+    for (final message in messages) {
+      final seqId = message.seqId;
+      if (seqId != null) {
+        bySeqId[seqId] = message;
+      }
+    }
+
+    return messages.map((message) {
+      final reply = message.replyTo;
+      final repliedSeqId = reply?.seqId;
+
+      if (reply == null || repliedSeqId == null) {
+        return message;
+      }
+
+      final original = bySeqId[repliedSeqId];
+      if (original == null) {
+        return message;
+      }
+
+      return message.copyWith(
+        replyTo: ChatReplyPreview.fromMessage(original),
+      );
+    }).toList();
+  }
+
   /// Direct chats: name comes from Users GET /api/v1/users/{id}
   /// (display_name / username), not from the conversation title.
   Future<void> _resolveHeaderName() async {
     if (_chat.type != ChatType.direct) return;
 
     String? otherUserId;
+
     for (final member in _chat.members) {
       if (member.userId.isNotEmpty && member.userId != _currentUserId) {
         otherUserId = member.userId;
         break;
       }
     }
+
     if (otherUserId == null || otherUserId.isEmpty) return;
 
     final info = await _service.getUserPublicInfo(otherUserId);
     final name = (info.name ?? '').trim();
+
     if (name.isEmpty) return;
     if (!mounted) return;
 
@@ -236,7 +313,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
 
     final bytes = await _service.fetchUserAvatarBytes(userId);
+
     if (!mounted) return;
+
     setState(() {
       _headerPhoto = (bytes == null || bytes.isEmpty) ? null : bytes;
     });
@@ -244,6 +323,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   Future<void> _loadSenderPhotos(List<ChatMessage> messages) async {
     final ids = <String>{};
+
     for (final message in messages) {
       final id = message.senderId.trim();
       if (id.isEmpty || _senderPhotos.containsKey(id)) continue;
@@ -252,13 +332,391 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     for (final userId in ids) {
       final bytes = await _service.fetchUserAvatarBytes(userId);
+
       if (!mounted || bytes == null || bytes.isEmpty) continue;
+
       setState(() => _senderPhotos[userId] = bytes);
     }
   }
 
+  Future<List<ChatMessage>> _hydrateMessageAttachments(
+    List<ChatMessage> messages, {
+    required bool resolveMissingMetadata,
+  }) async {
+    final result = <ChatMessage>[];
+
+    for (final message in messages) {
+      result.add(
+        await _hydrateMessageAttachment(
+          message,
+          resolveMissingMetadata: resolveMissingMetadata,
+        ),
+      );
+    }
+
+    return result;
+  }
+
+  Future<ChatMessage> _hydrateMessageAttachment(
+    ChatMessage message, {
+    required bool resolveMissingMetadata,
+  }) async {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return message.copyWith(
+        kind: ChatMessageKind.deleted,
+        isDeleted: true,
+        text: '',
+      );
+    }
+
+    final originalAttachment = message.attachment;
+    if (originalAttachment == null) return message;
+
+    var attachment = originalAttachment;
+    final assetId = attachment.assetId.trim();
+
+    if (assetId.isEmpty || assetId.startsWith('local_file:')) {
+      return message.copyWith(
+        kind: _resolvedKindForAttachment(message, attachment),
+        attachment: attachment,
+      );
+    }
+
+    final textFallback = (message.text ?? '').trim();
+    if ((attachment.fileName.trim().isEmpty ||
+            attachment.fileName.trim() == assetId) &&
+        textFallback.isNotEmpty &&
+        !textFallback.contains('\n')) {
+      attachment = attachment.copyWith(fileName: textFallback);
+    }
+
+    try {
+      final cached = await _service.assetCacheDao.getAssetCache(assetId);
+      if (cached != null) {
+        attachment = _mergeCachedAssetMetadata(attachment, cached);
+      }
+    } catch (e) {
+      debugPrint('CHAT_DIAG: attachment cache read failed: $e');
+    }
+
+    final stillMissingMetadata =
+        attachment.mimeType.trim().isEmpty ||
+        attachment.fileName.trim().isEmpty ||
+        attachment.fileName.trim() == assetId ||
+        attachment.sizeBytes <= 0;
+
+    if (stillMissingMetadata &&
+        resolveMissingMetadata &&
+        message.seqId != null) {
+      try {
+        final info = await _service.downloadConversationAsset(
+          conversationId: message.conversationId,
+          assetId: assetId,
+          seqId: message.seqId,
+        );
+
+        final resolvedName = info.fileName.trim().isNotEmpty
+            ? info.fileName.trim()
+            : attachment.fileName;
+        final resolvedMime = info.fileType.trim().isNotEmpty
+            ? info.fileType.trim()
+            : attachment.mimeType;
+        final resolvedSize =
+            info.sizeBytes > 0 ? info.sizeBytes : attachment.sizeBytes;
+
+        attachment = attachment.copyWith(
+          fileName: resolvedName,
+          mimeType: resolvedMime,
+          sizeBytes: resolvedSize,
+        );
+
+        await _cacheAttachmentMetadata(attachment);
+      } catch (e) {
+        debugPrint('CHAT_DIAG: attachment metadata resolve failed: $e');
+      }
+    }
+
+    return message.copyWith(
+      kind: _resolvedKindForAttachment(message, attachment),
+      attachment: attachment,
+    );
+  }
+
+  ChatAttachment _mergeCachedAssetMetadata(
+    ChatAttachment attachment,
+    AssetCacheRow cached,
+  ) {
+    final cachedFileName = (cached.fileName ?? '').trim();
+    final cachedMime = (cached.mimeType ?? '').trim();
+    final cachedSize = cached.sizeBytes ?? 0;
+
+    return attachment.copyWith(
+      fileName: cachedFileName.isNotEmpty ? cachedFileName : attachment.fileName,
+      mimeType: cachedMime.isNotEmpty ? cachedMime : attachment.mimeType,
+      sizeBytes: cachedSize > 0 ? cachedSize : attachment.sizeBytes,
+    );
+  }
+
+  ChatMessageKind _resolvedKindForAttachment(
+    ChatMessage message,
+    ChatAttachment attachment,
+  ) {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return ChatMessageKind.deleted;
+    }
+
+    if (message.kind == ChatMessageKind.voice ||
+        _attachmentLooksAudio(attachment)) {
+      return ChatMessageKind.voice;
+    }
+
+    return ChatMessageKind.attachment;
+  }
+
+  Future<void> _cacheAttachmentMetadata(ChatAttachment attachment) async {
+    final assetId = attachment.assetId.trim();
+    if (assetId.isEmpty || assetId.startsWith('local_file:')) return;
+
+    try {
+      await _service.assetCacheDao.upsertAssetMetadata(
+        AssetCacheRow(
+          assetId: assetId,
+          fileName:
+              attachment.fileName.trim().isEmpty ? null : attachment.fileName,
+          mimeType:
+              attachment.mimeType.trim().isEmpty ? null : attachment.mimeType,
+          sizeBytes: attachment.sizeBytes > 0 ? attachment.sizeBytes : null,
+          fetchedAt: DateTime.now().toUtc().toIso8601String(),
+        ),
+      );
+    } catch (e) {
+      debugPrint('CHAT_DIAG: attachment metadata cache failed: $e');
+    }
+  }
+
+  Future<void> _preloadInlineImages(
+    List<ChatMessage> messages, {
+    required bool allowDownload,
+  }) async {
+    for (final message in messages) {
+      if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+        continue;
+      }
+
+      final attachment = message.attachment;
+      if (attachment == null || !_attachmentLooksImage(attachment)) {
+        continue;
+      }
+
+      final assetId = attachment.assetId.trim();
+      if (assetId.isEmpty || assetId.startsWith('local_file:')) {
+        continue;
+      }
+
+      if (_inlineImageBytes.containsKey(assetId)) {
+        continue;
+      }
+
+      try {
+        final cached = await _service.assetCacheDao.getAssetCache(assetId);
+        final localPath = cached?.localPath;
+
+        if (localPath != null && localPath.trim().isNotEmpty) {
+          final file = File(localPath);
+          if (await file.exists() && await file.length() > 0) {
+            final bytes = await file.readAsBytes();
+            if (!mounted) return;
+            setState(() => _inlineImageBytes[assetId] = bytes);
+            continue;
+          }
+        }
+
+        if (!allowDownload || message.seqId == null) {
+          continue;
+        }
+
+        final downloaded = await _downloadAttachmentFile(message);
+        if (!mounted) return;
+        setState(() => _inlineImageBytes[assetId] = downloaded.bytes);
+      } catch (e) {
+        debugPrint('CHAT_DIAG: inline image preload failed: $e');
+      }
+    }
+  }
+
+  Future<_DownloadedAttachmentFile> _downloadAttachmentFile(
+    ChatMessage message,
+  ) async {
+    final attachment = message.attachment;
+
+    if (attachment == null) {
+      throw ChatServiceException('Attachment information is missing.');
+    }
+
+    final assetId = attachment.assetId.trim();
+
+    if (assetId.isEmpty || assetId.startsWith('local_file:')) {
+      throw ChatServiceException('Attachment is not available on the server.');
+    }
+
+    await _cacheAttachmentMetadata(attachment);
+
+    try {
+      await _service.assetCacheDao.markDownloading(assetId);
+    } catch (_) {}
+
+    final info = await _service.downloadConversationAsset(
+      conversationId: message.conversationId,
+      assetId: assetId,
+      seqId: message.seqId,
+    );
+
+    final bytes = await _service.fetchPresignedBytes(info.url);
+
+    if (bytes.isEmpty) {
+      throw ChatServiceException('Downloaded file is empty.');
+    }
+
+    final fileName = info.fileName.trim().isNotEmpty
+        ? info.fileName.trim()
+        : attachment.fileName.trim().isNotEmpty
+            ? attachment.fileName.trim()
+            : assetId;
+
+    final mimeType = info.fileType.trim().isNotEmpty
+        ? info.fileType.trim()
+        : attachment.mimeType.trim();
+
+    final sizeBytes = info.sizeBytes > 0 ? info.sizeBytes : bytes.length;
+
+    final localPath = await _writeAssetBytesToCache(
+      assetId: assetId,
+      fileName: fileName,
+      mimeType: mimeType,
+      sizeBytes: sizeBytes,
+      bytes: bytes,
+    );
+
+    return _DownloadedAttachmentFile(
+      info: WorkspaceAssetDownload(
+        assetId: assetId,
+        url: info.url,
+        fileName: fileName,
+        fileType: mimeType,
+        sizeBytes: sizeBytes,
+      ),
+      bytes: bytes,
+      localPath: localPath,
+    );
+  }
+
+  Future<String> _writeAssetBytesToCache({
+    required String assetId,
+    required String fileName,
+    required String mimeType,
+    required int sizeBytes,
+    required List<int> bytes,
+  }) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final assetDir = Directory('${dir.path}/chat_assets');
+
+    if (!await assetDir.exists()) {
+      await assetDir.create(recursive: true);
+    }
+
+    final safeName = _safeStoredFileName(
+      assetId: assetId,
+      fileName: fileName,
+      mimeType: mimeType,
+    );
+
+    final file = File('${assetDir.path}/$safeName');
+    await file.writeAsBytes(bytes, flush: true);
+
+    await _service.assetCacheDao.upsertAssetMetadata(
+      AssetCacheRow(
+        assetId: assetId,
+        fileName: fileName.trim().isEmpty ? null : fileName.trim(),
+        mimeType: mimeType.trim().isEmpty ? null : mimeType.trim(),
+        sizeBytes: sizeBytes > 0 ? sizeBytes : bytes.length,
+        fetchedAt: DateTime.now().toUtc().toIso8601String(),
+      ),
+    );
+
+    await _service.assetCacheDao.markDownloaded(assetId, file.path);
+
+    return file.path;
+  }
+
+  String _safeStoredFileName({
+    required String assetId,
+    required String fileName,
+    required String mimeType,
+  }) {
+    final cleanAssetId = assetId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+
+    var cleanName = fileName.trim();
+    if (cleanName.isEmpty || cleanName == assetId) {
+      cleanName = cleanAssetId;
+    }
+
+    cleanName = cleanName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+
+    final hasExtension =
+        cleanName.contains('.') && !cleanName.trim().endsWith('.');
+
+    if (!hasExtension) {
+      final ext = _extensionForMime(mimeType);
+      if (ext.isNotEmpty) {
+        cleanName = '$cleanName.$ext';
+      }
+    }
+
+    if (cleanName.startsWith(cleanAssetId)) {
+      return cleanName;
+    }
+
+    return '${cleanAssetId}_$cleanName';
+  }
+
+  String _extensionForMime(String mimeType) {
+    final mime = mimeType.toLowerCase().trim();
+
+    switch (mime) {
+      case 'image/jpeg':
+        return 'jpg';
+      case 'image/png':
+        return 'png';
+      case 'image/gif':
+        return 'gif';
+      case 'image/webp':
+        return 'webp';
+      case 'application/pdf':
+        return 'pdf';
+      case 'audio/mp4':
+      case 'audio/m4a':
+      case 'audio/x-m4a':
+        return 'm4a';
+      case 'audio/mpeg':
+        return 'mp3';
+      case 'audio/wav':
+      case 'audio/x-wav':
+        return 'wav';
+      case 'audio/ogg':
+        return 'ogg';
+      case 'audio/opus':
+        return 'opus';
+      case 'audio/aac':
+        return 'aac';
+      case 'audio/flac':
+        return 'flac';
+      default:
+        return '';
+    }
+  }
+
   void _onFrame(Map<String, dynamic> frame) {
-    final type = (frame['type'] ?? '').toString().toUpperCase();
+    final type = _service.frameType(frame);
 
     switch (type) {
       case 'SEND_ACK':
@@ -296,12 +754,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   void _onSendAck(Map<String, dynamic> frame) {
     final payload = _service.framePayload(frame);
+
     final localId = (frame['local_id'] ??
             frame['localId'] ??
             payload['local_id'] ??
             payload['localId'] ??
             '')
         .toString();
+
     final status = (frame['status'] ??
             frame['error_code'] ??
             frame['errorCode'] ??
@@ -311,13 +771,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             '')
         .toString()
         .toUpperCase();
+
     final seqId = parseSeqId(
       frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'] ?? payload['seqId'],
     );
+
     final errorCode = frame['error_code'] ??
         frame['errorCode'] ??
         payload['error_code'] ??
         payload['errorCode'];
+
     final failed = status.contains('FAILED');
 
     debugPrint(
@@ -325,6 +788,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     );
 
     final index = _messages.indexWhere((item) => item.localId == localId);
+
     if (index == -1) {
       debugPrint(
         '[CHAT_DIAG] ACK match result: local_id=$localId not found in messages list',
@@ -343,13 +807,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     var incomingStatus =
         failed ? ChatMessageStatus.failed : ChatMessageStatus.sent;
 
-    // F1 UI fix: if SEND_ACK provides a seq_id, check watermarks from
-    // ChatService to see if MESSAGE_DELIVERED or MESSAGE_READ already
-    // arrived for this conversation. If so, advance the in-memory
-    // status immediately (mirrors markMessageSent's watermark logic).
     if (!failed && seqId != null) {
       final readWm = _service.getReadWatermark(_chat.id);
       final deliveredWm = _service.getDeliveredWatermark(_chat.id);
+
       if (readWm != null && seqId <= readWm) {
         incomingStatus = ChatMessageStatus.read;
       } else if (deliveredWm != null && seqId <= deliveredWm) {
@@ -357,7 +818,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       }
     }
 
-    final resolvedStatus = mergeChatMessageStatus(current.status, incomingStatus);
+    final resolvedStatus = mergeChatMessageStatus(
+      current.status,
+      incomingStatus,
+    );
 
     debugPrint(
       '[CHAT_DIAG] ACK match success: local_id=$localId matched index=$index, '
@@ -365,16 +829,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     );
 
     setState(() {
-      _messages[index] = current.copyWith(
+      final updatedMessages = List<ChatMessage>.from(_messages);
+      updatedMessages[index] = current.copyWith(
         status: resolvedStatus,
         seqId: seqId ?? current.seqId,
       );
+      _messages = _prepareMessages(updatedMessages);
     });
 
-    // Only surface a failure to the user if the FAILED ack actually took
-    // effect. If the message had already advanced past PENDING via other
-    // evidence (e.g. a PUSH_MESSAGE echo), the FAILED signal was stale/
-    // incorrect and must not be shown as a delivery failure.
     if (failed && resolvedStatus == ChatMessageStatus.failed) {
       final code = (frame['error_code'] ??
               frame['errorCode'] ??
@@ -382,6 +844,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
               payload['errorCode'] ??
               '')
           .toString();
+
       _showSnackBar(
         code.trim().isEmpty
             ? 'Could not send the message.'
@@ -395,16 +858,25 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
-  void _onPushMessage(Map<String, dynamic> frame) {
-    final incoming = _service.messageFromWs(
+  Future<void> _onPushMessage(Map<String, dynamic> frame) async {
+    final rawIncoming = _service.messageFromWs(
       frame,
       currentUserId: _currentUserId,
     );
 
-    if (incoming.conversationId.isNotEmpty &&
-        incoming.conversationId != _chat.id) {
+    if (rawIncoming.conversationId.isNotEmpty &&
+        rawIncoming.conversationId != _chat.id) {
       return;
     }
+
+    final hydratedList = await _hydrateMessageAttachments(
+      [rawIncoming],
+      resolveMissingMetadata: true,
+    );
+
+    if (!mounted || hydratedList.isEmpty) return;
+
+    final incoming = hydratedList.first;
 
     final existing = _messages.indexWhere(
       (item) =>
@@ -414,34 +886,48 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     if (existing != -1) {
       final current = _messages[existing];
-      final resolvedStatus =
-          mergeChatMessageStatus(current.status, ChatMessageStatus.sent);
+
+      final resolvedStatus = mergeChatMessageStatus(
+        current.status,
+        ChatMessageStatus.sent,
+      );
+
+      final updated = current.copyWith(
+        seqId: current.seqId ?? incoming.seqId,
+        status: resolvedStatus,
+        text: (incoming.text ?? '').isEmpty ? current.text : incoming.text,
+        kind:
+            incoming.kind == ChatMessageKind.text ? current.kind : incoming.kind,
+        attachment: incoming.attachment ?? current.attachment,
+      );
+
       setState(() {
-        _messages[existing] = current.copyWith(
-          seqId: current.seqId ?? incoming.seqId,
-          status: resolvedStatus,
-          text: (incoming.text ?? '').isEmpty ? current.text : incoming.text,
-        );
+        final updatedMessages = List<ChatMessage>.from(_messages);
+        updatedMessages[existing] = updated;
+        _messages = _prepareMessages(updatedMessages);
       });
+
+      _preloadInlineImages([updated], allowDownload: true);
     } else {
       setState(() {
-        _messages.add(incoming);
+        _messages = _prepareMessages([..._messages, incoming]);
       });
+
       _scrollToBottom();
       _resolveSenderName(incoming);
       _loadSenderPhotos([incoming]);
+      _preloadInlineImages([incoming], allowDownload: true);
     }
 
-    // ACK_DELIVERY is now sent centrally from ChatService for every
-    // incoming push, regardless of which screen (if any) is open — see
-    // ChatService._handleIncomingFrame. This screen only needs to send
-    // ACK_READ, since "read" is inherently tied to the message actually
-    // being visible on screen right now.
+    // ACK_DELIVERY is sent centrally from ChatService for every incoming push.
+    // This screen only updates local read state and optionally sends ACK_READ,
+    // because read depends on the message being visible here.
     final seqId = incoming.seqId;
     if (seqId != null && !incoming.isMe) {
-      _service.markConversationRead(_chat.id, seqId);
+      await _service.markConversationRead(_chat.id, seqId);
 
-      if (_chat.type == ChatType.group || PrivacySettingsStore.readReceiptsEnabled) {
+      if (_chat.type == ChatType.group ||
+          PrivacySettingsStore.readReceiptsEnabled) {
         _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
       }
     }
@@ -449,102 +935,139 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   Future<void> _resolveSenderName(ChatMessage message) async {
     if (message.senderName.isNotEmpty || message.senderId.isEmpty) return;
+
     final names = await _service.getUserNamesBatch([message.senderId]);
     final name = names[message.senderId];
+
     if (!mounted || name == null || name.trim().isEmpty) return;
 
     setState(() {
-      _messages = _messages
-          .map(
-            (item) => item.senderId == message.senderId
-                ? item.copyWith(senderName: name)
-                : item,
-          )
-          .toList();
+      _messages = _prepareMessages(
+        _messages
+            .map(
+              (item) => item.senderId == message.senderId
+                  ? item.copyWith(senderName: name)
+                  : item,
+            )
+            .toList(),
+      );
     });
   }
 
-  /// DELETE_ACK is now sent centrally from ChatService for every
-  /// MESSAGE_DELETED frame, regardless of which screen (if any) is open —
-  /// see ChatService._handleIncomingFrame, which also queues the ack if
-  /// the socket is momentarily down. This screen therefore only updates
-  /// its in-memory list; sending the ack here too would just double-send.
+  /// DELETE_ACK is sent centrally from ChatService for every MESSAGE_DELETED
+  /// frame. This screen only updates the visible in-memory list.
   void _onMessageDeleted(Map<String, dynamic> frame) {
     final payload = _service.framePayload(frame);
-    final convId = (frame['conversation_id'] ??
+
+    final conversationId = (frame['conversation_id'] ??
             frame['conversationId'] ??
             payload['conversation_id'] ??
             payload['conversationId'] ??
             '')
         .toString();
 
-    if (convId.isNotEmpty && convId != _chat.id) return;
+    if (conversationId.isNotEmpty && conversationId != _chat.id) {
+      return;
+    }
+
     final seqId = parseSeqId(
       frame['seq_id'] ??
           frame['seqId'] ??
           payload['seq_id'] ??
           payload['seqId'],
     );
+
     if (seqId == null) return;
 
+    _markMessageDeletedInMemory(seqId);
+  }
+
+  void _markMessageDeletedInMemory(int seqId) {
     setState(() {
-      _messages = _messages.map((message) {
+      final updated = _messages.map((message) {
         if (message.seqId != seqId) return message;
+
         return message.copyWith(
           isDeleted: true,
           kind: ChatMessageKind.deleted,
           text: '',
         );
       }).toList();
+
+      _messages = _prepareMessages(updated);
+
+      if (_replyingTo?.seqId == seqId) {
+        _replyingTo = null;
+      }
     });
   }
 
-  /// Deletes a message this user owns. The backend intentionally does NOT
-  /// echo MESSAGE_DELETED back to the user who performed the deletion (it
-  /// only broadcasts to the other members), so the deleter's own UI must
-  /// update immediately rather than waiting for a push that will never
-  /// arrive. Hard-deletes locally, matching the existing MESSAGE_DELETED
-  /// handling for messages deleted by other members — no tombstone is
-  /// kept.
+  /// Sends the documented WebSocket DELETE_MESSAGE frame.
+  ///
+  /// No REST endpoint is used. The app enforces the product's one-hour delete
+  /// window before sending the frame and the service enforces the same rule
+  /// again when [sentAt] is supplied.
   Future<void> _deleteMessage(ChatMessage message) async {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return;
+    }
+
+    if (!ChatService.canRequestMessageDeletionFromClient(message)) {
+      final reason = ChatService.deleteMessageUnavailableReason(message).trim();
+      _showSnackBar(
+        reason.isEmpty ? 'This message can no longer be deleted.' : reason,
+      );
+      return;
+    }
+
     final seqId = message.seqId;
-    if (seqId == null) return;
 
-    setState(() {
-      _messages = _messages.map((item) {
-        if (item.seqId != seqId) return item;
-        return item.copyWith(
-          isDeleted: true,
-          kind: ChatMessageKind.deleted,
-          text: '',
-        );
-      }).toList();
-    });
-
-    try {
-      await _service.messagesDao.deleteMessagesBySeqIds(_chat.id, [seqId]);
-    } catch (e) {
-      debugPrint('CHAT_DIAG: local delete persistence failed: $e');
+    if (seqId == null) {
+      _showSnackBar(
+        'Only sent messages can be deleted after the server assigns a sequence id.',
+      );
+      return;
     }
 
     try {
-      _service.deleteMessage(conversationId: _chat.id, seqId: seqId);
+      await _service.deleteMessage(
+        conversationId: _chat.id,
+        seqId: seqId,
+        sentAt: message.createdAt,
+      );
+
+      _markMessageDeletedInMemory(seqId);
+
+      try {
+        await _service.messagesDao.deleteMessagesBySeqIds(_chat.id, [seqId]);
+      } catch (e) {
+        debugPrint('CHAT_DIAG: local delete tombstone persistence failed: $e');
+      }
     } catch (e) {
       debugPrint('CHAT_DIAG: DELETE_MESSAGE send failed: $e');
-      if (mounted) _showSnackBar('Could not delete the message.');
+      if (mounted) {
+        _showSnackBar(
+          e is ChatServiceException
+              ? e.message
+              : 'Could not delete the message.',
+        );
+      }
     }
   }
 
   void _onReceipt(Map<String, dynamic> frame, ChatMessageStatus status) {
     final payload = _service.framePayload(frame);
-    final convId = (frame['conversation_id'] ??
+
+    final conversationId = (frame['conversation_id'] ??
             frame['conversationId'] ??
             payload['conversation_id'] ??
             payload['conversationId'] ??
             '')
         .toString();
 
-    if (convId.isNotEmpty && convId != _chat.id) return;
+    if (conversationId.isNotEmpty && conversationId != _chat.id) {
+      return;
+    }
 
     final seqId = parseSeqId(
       frame['seq_id'] ??
@@ -552,31 +1075,39 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           payload['seq_id'] ??
           payload['seqId'],
     );
+
     if (seqId == null) return;
 
-    setState(() {
-      _messages = _messages.map((message) {
-        if (!message.isMe ||
-            message.seqId == null ||
-            message.seqId! > seqId) {
-          return message;
-        }
+    debugPrint(
+      '[CHAT_DIAG] Receipt frame received: status=${status.name}, seq_id=$seqId, conv=${_chat.id}',
+    );
 
-        return message.copyWith(
-          status: mergeChatMessageStatus(message.status, status),
-        );
-      }).toList();
+    setState(() {
+      _messages = _prepareMessages(
+        _messages.map((message) {
+          if (!message.isMe || message.seqId == null || message.seqId! > seqId) {
+            return message;
+          }
+
+          return message.copyWith(
+            status: mergeChatMessageStatus(message.status, status),
+          );
+        }).toList(),
+      );
     });
   }
 
   void _onConversationUpdated(Map<String, dynamic> frame) {
     try {
       final updated = ChatConversation.fromJson(frame);
+
       if (updated.id.isEmpty || updated.id != _chat.id) {
         _service.ackConversationUpdate(_chat.id);
         return;
       }
+
       setState(() => _chat = updated);
+
       _service.ackConversationUpdate(_chat.id);
       _resolveHeaderName();
       _loadHeaderPhoto();
@@ -585,20 +1116,23 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
-void _ackLatestRead() {
-  var maxSeq = 0;
-  for (final message in _messages) {
-    final seq = message.seqId;
-    if (seq != null && seq > maxSeq) maxSeq = seq;
-  }
-  if (maxSeq == 0) return;
+  void _ackLatestRead() {
+    var maxSeq = 0;
 
-  _service.markConversationRead(_chat.id, maxSeq);
+    for (final message in _messages) {
+      final seq = message.seqId;
+      if (seq != null && seq > maxSeq) maxSeq = seq;
+    }
 
-  if (_chat.type == ChatType.group || PrivacySettingsStore.readReceiptsEnabled) {
-    _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
+    if (maxSeq == 0) return;
+
+    unawaited(_service.markConversationRead(_chat.id, maxSeq));
+
+    if (_chat.type == ChatType.group ||
+        PrivacySettingsStore.readReceiptsEnabled) {
+      _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
+    }
   }
-}
 
   List<ChatMessage> get _matchedMessages {
     final query = _searchText.trim();
@@ -631,12 +1165,15 @@ void _ackLatestRead() {
   String _newLocalUuid() {
     final random = Random.secure();
     final values = List<int>.generate(16, (i) => random.nextInt(256));
-    // Set version to 4 (0100 in upper 4 bits)
+
+    // Set version to 4.
     values[6] = (values[6] & 0x0f) | 0x40;
-    // Set variant to RFC 4122 (10 in upper 2 bits)
+
+    // Set variant to RFC 4122.
     values[8] = (values[8] & 0x3f) | 0x80;
 
     final hex = values.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}';
   }
 
@@ -737,6 +1274,76 @@ void _ackLatestRead() {
     setState(() => _replyingTo = null);
   }
 
+  Future<void> _jumpToRepliedMessage(ChatReplyPreview reply) async {
+    final seqId = reply.seqId;
+
+    if (seqId == null) {
+      _showSnackBar('Original message is not available.');
+      return;
+    }
+
+    final targetIndex = _messages.indexWhere((message) => message.seqId == seqId);
+
+    if (targetIndex == -1) {
+      _showSnackBar('Original message is not available in this chat.');
+      return;
+    }
+
+    final target = _messages[targetIndex];
+
+    _highlightRepliedMessage(seqId);
+    await _revealMessage(target.localId, targetIndex);
+  }
+
+  void _highlightRepliedMessage(int seqId) {
+    _replyJumpHighlightTimer?.cancel();
+
+    setState(() {
+      _replyJumpHighlightedSeqId = seqId;
+    });
+
+    _replyJumpHighlightTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (!mounted) return;
+
+      setState(() {
+        _replyJumpHighlightedSeqId = null;
+      });
+    });
+  }
+
+  Future<void> _revealMessage(String localId, int index) async {
+    if (_ensureMessageVisibleByKey(localId)) return;
+    if (!_scrollController.hasClients) return;
+
+    final maxScroll = _scrollController.position.maxScrollExtent;
+    final estimatedOffset = (index * 92.0).clamp(0.0, maxScroll).toDouble();
+
+    await _scrollController.animateTo(
+      estimatedOffset,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    _ensureMessageVisibleByKey(localId);
+  }
+
+  bool _ensureMessageVisibleByKey(String localId) {
+    final key = _messageKeys[localId];
+    final context = key?.currentContext;
+
+    if (context == null) return false;
+
+    Scrollable.ensureVisible(
+      context,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      alignment: 0.28,
+    );
+
+    return true;
+  }
+
   Future<void> _sendTextMessage() async {
     final text = _messageController.text.trim();
 
@@ -762,7 +1369,7 @@ void _ackLatestRead() {
     );
 
     setState(() {
-      _messages.add(newMessage);
+      _messages = _prepareMessages([..._messages, newMessage]);
       _messageController.clear();
       _replyingTo = null;
     });
@@ -782,15 +1389,21 @@ void _ackLatestRead() {
       );
     } catch (e) {
       if (!mounted) return;
+
       final index = _messages.indexWhere(
         (item) => item.localId == newMessage.localId,
       );
+
       if (index == -1) return;
+
       setState(() {
-        _messages[index] = _messages[index].copyWith(
+        final updatedMessages = List<ChatMessage>.from(_messages);
+        updatedMessages[index] = updatedMessages[index].copyWith(
           status: ChatMessageStatus.failed,
         );
+        _messages = _prepareMessages(updatedMessages);
       });
+
       _showSnackBar(
         e is ChatServiceException ? e.message : 'Could not send the message.',
       );
@@ -804,21 +1417,61 @@ void _ackLatestRead() {
     if (result == null || result.files.isEmpty) return;
 
     final file = result.files.first;
+
     List<int>? bytes = file.bytes;
     if ((bytes == null || bytes.isEmpty) && file.path != null) {
       bytes = await File(file.path!).readAsBytes();
     }
+
     if (bytes == null || bytes.isEmpty) {
       _showSnackBar('Could not read the file.');
       return;
     }
 
+    final mimeType = _mimeForChatFile(file);
+    final kind = _metadataLooksAudio(mimeType, file.name)
+        ? ChatMessageKind.voice
+        : ChatMessageKind.attachment;
+
     await _sendAssetMessage(
       bytes: bytes,
       fileName: file.name,
-      mimeType: WorkspaceService.mimeFor(file.name, file.extension),
-      kind: ChatMessageKind.attachment,
+      mimeType: mimeType,
+      kind: kind,
+      localPreviewPath: file.path,
     );
+  }
+
+  String _mimeForChatFile(PlatformFile file) {
+    final fromWorkspace = WorkspaceService.mimeFor(file.name, file.extension);
+
+    if (fromWorkspace != 'application/octet-stream') {
+      return fromWorkspace;
+    }
+
+    final ext = (file.extension ??
+            (file.name.contains('.') ? file.name.split('.').last : ''))
+        .toLowerCase()
+        .trim();
+
+    switch (ext) {
+      case 'm4a':
+        return 'audio/mp4';
+      case 'mp3':
+        return 'audio/mpeg';
+      case 'wav':
+        return 'audio/wav';
+      case 'aac':
+        return 'audio/aac';
+      case 'ogg':
+        return 'audio/ogg';
+      case 'opus':
+        return 'audio/opus';
+      case 'flac':
+        return 'audio/flac';
+      default:
+        return fromWorkspace;
+    }
   }
 
   Future<void> _sendAssetMessage({
@@ -827,33 +1480,53 @@ void _ackLatestRead() {
     required String mimeType,
     required ChatMessageKind kind,
     Duration? duration,
+    String? localPreviewPath,
   }) async {
     final reply = _replyingTo;
     final localId = _newLocalUuid();
+
     final mime = mimeType.trim().isEmpty
         ? 'application/octet-stream'
         : mimeType.trim();
 
+    final resolvedKind =
+        kind == ChatMessageKind.voice || _metadataLooksAudio(mime, fileName)
+            ? ChatMessageKind.voice
+            : ChatMessageKind.attachment;
+
+    final localPreviewAssetId =
+        localPreviewPath != null && localPreviewPath.trim().isNotEmpty
+            ? 'local_file:${localPreviewPath.trim()}'
+            : '';
+
+    final pendingAttachment = ChatAttachment(
+      assetId: localPreviewAssetId,
+      fileName: fileName,
+      mimeType: mime,
+      sizeBytes: bytes.length,
+      uploadProgress: 0,
+      uploadState: ChatUploadState.uploading,
+      duration: duration,
+    );
+
+    if (_attachmentLooksImage(pendingAttachment)) {
+      _inlineImageBytes[localId] = Uint8List.fromList(bytes);
+    }
+
     final pending = ChatMessage(
       localId: localId,
-      clientLabel: _newClientLabel(kind == ChatMessageKind.voice ? 'voice_' : 'file_'),
+      clientLabel: _newClientLabel(
+        resolvedKind == ChatMessageKind.voice ? 'voice_' : 'file_',
+      ),
       conversationId: _chat.id,
       senderId: _currentUserId,
       senderName: _currentDisplayName,
       senderUsername: _currentUsername,
       senderAvatar: '',
       isMe: true,
-      kind: kind,
+      kind: resolvedKind,
       text: '',
-      attachment: ChatAttachment(
-        assetId: '',
-        fileName: fileName,
-        mimeType: mime,
-        sizeBytes: bytes.length,
-        uploadProgress: 0,
-        uploadState: ChatUploadState.uploading,
-        duration: duration,
-      ),
+      attachment: pendingAttachment,
       replyTo: reply,
       status: ChatMessageStatus.pending,
       seqId: null,
@@ -861,12 +1534,11 @@ void _ackLatestRead() {
     );
 
     setState(() {
-      _messages.add(pending);
+      _messages = _prepareMessages([..._messages, pending]);
       _replyingTo = null;
     });
-    _scrollToBottom();
 
-    final index = _messages.indexWhere((item) => item.localId == localId);
+    _scrollToBottom();
 
     try {
       final uploaded = await _service.uploadConversationAsset(
@@ -877,39 +1549,85 @@ void _ackLatestRead() {
         bytes: bytes,
       );
 
+      final uploadedAttachment = uploaded.copyWith(
+        fileName: fileName,
+        mimeType: mime,
+        sizeBytes: bytes.length,
+        duration: duration,
+        uploadState: ChatUploadState.uploaded,
+        uploadProgress: 1,
+      );
+
+      await _cacheAttachmentMetadata(uploadedAttachment);
+
+      try {
+        final cachedPath = await _writeAssetBytesToCache(
+          assetId: uploadedAttachment.assetId,
+          fileName: uploadedAttachment.fileName,
+          mimeType: uploadedAttachment.mimeType,
+          sizeBytes: uploadedAttachment.sizeBytes,
+          bytes: bytes,
+        );
+
+        debugPrint(
+          'CHAT_DIAG: cached uploaded chat asset locally at $cachedPath',
+        );
+      } catch (e) {
+        debugPrint('CHAT_DIAG: cache uploaded asset bytes failed: $e');
+      }
+
+      if (_attachmentLooksImage(uploadedAttachment)) {
+        _inlineImageBytes[uploadedAttachment.assetId] =
+            Uint8List.fromList(bytes);
+      }
+
       if (!mounted) return;
+
+      final index = _messages.indexWhere((item) => item.localId == localId);
+
       if (index != -1) {
         setState(() {
-          _messages[index] = _messages[index].copyWith(
-            attachment: uploaded.copyWith(
-              duration: duration,
-              uploadState: ChatUploadState.uploaded,
-              uploadProgress: 1,
-            ),
+          final updatedMessages = List<ChatMessage>.from(_messages);
+          updatedMessages[index] = updatedMessages[index].copyWith(
+            kind: resolvedKind,
+            attachment: uploadedAttachment,
           );
+          _messages = _prepareMessages(updatedMessages);
         });
       }
 
       await _service.sendTextMessage(
         localId: localId,
         conversationId: _chat.id,
-        text: fileName.trim().isNotEmpty ? fileName.trim() : 'Attachment',
-        assetId: uploaded.assetId,
+        text: resolvedKind == ChatMessageKind.voice
+            ? ''
+            : fileName.trim().isNotEmpty
+                ? fileName.trim()
+                : 'Attachment',
+        assetId: uploadedAttachment.assetId,
         repliedToSeqId: reply?.seqId,
       );
     } catch (e) {
       if (!mounted) return;
+
       final failIndex = _messages.indexWhere((item) => item.localId == localId);
+
       if (failIndex == -1) return;
+
       setState(() {
-        final current = _messages[failIndex];
-        _messages[failIndex] = current.copyWith(
+        final updatedMessages = List<ChatMessage>.from(_messages);
+        final current = updatedMessages[failIndex];
+
+        updatedMessages[failIndex] = current.copyWith(
           status: ChatMessageStatus.failed,
           attachment: current.attachment?.copyWith(
             uploadState: ChatUploadState.failed,
           ),
         );
+
+        _messages = _prepareMessages(updatedMessages);
       });
+
       _showSnackBar(
         e is ChatServiceException ? e.message : 'Could not send the file.',
       );
@@ -917,61 +1635,61 @@ void _ackLatestRead() {
   }
 
   Future<void> _downloadAttachment(ChatMessage message) async {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return;
+    }
+
     final attachment = message.attachment;
     if (attachment == null) return;
 
     final assetId = attachment.assetId.trim();
-    if (assetId.isEmpty || assetId.startsWith('local_file:')) return;
+
+    if (assetId.startsWith('local_file:')) {
+      final path = assetId.replaceFirst('local_file:', '');
+      if (path.trim().isNotEmpty) {
+        await OpenFilex.open(path);
+      }
+      return;
+    }
+
+    if (assetId.isEmpty) return;
 
     try {
       final cachedAsset = await _service.assetCacheDao.getAssetCache(assetId);
+
       if (cachedAsset != null &&
           cachedAsset.localPath != null &&
           cachedAsset.downloadState == 'DOWNLOADED') {
         final localFile = File(cachedAsset.localPath!);
-        if (await localFile.exists()) {
-          _showSnackBar('File is already downloaded.');
+
+        if (await localFile.exists() && await localFile.length() > 0) {
+          if (_attachmentLooksImage(attachment) &&
+              !_inlineImageBytes.containsKey(assetId)) {
+            final bytes = await localFile.readAsBytes();
+            if (mounted) {
+              setState(() => _inlineImageBytes[assetId] = bytes);
+            }
+          }
+
+          await OpenFilex.open(localFile.path);
           return;
         }
       }
 
-      await _service.assetCacheDao.markDownloading(assetId);
+      final downloaded = await _downloadAttachmentFile(message);
 
-      final info = await _service.downloadConversationAsset(
-        conversationId: _chat.id,
-        assetId: assetId,
-        seqId: message.seqId,
-      );
-      final bytes = await _service.fetchPresignedBytes(info.url);
+      if (_attachmentLooksImage(attachment) && mounted) {
+        setState(() => _inlineImageBytes[assetId] = downloaded.bytes);
+      }
 
-      final dir = await getApplicationDocumentsDirectory();
-      final sanitizedFileName = info.fileName.trim().isEmpty
-          ? '$assetId.bin'
-          : info.fileName.trim();
-      final filePath = '${dir.path}/$sanitizedFileName';
-      final file = File(filePath);
-      await file.writeAsBytes(bytes);
-
-      await _service.assetCacheDao.upsertAssetMetadata(
-        AssetCacheRow(
-          assetId: assetId,
-          fileName: info.fileName,
-          mimeType: info.fileType,
-          sizeBytes: info.sizeBytes,
-          fetchedAt: DateTime.now().toUtc().toIso8601String(),
-        ),
-      );
-      await _service.assetCacheDao.markDownloaded(assetId, filePath);
-
-      _showSnackBar(
-        info.fileName.trim().isEmpty
-            ? 'File downloaded.'
-            : 'Downloaded ${info.fileName}.',
-      );
+      await OpenFilex.open(downloaded.localPath);
     } catch (e) {
-      await _service.assetCacheDao.markFailed(assetId);
+      try {
+        await _service.assetCacheDao.markFailed(assetId);
+      } catch (_) {}
+
       _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not download the file.',
+        e is ChatServiceException ? e.message : 'Could not open the file.',
       );
     }
   }
@@ -992,10 +1710,15 @@ void _ackLatestRead() {
 
     try {
       await _audioRecorder.start(
-        const RecordConfig(),
+        const RecordConfig(
+          encoder: AudioEncoder.aacLc,
+          bitRate: 128000,
+          sampleRate: 44100,
+        ),
         path: path,
       );
     } catch (e) {
+      debugPrint('CHAT_DIAG: start recording failed: $e');
       _showSnackBar('Could not start voice recording.');
       return;
     }
@@ -1051,7 +1774,8 @@ void _ackLatestRead() {
 
     try {
       stoppedPath = await _audioRecorder.stop();
-    } catch (_) {
+    } catch (e) {
+      debugPrint('CHAT_DIAG: stop recording failed: $e');
       _showSnackBar('Could not finish voice recording.');
       return;
     }
@@ -1073,27 +1797,60 @@ void _ackLatestRead() {
       return;
     }
 
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+
+    final voiceFile = File(finalPath);
+
+    if (!await voiceFile.exists()) {
+      _showSnackBar('No voice file was created.');
+      return;
+    }
+
+    final length = await voiceFile.length();
+
+    if (length <= 0) {
+      _showSnackBar(
+        'The voice recording is empty. If you are using an emulator, check the emulator microphone input.',
+      );
+      return;
+    }
+
     final safeDuration = durationBeforeStop.inSeconds <= 0
         ? const Duration(seconds: 1)
         : durationBeforeStop;
 
     try {
-      final bytes = await File(finalPath).readAsBytes();
+      final bytes = await voiceFile.readAsBytes();
+
+      if (bytes.isEmpty) {
+        _showSnackBar(
+          'The voice recording is empty. If you are using an emulator, check the emulator microphone input.',
+        );
+        return;
+      }
+
       await _sendAssetMessage(
         bytes: bytes,
         fileName: finalPath.split('/').last,
         mimeType: 'audio/mp4',
         kind: ChatMessageKind.voice,
         duration: safeDuration,
+        localPreviewPath: finalPath,
       );
     } catch (e) {
       _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not send the voice message.',
+        e is ChatServiceException
+            ? e.message
+            : 'Could not send the voice message.',
       );
     }
   }
 
   Future<void> _toggleVoicePlayback(ChatMessage message) async {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return;
+    }
+
     final attachment = message.attachment;
 
     if (attachment == null) return;
@@ -1114,14 +1871,15 @@ void _ackLatestRead() {
 
     setState(() => _playingVoiceMessageLocalId = message.localId);
 
-    final assetId = attachment.assetId;
+    final assetId = attachment.assetId.trim();
 
     if (assetId.startsWith('local_file:')) {
       final path = assetId.replaceFirst('local_file:', '');
 
       try {
-        await _audioPlayer.play(DeviceFileSource(path));
-      } catch (_) {
+        await _playDeviceAudioFile(path);
+      } catch (e) {
+        _showVoicePlaybackFailure(e);
         if (mounted) {
           setState(() => _playingVoiceMessageLocalId = null);
         }
@@ -1129,22 +1887,58 @@ void _ackLatestRead() {
       return;
     }
 
+    if (assetId.isEmpty) {
+      setState(() => _playingVoiceMessageLocalId = null);
+      _showSnackBar('Voice message is still preparing.');
+      return;
+    }
+
     try {
-      final info = await _service.downloadConversationAsset(
-        conversationId: _chat.id,
-        assetId: assetId,
-        seqId: message.seqId,
-      );
-      final bytes = await _service.fetchPresignedBytes(info.url);
-      final dir = await getTemporaryDirectory();
-      final path = '${dir.path}/voice_${message.localId}.m4a';
-      await File(path).writeAsBytes(bytes, flush: true);
-      await _audioPlayer.play(DeviceFileSource(path));
-    } catch (_) {
+      final cached = await _service.assetCacheDao.getAssetCache(assetId);
+      final cachedPath = cached?.localPath;
+
+      if (cachedPath != null && cachedPath.trim().isNotEmpty) {
+        final file = File(cachedPath);
+
+        if (await file.exists() && await file.length() > 0) {
+          await _playDeviceAudioFile(file.path);
+          return;
+        }
+      }
+
+      final downloaded = await _downloadAttachmentFile(message);
+      await _playDeviceAudioFile(downloaded.localPath);
+    } catch (e) {
+      _showVoicePlaybackFailure(e);
       if (mounted) {
         setState(() => _playingVoiceMessageLocalId = null);
       }
     }
+  }
+
+  Future<void> _playDeviceAudioFile(String path) async {
+    final file = File(path);
+
+    if (!await file.exists()) {
+      throw FileSystemException('Voice file does not exist.', path);
+    }
+
+    final length = await file.length();
+
+    if (length <= 0) {
+      throw FileSystemException('Voice file is empty.', path);
+    }
+
+    await _audioPlayer.setVolume(1.0);
+    await _audioPlayer.play(DeviceFileSource(file.path));
+  }
+
+  void _showVoicePlaybackFailure(Object error) {
+    debugPrint('CHAT_DIAG: voice playback failed: $error');
+
+    _showSnackBar(
+      'Could not play voice message. If this only happens on the emulator, check microphone input and speaker output settings.',
+    );
   }
 
   Future<void> _retryMessage(ChatMessage message) async {
@@ -1155,6 +1949,7 @@ void _ackLatestRead() {
     if (index == -1) return;
 
     final assetId = message.attachment?.assetId.trim() ?? '';
+
     if (message.kind != ChatMessageKind.text &&
         (assetId.isEmpty || assetId.startsWith('local_file:'))) {
       _showSnackBar(
@@ -1164,7 +1959,11 @@ void _ackLatestRead() {
     }
 
     setState(() {
-      _messages[index] = message.copyWith(status: ChatMessageStatus.pending);
+      final updatedMessages = List<ChatMessage>.from(_messages);
+      updatedMessages[index] = message.copyWith(
+        status: ChatMessageStatus.pending,
+      );
+      _messages = _prepareMessages(updatedMessages);
     });
 
     debugPrint(
@@ -1175,18 +1974,24 @@ void _ackLatestRead() {
       await _service.sendTextMessage(
         localId: message.localId,
         conversationId: _chat.id,
-        text: message.text ?? '',
-        assetId: assetId.isEmpty || assetId.startsWith('local_file:')
-            ? null
-            : assetId,
+        text: message.kind == ChatMessageKind.voice
+            ? ''
+            : message.text?.trim().isNotEmpty == true
+                ? message.text!
+                : message.attachment?.fileName ?? '',
+        assetId:
+            assetId.isEmpty || assetId.startsWith('local_file:') ? null : assetId,
         repliedToSeqId: message.replyTo?.seqId,
       );
     } catch (e) {
       if (!mounted) return;
+
       setState(() {
-        _messages[index] = _messages[index].copyWith(
+        final updatedMessages = List<ChatMessage>.from(_messages);
+        updatedMessages[index] = updatedMessages[index].copyWith(
           status: ChatMessageStatus.failed,
         );
+        _messages = _prepareMessages(updatedMessages);
       });
     }
   }
@@ -1205,12 +2010,15 @@ void _ackLatestRead() {
     if (pendingOrFailed.isEmpty) return;
 
     setState(() {
-      _messages = _messages.map((message) {
-        if (!pendingOrFailed.any((m) => m.localId == message.localId)) {
-          return message;
-        }
-        return message.copyWith(status: ChatMessageStatus.pending);
-      }).toList();
+      _messages = _prepareMessages(
+        _messages.map((message) {
+          if (!pendingOrFailed.any((m) => m.localId == message.localId)) {
+            return message;
+          }
+
+          return message.copyWith(status: ChatMessageStatus.pending);
+        }).toList(),
+      );
     });
 
     for (final message in pendingOrFailed) {
@@ -1228,7 +2036,11 @@ void _ackLatestRead() {
         await _service.sendTextMessage(
           localId: message.localId,
           conversationId: _chat.id,
-          text: message.text ?? '',
+          text: message.kind == ChatMessageKind.voice
+              ? ''
+              : message.text?.trim().isNotEmpty == true
+                  ? message.text!
+                  : message.attachment?.fileName ?? '',
           assetId: assetId.isEmpty || assetId.startsWith('local_file:')
               ? null
               : assetId,
@@ -1238,12 +2050,15 @@ void _ackLatestRead() {
         debugPrint('[CHAT_DIAG] Retry failed for local_id=${message.localId}: $e');
         if (mounted) {
           setState(() {
-            final idx =
-                _messages.indexWhere((m) => m.localId == message.localId);
+            final updatedMessages = List<ChatMessage>.from(_messages);
+            final idx = updatedMessages.indexWhere(
+              (m) => m.localId == message.localId,
+            );
             if (idx != -1) {
-              _messages[idx] = _messages[idx].copyWith(
+              updatedMessages[idx] = updatedMessages[idx].copyWith(
                 status: ChatMessageStatus.failed,
               );
+              _messages = _prepareMessages(updatedMessages);
             }
           });
         }
@@ -1263,6 +2078,7 @@ void _ackLatestRead() {
     );
 
     if (!mounted) return;
+
     if (deleted == true) {
       Navigator.maybePop(context);
       return;
@@ -1270,8 +2086,11 @@ void _ackLatestRead() {
 
     try {
       final updated = await _service.getConversation(_chat.id);
+
       if (!mounted) return;
+
       setState(() => _chat = updated);
+
       _resolveHeaderName();
       _loadHeaderPhoto();
     } catch (_) {}
@@ -1281,6 +2100,7 @@ void _ackLatestRead() {
     for (final member in _chat.members) {
       if (member.userId == _currentUserId) return member.role;
     }
+
     return ConversationRole.member;
   }
 
@@ -1466,21 +2286,33 @@ void _ackLatestRead() {
           () => GlobalKey(),
         );
 
+        final assetId = message.attachment?.assetId.trim() ?? '';
+
+        final inlineImageBytes = assetId.isNotEmpty
+            ? _inlineImageBytes[assetId] ?? _inlineImageBytes[message.localId]
+            : _inlineImageBytes[message.localId];
+
+        final isReplyJumpHighlighted =
+            message.seqId != null && message.seqId == _replyJumpHighlightedSeqId;
+
         return Container(
           key: key,
           child: ConversationMessageBubble(
             message: message,
-            isHighlighted: highlightedLocalId == message.localId,
+            isHighlighted:
+                highlightedLocalId == message.localId || isReplyJumpHighlighted,
             searchQuery: _searchText,
             onDoubleTap: () => _startReply(message),
             onRetry: () => _retryMessage(message),
             onDeleteMessage: _deleteMessage,
+            onReplyPreviewTap: _jumpToRepliedMessage,
             onDownloadAttachment: () => _downloadAttachment(message),
             onPlayVoice: _toggleVoicePlayback,
             isPlayingVoice: _playingVoiceMessageLocalId == message.localId,
             photo: _senderPhotos[message.senderId],
             readReceiptsEnabled: PrivacySettingsStore.readReceiptsEnabled,
             hideAvatar: message.isMe && PrivacySettingsStore.isAvatarNobody,
+            inlineImageBytes: inlineImageBytes,
           ),
         );
       },
@@ -1569,4 +2401,67 @@ class _HeaderAvatar extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DownloadedAttachmentFile {
+  final WorkspaceAssetDownload info;
+  final Uint8List bytes;
+  final String localPath;
+
+  const _DownloadedAttachmentFile({
+    required this.info,
+    required this.bytes,
+    required this.localPath,
+  });
+}
+
+bool _metadataLooksAudio(String mimeType, String fileName) {
+  final mime = mimeType.toLowerCase().trim();
+  final ext = _extensionOf(fileName);
+
+  if (mime.startsWith('audio/')) return true;
+  if (mime.contains('voice')) return true;
+
+  return const {
+    'm4a',
+    'mp3',
+    'wav',
+    'aac',
+    'ogg',
+    'opus',
+    'flac',
+    'amr',
+  }.contains(ext);
+}
+
+bool _attachmentLooksAudio(ChatAttachment attachment) {
+  return _metadataLooksAudio(attachment.mimeType, attachment.fileName);
+}
+
+bool _attachmentLooksImage(ChatAttachment attachment) {
+  final mime = attachment.mimeType.toLowerCase().trim();
+  final ext = _extensionOf(attachment.fileName);
+
+  if (mime.startsWith('image/')) return true;
+
+  return const {
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+  }.contains(ext);
+}
+
+String _extensionOf(String fileName) {
+  final text = fileName.trim().toLowerCase();
+
+  if (!text.contains('.')) return '';
+
+  final ext = text.split('.').last.trim();
+
+  if (ext.contains('/') || ext.contains('\\')) return '';
+
+  return ext;
 }

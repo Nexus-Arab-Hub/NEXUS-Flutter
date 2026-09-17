@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 
 class ConversationMessageBubble extends StatelessWidget {
+  static const Duration deleteMessageAllowedDuration = Duration(hours: 1);
+
   final ChatMessage message;
   final bool isHighlighted;
   final String searchQuery;
@@ -13,10 +15,17 @@ class ConversationMessageBubble extends StatelessWidget {
   final ValueChanged<ChatMessage>? onDeleteMessage;
   final VoidCallback? onDownloadAttachment;
   final ValueChanged<ChatMessage>? onPlayVoice;
+  final ValueChanged<ChatReplyPreview>? onReplyPreviewTap;
   final bool isPlayingVoice;
   final Uint8List? photo;
   final bool readReceiptsEnabled;
   final bool hideAvatar;
+
+  /// Actual image bytes for inline image rendering.
+  ///
+  /// This is supplied by the screen after resolving the persisted asset_id
+  /// through the documented conversation download flow/cache.
+  final Uint8List? inlineImageBytes;
 
   const ConversationMessageBubble({
     super.key,
@@ -28,10 +37,12 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onDeleteMessage,
     this.onDownloadAttachment,
     this.onPlayVoice,
+    this.onReplyPreviewTap,
     this.isPlayingVoice = false,
     this.photo,
     this.readReceiptsEnabled = true,
     this.hideAvatar = false,
+    this.inlineImageBytes,
   });
 
   @override
@@ -122,13 +133,55 @@ class ConversationMessageBubble extends StatelessWidget {
     );
   }
 
+  bool get _isWithinDeleteWindow {
+    final age = DateTime.now().difference(message.createdAt);
+
+    if (age.isNegative) {
+      return true;
+    }
+
+    return age <= deleteMessageAllowedDuration;
+  }
+
+  bool get _canDeleteMessage {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return false;
+    }
+
+    if (message.seqId == null) {
+      return false;
+    }
+
+    if (onDeleteMessage == null) {
+      return false;
+    }
+
+    return _isWithinDeleteWindow;
+  }
+
+  String? get _deleteDisabledReason {
+    if (message.seqId == null) {
+      return 'Message is not sent yet';
+    }
+
+    if (!_isWithinDeleteWindow) {
+      return 'Delete available for 1 hour after sending';
+    }
+
+    if (onDeleteMessage == null) {
+      return 'Delete unavailable';
+    }
+
+    return null;
+  }
+
   void _showMessageActions(BuildContext context) {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       return;
     }
 
-    final canDeleteWithApi = message.seqId != null;
-    final hasDeleteHandler = onDeleteMessage != null;
+    final canDelete = _canDeleteMessage;
+    final disabledReason = _deleteDisabledReason;
 
     showModalBottomSheet<void>(
       context: context,
@@ -183,34 +236,34 @@ class ConversationMessageBubble extends StatelessWidget {
                     },
                   ),
                 ListTile(
-                  enabled: canDeleteWithApi && hasDeleteHandler,
+                  enabled: canDelete,
                   leading: Icon(
                     Icons.delete_outline_rounded,
-                    color: canDeleteWithApi && hasDeleteHandler
+                    color: canDelete
                         ? kChatAccentColor
                         : const Color(0xFF9AA0A6),
                   ),
                   title: Text(
                     'Delete Message',
                     style: TextStyle(
-                      color: canDeleteWithApi && hasDeleteHandler
+                      color: canDelete
                           ? const Color(0xFF1A1C1E)
                           : const Color(0xFF9AA0A6),
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  subtitle: canDeleteWithApi
+                  subtitle: disabledReason == null
                       ? null
-                      : const Text(
-                          'Message is not sent yet',
-                          style: TextStyle(
+                      : Text(
+                          disabledReason,
+                          style: const TextStyle(
                             color: Color(0xFF7A8086),
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
-                  onTap: canDeleteWithApi && hasDeleteHandler
+                  onTap: canDelete
                       ? () {
                           Navigator.pop(sheetContext);
                           onDeleteMessage!.call(message);
@@ -277,24 +330,47 @@ class ConversationMessageBubble extends StatelessWidget {
         _BubbleReplyPreview(
           reply: message.replyTo!,
           isMe: message.isMe,
+          onTap: onReplyPreviewTap == null
+              ? null
+              : () => onReplyPreviewTap!.call(message.replyTo!),
         ),
       );
       children.add(const SizedBox(height: 8));
     }
 
-    if (message.kind == ChatMessageKind.voice) {
+    final attachment = message.attachment;
+
+    if (message.kind == ChatMessageKind.voice ||
+        (attachment != null && _isVoiceOrAudioAttachment(attachment))) {
       children.add(
         _VoiceMessageContent(
           message: message,
           isPlaying: isPlayingVoice,
-          onTap: () => onPlayVoice?.call(message),
+          onTap: onPlayVoice == null ? null : () => onPlayVoice!.call(message),
+        ),
+      );
+    } else if (attachment != null && _isImageAttachment(attachment)) {
+      children.add(
+        _ImageAttachmentContent(
+          attachment: attachment,
+          imageBytes: inlineImageBytes,
+          isMe: message.isMe,
+          onTap: onDownloadAttachment,
+        ),
+      );
+    } else if (attachment != null && _isDocumentAttachment(attachment)) {
+      children.add(
+        _DocumentAttachmentCard(
+          attachment: attachment,
+          isMe: message.isMe,
+          onOpen: onDownloadAttachment,
         ),
       );
     } else if (message.kind == ChatMessageKind.attachment &&
-        message.attachment != null) {
+        attachment != null) {
       children.add(
         _AttachmentCard(
-          attachment: message.attachment!,
+          attachment: attachment,
           isMe: message.isMe,
           onDownload: onDownloadAttachment,
         ),
@@ -317,14 +393,14 @@ class ConversationMessageBubble extends StatelessWidget {
         );
       }
 
-      if (message.attachment != null) {
+      if (attachment != null) {
         if (children.isNotEmpty) {
           children.add(const SizedBox(height: 9));
         }
 
         children.add(
           _AssetInlineChip(
-            attachment: message.attachment!,
+            attachment: attachment,
             onDownload: onDownloadAttachment,
           ),
         );
@@ -657,15 +733,19 @@ class _DeletedMessageContent extends StatelessWidget {
 class _BubbleReplyPreview extends StatelessWidget {
   final ChatReplyPreview reply;
   final bool isMe;
+  final VoidCallback? onTap;
 
   const _BubbleReplyPreview({
     required this.reply,
     required this.isMe,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final canNavigate = onTap != null && reply.seqId != null;
+
+    final content = Container(
       constraints: const BoxConstraints(minWidth: 160),
       padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
       decoration: BoxDecoration(
@@ -684,7 +764,9 @@ class _BubbleReplyPreview extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            reply.senderName,
+            reply.senderName.trim().isEmpty
+                ? 'Replied message'
+                : reply.senderName,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
@@ -706,6 +788,20 @@ class _BubbleReplyPreview extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+
+    if (!canNavigate) {
+      return content;
+    }
+
+    return Semantics(
+      button: true,
+      label: 'Jump to replied message',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: content,
       ),
     );
   }
@@ -775,6 +871,240 @@ class _HighlightedMessageText extends StatelessWidget {
   }
 }
 
+class _ImageAttachmentContent extends StatelessWidget {
+  final ChatAttachment attachment;
+  final Uint8List? imageBytes;
+  final bool isMe;
+  final VoidCallback? onTap;
+
+  const _ImageAttachmentContent({
+    required this.attachment,
+    required this.imageBytes,
+    required this.isMe,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isUploading = attachment.uploadState == ChatUploadState.uploading;
+    final isFailed = attachment.uploadState == ChatUploadState.failed;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(
+            minWidth: 170,
+            maxWidth: 240,
+            minHeight: 120,
+            maxHeight: 300,
+          ),
+          color: isMe ? const Color(0xFFD0E0E8) : const Color(0xFFE6E6E9),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (imageBytes != null && imageBytes!.isNotEmpty)
+                Flexible(
+                  child: Image.memory(
+                    imageBytes!,
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stackTrace) {
+                      return _ImagePlaceholder(
+                        isUploading: isUploading,
+                        isFailed: isFailed,
+                        fileName: attachment.fileName,
+                      );
+                    },
+                  ),
+                )
+              else
+                _ImagePlaceholder(
+                  isUploading: isUploading,
+                  isFailed: isFailed,
+                  fileName: attachment.fileName,
+                ),
+              if (isUploading || isFailed)
+                _AttachmentProgressLine(
+                  isUploading: isUploading,
+                  isFailed: isFailed,
+                  progress: attachment.uploadProgress,
+                  failedLabel: 'Image upload failed',
+                  uploadingLabel: 'Uploading image...',
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ImagePlaceholder extends StatelessWidget {
+  final bool isUploading;
+  final bool isFailed;
+  final String fileName;
+
+  const _ImagePlaceholder({
+    required this.isUploading,
+    required this.isFailed,
+    required this.fileName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final label = isFailed
+        ? 'Image unavailable'
+        : isUploading
+            ? 'Preparing image...'
+            : 'Tap to load image';
+
+    return SizedBox(
+      width: 220,
+      height: 145,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            isFailed ? Icons.broken_image_outlined : Icons.image_outlined,
+            color: isFailed ? kChatAccentColor : const Color(0xFF5E6970),
+            size: 34,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: isFailed ? kChatAccentColor : const Color(0xFF4E5960),
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          if (fileName.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                fileName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFF68737A),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DocumentAttachmentCard extends StatelessWidget {
+  final ChatAttachment attachment;
+  final bool isMe;
+  final VoidCallback? onOpen;
+
+  const _DocumentAttachmentCard({
+    required this.attachment,
+    required this.isMe,
+    this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isUploading = attachment.uploadState == ChatUploadState.uploading;
+    final isFailed = attachment.uploadState == ChatUploadState.failed;
+    final isPdf = _isPdfAttachment(attachment);
+
+    return InkWell(
+      onTap: onOpen,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: 220,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: isMe ? const Color(0xFFD0E0E8) : const Color(0xFFE6E6E9),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: isPdf
+                        ? const Color(0xFFFFE7EA)
+                        : const Color(0xFFEAF3F7),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Icon(
+                    isPdf
+                        ? Icons.picture_as_pdf_rounded
+                        : Icons.insert_drive_file_outlined,
+                    color: isPdf ? kChatAccentColor : const Color(0xFF4A555B),
+                    size: 23,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _displayAttachmentName(attachment),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF344047),
+                          fontSize: 12.5,
+                          height: 1.2,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        _documentMetaLabel(attachment),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF68737A),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(
+                  Icons.open_in_new_rounded,
+                  color: Color(0xFF4C555B),
+                  size: 17,
+                ),
+              ],
+            ),
+            if (isUploading || isFailed)
+              _AttachmentProgressLine(
+                isUploading: isUploading,
+                isFailed: isFailed,
+                progress: attachment.uploadProgress,
+                failedLabel: 'Document upload failed',
+                uploadingLabel: 'Uploading document...',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AssetInlineChip extends StatelessWidget {
   final ChatAttachment attachment;
   final VoidCallback? onDownload;
@@ -788,7 +1118,7 @@ class _AssetInlineChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final assetLabel = attachment.assetId.isNotEmpty
         ? '[Asset: #${attachment.assetId}]'
-        : attachment.fileName;
+        : _displayAttachmentName(attachment);
 
     return InkWell(
       onTap: onDownload,
@@ -873,7 +1203,7 @@ class _AttachmentCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    attachment.fileName,
+                    _displayAttachmentName(attachment),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -899,31 +1229,70 @@ class _AttachmentCard extends StatelessWidget {
                 ),
               ),
             ],
-            if (isUploading || isFailed) ...[
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: isUploading ? attachment.uploadProgress : 0,
-                  minHeight: 4,
-                  backgroundColor: const Color(0xFFB9C4CA),
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                    isFailed ? kChatAccentColor : const Color(0xFF61747C),
-                  ),
-                ),
+            if (isUploading || isFailed)
+              _AttachmentProgressLine(
+                isUploading: isUploading,
+                isFailed: isFailed,
+                progress: attachment.uploadProgress,
+                failedLabel: 'Upload failed',
+                uploadingLabel: 'Uploading...',
               ),
-              const SizedBox(height: 5),
-              Text(
-                isFailed ? 'Upload failed' : 'Uploading...',
-                style: TextStyle(
-                  color: isFailed ? kChatAccentColor : const Color(0xFF68737A),
-                  fontSize: 10.5,
-                  fontWeight: isFailed ? FontWeight.w800 : FontWeight.w500,
-                ),
-              ),
-            ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AttachmentProgressLine extends StatelessWidget {
+  final bool isUploading;
+  final bool isFailed;
+  final double progress;
+  final String uploadingLabel;
+  final String failedLabel;
+
+  const _AttachmentProgressLine({
+    required this.isUploading,
+    required this.isFailed,
+    required this.progress,
+    required this.uploadingLabel,
+    required this.failedLabel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final safeProgress = progress.clamp(0.0, 1.0).toDouble();
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: isFailed
+                  ? 0
+                  : safeProgress > 0
+                      ? safeProgress
+                      : null,
+              minHeight: 4,
+              backgroundColor: const Color(0xFFB9C4CA),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                isFailed ? kChatAccentColor : const Color(0xFF61747C),
+              ),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            isFailed ? failedLabel : uploadingLabel,
+            style: TextStyle(
+              color: isFailed ? kChatAccentColor : const Color(0xFF68737A),
+              fontSize: 10.5,
+              fontWeight: isFailed ? FontWeight.w800 : FontWeight.w600,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -932,7 +1301,7 @@ class _AttachmentCard extends StatelessWidget {
 class _VoiceMessageContent extends StatelessWidget {
   final ChatMessage message;
   final bool isPlaying;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   const _VoiceMessageContent({
     required this.message,
@@ -948,6 +1317,7 @@ class _VoiceMessageContent extends StatelessWidget {
     final uploadState = attachment?.uploadState ?? ChatUploadState.none;
     final isUploading = uploadState == ChatUploadState.uploading;
     final isFailed = uploadState == ChatUploadState.failed;
+    final canPlay = !isUploading && !isFailed && onTap != null;
 
     final progress =
         (attachment?.uploadProgress ?? 0).clamp(0.0, 1.0).toDouble();
@@ -961,11 +1331,11 @@ class _VoiceMessageContent extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             InkWell(
-              onTap: onTap,
+              onTap: canPlay ? onTap : null,
               borderRadius: BorderRadius.circular(18),
               child: Icon(
                 isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
-                color: kChatAccentColor,
+                color: canPlay ? kChatAccentColor : const Color(0xFF9AA0A6),
                 size: 32,
               ),
             ),
@@ -979,7 +1349,9 @@ class _VoiceMessageContent extends StatelessWidget {
                     height: height,
                     margin: const EdgeInsets.symmetric(horizontal: 1.5),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF67727A),
+                      color: canPlay
+                          ? const Color(0xFF67727A)
+                          : const Color(0xFFA8ADB2),
                       borderRadius: BorderRadius.circular(3),
                     ),
                   ),
@@ -988,8 +1360,10 @@ class _VoiceMessageContent extends StatelessWidget {
             const SizedBox(width: 10),
             Text(
               durationLabel,
-              style: const TextStyle(
-                color: Color(0xFF4E5960),
+              style: TextStyle(
+                color: canPlay
+                    ? const Color(0xFF4E5960)
+                    : const Color(0xFF9AA0A6),
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
               ),
@@ -1045,4 +1419,135 @@ String _formatTimestamp(DateTime timestamp, bool isLocalOnly) {
   final hour12 = hour % 12 == 0 ? 12 : hour % 12;
 
   return '$hour12:$minute $period';
+}
+
+bool _isImageAttachment(ChatAttachment attachment) {
+  final mime = attachment.mimeType.toLowerCase().trim();
+  final ext = _extensionOf(attachment.fileName);
+
+  if (mime.startsWith('image/')) return true;
+
+  return const {
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+  }.contains(ext);
+}
+
+bool _isPdfAttachment(ChatAttachment attachment) {
+  final mime = attachment.mimeType.toLowerCase().trim();
+  final ext = _extensionOf(attachment.fileName);
+
+  return mime == 'application/pdf' || ext == 'pdf';
+}
+
+bool _isDocumentAttachment(ChatAttachment attachment) {
+  if (_isPdfAttachment(attachment)) return true;
+
+  final mime = attachment.mimeType.toLowerCase().trim();
+  final ext = _extensionOf(attachment.fileName);
+
+  if (mime.contains('wordprocessingml')) return true;
+  if (mime.contains('spreadsheetml')) return true;
+  if (mime.contains('presentationml')) return true;
+  if (mime == 'application/msword') return true;
+  if (mime == 'application/vnd.ms-excel') return true;
+  if (mime == 'application/vnd.ms-powerpoint') return true;
+  if (mime.startsWith('text/')) return true;
+
+  return const {
+    'doc',
+    'docx',
+    'xls',
+    'xlsx',
+    'ppt',
+    'pptx',
+    'txt',
+    'csv',
+    'md',
+    'json',
+    'xml',
+    'html',
+    'css',
+    'js',
+    'ts',
+    'py',
+    'go',
+    'java',
+    'c',
+    'cpp',
+    'cs',
+    'rb',
+    'php',
+    'sql',
+    'zip',
+    'tar',
+    'gz',
+  }.contains(ext);
+}
+
+bool _isVoiceOrAudioAttachment(ChatAttachment attachment) {
+  final mime = attachment.mimeType.toLowerCase().trim();
+  final ext = _extensionOf(attachment.fileName);
+
+  if (mime.startsWith('audio/')) return true;
+  if (mime.contains('voice')) return true;
+
+  return const {
+    'm4a',
+    'mp3',
+    'wav',
+    'aac',
+    'ogg',
+    'opus',
+    'flac',
+    'amr',
+  }.contains(ext);
+}
+
+String _extensionOf(String fileName) {
+  final text = fileName.trim().toLowerCase();
+
+  if (!text.contains('.')) return '';
+
+  final ext = text.split('.').last.trim();
+
+  if (ext.contains('/') || ext.contains('\\')) return '';
+
+  return ext;
+}
+
+String _displayAttachmentName(ChatAttachment attachment) {
+  final name = attachment.fileName.trim();
+
+  if (name.isNotEmpty && name != attachment.assetId) {
+    return name;
+  }
+
+  final assetId = attachment.assetId.trim();
+
+  if (assetId.isNotEmpty) {
+    return assetId;
+  }
+
+  return 'Attachment';
+}
+
+String _documentMetaLabel(ChatAttachment attachment) {
+  final parts = <String>[];
+
+  if (_isPdfAttachment(attachment)) {
+    parts.add('PDF');
+  } else {
+    parts.add('Document');
+  }
+
+  if (attachment.readableSize.isNotEmpty) {
+    parts.add(attachment.readableSize);
+  }
+
+  return parts.join(' • ');
 }

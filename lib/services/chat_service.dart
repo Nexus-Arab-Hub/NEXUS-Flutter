@@ -11,17 +11,18 @@ import '../local_storage/daos/conversation_members_dao.dart';
 import '../local_storage/daos/conversations_dao.dart';
 import '../local_storage/daos/messages_dao.dart';
 import '../local_storage/daos/users_dao.dart';
+import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../local_storage/models/user_row.dart';
 import '../models/chat_models.dart';
 import '../models/workspace_model.dart';
+import 'auth_service.dart';
 import 'token_storage.dart';
 import 'workspace_service.dart';
-import 'auth_service.dart';
-
 
 const String frameTypeSendMessage = 'SEND_MESSAGE';
-// Alias to keep backward compatibility with PascalCase usage
+
+// Alias to keep backward compatibility with PascalCase usage.
 // ignore: constant_identifier_names
 const String FrameTypeSendMessage = frameTypeSendMessage;
 
@@ -41,6 +42,24 @@ class ChatService {
   static const String baseUrl = WorkspaceService.baseUrl;
   static const String wsUrl = 'ws://10.0.2.2:8081/ws';
 
+  /// Client-side delete window requested by product.
+  ///
+  /// The provided Messaging/WebSocket docs only define DELETE_MESSAGE as a
+  /// frame containing conversation_id + seq_id; they do not document a server
+  /// time limit. The app enforces the one-hour limit before sending that frame.
+  static const Duration messageDeletionWindow = Duration(hours: 1);
+
+  /// Shared unread-dot state for the app shell / bottom navigation.
+  ///
+  /// It intentionally stores a boolean only: the UI should show a small red dot
+  /// on the Chat icon when at least one conversation has unread incoming
+  /// messages, not a numeric badge.
+  static final ValueNotifier<bool> unreadChatIndicatorNotifier =
+      ValueNotifier<bool>(false);
+
+  static ValueListenable<bool> get unreadChatIndicatorListenable =>
+      unreadChatIndicatorNotifier;
+
   final http.Client _client;
   final TokenStorage _tokenStorage = TokenStorage();
   final WorkspaceService _workspace;
@@ -53,43 +72,111 @@ class ChatService {
 
   WebSocket? _socket;
   StreamSubscription? _socketSub;
+
   final StreamController<Map<String, dynamic>> _frames =
       StreamController<Map<String, dynamic>>.broadcast();
 
   Completer<Map<String, dynamic>>? _pendingSync;
-  int _activeSyncCount = 0; // Diagnostic overlap counter
-  bool _isSyncing = false; // Prevent overlapping sync calls
-  String? _lastSentLocalId; // Last sent local ID for ACK matching diagnostics
+  int _activeSyncCount = 0;
+  bool _isSyncing = false;
+  String? _lastSentLocalId;
 
-  // Cumulative, so only the highest seqId per conversation needs to be
-  // retained. Populated when an ACK_DELIVERY/ACK_READ cannot be sent
-  // immediately (socket not connected at that instant), and flushed as
-  // soon as the connection is re-established. Without this, a delivery/
-  // read event that genuinely happened locally could be silently lost
-  // forever if the socket was mid-reconnect at that moment — leaving the
-  // sender stuck showing a single checkmark even though the recipient
-  // has the message.
   final Map<String, int> _pendingDeliveryAcks = {};
   final Map<String, int> _pendingReadAcks = {};
+  final Map<String, Set<int>> _pendingDeleteAcks = {};
 
-  // Highest delivery and read sequence watermarks received from the server
-  // per conversation for other members' receipts of OUR messages.
-  // Used to reconcile the race where MESSAGE_DELIVERED or MESSAGE_READ
-  // arrives before SEND_ACK confirms the local message's seq_id.
   static final Map<String, int> _deliveredWatermarks = {};
   static final Map<String, int> _readWatermarks = {};
 
-  int? getDeliveredWatermark(String conversationId) =>
-      _deliveredWatermarks[conversationId];
-  int? getReadWatermark(String conversationId) =>
-      _readWatermarks[conversationId];
+  ChatService({
+    http.Client? client,
+    WorkspaceService? workspace,
+    ConversationsDao? conversationsDao,
+    ConversationMembersDao? membersDao,
+    MessagesDao? messagesDao,
+    UsersDao? usersDao,
+    AssetCacheDao? assetCacheDao,
+  })  : _client = client ?? http.Client(),
+        _workspace = workspace ?? WorkspaceService(),
+        _conversationsDao = conversationsDao ?? const ConversationsDao(),
+        _membersDao = membersDao ?? const ConversationMembersDao(),
+        _messagesDao = messagesDao ?? const MessagesDao(),
+        _usersDao = usersDao ?? const UsersDao(),
+        _assetCacheDao = assetCacheDao ?? const AssetCacheDao();
 
-  // DELETE_ACK is NOT cumulative the way ACK_DELIVERY/ACK_READ are: per
-  // spec 4.5.4 the backend clears one pending tombstone per seq_id, so
-  // collapsing this queue to the highest seq_id would silently drop the
-  // others and leave those tombstones retransmitting forever. Hence a
-  // Set of seq_ids per conversation instead of a single int.
-  final Map<String, Set<int>> _pendingDeleteAcks = {};
+  Stream<Map<String, dynamic>> get frames => _frames.stream;
+
+  bool get isConnected =>
+      _socket != null && _socket!.readyState == WebSocket.open;
+
+  ConversationsDao get conversationsDao => _conversationsDao;
+  ConversationMembersDao get membersDao => _membersDao;
+  MessagesDao get messagesDao => _messagesDao;
+  UsersDao get usersDao => _usersDao;
+  AssetCacheDao get assetCacheDao => _assetCacheDao;
+
+  ValueListenable<bool> get unreadIndicatorListenable =>
+      unreadChatIndicatorNotifier;
+
+  int? getDeliveredWatermark(String conversationId) {
+    return _deliveredWatermarks[conversationId];
+  }
+
+  int? getReadWatermark(String conversationId) {
+    return _readWatermarks[conversationId];
+  }
+
+  static String? _cachedUserId;
+
+  static void clearAllCachedIdentities() {
+    _cachedUserId = null;
+    _deliveredWatermarks.clear();
+    _readWatermarks.clear();
+    unreadChatIndicatorNotifier.value = false;
+    debugPrint('CHAT_DIAG: Stored identities, watermarks, and unread state cleared');
+  }
+
+  static bool isWithinMessageDeletionWindow(
+    DateTime sentAt, {
+    DateTime? now,
+  }) {
+    final age = (now ?? DateTime.now()).difference(sentAt);
+    return age.isNegative || age <= messageDeletionWindow;
+  }
+
+  static bool canRequestMessageDeletionFromClient(ChatMessage message) {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return false;
+    }
+
+    if (message.seqId == null) {
+      return false;
+    }
+
+    return isWithinMessageDeletionWindow(message.createdAt);
+  }
+
+  static String deleteMessageUnavailableReason(ChatMessage message) {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return 'This message was already deleted.';
+    }
+
+    if (message.seqId == null) {
+      return 'Only sent messages can be deleted after the server assigns a sequence id.';
+    }
+
+    if (!isWithinMessageDeletionWindow(message.createdAt)) {
+      return 'Messages can only be deleted within 1 hour of sending.';
+    }
+
+    return '';
+  }
+
+  static void _setUnreadIndicator(bool value) {
+    if (unreadChatIndicatorNotifier.value != value) {
+      unreadChatIndicatorNotifier.value = value;
+    }
+  }
 
   void _queueAck(Map<String, int> queue, String conversationId, int seqId) {
     final current = queue[conversationId];
@@ -136,6 +223,7 @@ class ChatService {
     if (_pendingDeleteAcks.isNotEmpty) {
       final queued = Map<String, Set<int>>.from(_pendingDeleteAcks);
       _pendingDeleteAcks.clear();
+
       for (final entry in queued.entries) {
         for (final seqId in entry.value) {
           debugPrint(
@@ -151,74 +239,10 @@ class ChatService {
     }
   }
 
-  ChatService({
-    http.Client? client,
-    WorkspaceService? workspace,
-    ConversationsDao? conversationsDao,
-    ConversationMembersDao? membersDao,
-    MessagesDao? messagesDao,
-    UsersDao? usersDao,
-    AssetCacheDao? assetCacheDao,
-  })  : _client = client ?? http.Client(),
-        _workspace = workspace ?? WorkspaceService(),
-        _conversationsDao = conversationsDao ?? const ConversationsDao(),
-        _membersDao = membersDao ?? const ConversationMembersDao(),
-        _messagesDao = messagesDao ?? const MessagesDao(),
-        _usersDao = usersDao ?? const UsersDao(),
-        _assetCacheDao = assetCacheDao ?? AssetCacheDao();
-
-  Stream<Map<String, dynamic>> get frames => _frames.stream;
-
-  bool get isConnected =>
-      _socket != null && _socket!.readyState == WebSocket.open;
-
-  ConversationsDao get conversationsDao => _conversationsDao;
-  ConversationMembersDao get membersDao => _membersDao;
-  MessagesDao get messagesDao => _messagesDao;
-  UsersDao get usersDao => _usersDao;
-  AssetCacheDao get assetCacheDao => _assetCacheDao;
-
-  /// Last identity successfully resolved from the access token. Used ONLY
-  /// as a fallback while the token is momentarily unavailable — never as
-  /// the primary source. See [getCurrentUserId].
-  static String? _cachedUserId;
-
-  /// Explicitly clears all cached identities and watermarks (e.g. on logout).
-  static void clearAllCachedIdentities() {
-    _cachedUserId = null;
-    _deliveredWatermarks.clear();
-    _readWatermarks.clear();
-    debugPrint('CHAT_DIAG: Stored identities and watermarks cleared');
-  }
-
-  /// Resolves the current user id from the ACCESS TOKEN CURRENTLY IN
-  /// STORAGE, which is by construction the same identity the backend
-  /// authenticates this device's REST calls and WebSocket with.
-  ///
-  /// This must be re-derived on every call rather than pinned for the
-  /// object's lifetime. A ChatService instance is created per screen and
-  /// is not disposed on logout, so a previously cached id can outlive the
-  /// session that produced it. When a different user then logs in on the
-  /// same device, a pinned id makes this method report the PREVIOUS
-  /// user's identity while the socket is authenticated as the new one.
-  /// Every receipt update is filtered by `sender_id = currentUserId`
-  /// (MessagesDao.markMessagesDelivered/markMessagesRead), so a mismatched
-  /// id silently matches zero rows and MESSAGE_DELIVERED / MESSAGE_READ
-  /// stop advancing the message status entirely — the message is stuck at
-  /// SENT forever. It also inverts `isMe`, causing this device to treat
-  /// its own messages as incoming (persisting them as DELIVERED and
-  /// sending spurious ACK_DELIVERY/ACK_READ for them) while failing to
-  /// ack the other party's real messages.
-  ///
-  /// The cache is still consulted, but only as a FALLBACK when the token
-  /// cannot be read/decoded right now. That preserves the original
-  /// protection against a transient token-refresh window briefly yielding
-  /// null/empty, without letting a stale identity survive a user switch.
   Future<String?> getCurrentUserId() async {
     final resolved = await _workspace.getCurrentUserId();
 
     if (resolved == null || resolved.isEmpty) {
-      // Check if user is genuinely logged out (no access token in storage)
       final token = await TokenStorage().getAccessToken();
       if (token == null || token.isEmpty) {
         if (_cachedUserId != null) {
@@ -228,8 +252,6 @@ class ChatService {
         return null;
       }
 
-      // Token exists in storage but is momentarily unreadable (e.g. mid-refresh).
-      // Fall back to the last known good identity rather than reporting "no user".
       final cached = _cachedUserId;
       if (cached != null && cached.isNotEmpty) {
         debugPrint(
@@ -247,6 +269,7 @@ class ChatService {
         '— adopting the identity of the current access token',
       );
     }
+
     _cachedUserId = resolved;
     return resolved;
   }
@@ -263,7 +286,6 @@ class ChatService {
     return _workspace.fetchUserAvatarBytes(userId);
   }
 
-  /// GET /api/v1/users/{id} — with local SQLite cache check first.
   Future<List<ChatMember>> enrichMembers(List<ChatMember> members) async {
     final result = <ChatMember>[];
 
@@ -306,6 +328,7 @@ class ChatService {
             .timeout(const Duration(seconds: 15));
 
         _debugResponse('GET USER ${member.userId}', response);
+
         if (response.statusCode < 200 || response.statusCode >= 300) {
           if (cachedUser != null) {
             result.add(
@@ -324,23 +347,21 @@ class ChatService {
 
         final decoded = _decodeMap(response);
         final nested = decoded['user'];
-        final map = nested is Map
-            ? Map<String, dynamic>.from(nested)
-            : decoded;
+        final map = nested is Map ? Map<String, dynamic>.from(nested) : decoded;
 
         final username = (map['username'] ?? member.username).toString().trim();
-        final display = (map['display_name'] ??
-                map['displayName'] ??
-                member.displayName)
-            .toString()
-            .trim();
+
+        final display =
+            (map['display_name'] ?? map['displayName'] ?? member.displayName)
+                .toString()
+                .trim();
+
         final email = (map['email'] ?? member.email).toString().trim();
-        final bio = (map['bio'] ??
-                map['about'] ??
-                map['description'] ??
-                member.bio)
-            .toString()
-            .trim();
+
+        final bio =
+            (map['bio'] ?? map['about'] ?? map['description'] ?? member.bio)
+                .toString()
+                .trim();
 
         await _usersDao.upsertUser(
           UserRow(
@@ -363,6 +384,7 @@ class ChatService {
         );
       } catch (e) {
         debugPrint('ENRICH MEMBER ${member.userId} ERROR: $e');
+
         if (cachedUser != null) {
           result.add(
             member.copyWith(
@@ -387,6 +409,149 @@ class ChatService {
     return _wsPayload(frame);
   }
 
+  Future<void> _cacheAssetMetadata({
+    required String assetId,
+    String fileName = '',
+    String mimeType = '',
+    int sizeBytes = 0,
+  }) async {
+    final id = assetId.trim();
+    if (id.isEmpty) return;
+
+    try {
+      await _assetCacheDao.upsertAssetMetadata(
+        AssetCacheRow(
+          assetId: id,
+          fileName: fileName.trim().isEmpty ? null : fileName.trim(),
+          mimeType: mimeType.trim().isEmpty ? null : mimeType.trim(),
+          sizeBytes: sizeBytes > 0 ? sizeBytes : null,
+          fetchedAt: DateTime.now().toUtc().toIso8601String(),
+        ),
+      );
+    } catch (e) {
+      debugPrint('CACHE CHAT ASSET METADATA ERROR: $e');
+    }
+  }
+
+  Future<List<ChatMessage>> hydrateMessagesWithAttachmentMetadata(
+    List<ChatMessage> messages, {
+    bool resolveMissingMetadata = true,
+  }) async {
+    final hydrated = <ChatMessage>[];
+
+    for (final message in messages) {
+      hydrated.add(
+        await hydrateMessageWithAttachmentMetadata(
+          message,
+          resolveMissingMetadata: resolveMissingMetadata,
+        ),
+      );
+    }
+
+    return hydrated;
+  }
+
+  Future<ChatMessage> hydrateMessageWithAttachmentMetadata(
+    ChatMessage message, {
+    bool resolveMissingMetadata = true,
+  }) async {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return message.copyWith(kind: ChatMessageKind.deleted, isDeleted: true);
+    }
+
+    final attachment = message.attachment;
+    if (attachment == null) return message;
+
+    final assetId = attachment.assetId.trim();
+    if (assetId.isEmpty || assetId.startsWith('local_file:')) return message;
+
+    String fileName = attachment.fileName.trim();
+    String mimeType = attachment.mimeType.trim();
+    int sizeBytes = attachment.sizeBytes;
+
+    AssetCacheRow? cached;
+
+    try {
+      cached = await _assetCacheDao.getAssetCache(assetId);
+    } catch (e) {
+      debugPrint('GET CHAT ASSET CACHE ERROR: $e');
+    }
+
+    final cachedFileName = cached?.fileName?.trim() ?? '';
+    final cachedMimeType = cached?.mimeType?.trim() ?? '';
+    final cachedSizeBytes = cached?.sizeBytes ?? 0;
+
+    if (cachedFileName.isNotEmpty) {
+      fileName = cachedFileName;
+    }
+
+    if (cachedMimeType.isNotEmpty) {
+      mimeType = cachedMimeType;
+    }
+
+    if (cachedSizeBytes > 0) {
+      sizeBytes = cachedSizeBytes;
+    }
+
+    final textFileName = (message.text ?? '').trim();
+    if ((fileName.isEmpty || fileName == assetId) && textFileName.isNotEmpty) {
+      fileName = textFileName;
+    }
+
+    final missingMetadata =
+        fileName.isEmpty || fileName == assetId || mimeType.isEmpty;
+
+    if (resolveMissingMetadata && missingMetadata && message.seqId != null) {
+      try {
+        final info = await downloadConversationAsset(
+          conversationId: message.conversationId,
+          assetId: assetId,
+          seqId: message.seqId,
+        );
+
+        if (info.fileName.trim().isNotEmpty) {
+          fileName = info.fileName.trim();
+        }
+
+        if (info.fileType.trim().isNotEmpty) {
+          mimeType = info.fileType.trim();
+        }
+
+        if (info.sizeBytes > 0) {
+          sizeBytes = info.sizeBytes;
+        }
+      } catch (e) {
+        debugPrint('HYDRATE CHAT ASSET METADATA ERROR: $e');
+      }
+    }
+
+    if (fileName.isEmpty) {
+      fileName = assetId;
+    }
+
+    final hydratedAttachment = attachment.copyWith(
+      fileName: fileName,
+      mimeType: mimeType,
+      sizeBytes: sizeBytes,
+      uploadState: attachment.uploadState == ChatUploadState.uploading
+          ? ChatUploadState.uploading
+          : ChatUploadState.uploaded,
+      uploadProgress: attachment.uploadState == ChatUploadState.uploading
+          ? attachment.uploadProgress
+          : 1,
+    );
+
+    final kind = message.kind == ChatMessageKind.voice ||
+            _metadataLooksAudio(mimeType, fileName)
+        ? ChatMessageKind.voice
+        : parseChatMessageKind(null, attachment: hydratedAttachment);
+
+    return message.copyWith(
+      attachment: hydratedAttachment,
+      kind: kind,
+    );
+  }
+
   // ============================================================
   // CHAT ASSETS
   // POST /api/v1/conversations/upload
@@ -404,13 +569,13 @@ class ChatService {
     if (conversationId.trim().isEmpty) {
       throw ChatServiceException('Conversation id is missing.');
     }
+
     if (bytes.isEmpty) {
       throw ChatServiceException('The file is empty.');
     }
 
-    final mime = mimeType.trim().isEmpty
-        ? 'application/octet-stream'
-        : mimeType.trim();
+    final mime =
+        mimeType.trim().isEmpty ? 'application/octet-stream' : mimeType.trim();
     final name = fileName.trim().isEmpty ? 'file' : fileName.trim();
 
     try {
@@ -434,9 +599,7 @@ class ChatService {
 
       final decoded = _decodeMap(response);
       final nested = decoded['asset'];
-      final map = nested is Map
-          ? Map<String, dynamic>.from(nested)
-          : decoded;
+      final map = nested is Map ? Map<String, dynamic>.from(nested) : decoded;
 
       final assetId = (map['asset_id'] ??
               map['assetId'] ??
@@ -445,6 +608,7 @@ class ChatService {
               '')
           .toString()
           .trim();
+
       final uploadUrl = (map['upload_url'] ??
               map['uploadUrl'] ??
               decoded['upload_url'] ??
@@ -461,6 +625,13 @@ class ChatService {
         uploadUrl: uploadUrl,
         mimeType: mime,
         bytes: bytes,
+      );
+
+      await _cacheAssetMetadata(
+        assetId: assetId,
+        fileName: name,
+        mimeType: mime,
+        sizeBytes: bytes.length,
       );
 
       return ChatAttachment(
@@ -501,7 +672,7 @@ class ChatService {
             body: jsonEncode({
               'asset_id': assetId.trim(),
               'conversation_id': conversationId.trim(),
-              'seq_id': ?seqId,
+              if (seqId != null) 'seq_id': seqId,
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -522,11 +693,12 @@ class ChatService {
               '')
           .toString()
           .trim();
+
       if (url.isEmpty) {
         throw ChatServiceException('The server did not return a download URL.');
       }
 
-      return WorkspaceAssetDownload(
+      final info = WorkspaceAssetDownload(
         assetId: (decoded['asset_id'] ??
                 decoded['assetId'] ??
                 nestedMap['asset_id'] ??
@@ -552,6 +724,15 @@ class ChatService {
               nestedMap['size_bytes'],
         ),
       );
+
+      await _cacheAssetMetadata(
+        assetId: info.assetId.isNotEmpty ? info.assetId : assetId.trim(),
+        fileName: info.fileName,
+        mimeType: info.fileType,
+        sizeBytes: info.sizeBytes,
+      );
+
+      return info;
     } on ChatServiceException {
       rethrow;
     } on WorkspaceServiceException catch (e) {
@@ -663,8 +844,6 @@ class ChatService {
       };
     }
 
-    // Direct chats are identified by members, not a custom title.
-    // Group chats send title/description. Direct omits them first.
     final bodies = <Map<String, dynamic>>[
       buildBody(
         typeKey: 'conversation_type',
@@ -732,9 +911,7 @@ class ChatService {
     try {
       final decoded = _decodeMap(response);
       final nested = decoded['conversation'];
-      final map = nested is Map
-          ? Map<String, dynamic>.from(nested)
-          : decoded;
+      final map = nested is Map ? Map<String, dynamic>.from(nested) : decoded;
 
       final id = (map['conversation_id'] ??
               map['conversationId'] ??
@@ -745,6 +922,7 @@ class ChatService {
               '')
           .toString()
           .trim();
+
       if (id.isNotEmpty) return id;
     } catch (_) {}
 
@@ -758,15 +936,6 @@ class ChatService {
     return '';
   }
 
-  // ============================================================
-  // GET CONVERSATIONS & LOCAL DB CACHE
-  // GET /api/v1/conversations
-  // ============================================================
-
-  /// Merges each conversation's latest locally-cached message into its
-  /// `lastMessage`/`timestamp` fields. The backend's GET /conversations
-  /// response has no last-message field, so this is derived entirely from
-  /// what has already been synced into the local `messages` table.
   Future<List<ChatConversation>> _withLastMessagePreviews(
     List<ChatConversation> conversations,
   ) async {
@@ -797,12 +966,17 @@ class ChatService {
     try {
       final currentUserId = await getCurrentUserId() ?? '';
       final rows = await _conversationsDao.getAllConversations();
-      if (rows.isEmpty) return const [];
+      if (rows.isEmpty) {
+        _setUnreadIndicator(false);
+        return const [];
+      }
 
       final conversations = <ChatConversation>[];
+
       for (final row in rows) {
         final memberRows = await _membersDao.getMembers(row.id);
         final names = <String, String>{};
+
         for (final m in memberRows) {
           final cachedUser = await _usersDao.getUserById(m.userId);
           if (cachedUser != null) {
@@ -820,27 +994,38 @@ class ChatService {
         );
 
         var name = conv.name.trim();
+
         if (conv.type == ChatType.direct) {
           for (final m in conv.members) {
             if (m.userId == currentUserId) continue;
+
             final personName = (names[m.userId] ?? m.displayName).trim();
+
             if (personName.isNotEmpty) {
               name = personName;
               break;
             }
           }
         }
+
         conversations.add(
           conv.copyWith(name: name.isEmpty ? 'Conversation' : name),
         );
       }
-      return await _withLastMessagePreviews(conversations);
+
+      final withPreviews = await _withLastMessagePreviews(conversations);
+      final unreadCounts =
+          await getUnreadCounts(withPreviews.map((c) => c.id).toList());
+      _setUnreadIndicator(unreadCounts.values.any((count) => count > 0));
+
+      return withPreviews
+          .map((c) => c.copyWith(unreadCount: unreadCounts[c.id] ?? 0))
+          .toList();
     } catch (e) {
       debugPrint('GET CACHED CONVERSATIONS ERROR: $e');
       return const [];
     }
   }
-  
 
   Future<ChatData> getCachedChats() async {
     final conversations = await getCachedConversations();
@@ -880,6 +1065,7 @@ class ChatService {
             decoded['data'] ??
             decoded['items'] ??
             decoded['chats'];
+
         if (raw is Map) {
           raw = raw['conversations'] ??
               raw['data'] ??
@@ -893,15 +1079,19 @@ class ChatService {
       }
 
       final conversations = <ChatConversation>[];
+
       for (final item in raw) {
         if (item is! Map) continue;
+
         try {
           final conversation = ChatConversation.fromJson(
             Map<String, dynamic>.from(item),
           );
+
           if (conversation.id.isNotEmpty) {
             conversations.add(conversation);
             await _conversationsDao.upsertConversation(conversation.toRow());
+
             for (final member in conversation.members) {
               await _membersDao.upsertMember(member.toRow(conversation.id));
             }
@@ -910,23 +1100,26 @@ class ChatService {
           debugPrint('SKIP CONVERSATION PARSE ERROR: $e');
         }
       }
+
       return conversations;
     } on ChatServiceException {
       rethrow;
     } catch (e) {
       debugPrint('GET CONVERSATIONS ERROR (falling back to cache): $e');
+
       final cached = await getCachedConversations();
       if (cached.isNotEmpty) return cached;
+
       throw ChatServiceException('Could not load conversations.');
     }
   }
 
-  /// Used by ChatScreen's FutureBuilder.
   Future<ChatData> fetchChats() async {
     final currentUserId = await getCurrentUserId() ?? '';
     var conversations = await getConversations();
 
     final ids = <String>{};
+
     for (final conversation in conversations) {
       for (final member in conversation.members) {
         if (member.userId.isNotEmpty) ids.add(member.userId);
@@ -939,10 +1132,13 @@ class ChatService {
 
     conversations = conversations.map((conversation) {
       var name = conversation.name.trim();
+
       if (conversation.type == ChatType.direct) {
         for (final member in conversation.members) {
           if (member.userId == currentUserId) continue;
+
           final personName = (names[member.userId] ?? member.displayName).trim();
+
           if (personName.isNotEmpty) {
             name = personName;
             break;
@@ -956,6 +1152,7 @@ class ChatService {
         final display = member.displayName.trim().isNotEmpty
             ? member.displayName
             : (names[member.userId] ?? member.username);
+
         return ChatMember(
           userId: member.userId,
           username: member.username,
@@ -965,6 +1162,7 @@ class ChatService {
           isMe: currentUserId.isNotEmpty && member.userId == currentUserId,
           email: member.email,
           phoneNumber: member.phoneNumber,
+          bio: member.bio,
         );
       }).toList();
 
@@ -980,6 +1178,9 @@ class ChatService {
     final unreadCounts = await getUnreadCounts(
       conversations.map((c) => c.id).toList(),
     );
+
+    _setUnreadIndicator(unreadCounts.values.any((count) => count > 0));
+
     conversations = conversations
         .map((c) => c.copyWith(unreadCount: unreadCounts[c.id] ?? 0))
         .toList();
@@ -990,11 +1191,6 @@ class ChatService {
   Future<List<ChatConversation>> fetchConversations() async {
     return (await fetchChats()).conversations;
   }
-
-  // ============================================================
-  // GET CONVERSATION
-  // GET /api/v1/conversations/{id}
-  // ============================================================
 
   Future<ChatConversation> getConversation(String id) async {
     try {
@@ -1011,6 +1207,7 @@ class ChatService {
 
       final conversation = ChatConversation.fromJson(_decodeMap(response));
       await _conversationsDao.upsertConversation(conversation.toRow());
+
       for (final member in conversation.members) {
         await _membersDao.upsertMember(member.toRow(conversation.id));
       }
@@ -1020,14 +1217,15 @@ class ChatService {
           .map((m) => m.userId)
           .where((userId) => userId.isNotEmpty)
           .toList();
-      final names = ids.isEmpty
-          ? const <String, String>{}
-          : await getUserNamesBatch(ids);
+
+      final names =
+          ids.isEmpty ? const <String, String>{} : await getUserNamesBatch(ids);
 
       var members = conversation.members.map((member) {
         final display = member.displayName.trim().isNotEmpty
             ? member.displayName
             : (names[member.userId] ?? member.username);
+
         return ChatMember(
           userId: member.userId,
           username: member.username,
@@ -1037,16 +1235,20 @@ class ChatService {
           isMe: currentUserId.isNotEmpty && member.userId == currentUserId,
           email: member.email,
           phoneNumber: member.phoneNumber,
+          bio: member.bio,
         );
       }).toList();
 
       members = await enrichMembers(members);
 
       var name = conversation.name.trim();
+
       if (conversation.type == ChatType.direct) {
         for (final member in members) {
           if (member.userId == currentUserId) continue;
+
           final personName = member.displayName.trim();
+
           if (personName.isNotEmpty) {
             name = personName;
             break;
@@ -1060,18 +1262,21 @@ class ChatService {
       );
     } catch (e) {
       debugPrint('GET CONVERSATION ERROR (falling back to cache): $e');
+
       final cachedRow = await _conversationsDao.getConversationById(id);
+
       if (cachedRow != null) {
         final memberRows = await _membersDao.getMembers(id);
         final currentUserId = await getCurrentUserId() ?? '';
         final names = <String, String>{};
+
         for (final m in memberRows) {
           final cachedUser = await _usersDao.getUserById(m.userId);
           if (cachedUser != null) {
-            names[m.userId] =
-                cachedUser.displayName ?? cachedUser.username ?? '';
+            names[m.userId] = cachedUser.displayName ?? cachedUser.username ?? '';
           }
         }
+
         return ChatConversation.fromRow(
           cachedRow,
           memberRows: memberRows,
@@ -1079,7 +1284,9 @@ class ChatService {
           currentUserId: currentUserId,
         );
       }
+
       if (e is ChatServiceException) rethrow;
+
       throw ChatServiceException('Could not load the conversation.');
     }
   }
@@ -1135,6 +1342,7 @@ class ChatService {
       throw ChatServiceException('Could not delete the conversation.');
     } finally {
       await _conversationsDao.deleteConversation(id);
+      await refreshUnreadIndicator();
     }
   }
 
@@ -1251,13 +1459,14 @@ class ChatService {
       debugPrint('CHAT_DIAG: CONNECT START');
       debugPrint('CHAT_DIAG: AUTH TOKEN AVAILABLE = ${token.isNotEmpty}');
       debugPrint('CHAT_DIAG: WS URL = $wsUrl');
+
       _socket = await WebSocket.connect(
         wsUrl,
         headers: {'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 15));
+
       debugPrint('CHAT_DIAG: WS CONNECTED');
-    }
-    on SocketException {
+    } on SocketException {
       throw ChatServiceException(
         'Could not connect to the chat server (ws://10.0.2.2:8081/ws).',
       );
@@ -1267,22 +1476,26 @@ class ChatService {
       debugPrint('CHAT WS CONNECT ERROR: $e');
       debugPrint('CHAT_DIAG: ORIGINAL EXCEPTION = $e');
       debugPrint('CHAT_DIAG: ORIGINAL STACK TRACE = $stack');
+
       final errStr = e.toString();
+
       if (errStr.contains('401') || errStr.contains('UNAUTHENTICATED')) {
         try {
           final authService = AuthService();
           final newTokens = await authService.refreshToken();
+
           await _tokenStorage.saveTokens(
             accessToken: newTokens.accessToken,
             refreshToken: newTokens.refreshToken,
           );
-          // Retry connection with refreshed token
+
           await connect();
           return;
         } catch (refreshErr) {
           debugPrint('TOKEN REFRESH FAILED: $refreshErr');
         }
       }
+
       throw ChatServiceException('Could not open the chat connection.');
     }
 
@@ -1309,36 +1522,44 @@ class ChatService {
           : data is List<int>
               ? utf8.decode(data)
               : data.toString();
+
       if (raw.trim().isEmpty) return;
 
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
-final frame = Map<String, dynamic>.from(decoded);
-final type = _wsType(frame);
 
-if (type == 'MESSAGE_DELIVERED' || type == 'MESSAGE_READ') {
-  final payload = _wsPayload(frame);
-  final convId = (frame['conversation_id'] ??
-          frame['conversationId'] ??
-          payload['conversation_id'] ??
-          payload['conversationId'] ??
-          '')
-      .toString();
-  final seqId = parseSeqId(
-    frame['seq_id'] ??
-        frame['seqId'] ??
-        payload['seq_id'] ??
-        payload['seqId'],
-  );
-  if (convId.isNotEmpty && seqId != null) {
-    _deliveredWatermarks[convId] = math.max(_deliveredWatermarks[convId] ?? 0, seqId);
-    if (type == 'MESSAGE_READ') {
-      _readWatermarks[convId] = math.max(_readWatermarks[convId] ?? 0, seqId);
-    }
-  }
-}
+      final frame = Map<String, dynamic>.from(decoded);
+      final type = _wsType(frame);
 
-_handleIncomingFrame(frame, type);
+      if (type == 'MESSAGE_DELIVERED' || type == 'MESSAGE_READ') {
+        final payload = _wsPayload(frame);
+        final convId = (frame['conversation_id'] ??
+                frame['conversationId'] ??
+                payload['conversation_id'] ??
+                payload['conversationId'] ??
+                '')
+            .toString();
+        final seqId = parseSeqId(
+          frame['seq_id'] ??
+              frame['seqId'] ??
+              payload['seq_id'] ??
+              payload['seqId'],
+        );
+        if (convId.isNotEmpty && seqId != null) {
+          _deliveredWatermarks[convId] = math.max(
+            _deliveredWatermarks[convId] ?? 0,
+            seqId,
+          );
+          if (type == 'MESSAGE_READ') {
+            _readWatermarks[convId] = math.max(
+              _readWatermarks[convId] ?? 0,
+              seqId,
+            );
+          }
+        }
+      }
+
+      unawaited(_handleIncomingFrame(frame, type));
 
       if (_isSyncReply(type)) {
         final pending = _pendingSync;
@@ -1369,19 +1590,18 @@ _handleIncomingFrame(frame, type);
                 payload['local_id'] ??
                 '')
             .toString();
+
         final status = (frame['status'] ??
                 frame['error_code'] ??
                 payload['status'] ??
                 '')
             .toString()
             .toUpperCase();
+
         final seqId = parseSeqId(
           frame['seq_id'] ?? frame['seqId'] ?? payload['seq_id'],
         );
 
-        // Diagnostic: confirm this ACK corresponds to the most recently
-        // sent message, useful when triaging out-of-order or duplicate
-        // ACK reports from the gateway.
         if (_lastSentLocalId != null && _lastSentLocalId != localId) {
           debugPrint(
             '[CHAT_DIAG] SEND_ACK local_id=$localId does not match last '
@@ -1394,33 +1614,21 @@ _handleIncomingFrame(frame, type);
             await _messagesDao.markMessageFailed(localId);
           }
         } else if (seqId != null && localId.isNotEmpty) {
-          // F1 fix: look up the message's conversation so we can pass
-          // any watermarks that arrived before this SEND_ACK. This lets
-          // markMessageSent advance straight to DELIVERED or READ
-          // instead of getting stuck at SENT.
           String? convId;
           final row = await _messagesDao.getMessageByLocalId(localId);
           if (row != null) {
             convId = row.conversationId;
           }
+
           await _messagesDao.markMessageSent(
             localId,
             seqId,
-            deliveredWatermark: convId != null
-                ? _deliveredWatermarks[convId]
-                : null,
-            readWatermark: convId != null
-                ? _readWatermarks[convId]
-                : null,
+            deliveredWatermark:
+                convId != null ? _deliveredWatermarks[convId] : null,
+            readWatermark: convId != null ? _readWatermarks[convId] : null,
           );
         }
       } else if (type == 'PUSH_MESSAGE') {
-        // Without a known identity, isMe cannot be computed: senderId ==
-        // '' is false for every real message, so EVERY message — including
-        // this device's own — would be misclassified as incoming, stored
-        // as DELIVERED, and acked back to the server. Skipping is strictly
-        // safer than writing wrong rows; the message is recovered by the
-        // next SYNC_CONVERSATION once the identity is known again.
         if (currentUserId.isEmpty) {
           debugPrint(
             'CHAT_DIAG: READ_PATH PUSH_MESSAGE skipped — currentUserId is '
@@ -1430,35 +1638,22 @@ _handleIncomingFrame(frame, type);
         }
 
         final msg = messageFromWs(frame, currentUserId: currentUserId);
+
         if (msg.localId.isNotEmpty) {
           if (msg.isMe) {
-            // F2 fix: use upsertOwnSyncedMessage instead of
-            // backfillSeqIdIfMissing so that an own message echoed by
-            // the server that doesn't exist locally (e.g. sent from
-            // another device or after cache clear) gets inserted
-            // rather than silently dropped. Watermarks let it
-            // immediately advance past SENT if receipts already arrived.
             await _messagesDao.upsertOwnSyncedMessage(
               msg.toRow(),
               deliveredWatermark: _deliveredWatermarks[msg.conversationId],
               readWatermark: _readWatermarks[msg.conversationId],
             );
           } else {
-            // Per spec 4.4 an incoming message is persisted as
-            // DELIVERED, not SENT. messageFromWs always defaults to
-            // SENT (it can't know which side the row belongs to), so the
-            // status is overridden here for the other party's messages.
             await _messagesDao.upsertIncomingMessage(
               msg.copyWith(status: ChatMessageStatus.delivered).toRow(),
             );
+            _setUnreadIndicator(true);
           }
         }
-        // Per contract: ANY incoming push for another member's message
-        // must be ack'd immediately, regardless of whether that
-        // conversation's screen happens to be open right now. Centralizing
-        // this here (instead of leaving it to ChatDetailScreen) ensures
-        // delivery is acked even when the user is on the chat list or a
-        // different conversation.
+
         final pushSeqId = msg.seqId;
         if (!msg.isMe && pushSeqId != null && msg.conversationId.isNotEmpty) {
           ackDelivery(conversationId: msg.conversationId, seqId: pushSeqId);
@@ -1470,42 +1665,29 @@ _handleIncomingFrame(frame, type);
                 payload['conversationId'] ??
                 '')
             .toString();
+
         final seqId = parseSeqId(
           frame['seq_id'] ??
               frame['seqId'] ??
               payload['seq_id'] ??
               payload['seqId'],
         );
+
         if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
-          // F1 fix: record the highest delivered watermark for this
-          // conversation. If the local row's seq_id isn't set yet
-          // (SEND_ACK hasn't arrived), markMessagesDelivered will match
-          // 0 rows — but when SEND_ACK does arrive, markMessageSent
-          // checks this watermark and immediately advances to DELIVERED.
           _deliveredWatermarks[convId] = math.max(
             _deliveredWatermarks[convId] ?? 0,
             seqId,
           );
+
           final rows = await _messagesDao.markMessagesDelivered(
             convId,
             seqId,
             currentUserId,
           );
+
           debugPrint(
             'CHAT_DIAG: READ_PATH MESSAGE_DELIVERED applied conversationId=$convId '
             'seqId=$seqId currentUserId=$currentUserId rows_affected=$rows',
-          );
-          if (rows == 0) {
-            debugPrint(
-              'CHAT_DIAG: READ_PATH WARNING no local row matched for '
-              'MESSAGE_DELIVERED — check that currentUserId equals the '
-              'sender_id the backend stamped on this device\'s messages',
-            );
-          }
-        } else {
-          debugPrint(
-            'CHAT_DIAG: READ_PATH MESSAGE_DELIVERED ignored conversationId=$convId '
-            'seqId=$seqId currentUserIdEmpty=${currentUserId.isEmpty}',
           );
         }
       } else if (type == 'MESSAGE_READ') {
@@ -1515,40 +1697,29 @@ _handleIncomingFrame(frame, type);
                 payload['conversationId'] ??
                 '')
             .toString();
+
         final seqId = parseSeqId(
           frame['seq_id'] ??
               frame['seqId'] ??
               payload['seq_id'] ??
               payload['seqId'],
         );
+
         if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
-          // F1 fix: record the highest read watermark — same principle
-          // as delivered. If SEND_ACK hasn't arrived yet for a message,
-          // this watermark lets markMessageSent advance it to READ.
           _readWatermarks[convId] = math.max(
             _readWatermarks[convId] ?? 0,
             seqId,
           );
+
           final rows = await _messagesDao.markMessagesRead(
             convId,
             seqId,
             currentUserId,
           );
+
           debugPrint(
             'CHAT_DIAG: READ_PATH MESSAGE_READ applied conversationId=$convId '
             'seqId=$seqId currentUserId=$currentUserId rows_affected=$rows',
-          );
-          if (rows == 0) {
-            debugPrint(
-              'CHAT_DIAG: READ_PATH WARNING no local row matched for '
-              'MESSAGE_READ — check that currentUserId equals the sender_id '
-              'the backend stamped on this device\'s messages',
-            );
-          }
-        } else {
-          debugPrint(
-            'CHAT_DIAG: READ_PATH MESSAGE_READ ignored conversationId=$convId '
-            'seqId=$seqId currentUserIdEmpty=${currentUserId.isEmpty}',
           );
         }
       } else if (type == 'MESSAGE_DELETED') {
@@ -1558,22 +1729,22 @@ _handleIncomingFrame(frame, type);
                 payload['conversationId'] ??
                 '')
             .toString();
+
         final seqId = parseSeqId(
           frame['seq_id'] ??
               frame['seqId'] ??
               payload['seq_id'] ??
               payload['seqId'],
         );
+
         if (convId.isNotEmpty && seqId != null) {
           await _messagesDao.deleteMessagesBySeqIds(convId, [seqId]);
-          // Per spec 4.5.4, DELETE_ACK is what clears the backend's
-          // pending-tombstone state, so it has to fire for every
-          // MESSAGE_DELETED regardless of which screen (if any) is open.
-          // Previously this only happened in ChatDetailScreen, meaning a
-          // deletion arriving while the user was elsewhere in the app was
-          // never acked and the tombstone would be retransmitted
-          // indefinitely. Queued if the socket is momentarily down.
+
+          // Per spec 4.5.4, DELETE_ACK clears the backend's pending
+          // tombstone state. It must be sent for every MESSAGE_DELETED,
+          // regardless of which screen is currently open.
           ackDelete(conversationId: convId, seqId: seqId);
+          await refreshUnreadIndicator(conversationIds: [convId]);
         }
       }
     } catch (e) {
@@ -1582,10 +1753,7 @@ _handleIncomingFrame(frame, type);
   }
 
   String _wsType(Map<String, dynamic> frame) {
-    return (frame['type'] ??
-            frame['event'] ??
-            frame['message_type'] ??
-            '')
+    return (frame['type'] ?? frame['event'] ?? frame['message_type'] ?? '')
         .toString()
         .toUpperCase()
         .replaceAll('-', '_')
@@ -1609,12 +1777,17 @@ _handleIncomingFrame(frame, type);
 
   void sendFrame(Map<String, dynamic> frame) {
     final socket = _socket;
+
     if (socket == null || socket.readyState != WebSocket.open) {
       throw ChatServiceException('Chat is not connected.');
     }
+
     final encoded = jsonEncode(frame);
+
     debugPrint('CHAT WS OUT: $encoded');
+
     socket.add(encoded);
+
     debugPrint(
       '[CHAT_DIAG] WS write success: type=${frame['type']}, local_id=${frame['local_id'] ?? ''}',
     );
@@ -1628,20 +1801,18 @@ _handleIncomingFrame(frame, type);
     int? repliedToSeqId,
   }) async {
     final senderId = await getCurrentUserId() ?? '';
+    final safeText = text;
 
-    final safeText = text.trim().isEmpty && (assetId != null && assetId.trim().isNotEmpty)
-        ? ' '
-        : text;
-
-    // Diagnostic: start of send
     debugPrint('CHAT_DIAG: SEND START');
-    debugPrint('CHAT_DIAG: WS STATE = ${isConnected ? "CONNECTED" : "DISCONNECTED"}');
+    debugPrint(
+      'CHAT_DIAG: WS STATE = ${isConnected ? "CONNECTED" : "DISCONNECTED"}',
+    );
     debugPrint('CHAT_DIAG: conversationId = $conversationId');
     debugPrint('CHAT_DIAG: localId = $localId');
     debugPrint('CHAT_DIAG: textLength = ${text.length}');
     debugPrint('CHAT_DIAG: senderId = $senderId');
     debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT START');
-    // Insert pending message into SQLite immediately
+
     final pendingRow = MessageRow(
       localId: localId,
       conversationId: conversationId,
@@ -1653,6 +1824,7 @@ _handleIncomingFrame(frame, type);
       createdAt: DateTime.now().toUtc().toIso8601String(),
       updatedAt: DateTime.now().toUtc().toIso8601String(),
     );
+
     try {
       await _messagesDao.insertPendingMessage(pendingRow);
       debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT SUCCESS');
@@ -1666,28 +1838,28 @@ _handleIncomingFrame(frame, type);
     try {
       await connect();
 
-      // Build WebSocket frame
       final frame = <String, dynamic>{
         'type': frameTypeSendMessage,
         'local_id': localId,
         'conversation_id': conversationId,
         'text': safeText,
       };
+
       if (assetId != null && assetId.trim().isNotEmpty) {
         frame['asset_id'] = assetId.trim();
       }
+
       if (repliedToSeqId != null) {
         frame['replied_to_seq_id'] = repliedToSeqId;
       }
 
-      // Store last sent id for ACK matching diagnostics
       _lastSentLocalId = localId;
 
-      // Diagnostic before WS send
       debugPrint('CHAT_DIAG: WS SEND START');
       debugPrint('CHAT_DIAG: WS SEND TYPE = SEND_MESSAGE');
       debugPrint('CHAT_DIAG: WS SEND conversationId = $conversationId');
       debugPrint('CHAT_DIAG: WS SEND localId = $localId');
+
       debugPrint(
         '[CHAT_DIAG] SEND_MESSAGE frame constructed: local_id=$localId, conversation_id=$conversationId, text_length=${text.length}, has_asset=${frame.containsKey('asset_id')}, replied_to_seq_id=$repliedToSeqId',
       );
@@ -1699,6 +1871,7 @@ _handleIncomingFrame(frame, type);
       debugPrint('CHAT_DIAG: EXCEPTION IN sendTextMessage');
       debugPrint('CHAT_DIAG: ERROR TYPE = ${e.runtimeType}');
       debugPrint('CHAT_DIAG: ERROR = $e');
+
       await _messagesDao.markMessageFailed(localId);
       rethrow;
     }
@@ -1706,6 +1879,7 @@ _handleIncomingFrame(frame, type);
 
   Future<void> sendBatch(List<Map<String, dynamic>> messages) async {
     await connect();
+
     sendFrame({
       'type': 'SEND_BATCH',
       'messages': messages,
@@ -1714,8 +1888,8 @@ _handleIncomingFrame(frame, type);
 
   Future<List<ChatMessage>> loadCachedMessages(String conversationId) async {
     final currentUserId = await getCurrentUserId() ?? '';
-    final rows =
-        await _messagesDao.getMessagesForConversation(conversationId);
+    final rows = await _messagesDao.getMessagesForConversation(conversationId);
+
     if (rows.isEmpty) return const [];
 
     final senderIds = rows
@@ -1723,7 +1897,9 @@ _handleIncomingFrame(frame, type);
         .where((id) => id.isNotEmpty)
         .toSet()
         .toList();
+
     final names = <String, String>{};
+
     for (final id in senderIds) {
       final cached = await _usersDao.getUserById(id);
       if (cached != null) {
@@ -1741,7 +1917,7 @@ _handleIncomingFrame(frame, type);
       );
     }).toList();
 
-    return messages;
+    return hydrateMessagesWithAttachmentMetadata(messages);
   }
 
   Future<List<ChatMessage>> fetchConversationMessages(
@@ -1758,23 +1934,10 @@ _handleIncomingFrame(frame, type);
       await connect();
     } catch (e) {
       debugPrint('CHAT_DIAG: syncConversation connect failed: $e');
-      // Fall through — loadCachedMessages below still returns whatever
-      // was already cached locally, and callers already treat this
-      // method as best-effort.
     }
 
     final currentUserId = await getCurrentUserId() ?? '';
 
-    // Every persistence decision in this loop (isMe -> upsert vs
-    // upsert-as-DELIVERED, and which messages get an ACK_DELIVERY) is
-    // derived from currentUserId. With an empty identity, senderId == ''
-    // is false for every real message, so the device would classify its
-    // OWN messages as incoming: storing them as DELIVERED and sending the
-    // server a delivery ack for messages it sent itself. The sync cursor
-    // (getLastSyncedSeqId / updateLastSyncedSeqId) is also keyed by user
-    // id and would be written against the wrong row. Bail out and return
-    // whatever is already cached; the next sync with a known identity
-    // recovers everything.
     if (currentUserId.isEmpty) {
       debugPrint(
         'CHAT_DIAG: READ_PATH SYNC_CONVERSATION aborted — currentUserId is '
@@ -1785,25 +1948,32 @@ _handleIncomingFrame(frame, type);
     }
 
     var cursor = lastSeqId;
+
     if (cursor == 0) {
-      cursor =
-          await _membersDao.getLastSyncedSeqId(conversationId, currentUserId);
+      cursor = await _membersDao.getLastSyncedSeqId(
+        conversationId,
+        currentUserId,
+      );
     }
 
-    // Prevent overlapping sync calls
     if (_isSyncing) {
       debugPrint('CHAT SYNC SKIPPED: already syncing.');
       return [];
     }
+
     _isSyncing = true;
+
     try {
-    // Diagnostic start of syncConversation
-    debugPrint('CHAT_DIAG: SYNC START conversationId=$conversationId cursor=$cursor');
-    _activeSyncCount++;
-    debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
-    if (_activeSyncCount > 1) {
-      debugPrint('CHAT_DIAG: WARNING overlapping sync detected');
-    }
+      debugPrint(
+        'CHAT_DIAG: SYNC START conversationId=$conversationId cursor=$cursor',
+      );
+
+      _activeSyncCount++;
+      debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
+
+      if (_activeSyncCount > 1) {
+        debugPrint('CHAT_DIAG: WARNING overlapping sync detected');
+      }
 
       final collected = <ChatMessage>[];
       var hasMore = true;
@@ -1812,6 +1982,7 @@ _handleIncomingFrame(frame, type);
       while (hasMore && pages < 20) {
         pages++;
         _pendingSync = Completer<Map<String, dynamic>>();
+
         debugPrint('CHAT_DIAG: PENDING SYNC CREATED');
 
         sendFrame({
@@ -1821,6 +1992,7 @@ _handleIncomingFrame(frame, type);
         });
 
         Map<String, dynamic> batch;
+
         try {
           batch = await _pendingSync!.future.timeout(
             const Duration(seconds: 12),
@@ -1841,18 +2013,26 @@ _handleIncomingFrame(frame, type);
             type.contains('ERROR') ||
             type.contains('FAIL')) {
           final code = (batch['code'] ?? payload['code'] ?? 'UNKNOWN').toString();
-          final message = (batch['message'] ?? payload['message'] ?? 'Failed to synchronize conversation.').toString();
+
+          final message = (batch['message'] ??
+                  payload['message'] ??
+                  'Failed to synchronize conversation.')
+              .toString();
+
           debugPrint('CHAT SYNC ERROR (code=$code): $message');
-          // Complete the pending sync with an error so callers can react.
-          _pendingSync?.completeError(ChatServiceException('Sync error: $message (code=$code)'));
+
+          _pendingSync?.completeError(
+            ChatServiceException('Sync error: $message (code=$code)'),
+          );
+
           break;
         }
-
 
         final rawMessages = payload['messages'] ??
             batch['messages'] ??
             payload['data'] ??
             batch['data'];
+
         final list = rawMessages is List ? rawMessages : const [];
         final pageItems = <ChatMessage>[];
 
@@ -1861,19 +2041,16 @@ _handleIncomingFrame(frame, type);
             Map<String, dynamic>.from(item),
             currentUserId: currentUserId,
           );
+
           pageItems.add(incoming);
+
           if (incoming.isMe) {
-            // F2 fix: upsertOwnSyncedMessage inserts the message if it
-            // doesn't exist locally (e.g. sent from another device),
-            // and only backfills seq_id + advances status if it does.
             await _messagesDao.upsertOwnSyncedMessage(
               incoming.toRow(),
               deliveredWatermark: _deliveredWatermarks[conversationId],
               readWatermark: _readWatermarks[conversationId],
             );
           } else {
-            // Same spec 4.4 rule as the live PUSH_MESSAGE path: the other
-            // party's messages are persisted as DELIVERED, not SENT.
             await _messagesDao.upsertIncomingMessage(
               incoming.copyWith(status: ChatMessageStatus.delivered).toRow(),
             );
@@ -1882,16 +2059,6 @@ _handleIncomingFrame(frame, type);
 
         collected.addAll(pageItems);
 
-        // Messages arriving here came from a SYNC_CONVERSATION replay
-        // (history catch-up), not a live PUSH_MESSAGE — that path is
-        // handled separately in _handleIncomingFrame and never runs for
-        // synced batches. Without this, any message received only via
-        // sync (e.g. because this device wasn't connected at send time)
-        // would never get a delivery ack, leaving the sender stuck on a
-        // single checkmark forever even though the message is already
-        // safely stored here. ACK_DELIVERY is cumulative, so only the
-        // highest seq_id among the other party's messages in this batch
-        // needs to be sent.
         int? deliveredSeqId;
         for (final message in pageItems) {
           if (message.isMe || message.seqId == null) continue;
@@ -1899,6 +2066,7 @@ _handleIncomingFrame(frame, type);
             deliveredSeqId = message.seqId;
           }
         }
+
         if (deliveredSeqId != null) {
           debugPrint(
             '[CHAT_DIAG] Acking delivery for synced messages: conv=$conversationId seq=$deliveredSeqId',
@@ -1910,7 +2078,9 @@ _handleIncomingFrame(frame, type);
             payload['deletedSeqIds'] ??
             batch['deleted_seq_ids'] ??
             batch['deletedSeqIds'];
+
         final deletedIds = <int>[];
+
         if (deleted is List) {
           for (final value in deleted) {
             final seq = parseSeqId(value);
@@ -1931,6 +2101,7 @@ _handleIncomingFrame(frame, type);
             batch['hasMore'] == true;
 
         var maxSeq = cursor;
+
         for (final message in pageItems) {
           final seq = message.seqId;
           if (seq != null && seq > maxSeq) maxSeq = seq;
@@ -1952,18 +2123,21 @@ _handleIncomingFrame(frame, type);
         });
 
         cursor = maxSeq;
+
         if (list.isEmpty) hasMore = false;
       }
     } catch (e) {
       debugPrint('SYNC CONVERSATION ERROR: $e');
     } finally {
-        // Decrement active sync counter and log
-        _activeSyncCount--;
-        debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
-        if (_activeSyncCount < 0) {
-          debugPrint('CHAT_DIAG: WARNING active sync count negative');
-        }
-        _isSyncing = false;
+      _activeSyncCount--;
+      debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
+
+      if (_activeSyncCount < 0) {
+        debugPrint('CHAT_DIAG: WARNING active sync count negative');
+      }
+
+      _isSyncing = false;
+      await refreshUnreadIndicator(conversationIds: [conversationId]);
     }
 
     final allCached = await loadCachedMessages(conversationId);
@@ -1976,9 +2150,11 @@ _handleIncomingFrame(frame, type);
         .where((id) => id.isNotEmpty)
         .toSet()
         .toList();
+
     if (ids.isEmpty) return messages;
 
     final names = await getUserNamesBatch(ids);
+
     if (names.isEmpty) return messages;
 
     return messages.map((message) {
@@ -2000,7 +2176,9 @@ _handleIncomingFrame(frame, type);
     );
 
     final name = names[message.senderId];
+
     if (name == null || name.trim().isEmpty) return message;
+
     return message.copyWith(senderName: name);
   }
 
@@ -2015,7 +2193,9 @@ _handleIncomingFrame(frame, type);
       _queueAck(_pendingDeliveryAcks, conversationId, seqId);
       return;
     }
+
     debugPrint('[CHAT_DIAG] ACK_DELIVERY sent: conv=$conversationId seq=$seqId');
+
     sendFrame({
       'type': 'ACK_DELIVERY',
       'conversation_id': conversationId,
@@ -2034,7 +2214,11 @@ _handleIncomingFrame(frame, type);
       _queueAck(_pendingReadAcks, conversationId, lastReadSeqId);
       return;
     }
-    debugPrint('[CHAT_DIAG] ACK_READ sent: conv=$conversationId seq=$lastReadSeqId');
+
+    debugPrint(
+      '[CHAT_DIAG] ACK_READ sent: conv=$conversationId seq=$lastReadSeqId',
+    );
+
     sendFrame({
       'type': 'ACK_READ',
       'conversation_id': conversationId,
@@ -2042,54 +2226,89 @@ _handleIncomingFrame(frame, type);
     });
   }
 
+  Future<void> markConversationRead(String conversationId, int seqId) async {
+    if (conversationId.trim().isEmpty) return;
 
-   /// Persists locally that [conversationId] has been read up to [seqId] by
-/// the current user. Purely local bookkeeping for the client-side unread
-/// badge — independent of whether a read receipt is sent to the server.
-/// Callers still gate the actual [ackRead] WS notification on the
-/// read-receipts privacy setting; this method should NOT be gated, since
-/// it only affects what *this device* shows itself.
-Future<void> markConversationRead(String conversationId, int seqId) async {
-  if (conversationId.trim().isEmpty) return;
-  final currentUserId = await getCurrentUserId() ?? '';
-  if (currentUserId.isEmpty) return;
-  await _membersDao.updateLastReadSeqId(conversationId, currentUserId, seqId);
-}
+    final currentUserId = await getCurrentUserId() ?? '';
+    if (currentUserId.isEmpty) return;
 
-/// For each of [conversationIds], counts messages from other members with
-/// seq_id greater than this user's locally recorded last_read_seq_id.
-/// Source of truth: the existing MessagesDao.getUnreadCounts, driven by
-/// the per-member last_read_seq_id already tracked in conversation_members.
-Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
-  final currentUserId = await getCurrentUserId() ?? '';
-  final ids = conversationIds.where((id) => id.isNotEmpty).toList();
-  if (currentUserId.isEmpty || ids.isEmpty) return {};
-
-  final lastReadSeqIds = <String, int>{};
-  for (final id in ids) {
-    final member = await _membersDao.getMember(id, currentUserId);
-    lastReadSeqIds[id] = member?.lastReadSeqId ?? 0;
+    await _membersDao.updateLastReadSeqId(conversationId, currentUserId, seqId);
+    await refreshUnreadIndicator();
   }
 
-  return _messagesDao.getUnreadCounts(lastReadSeqIds, currentUserId);
-}
+  Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
+    final currentUserId = await getCurrentUserId() ?? '';
+    final ids = conversationIds.where((id) => id.isNotEmpty).toList();
 
-  void deleteMessage({
+    if (currentUserId.isEmpty || ids.isEmpty) return {};
+
+    final lastReadSeqIds = <String, int>{};
+
+    for (final id in ids) {
+      final member = await _membersDao.getMember(id, currentUserId);
+      lastReadSeqIds[id] = member?.lastReadSeqId ?? 0;
+    }
+
+    return _messagesDao.getUnreadCounts(lastReadSeqIds, currentUserId);
+  }
+
+  Future<void> refreshUnreadIndicator({List<String>? conversationIds}) async {
+    try {
+      var ids = conversationIds
+          ?.map((id) => id.trim())
+          .where((id) => id.isNotEmpty)
+          .toList();
+
+      if (ids == null || ids.isEmpty) {
+        final rows = await _conversationsDao.getAllConversations();
+        ids = rows
+            .map((row) => row.id.trim())
+            .where((id) => id.isNotEmpty)
+            .toList();
+      }
+
+      if (ids.isEmpty) {
+        _setUnreadIndicator(false);
+        return;
+      }
+
+      final counts = await getUnreadCounts(ids);
+      _setUnreadIndicator(counts.values.any((count) => count > 0));
+    } catch (e) {
+      debugPrint('CHAT UNREAD INDICATOR REFRESH ERROR: $e');
+    }
+  }
+
+  Future<void> deleteMessage({
     required String conversationId,
     required int seqId,
-  }) {
+    DateTime? sentAt,
+  }) async {
+    if (conversationId.trim().isEmpty) {
+      throw ChatServiceException('Conversation id is missing.');
+    }
+
+    if (seqId <= 0) {
+      throw ChatServiceException(
+        'Only sent messages can be deleted after the server assigns a sequence id.',
+      );
+    }
+
+    if (sentAt != null && !isWithinMessageDeletionWindow(sentAt)) {
+      throw ChatServiceException(
+        'Messages can only be deleted within 1 hour of sending.',
+      );
+    }
+
+    await connect();
+
     sendFrame({
       'type': 'DELETE_MESSAGE',
-      'conversation_id': conversationId,
+      'conversation_id': conversationId.trim(),
       'seq_id': seqId,
     });
   }
 
-  /// Acks a tombstone received via MESSAGE_DELETED. Called centrally from
-  /// [_handleIncomingFrame] for every deletion, so it must survive a
-  /// momentarily-down socket: an unsent DELETE_ACK leaves the backend
-  /// retransmitting that tombstone, so the seq_id is queued and flushed on
-  /// reconnect instead of being dropped.
   void ackDelete({
     required String conversationId,
     required int seqId,
@@ -2101,7 +2320,9 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
       _queueDeleteAck(conversationId, seqId);
       return;
     }
+
     debugPrint('[CHAT_DIAG] DELETE_ACK sent: conv=$conversationId seq=$seqId');
+
     sendFrame({
       'type': 'DELETE_ACK',
       'conversation_id': conversationId,
@@ -2111,6 +2332,7 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
 
   void ackConversationUpdate(String conversationId) {
     if (!isConnected) return;
+
     sendFrame({
       'type': 'ACK_CONVERSATION_UPDATE',
       'conversation_id': conversationId,
@@ -2120,9 +2342,11 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
   Future<void> disconnect() async {
     await _socketSub?.cancel();
     _socketSub = null;
+
     try {
       await _socket?.close();
     } catch (_) {}
+
     _socket = null;
   }
 
@@ -2144,9 +2368,12 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
 
   Map<String, dynamic> _decodeMap(http.Response response) {
     if (response.body.isEmpty) return <String, dynamic>{};
+
     final decoded = jsonDecode(response.body);
+
     if (decoded is Map<String, dynamic>) return decoded;
     if (decoded is Map) return Map<String, dynamic>.from(decoded);
+
     throw ChatServiceException('Invalid response received from the server.');
   }
 
@@ -2155,14 +2382,18 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
       if (response.body.isEmpty) {
         return 'Request failed (${response.statusCode})';
       }
+
       final decoded = jsonDecode(response.body);
+
       if (decoded is Map) {
         final error = decoded['error'] ?? decoded['message'];
+
         if (error != null && error.toString().isNotEmpty) {
           return error.toString();
         }
       }
     } catch (_) {}
+
     return 'Request failed (${response.statusCode})';
   }
 
@@ -2177,7 +2408,6 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
     debugPrint('$operation BODY: ${_printableBody(response)}');
   }
 
-
   String _printableBody(http.Response response) {
     final bytes = response.bodyBytes;
     final contentType = (response.headers['content-type'] ?? '').toLowerCase();
@@ -2187,6 +2417,7 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
     final isImage = contentType.contains('image/') ||
         (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) ||
         (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50);
+
     final isBinary = isImage ||
         contentType.contains('octet-stream') ||
         contentType.contains('gzip') ||
@@ -2197,17 +2428,21 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
     }
 
     final body = response.body;
+
     if (body.length > 2000) {
       return '${body.substring(0, 2000)}… (${body.length} chars)';
     }
+
     return body;
   }
 
   Future<void> dispose() async {
     await disconnect();
+
     if (!_frames.isClosed) {
       await _frames.close();
     }
+
     _client.close();
     _workspace.dispose();
   }
@@ -2216,4 +2451,35 @@ Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {
 /// Kept so older screens that still construct LocalChatService compile.
 class LocalChatService extends ChatService {
   LocalChatService({super.client, super.workspace});
+}
+
+bool _metadataLooksAudio(String mimeType, String fileName) {
+  final mime = mimeType.toLowerCase().trim();
+  final ext = _extensionOf(fileName);
+
+  if (mime.startsWith('audio/')) return true;
+  if (mime.contains('voice')) return true;
+
+  return const {
+    'm4a',
+    'mp3',
+    'wav',
+    'aac',
+    'ogg',
+    'opus',
+    'flac',
+    'amr',
+  }.contains(ext);
+}
+
+String _extensionOf(String fileName) {
+  final text = fileName.trim().toLowerCase();
+
+  if (!text.contains('.')) return '';
+
+  final ext = text.split('.').last.trim();
+
+  if (ext.contains('/') || ext.contains('\\')) return '';
+
+  return ext;
 }

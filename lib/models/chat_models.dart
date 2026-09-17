@@ -67,6 +67,31 @@ DateTime _asDateTime(dynamic value, {DateTime? fallback}) {
   return DateTime.tryParse(value.toString()) ?? fallback ?? DateTime.now();
 }
 
+/// Frontend-only accent color for unread badges / active chat indicators.
+const Color kChatAccentColor = Color(0xFF7D0418);
+
+/// Client-side delete availability window.
+///
+/// The provided Messaging/WebSocket API documents DELETE_MESSAGE but does not
+/// document a backend-side deletion time limit. The Flutter client therefore
+/// enforces the requested one-hour rule before sending DELETE_MESSAGE.
+const Duration kChatMessageDeleteWindow = Duration(hours: 1);
+
+/// Shared bottom-navigation unread indicator.
+///
+/// This intentionally stores only a boolean because the requested bottom-nav
+/// behavior is a small red dot, not a numeric unread counter.
+class ChatUnreadIndicator {
+  ChatUnreadIndicator._();
+
+  static final ValueNotifier<bool> hasUnreadChats = ValueNotifier<bool>(false);
+
+  static void setHasUnread(bool value) {
+    if (hasUnreadChats.value == value) return;
+    hasUnreadChats.value = value;
+  }
+}
+
 class ChatData {
   final List<ChatConversation> conversations;
 
@@ -291,9 +316,6 @@ class ChatConversation {
     );
   }
 }
-
-/// Frontend-only accent color for unread badges / active chat indicators.
-const Color kChatAccentColor = Color(0xFF7D0418);
 
 enum ConversationRole {
   owner,
@@ -841,6 +863,39 @@ class ChatMessage {
 
   bool get isFailed => status == ChatMessageStatus.failed;
 
+  bool get isWithinDeleteWindow {
+    final elapsed = DateTime.now().difference(createdAt);
+
+    // If the local clock is behind the server timestamp, do not block delete
+    // prematurely. The one-hour limit starts once the message is no longer in
+    // the future relative to the device clock.
+    if (elapsed.isNegative) return true;
+
+    return elapsed <= kChatMessageDeleteWindow;
+  }
+
+  bool get canRequestDeletionFromClient {
+    if (isDeleted || kind == ChatMessageKind.deleted) return false;
+    if (seqId == null) return false;
+    return isWithinDeleteWindow;
+  }
+
+  String get deleteUnavailableReason {
+    if (isDeleted || kind == ChatMessageKind.deleted) {
+      return 'Message is already deleted';
+    }
+
+    if (seqId == null) {
+      return 'Message is not sent yet';
+    }
+
+    if (!isWithinDeleteWindow) {
+      return 'Delete is available for 1 hour after sending';
+    }
+
+    return '';
+  }
+
   String get previewText {
     if (isDeleted || kind == ChatMessageKind.deleted) {
       return 'This message was deleted';
@@ -1128,13 +1183,9 @@ class ChatMessage {
     );
   }
 }
+
 /// Ordering used to guard against stale/out-of-order WebSocket events
-/// downgrading a message's already-more-advanced status. FAILED sits at
-/// the same rank as PENDING: a message can only become FAILED while still
-/// PENDING, and any evidence advancing it to SENT/DELIVERED/READ always
-/// takes precedence over — and clears — an earlier FAILED marking, since
-/// SEND_ACK's FAILED signal has been observed to not always reflect
-/// whether the message was actually persisted/delivered.
+/// downgrading a message's already-more-advanced status.
 extension _ChatMessageStatusRank on ChatMessageStatus {
   int get _rank {
     switch (this) {
@@ -1152,13 +1203,7 @@ extension _ChatMessageStatusRank on ChatMessageStatus {
 }
 
 /// Resolves what a message's status should become when [incoming] status
-/// evidence arrives on top of [current]. Never lets [incoming] regress an
-/// already more-advanced status (e.g. a late SEND_ACK FAILED arriving
-/// after PUSH_MESSAGE/delivery/read evidence already moved the message
-/// past PENDING) — while still allowing forward progress, including
-/// recovering a wrongly-FAILED message once real evidence (a seq_id from
-/// PUSH_MESSAGE/SYNC, or a later successful SEND_ACK) shows it was
-/// actually sent.
+/// evidence arrives on top of [current].
 ChatMessageStatus mergeChatMessageStatus(
   ChatMessageStatus current,
   ChatMessageStatus incoming,

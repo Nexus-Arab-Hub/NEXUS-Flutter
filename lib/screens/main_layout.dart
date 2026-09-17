@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../models/chat_models.dart';
+import '../services/chat_service.dart';
 import 'home_screen.dart';
 import 'workspace_screen.dart';
 import 'chat_screen.dart';
@@ -15,9 +19,12 @@ class _MainLayoutState extends State<MainLayout> {
   int _currentIndex = 0;
   late final PageController _pageController;
 
+  final ChatService _chatIndicatorService = ChatService();
+  StreamSubscription<Map<String, dynamic>>? _chatIndicatorSubscription;
+
   final List<Widget> _screens = [
-    const _KeepAlive(child: HomeScreen()), // 0: Home
-    const _KeepAlive(child: WorkspaceScreen()), // 1: Workspaces
+    const _KeepAlive(child: HomeScreen()),
+    const _KeepAlive(child: WorkspaceScreen()),
     const _KeepAlive(child: ChatScreen()),
   ];
 
@@ -25,21 +32,89 @@ class _MainLayoutState extends State<MainLayout> {
   void initState() {
     super.initState();
     _pageController = PageController(initialPage: _currentIndex);
+    unawaited(_bootstrapChatUnreadIndicator());
   }
 
   @override
   void dispose() {
+    _chatIndicatorSubscription?.cancel();
+    _chatIndicatorService.dispose();
     _pageController.dispose();
     super.dispose();
   }
 
+  Future<void> _bootstrapChatUnreadIndicator() async {
+    await _refreshChatUnreadIndicator();
+    await _connectChatUnreadIndicator();
+  }
+
+  Future<void> _refreshChatUnreadIndicator() async {
+    try {
+      final data = await _chatIndicatorService.fetchChats();
+      ChatUnreadIndicator.setHasUnread(
+        data.conversations.any((conversation) => conversation.hasUnread),
+      );
+    } catch (e) {
+      debugPrint('CHAT_DIAG: bottom-nav unread refresh failed: $e');
+    }
+  }
+
+  Future<void> _connectChatUnreadIndicator() async {
+    try {
+      await _chatIndicatorService.connect();
+      await _chatIndicatorSubscription?.cancel();
+
+      _chatIndicatorSubscription =
+          _chatIndicatorService.frames.listen((frame) {
+        unawaited(_handleChatIndicatorFrame(frame));
+      });
+    } catch (e) {
+      debugPrint('CHAT_DIAG: bottom-nav unread socket failed: $e');
+    }
+  }
+
+  Future<void> _handleChatIndicatorFrame(Map<String, dynamic> frame) async {
+    final type = _chatIndicatorService.frameType(frame);
+
+    switch (type) {
+      case 'PUSH_MESSAGE':
+        try {
+          final currentUserId =
+              await _chatIndicatorService.getCurrentUserId() ?? '';
+          final incoming = _chatIndicatorService.messageFromWs(
+            frame,
+            currentUserId: currentUserId,
+          );
+
+          if (!incoming.isMe) {
+            ChatUnreadIndicator.setHasUnread(true);
+          }
+        } catch (e) {
+          debugPrint('CHAT_DIAG: bottom-nav PUSH_MESSAGE unread failed: $e');
+        }
+        break;
+
+      case 'MESSAGE_DELETED':
+      case 'CONVERSATION_DELETED':
+      case 'CONVERSATION_UPDATED':
+      case 'MESSAGE_READ':
+        unawaited(_refreshChatUnreadIndicator());
+        break;
+    }
+  }
+
   void _onTabTapped(int index) {
     setState(() => _currentIndex = index);
+
     _pageController.animateToPage(
       index,
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeInOut,
     );
+
+    if (index == 2) {
+      unawaited(_refreshChatUnreadIndicator());
+    }
   }
 
   @override
@@ -47,8 +122,14 @@ class _MainLayoutState extends State<MainLayout> {
     return Scaffold(
       body: PageView(
         controller: _pageController,
-        physics: const NeverScrollableScrollPhysics(), // tap-only, no finger swipe
-        onPageChanged: (index) => setState(() => _currentIndex = index),
+        physics: const NeverScrollableScrollPhysics(),
+        onPageChanged: (index) {
+          setState(() => _currentIndex = index);
+
+          if (index == 2) {
+            unawaited(_refreshChatUnreadIndicator());
+          }
+        },
         children: _screens,
       ),
       bottomNavigationBar: SafeArea(
@@ -82,19 +163,31 @@ class _MainLayoutState extends State<MainLayout> {
               unselectedItemColor: const Color(0xFF676B6A),
               selectedFontSize: 12.5,
               unselectedFontSize: 12.5,
-              selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
-              unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
-              items: const [
-                BottomNavigationBarItem(
+              selectedLabelStyle: const TextStyle(
+                fontWeight: FontWeight.w700,
+              ),
+              unselectedLabelStyle: const TextStyle(
+                fontWeight: FontWeight.w500,
+              ),
+              items: [
+                const BottomNavigationBarItem(
                   icon: Icon(Icons.home_filled),
                   label: 'Home',
                 ),
-                BottomNavigationBarItem(
+                const BottomNavigationBarItem(
                   icon: Icon(Icons.workspaces),
                   label: 'Workspaces',
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(Icons.chat_bubble_outline_rounded),
+                  icon: ValueListenableBuilder<bool>(
+                    valueListenable: ChatUnreadIndicator.hasUnreadChats,
+                    builder: (context, hasUnread, _) {
+                      return _NavigationIconWithUnreadDot(
+                        icon: Icons.chat_bubble_outline_rounded,
+                        showDot: hasUnread,
+                      );
+                    },
+                  ),
                   label: 'Chats',
                 ),
               ],
@@ -106,10 +199,53 @@ class _MainLayoutState extends State<MainLayout> {
   }
 }
 
+class _NavigationIconWithUnreadDot extends StatelessWidget {
+  final IconData icon;
+  final bool showDot;
+
+  const _NavigationIconWithUnreadDot({
+    required this.icon,
+    required this.showDot,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 28,
+      height: 24,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          Icon(icon),
+          if (showDot)
+            Positioned(
+              top: 0,
+              right: 2,
+              child: Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE53935),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white,
+                    width: 1.3,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Keeps each tab's state alive when switched away, mimicking IndexedStack's
 /// state-preservation behavior inside a PageView.
 class _KeepAlive extends StatefulWidget {
   final Widget child;
+
   const _KeepAlive({required this.child});
 
   @override

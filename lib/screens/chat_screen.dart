@@ -22,9 +22,6 @@ class _ChatScreenState extends State<ChatScreen> {
   late Future<ChatData> _chatDataFuture;
   final Map<String, Uint8List> _photos = {};
 
-  // Holds the last resolved conversation list so incoming WS frames can
-  // patch individual conversation previews in place, without a full
-  // network refetch on every message.
   List<ChatConversation>? _liveConversations;
   StreamSubscription<Map<String, dynamic>>? _frameSubscription;
 
@@ -49,15 +46,6 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  /// Opens a WebSocket connection for this screen so the conversation
-  /// list can react to PUSH_MESSAGE / MESSAGE_DELETED in real time while
-  /// it is visible. Note: each screen currently owns its own ChatService
-  /// instance/socket (a pre-existing architectural choice, not something
-  /// changed here), so this connection exists only while ChatScreen is
-  /// the active screen — it is not a single persistent background
-  /// connection spanning the whole app lifecycle. A true app-wide
-  /// persistent connection would require a shared/singleton ChatService,
-  /// which is a larger change outside this task's scope.
   Future<void> _connectForLiveUpdates() async {
     try {
       await _service.connect();
@@ -71,25 +59,64 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<ChatData> _loadChats() async {
     final data = await _service.fetchChats();
     _liveConversations = List<ChatConversation>.from(data.conversations);
+    _publishUnreadIndicator();
     _prefetchPhotos(data.conversations);
     return data;
   }
 
+  void _publishUnreadIndicator() {
+    final conversations = _liveConversations;
+    if (conversations == null) return;
+
+    ChatUnreadIndicator.setHasUnread(
+      conversations.any((conversation) => conversation.hasUnread),
+    );
+  }
+
   void _onFrame(Map<String, dynamic> frame) {
     final type = _service.frameType(frame);
+
     switch (type) {
       case 'PUSH_MESSAGE':
-        _handlePushMessagePreview(frame);
+        unawaited(_handlePushMessagePreview(frame));
         break;
       case 'MESSAGE_DELETED':
-        _handleMessageDeletedPreview(frame);
+        unawaited(_handleMessageDeletedPreview(frame));
         break;
+      case 'CONVERSATION_DELETED':
+      case 'CONVERSATION_UPDATED':
+      case 'MESSAGE_READ':
+        unawaited(_refreshUnreadIndicatorFromServer());
+        break;
+    }
+  }
+
+  Future<void> _refreshUnreadIndicatorFromServer() async {
+    try {
+      final data = await _service.fetchChats();
+
+      if (!mounted) {
+        ChatUnreadIndicator.setHasUnread(
+          data.conversations.any((conversation) => conversation.hasUnread),
+        );
+        return;
+      }
+
+      setState(() {
+        _liveConversations = List<ChatConversation>.from(data.conversations);
+      });
+
+      _publishUnreadIndicator();
+      _prefetchPhotos(data.conversations);
+    } catch (e) {
+      debugPrint('CHAT_DIAG: unread indicator refresh failed: $e');
     }
   }
 
   Future<void> _handlePushMessagePreview(Map<String, dynamic> frame) async {
     final currentUserId = await _service.getCurrentUserId() ?? '';
     final incoming = _service.messageFromWs(frame, currentUserId: currentUserId);
+
     if (incoming.conversationId.isEmpty) return;
 
     _patchConversationPreview(
@@ -107,16 +134,18 @@ class _ChatScreenState extends State<ChatScreen> {
             payload['conversation_id'] ??
             '')
         .toString();
+
     if (convId.isEmpty) return;
 
-    // A deletion may have removed the conversation's latest message, so
-    // re-derive the preview from local storage rather than guessing.
     await _refreshSingleConversationPreview(convId);
   }
 
   Future<void> _refreshSingleConversationPreview(String conversationId) async {
-    final rows = await _service.messagesDao
-        .getLatestMessagesForConversations([conversationId]);
+    final rows =
+        await _service.messagesDao.getLatestMessagesForConversations([
+      conversationId,
+    ]);
+
     final row = rows[conversationId];
     final unreadCounts = await _service.getUnreadCounts([conversationId]);
 
@@ -125,13 +154,17 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {
       final list = _liveConversations;
       if (list == null) return;
+
       final index = list.indexWhere((c) => c.id == conversationId);
       if (index == -1) return;
 
       final unread = unreadCounts[conversationId] ?? 0;
 
       if (row == null) {
-        list[index] = list[index].copyWith(lastMessage: '', unreadCount: unread);
+        list[index] = list[index].copyWith(
+          lastMessage: '',
+          unreadCount: unread,
+        );
         return;
       }
 
@@ -146,6 +179,8 @@ class _ChatScreenState extends State<ChatScreen> {
         unreadCount: unread,
       );
     });
+
+    _publishUnreadIndicator();
   }
 
   void _patchConversationPreview(
@@ -159,6 +194,7 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {
       final list = _liveConversations;
       if (list == null) return;
+
       final index = list.indexWhere((c) => c.id == conversationId);
       if (index == -1) return;
 
@@ -170,6 +206,24 @@ class _ChatScreenState extends State<ChatScreen> {
             : list[index].unreadCount,
       );
     });
+
+    _publishUnreadIndicator();
+  }
+
+  void _markConversationReadInList(String conversationId) {
+    if (!mounted) return;
+
+    setState(() {
+      final list = _liveConversations;
+      if (list == null) return;
+
+      final index = list.indexWhere((c) => c.id == conversationId);
+      if (index == -1) return;
+
+      list[index] = list[index].copyWith(unreadCount: 0);
+    });
+
+    _publishUnreadIndicator();
   }
 
   Future<void> _prefetchPhotos(List<ChatConversation> conversations) async {
@@ -178,13 +232,17 @@ class _ChatScreenState extends State<ChatScreen> {
     for (final chat in conversations) {
       for (final member in chat.members) {
         if (member.userId.isEmpty) continue;
+
         if (chat.type == ChatType.direct && member.userId == currentUserId) {
           continue;
         }
+
         if (_photos.containsKey(member.userId)) continue;
 
         final bytes = await _service.fetchUserAvatarBytes(member.userId);
+
         if (!mounted || bytes == null || bytes.isEmpty) continue;
+
         setState(() => _photos[member.userId] = bytes);
       }
     }
@@ -196,11 +254,13 @@ class _ChatScreenState extends State<ChatScreen> {
         return _photos[member.userId];
       }
     }
+
     for (final member in chat.members) {
       if (_photos.containsKey(member.userId)) {
         return _photos[member.userId];
       }
     }
+
     return null;
   }
 
@@ -211,13 +271,17 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _openChatDetails(ChatConversation chat) async {
+    _markConversationReadInList(chat.id);
+
     await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => ChatDetailScreen(chat: chat),
       ),
     );
+
     if (!mounted) return;
+
     _retryLoad();
   }
 
@@ -228,7 +292,9 @@ class _ChatScreenState extends State<ChatScreen> {
         builder: (context) => const NewConversationScreen(),
       ),
     );
+
     if (!mounted) return;
+
     if (created != null) {
       _retryLoad();
     }
@@ -239,9 +305,13 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (_searchText.isNotEmpty) {
       result = result
-          .where((c) =>
-              c.name.toLowerCase().contains(_searchText.toLowerCase()) ||
-              c.lastMessage.toLowerCase().contains(_searchText.toLowerCase()))
+          .where(
+            (c) =>
+                c.name.toLowerCase().contains(_searchText.toLowerCase()) ||
+                c.lastMessage
+                    .toLowerCase()
+                    .contains(_searchText.toLowerCase()),
+          )
           .toList();
     }
 
@@ -355,8 +425,6 @@ class _ChatScreenState extends State<ChatScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const SizedBox(height: 8),
-
-                    // Search bar
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: Container(
@@ -376,8 +444,9 @@ class _ChatScreenState extends State<ChatScreen> {
                             Expanded(
                               child: TextField(
                                 controller: _searchController,
-                                onChanged: (value) =>
-                                    setState(() => _searchText = value),
+                                onChanged: (value) {
+                                  setState(() => _searchText = value);
+                                },
                                 decoration: const InputDecoration(
                                   hintText: 'Search conversations...',
                                   hintStyle: TextStyle(
@@ -400,10 +469,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     ),
-
                     const SizedBox(height: 12),
-
-                    // Filter chips: All / Unread / Group
                     SizedBox(
                       height: 34,
                       child: ListView.builder(
@@ -412,9 +478,11 @@ class _ChatScreenState extends State<ChatScreen> {
                         itemCount: _filters.length,
                         itemBuilder: (context, index) {
                           final isSelected = _selectedFilter == index;
+
                           return GestureDetector(
-                            onTap: () =>
-                                setState(() => _selectedFilter = index),
+                            onTap: () {
+                              setState(() => _selectedFilter = index);
+                            },
                             child: Container(
                               margin: const EdgeInsets.only(right: 80),
                               padding: const EdgeInsets.symmetric(
@@ -469,6 +537,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     itemCount: filtered.length,
                     itemBuilder: (context, index) {
                       final c = filtered[index];
+
                       return ChatListItem(
                         chat: c,
                         photo: _photoFor(c),

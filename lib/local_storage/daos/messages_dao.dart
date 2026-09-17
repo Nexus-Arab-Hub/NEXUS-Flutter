@@ -13,36 +13,33 @@ class MessagesDao {
   /// Always stored as status = PENDING and seq_id = NULL, regardless of
   /// what the passed-in row contains, since a message that hasn't been
   /// acknowledged by the server cannot have a real seq_id yet.
-Future<void> insertPendingMessage(MessageRow message) async {
-  final db = await AppDatabase.instance.database;
-  final existing = await db.query(
-    'messages',
-    columns: ['status'],
-    where: 'local_id = ?',
-    whereArgs: [message.localId],
-    limit: 1,
-  );
+  Future<void> insertPendingMessage(MessageRow message) async {
+    final db = await AppDatabase.instance.database;
+    final existing = await db.query(
+      'messages',
+      columns: ['status'],
+      where: 'local_id = ?',
+      whereArgs: [message.localId],
+      limit: 1,
+    );
 
-  if (existing.isNotEmpty && existing.first['status'] != 'FAILED') {
-    // Row already exists and isn't FAILED (e.g. SENT/DELIVERED/READ) —
-    // do not clobber it back to PENDING. This can happen if a retry is
-    // triggered for a message whose ACK arrived just before the retry.
-    return;
+    if (existing.isNotEmpty && existing.first['status'] != 'FAILED') {
+      // Row already exists and isn't FAILED (e.g. SENT/DELIVERED/READ) —
+      // do not clobber it back to PENDING. This can happen if a retry is
+      // triggered for a message whose ACK arrived just before the retry.
+      return;
+    }
+
+    final map = message.toMap();
+    map['status'] = 'PENDING';
+    map['seq_id'] = null;
+    await db.insert(
+      'messages',
+      map,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
-  final map = message.toMap();
-  map['status'] = 'PENDING';
-  map['seq_id'] = null;
-  await db.insert('messages', map, conflictAlgorithm: ConflictAlgorithm.replace);
-}
-
-  /// Allowed starting statuses: PENDING (normal path), SENT (idempotent
-  /// duplicate SEND_ACK), and FAILED. FAILED is included so that a message
-  /// wrongly marked FAILED by an unreliable SEND_ACK signal can still be
-  /// corrected once a later, authoritative SEND_ACK confirms a seq_id —
-  /// proof the server actually accepted the message. DELIVERED/READ are
-  /// deliberately excluded so a stale or duplicate SEND_ACK can never
-  /// regress a message that has already advanced further.
   Future<MessageRow?> getMessageByLocalId(String localId) async {
     final db = await AppDatabase.instance.database;
     final rows = await db.query(
@@ -136,7 +133,7 @@ Future<void> insertPendingMessage(MessageRow message) async {
       final currentStatus = existing.first['status'] as String? ?? 'SENT';
       if (currentStatus == 'PENDING' || currentStatus == 'FAILED') {
         var targetStatus = 'SENT';
-        final seq = message.seqId ?? (existing.first['seq_id'] as int?);
+        final seq = message.seqId ?? existing.first['seq_id'] as int?;
         if (seq != null) {
           if (readWatermark != null && seq <= readWatermark) {
             targetStatus = 'READ';
@@ -170,7 +167,8 @@ Future<void> insertPendingMessage(MessageRow message) async {
     if (message.seqId != null) {
       if (readWatermark != null && message.seqId! <= readWatermark) {
         targetStatus = 'READ';
-      } else if (deliveredWatermark != null && message.seqId! <= deliveredWatermark) {
+      } else if (deliveredWatermark != null &&
+          message.seqId! <= deliveredWatermark) {
         targetStatus = 'DELIVERED';
       }
     }
@@ -183,9 +181,7 @@ Future<void> insertPendingMessage(MessageRow message) async {
   }
 
   /// Only downgrades a PENDING message to FAILED, and only when it has no
-  /// seq_id yet (defense in depth: every code path that sets a seq_id also
-  /// sets status in the same statement, so a PENDING row should never
-  /// already have one — this just makes that invariant explicit).
+  /// seq_id yet.
   Future<void> markMessageFailed(String localId) async {
     final db = await AppDatabase.instance.database;
     await db.update(
@@ -197,16 +193,7 @@ Future<void> insertPendingMessage(MessageRow message) async {
   }
 
   /// Bulk-advances the CALLER'S OWN messages (sender_id = [senderId]) in
-  /// [conversationId] up to [seqId] from SENT to DELIVERED. Guarded so a
-  /// message already at READ can never be downgraded. FAILED messages that
-  /// demonstrably have a valid seq_id are also recovered to DELIVERED.
-  ///
-  /// Returns the number of rows actually updated. A return value of 0
-  /// means no local row matched (conversation_id, sender_id, seq_id <=,
-  /// status = 'SENT') — most commonly because [senderId] does not match
-  /// the sender_id the backend stamped on this device's own messages.
-  /// Callers log this for diagnostics; the matching logic itself is
-  /// unchanged.
+  /// [conversationId] up to [seqId] from SENT to DELIVERED.
   Future<int> markMessagesDelivered(
     String conversationId,
     int seqId,
@@ -223,12 +210,7 @@ Future<void> insertPendingMessage(MessageRow message) async {
   }
 
   /// Bulk-advances the CALLER'S OWN messages (sender_id = [senderId]) in
-  /// [conversationId] up to [seqId] to READ, from either SENT or
-  /// DELIVERED. FAILED messages that demonstrably have a valid seq_id are
-  /// also recovered to READ.
-  ///
-  /// Returns the number of rows actually updated (see
-  /// [markMessagesDelivered] for why this matters diagnostically).
+  /// [conversationId] up to [seqId] to READ.
   Future<int> markMessagesRead(
     String conversationId,
     int seqId,
@@ -240,14 +222,20 @@ Future<void> insertPendingMessage(MessageRow message) async {
       {'status': 'READ', 'updated_at': _now()},
       where: 'conversation_id = ? AND sender_id = ? AND seq_id IS NOT NULL '
           'AND seq_id <= ? AND status IN (?, ?, ?)',
-      whereArgs: [conversationId, senderId, seqId, 'SENT', 'DELIVERED', 'FAILED'],
+      whereArgs: [
+        conversationId,
+        senderId,
+        seqId,
+        'SENT',
+        'DELIVERED',
+        'FAILED',
+      ],
     );
   }
 
   /// A message arriving from the server (PUSH_MESSAGE / BATCH_PUSH) for
   /// another sender. Safely preserves local status to ensure monotonic
-  /// progression (e.g. never overwriting a locally READ message back to
-  /// DELIVERED).
+  /// progression.
   Future<void> upsertIncomingMessage(MessageRow message) async {
     final db = await AppDatabase.instance.database;
     final existing = await db.query(
@@ -283,16 +271,17 @@ Future<void> insertPendingMessage(MessageRow message) async {
   }
 
   /// Server-acknowledged messages first, ordered by seq_id ascending, then
-  /// pending messages (seq_id is NULL) ordered by created_at. SQLite sorts
-  /// NULL first on "ORDER BY seq_id ASC" by default, so a CASE is used to
-  /// push pending messages to the end instead.
-  Future<List<MessageRow>> getMessagesForConversation(String conversationId) async {
+  /// pending messages ordered by created_at.
+  Future<List<MessageRow>> getMessagesForConversation(
+    String conversationId,
+  ) async {
     final db = await AppDatabase.instance.database;
     final rows = await db.query(
       'messages',
       where: 'conversation_id = ?',
       whereArgs: [conversationId],
-      orderBy: 'CASE WHEN seq_id IS NULL THEN 1 ELSE 0 END ASC, seq_id ASC, created_at ASC',
+      orderBy:
+          'CASE WHEN seq_id IS NULL THEN 1 ELSE 0 END ASC, seq_id ASC, created_at ASC',
     );
     return rows.map(MessageRow.fromMap).toList();
   }
@@ -308,11 +297,7 @@ Future<void> insertPendingMessage(MessageRow message) async {
     return rows.map(MessageRow.fromMap).toList();
   }
 
-  /// Returns the latest message (by seq_id, falling back to created_at for
-  /// still-pending messages) for each of the given conversation ids, using
-  /// a single query. Used to build the chat list preview from the locally
-  /// cached message history, since the backend's GET /conversations
-  /// response does not include a last-message field.
+  /// Returns the latest message for each conversation.
   Future<Map<String, MessageRow>> getLatestMessagesForConversations(
     List<String> conversationIds,
   ) async {
@@ -332,33 +317,56 @@ Future<void> insertPendingMessage(MessageRow message) async {
     final latest = <String, MessageRow>{};
     for (final row in rows) {
       final message = MessageRow.fromMap(row);
-      // Rows arrive ordered ascending within each conversation_id, so the
-      // last one seen for a given id is the latest one — plain overwrite.
       latest[message.conversationId] = message;
     }
     return latest;
   }
 
-  /// Used for tombstones coming back from BATCH_PUSH. Any asset that was
-  /// only referenced by these messages is cleaned up afterwards.
-  Future<void> deleteMessagesBySeqIds(String conversationId, List<int> seqIds) async {
+  /// Handles tombstones from MESSAGE_DELETED and BATCH_PUSH.deleted_seq_ids.
+  ///
+  /// Important:
+  /// This intentionally does NOT hard-delete the row. It preserves the
+  /// original local_id / conversation_id / sender_id / seq_id / created_at
+  /// so the UI can keep the message in its chronological position and render
+  /// "This message was deleted" after reopening the conversation.
+  ///
+  /// The original content and attachment reference are cleared so deleted
+  /// images, PDFs, voice notes, and other files are no longer visible.
+  Future<void> deleteMessagesBySeqIds(
+    String conversationId,
+    List<int> seqIds,
+  ) async {
     if (seqIds.isEmpty) return;
+
+    final normalizedSeqIds = seqIds.toSet().toList();
     final db = await AppDatabase.instance.database;
-    final placeholders = List.filled(seqIds.length, '?').join(', ');
+    final placeholders = List.filled(normalizedSeqIds.length, '?').join(', ');
 
     final assetRows = await db.query(
       'messages',
       columns: ['asset_id'],
-      where: 'conversation_id = ? AND asset_id IS NOT NULL AND seq_id IN ($placeholders)',
-      whereArgs: [conversationId, ...seqIds],
+      where:
+          'conversation_id = ? AND asset_id IS NOT NULL AND seq_id IN ($placeholders)',
+      whereArgs: [conversationId, ...normalizedSeqIds],
       distinct: true,
     );
-    final assetIds = assetRows.map((row) => row['asset_id'] as String).toSet();
 
-    await db.delete(
+    final assetIds = assetRows
+        .map((row) => row['asset_id']?.toString() ?? '')
+        .where((assetId) => assetId.trim().isNotEmpty)
+        .toSet();
+
+    await db.update(
       'messages',
+      {
+        'text': '',
+        'asset_id': null,
+        'reply_to_seq_id': null,
+        'status': 'DELETED',
+        'updated_at': _now(),
+      },
       where: 'conversation_id = ? AND seq_id IN ($placeholders)',
-      whereArgs: [conversationId, ...seqIds],
+      whereArgs: [conversationId, ...normalizedSeqIds],
     );
 
     const assetCacheDao = AssetCacheDao();
@@ -367,6 +375,11 @@ Future<void> insertPendingMessage(MessageRow message) async {
     }
   }
 
+  /// Hard-deletes a local row by local_id.
+  ///
+  /// This is still useful for local-only cleanup flows, such as removing an
+  /// unsent/failed local draft. Server-confirmed message deletion by seq_id
+  /// should use [deleteMessagesBySeqIds], which keeps a deleted placeholder.
   Future<void> deleteMessage(String localId) async {
     final db = await AppDatabase.instance.database;
 
@@ -389,8 +402,6 @@ Future<void> insertPendingMessage(MessageRow message) async {
 
   /// Count of messages from other members, per conversation, with
   /// seq_id > the caller's last_read_seq_id for that conversation.
-  /// conversationMemberSeqIds maps conversation_id -> the caller's
-  /// last_read_seq_id (0 if never read / not cached yet).
   Future<Map<String, int>> getUnreadCounts(
     Map<String, int> conversationLastReadSeqIds,
     String currentUserId,
