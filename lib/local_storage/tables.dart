@@ -78,6 +78,36 @@ CREATE TABLE asset_cache (
 CREATE INDEX idx_messages_conv_seq ON messages(conversation_id, seq_id)
 ''';
 
+  static const String messageReceipts = '''
+CREATE TABLE message_receipts (
+  conversation_id TEXT NOT NULL,
+  seq_id INTEGER NOT NULL,
+  user_id TEXT NOT NULL,
+  delivered_at TEXT,
+  read_at TEXT,
+  PRIMARY KEY (conversation_id, seq_id, user_id),
+  FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+)
+''';
+
+  static const String attachmentUploadOutbox = '''
+CREATE TABLE attachment_upload_outbox (
+  local_id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  asset_id TEXT,
+  state TEXT NOT NULL,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+)
+''';
+
   static const String workspaceAssetCache = '''
 CREATE TABLE workspace_asset_cache (
   workspace_id TEXT NOT NULL,
@@ -100,6 +130,8 @@ CREATE INDEX idx_workspace_assets_expiry ON workspace_asset_cache(expires_at)
     messages,
     assetCache,
     indexMessagesConvSeq,
+    messageReceipts,
+    attachmentUploadOutbox,
     workspaceAssetCache,
     indexWorkspaceAssetsExpiry,
   ];

@@ -18,7 +18,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final ChatService _service = ChatService();
+  final ChatService _service = ChatService.shared;
   late Future<ChatData> _chatDataFuture;
   final Map<String, Uint8List> _photos = {};
 
@@ -42,7 +42,6 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     _frameSubscription?.cancel();
     _searchController.dispose();
-    _service.dispose();
     super.dispose();
   }
 
@@ -57,7 +56,13 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<ChatData> _loadChats() async {
-    final data = await _service.fetchChats();
+    ChatData data;
+    try {
+      data = await _service.fetchChats();
+    } catch (e) {
+      debugPrint('CHAT_DIAG: REST unavailable, loading cached conversations: $e');
+      data = await _service.getCachedChats();
+    }
     _liveConversations = List<ChatConversation>.from(data.conversations);
     _publishUnreadIndicator();
     _prefetchPhotos(data.conversations);

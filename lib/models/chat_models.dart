@@ -9,11 +9,12 @@ enum ChatType { direct, group }
 ChatType _parseChatType(String? raw) {
   final normalized = (raw ?? '').toUpperCase();
 
-  if (normalized.contains('GROUP')) {
-    return ChatType.group;
+  if (normalized.contains('DIRECT') || normalized.contains('ONE_TO_ONE')) {
+    return ChatType.direct;
   }
 
-  return ChatType.direct;
+  // The backend defaults an unspecified/unknown conversation type to group.
+  return ChatType.group;
 }
 
 String chatTypeToApi(ChatType type) {
@@ -69,13 +70,6 @@ DateTime _asDateTime(dynamic value, {DateTime? fallback}) {
 
 /// Frontend-only accent color for unread badges / active chat indicators.
 const Color kChatAccentColor = Color(0xFF7D0418);
-
-/// Client-side delete availability window.
-///
-/// The provided Messaging/WebSocket API documents DELETE_MESSAGE but does not
-/// document a backend-side deletion time limit. The Flutter client therefore
-/// enforces the requested one-hour rule before sending DELETE_MESSAGE.
-const Duration kChatMessageDeleteWindow = Duration(hours: 1);
 
 /// Shared bottom-navigation unread indicator.
 ///
@@ -320,7 +314,6 @@ class ChatConversation {
 enum ConversationRole {
   owner,
   admin,
-  moderator,
   member,
 }
 
@@ -331,7 +324,7 @@ ConversationRole parseConversationRole(String? raw) {
     case 'ADMIN':
       return ConversationRole.admin;
     case 'MODERATOR':
-      return ConversationRole.moderator;
+      return ConversationRole.member;
     case 'MEMBER':
     default:
       return ConversationRole.member;
@@ -345,8 +338,6 @@ extension ConversationRoleX on ConversationRole {
         return 'OWNER';
       case ConversationRole.admin:
         return 'ADMIN';
-      case ConversationRole.moderator:
-        return 'MODERATOR';
       case ConversationRole.member:
         return 'MEMBER';
     }
@@ -358,8 +349,6 @@ extension ConversationRoleX on ConversationRole {
         return 'Owner';
       case ConversationRole.admin:
         return 'Admin';
-      case ConversationRole.moderator:
-        return 'Moderator';
       case ConversationRole.member:
         return 'Member';
     }
@@ -371,9 +360,7 @@ extension ConversationRoleX on ConversationRole {
     return this == ConversationRole.owner || this == ConversationRole.admin;
   }
 
-  bool get isModerator {
-    return this == ConversationRole.moderator;
-  }
+  bool get isModerator => false;
 
   bool get isRegularMember {
     return this == ConversationRole.member;
@@ -515,11 +502,13 @@ enum ChatMessageStatus {
   delivered,
   read,
   failed,
+  deleted,
 }
 
 ChatMessageStatus parseChatMessageStatus(String? raw) {
   final value = (raw ?? '').toUpperCase();
 
+  if (value.contains('DELETED')) return ChatMessageStatus.deleted;
   if (value.contains('PENDING')) return ChatMessageStatus.pending;
   if (value.contains('FAILED')) return ChatMessageStatus.failed;
   if (value.contains('DELIVERED')) return ChatMessageStatus.delivered;
@@ -544,6 +533,8 @@ extension ChatMessageStatusX on ChatMessageStatus {
         return 'READ';
       case ChatMessageStatus.failed:
         return 'FAILED';
+      case ChatMessageStatus.deleted:
+        return 'DELETED';
     }
   }
 
@@ -559,6 +550,8 @@ extension ChatMessageStatusX on ChatMessageStatus {
         return 'Read';
       case ChatMessageStatus.failed:
         return 'Delivery failed';
+      case ChatMessageStatus.deleted:
+        return 'Deleted';
     }
   }
 }
@@ -863,36 +856,13 @@ class ChatMessage {
 
   bool get isFailed => status == ChatMessageStatus.failed;
 
-  bool get isWithinDeleteWindow {
-    final elapsed = DateTime.now().difference(createdAt);
-
-    // If the local clock is behind the server timestamp, do not block delete
-    // prematurely. The one-hour limit starts once the message is no longer in
-    // the future relative to the device clock.
-    if (elapsed.isNegative) return true;
-
-    return elapsed <= kChatMessageDeleteWindow;
-  }
-
   bool get canRequestDeletionFromClient {
-    if (isDeleted || kind == ChatMessageKind.deleted) return false;
-    if (seqId == null) return false;
-    return isWithinDeleteWindow;
+    return !isDeleted && kind != ChatMessageKind.deleted && seqId != null;
   }
 
   String get deleteUnavailableReason {
-    if (isDeleted || kind == ChatMessageKind.deleted) {
-      return 'Message is already deleted';
-    }
-
-    if (seqId == null) {
-      return 'Message is not sent yet';
-    }
-
-    if (!isWithinDeleteWindow) {
-      return 'Delete is available for 1 hour after sending';
-    }
-
+    if (isDeleted || kind == ChatMessageKind.deleted) return 'Message is already deleted';
+    if (seqId == null) return 'Message is not sent yet';
     return '';
   }
 
@@ -1192,6 +1162,8 @@ extension _ChatMessageStatusRank on ChatMessageStatus {
       case ChatMessageStatus.pending:
       case ChatMessageStatus.failed:
         return 0;
+      case ChatMessageStatus.deleted:
+        return 4;
       case ChatMessageStatus.sent:
         return 1;
       case ChatMessageStatus.delivered:

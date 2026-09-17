@@ -5,8 +5,6 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 
 class ConversationMessageBubble extends StatelessWidget {
-  static const Duration deleteMessageAllowedDuration = Duration(hours: 1);
-
   final ChatMessage message;
   final bool isHighlighted;
   final String searchQuery;
@@ -133,16 +131,6 @@ class ConversationMessageBubble extends StatelessWidget {
     );
   }
 
-  bool get _isWithinDeleteWindow {
-    final age = DateTime.now().difference(message.createdAt);
-
-    if (age.isNegative) {
-      return true;
-    }
-
-    return age <= deleteMessageAllowedDuration;
-  }
-
   bool get _canDeleteMessage {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       return false;
@@ -156,16 +144,12 @@ class ConversationMessageBubble extends StatelessWidget {
       return false;
     }
 
-    return _isWithinDeleteWindow;
+    return true;
   }
 
   String? get _deleteDisabledReason {
     if (message.seqId == null) {
       return 'Message is not sent yet';
-    }
-
-    if (!_isWithinDeleteWindow) {
-      return 'Delete available for 1 hour after sending';
     }
 
     if (onDeleteMessage == null) {
@@ -647,6 +631,9 @@ case ChatMessageStatus.read:
           color: kChatAccentColor,
           size: 14,
         );
+
+      case ChatMessageStatus.deleted:
+        return const SizedBox.shrink();
     }
   }
 }

@@ -21,7 +21,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   static const Color _hintTextColor = Color(0xFF9A9DA0);
 
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-  final ChatService _service = ChatService();
+  final ChatService _service = ChatService.shared;
 
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
@@ -57,7 +57,6 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     _titleController.dispose();
     _descriptionController.dispose();
     _memberSearchController.dispose();
-    _service.dispose();
     super.dispose();
   }
 

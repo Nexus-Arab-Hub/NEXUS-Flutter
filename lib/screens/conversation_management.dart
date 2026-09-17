@@ -13,7 +13,7 @@ class ConversationManagementScreen extends StatefulWidget {
   const ConversationManagementScreen({
     super.key,
     required this.chat,
-    this.currentUserRole = ConversationRole.admin,
+    this.currentUserRole = ConversationRole.member,
   });
 
   @override
@@ -30,7 +30,7 @@ class _ConversationManagementScreenState
   static const Color _mutedTextColor = Color(0xFF5D656B);
   static const Color _dangerColor = Color(0xFF7D0418);
 
-  final ChatService _service = ChatService();
+  final ChatService _service = ChatService.shared;
 
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
@@ -51,11 +51,9 @@ class _ConversationManagementScreenState
 
   bool get _isAdminLike => _currentUserRole.isAdminLike;
 
-  bool get _isModerator => _currentUserRole.isModerator;
-
   bool get _canUpdateInfo => _isAdminLike;
 
-  bool get _canAddMembers => _isGroup && (_isAdminLike || _isModerator);
+  bool get _canAddMembers => _isGroup && _isAdminLike;
 
   bool get _canUpdateRoles => _isGroup && _isAdminLike;
 
@@ -158,7 +156,6 @@ class _ConversationManagementScreenState
     _titleController.dispose();
     _descriptionController.dispose();
     _addMemberController.dispose();
-    _service.dispose();
     super.dispose();
   }
 
@@ -213,10 +210,6 @@ class _ConversationManagementScreenState
 
     if (_isAdminLike) {
       return true;
-    }
-
-    if (_isModerator) {
-      return member.role == ConversationRole.member;
     }
 
     return false;
@@ -1695,9 +1688,6 @@ class _RolePopupButton extends StatelessWidget {
             child: Text('Make admin'),
           ),
           PopupMenuItem(
-            value: ConversationRole.moderator,
-            child: Text('Make moderator'),
-          ),
           PopupMenuItem(
             value: ConversationRole.member,
             child: Text('Make member'),

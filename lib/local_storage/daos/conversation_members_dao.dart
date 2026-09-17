@@ -27,7 +27,6 @@ class ConversationMembersDao {
         'conversation_members',
         {
           'role': member.role,
-          'joined_at': member.joinedAt,
         },
         where: 'conversation_id = ? AND user_id = ?',
         whereArgs: [member.conversationId, member.userId],
@@ -55,6 +54,50 @@ class ConversationMembersDao {
     );
     if (rows.isEmpty) return null;
     return ConversationMemberRow.fromMap(rows.first);
+  }
+
+  Future<void> replaceMembers(
+    String conversationId,
+    List<ConversationMemberRow> members,
+  ) async {
+    final db = await AppDatabase.instance.database;
+    await db.transaction((txn) async {
+      final keep = members.map((m) => m.userId).toSet();
+      for (final member in members) {
+        final existing = await txn.query(
+          'conversation_members',
+          where: 'conversation_id = ? AND user_id = ?',
+          whereArgs: [conversationId, member.userId],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('conversation_members', member.toMap());
+        } else {
+          await txn.update(
+            'conversation_members',
+            {'role': member.role},
+            where: 'conversation_id = ? AND user_id = ?',
+            whereArgs: [conversationId, member.userId],
+          );
+        }
+      }
+      final existing = await txn.query(
+        'conversation_members',
+        columns: ['user_id'],
+        where: 'conversation_id = ?',
+        whereArgs: [conversationId],
+      );
+      for (final row in existing) {
+        final userId = row['user_id'] as String;
+        if (!keep.contains(userId)) {
+          await txn.delete(
+            'conversation_members',
+            where: 'conversation_id = ? AND user_id = ?',
+            whereArgs: [conversationId, userId],
+          );
+        }
+      }
+    });
   }
 
   Future<void> removeMember(String conversationId, String userId) async {

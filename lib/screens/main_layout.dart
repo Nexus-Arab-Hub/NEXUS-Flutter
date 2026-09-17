@@ -19,7 +19,7 @@ class _MainLayoutState extends State<MainLayout> {
   int _currentIndex = 0;
   late final PageController _pageController;
 
-  final ChatService _chatIndicatorService = ChatService();
+  final ChatService _chatIndicatorService = ChatService.shared;
   StreamSubscription<Map<String, dynamic>>? _chatIndicatorSubscription;
 
   final List<Widget> _screens = [
@@ -38,7 +38,6 @@ class _MainLayoutState extends State<MainLayout> {
   @override
   void dispose() {
     _chatIndicatorSubscription?.cancel();
-    _chatIndicatorService.dispose();
     _pageController.dispose();
     super.dispose();
   }

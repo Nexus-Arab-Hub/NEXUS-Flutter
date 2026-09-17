@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../models/chat_models.dart';
 import '../app_database.dart';
 import '../models/message_row.dart';
+import '../models/message_receipt_row.dart';
 import 'asset_cache_dao.dart';
 
 class MessagesDao {
@@ -247,12 +248,26 @@ class MessagesDao {
     );
 
     if (existing.isNotEmpty) {
-      final currentStatus =
-          parseChatMessageStatus(existing.first['status'] as String?);
+      final rawCurrentStatus = existing.first['status'] as String? ?? 'SENT';
+      // A tombstone is authoritative locally. A replayed PUSH_MESSAGE or
+      // sync page must never restore its content.
+      if (rawCurrentStatus.toUpperCase() == 'DELETED') return;
+
+      final currentStatus = parseChatMessageStatus(rawCurrentStatus);
       final incomingStatus = parseChatMessageStatus(message.status);
       final merged = mergeChatMessageStatus(currentStatus, incomingStatus);
 
+      final currentRow = await db.query(
+        'messages',
+        columns: ['created_at'],
+        where: 'local_id = ?',
+        whereArgs: [message.localId],
+        limit: 1,
+      );
       final map = message.toMap();
+      if (currentRow.isNotEmpty) {
+        map['created_at'] = currentRow.first['created_at'];
+      }
       map['status'] = merged.backendValue;
       await db.update(
         'messages',
@@ -268,6 +283,87 @@ class MessagesDao {
       message.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  Future<void> upsertMessageReceipt({
+    required String conversationId,
+    required int seqId,
+    required String userId,
+    required bool read,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final now = _now();
+    await db.insert(
+      'message_receipts',
+      MessageReceiptRow(
+        conversationId: conversationId,
+        seqId: seqId,
+        userId: userId,
+        deliveredAt: now,
+        readAt: read ? now : null,
+      ).toMap(),
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    if (read) {
+      await db.update(
+        'message_receipts',
+        {'delivered_at': now, 'read_at': now},
+        where: 'conversation_id = ? AND seq_id = ? AND user_id = ?',
+        whereArgs: [conversationId, seqId, userId],
+      );
+    } else {
+      await db.update(
+        'message_receipts',
+        {'delivered_at': now},
+        where: 'conversation_id = ? AND seq_id = ? AND user_id = ? AND delivered_at IS NULL',
+        whereArgs: [conversationId, seqId, userId],
+      );
+    }
+  }
+
+  /// Applies a complete sync page atomically. The caller sends SYNC_ACK only
+  /// after this transaction succeeds.
+  Future<void> applySyncPage({
+    required String conversationId,
+    required List<MessageRow> messages,
+    required List<int> deletedSeqIds,
+    required String currentUserId,
+    required int newCursor,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    await db.transaction((txn) async {
+      for (final message in messages) {
+        final existing = await txn.query(
+          'messages',
+          columns: ['status', 'created_at'],
+          where: 'local_id = ?',
+          whereArgs: [message.localId],
+          limit: 1,
+        );
+        if (existing.isNotEmpty &&
+            (existing.first['status'] as String? ?? '').toUpperCase() == 'DELETED') {
+          continue;
+        }
+        final map = message.toMap();
+        if (existing.isNotEmpty) map['created_at'] = existing.first['created_at'];
+        await txn.insert('messages', map, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      if (deletedSeqIds.isNotEmpty) {
+        final placeholders = List.filled(deletedSeqIds.length, '?').join(', ');
+        await txn.update(
+          'messages',
+          {'text': '', 'asset_id': null, 'reply_to_seq_id': null, 'status': 'DELETED', 'updated_at': _now()},
+          where: 'conversation_id = ? AND seq_id IN ($placeholders)',
+          whereArgs: [conversationId, ...deletedSeqIds],
+        );
+      }
+      await txn.update(
+        'conversation_members',
+        {'last_synced_seq_id': newCursor},
+        where: 'conversation_id = ? AND user_id = ? AND last_synced_seq_id < ?',
+        whereArgs: [conversationId, currentUserId, newCursor],
+      );
+    });
   }
 
   /// Server-acknowledged messages first, ordered by seq_id ascending, then
@@ -355,6 +451,12 @@ class MessagesDao {
         .map((row) => row['asset_id']?.toString() ?? '')
         .where((assetId) => assetId.trim().isNotEmpty)
         .toSet();
+
+    await db.delete(
+      'message_receipts',
+      where: 'conversation_id = ? AND seq_id IN ($placeholders)',
+      whereArgs: [conversationId, ...normalizedSeqIds],
+    );
 
     await db.update(
       'messages',

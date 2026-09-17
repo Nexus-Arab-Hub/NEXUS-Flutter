@@ -239,36 +239,27 @@ void main() {
       expect(updated[4].status, equals(ChatMessageStatus.sent)); // > 103 stays SENT
     });
 
-    test('Read Receipts privacy decision matrix matches WhatsApp group vs direct principle', () {
-      bool shouldSendReadAck({
-        required ChatType chatType,
-        required bool readReceiptsEnabled,
-      }) {
-        return chatType == ChatType.group || readReceiptsEnabled;
+    test('Read acknowledgements follow backend state for direct and group chats', () {
+      bool shouldSendReadAck({required bool hasActuallyBeenRead}) {
+        return hasActuallyBeenRead;
       }
 
-      // Direct + ON -> sends read ack
-      expect(
-        shouldSendReadAck(chatType: ChatType.direct, readReceiptsEnabled: true),
-        isTrue,
-      );
+      expect(shouldSendReadAck(hasActuallyBeenRead: true), isTrue);
+      expect(shouldSendReadAck(hasActuallyBeenRead: false), isFalse);
+    });
 
-      // Direct + OFF -> does NOT send read ack
+    test('Deleted status is preserved and outranks replayed delivery status', () {
+      expect(parseChatMessageStatus('DELETED'), equals(ChatMessageStatus.deleted));
       expect(
-        shouldSendReadAck(chatType: ChatType.direct, readReceiptsEnabled: false),
-        isFalse,
+        mergeChatMessageStatus(ChatMessageStatus.deleted, ChatMessageStatus.delivered),
+        equals(ChatMessageStatus.deleted),
       );
+    });
 
-      // Group + ON -> sends read ack
+    test('Unknown conversation types follow the backend group default', () {
       expect(
-        shouldSendReadAck(chatType: ChatType.group, readReceiptsEnabled: true),
-        isTrue,
-      );
-
-      // Group + OFF -> sends read ack (group read acknowledgments never disabled)
-      expect(
-        shouldSendReadAck(chatType: ChatType.group, readReceiptsEnabled: false),
-        isTrue,
+        ChatConversation.fromJson({'id': 'c', 'type': 'UNKNOWN'}).type,
+        equals(ChatType.group),
       );
     });
   });

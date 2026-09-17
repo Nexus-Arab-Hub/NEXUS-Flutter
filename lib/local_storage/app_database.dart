@@ -32,13 +32,19 @@ class AppDatabase {
 
     return openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
       onCreate: (db, version) async {
         for (final statement in Tables.createStatements) {
           await db.execute(statement);
+        }
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute(Tables.messageReceipts);
+          await db.execute(Tables.attachmentUploadOutbox);
         }
       },
     );

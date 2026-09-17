@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
 import '../local_storage/models/asset_cache_row.dart';
+import '../local_storage/models/attachment_upload_row.dart';
 import '../models/chat_models.dart';
 import '../models/workspace_model.dart';
 import '../services/chat_service.dart';
@@ -35,7 +36,7 @@ class ChatDetailScreen extends StatefulWidget {
 }
 
 class _ChatDetailScreenState extends State<ChatDetailScreen> {
-  final ChatService _service = ChatService();
+  final ChatService _service = ChatService.shared;
 
   final TextEditingController _messageController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
@@ -125,7 +126,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     _audioRecorder.dispose();
     _audioPlayer.dispose();
-    _service.dispose();
 
     super.dispose();
   }
@@ -412,7 +412,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         final info = await _service.downloadConversationAsset(
           conversationId: message.conversationId,
           assetId: assetId,
-          seqId: message.seqId,
+          seqId: message.seqId!,
         );
 
         final resolvedName = info.fileName.trim().isNotEmpty
@@ -568,7 +568,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final info = await _service.downloadConversationAsset(
       conversationId: message.conversationId,
       assetId: assetId,
-      seqId: message.seqId,
+      seqId: message.seqId!,
     );
 
     final bytes = await _service.fetchPresignedBytes(info.url);
@@ -919,18 +919,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       _preloadInlineImages([incoming], allowDownload: true);
     }
 
-    // ACK_DELIVERY is sent centrally from ChatService for every incoming push.
-    // This screen only updates local read state and optionally sends ACK_READ,
-    // because read depends on the message being visible here.
-    final seqId = incoming.seqId;
-    if (seqId != null && !incoming.isMe) {
-      await _service.markConversationRead(_chat.id, seqId);
-
-      if (_chat.type == ChatType.group ||
-          PrivacySettingsStore.readReceiptsEnabled) {
-        _service.ackRead(conversationId: _chat.id, lastReadSeqId: seqId);
-      }
-    }
+    // Receiving a push is not proof that the user saw it. Read state is
+    // advanced by _ackLatestRead after the visible conversation is rendered.
   }
 
   Future<void> _resolveSenderName(ChatMessage message) async {
@@ -1078,23 +1068,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     if (seqId == null) return;
 
+    final memberId = (frame['sender_id'] ?? frame['senderId'] ??
+            payload['sender_id'] ?? payload['senderId'] ?? '')
+        .toString();
+    if (memberId.isEmpty) return;
     debugPrint(
-      '[CHAT_DIAG] Receipt frame received: status=${status.name}, seq_id=$seqId, conv=${_chat.id}',
+      '[CHAT_DIAG] Per-member receipt received: status=${status.name}, seq_id=$seqId, member=$memberId, conv=${_chat.id}',
     );
-
-    setState(() {
-      _messages = _prepareMessages(
-        _messages.map((message) {
-          if (!message.isMe || message.seqId == null || message.seqId! > seqId) {
-            return message;
-          }
-
-          return message.copyWith(
-            status: mergeChatMessageStatus(message.status, status),
-          );
-        }).toList(),
-      );
-    });
+    // ChatService persists the receipt. Do not apply one member's group
+    // receipt as a global status to every outgoing message.
   }
 
   void _onConversationUpdated(Map<String, dynamic> frame) {
@@ -1128,10 +1110,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     unawaited(_service.markConversationRead(_chat.id, maxSeq));
 
-    if (_chat.type == ChatType.group ||
-        PrivacySettingsStore.readReceiptsEnabled) {
-      _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
-    }
+    _service.ackRead(conversationId: _chat.id, lastReadSeqId: maxSeq);
   }
 
   List<ChatMessage> get _matchedMessages {
@@ -1399,7 +1378,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       setState(() {
         final updatedMessages = List<ChatMessage>.from(_messages);
         updatedMessages[index] = updatedMessages[index].copyWith(
-          status: ChatMessageStatus.failed,
+          status: ChatMessageStatus.pending,
         );
         _messages = _prepareMessages(updatedMessages);
       });
@@ -1540,6 +1519,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     _scrollToBottom();
 
+    final uploadPath = localPreviewPath?.trim() ?? '';
+    if (uploadPath.isNotEmpty) {
+      final now = DateTime.now().toUtc().toIso8601String();
+      await _service.attachmentOutboxDao.upsert(
+        AttachmentUploadRow(
+          localId: localId,
+          conversationId: _chat.id,
+          filePath: uploadPath,
+          fileName: fileName,
+          mimeType: mime,
+          sizeBytes: bytes.length,
+          state: 'UPLOADING',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+
     try {
       final uploaded = await _service.uploadConversationAsset(
         conversationId: _chat.id,
@@ -1607,7 +1604,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         assetId: uploadedAttachment.assetId,
         repliedToSeqId: reply?.seqId,
       );
+      if (uploadPath.isNotEmpty) {
+        await _service.attachmentOutboxDao.remove(localId);
+      }
     } catch (e) {
+      if (uploadPath.isNotEmpty) {
+        await _service.attachmentOutboxDao.updateState(
+          localId,
+          state: 'FAILED',
+          error: e.toString(),
+          retryCount: 1,
+        );
+      }
       if (!mounted) return;
 
       final failIndex = _messages.indexWhere((item) => item.localId == localId);
@@ -1619,7 +1627,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         final current = updatedMessages[failIndex];
 
         updatedMessages[failIndex] = current.copyWith(
-          status: ChatMessageStatus.failed,
+          status: ChatMessageStatus.pending,
           attachment: current.attachment?.copyWith(
             uploadState: ChatUploadState.failed,
           ),
@@ -1989,7 +1997,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       setState(() {
         final updatedMessages = List<ChatMessage>.from(_messages);
         updatedMessages[index] = updatedMessages[index].copyWith(
-          status: ChatMessageStatus.failed,
+          status: ChatMessageStatus.pending,
         );
         _messages = _prepareMessages(updatedMessages);
       });
@@ -2056,7 +2064,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             );
             if (idx != -1) {
               updatedMessages[idx] = updatedMessages[idx].copyWith(
-                status: ChatMessageStatus.failed,
+                status: ChatMessageStatus.pending,
               );
               _messages = _prepareMessages(updatedMessages);
             }
