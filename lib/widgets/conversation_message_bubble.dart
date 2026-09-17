@@ -662,9 +662,14 @@ class _FailureActionLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 'Upload failed' is definitive — the REST upload itself failed, the
+    // server never saw the message. Everything else is a SEND_ACK{FAILED}
+    // (or transport failure): per the backend contract that means the send
+    // is UNCONFIRMED, not that delivery failed — the server may still have
+    // persisted it, and the repair sync may recover the message to SENT.
     final failureText = message.attachment?.uploadState == ChatUploadState.failed
         ? 'Upload failed'
-        : 'Delivery failed';
+        : 'Not sent';
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -1172,7 +1177,7 @@ class _AttachmentCard extends StatelessWidget {
   const _AttachmentCard({
     required this.attachment,
     required this.isMe,
-    this.onDownload,
+    required this.onDownload,
   });
 
   @override

@@ -6,6 +6,13 @@ class MessageRow {
   final String? text;
   final String? assetId;
   final int? replyToSeqId;
+
+  /// Client-owned voice duration in milliseconds, or null when unknown.
+  /// The backend contract has no duration field, so this value never
+  /// comes from the server — it is written at send time (recording
+  /// timer) or after computing it from locally cached audio bytes.
+  final int? durationMs;
+
   final String status;
   final String createdAt;
   final String updatedAt;
@@ -18,6 +25,7 @@ class MessageRow {
     this.text,
     this.assetId,
     this.replyToSeqId,
+    this.durationMs,
     required this.status,
     required this.createdAt,
     required this.updatedAt,
@@ -31,6 +39,7 @@ class MessageRow {
         'text': text,
         'asset_id': assetId,
         'reply_to_seq_id': replyToSeqId,
+        'duration_ms': durationMs,
         'status': status,
         'created_at': createdAt,
         'updated_at': updatedAt,
@@ -44,6 +53,7 @@ class MessageRow {
         text: map['text'] as String?,
         assetId: map['asset_id'] as String?,
         replyToSeqId: map['reply_to_seq_id'] as int?,
+        durationMs: map['duration_ms'] as int?,
         status: map['status'] as String,
         createdAt: map['created_at'] as String,
         updatedAt: map['updated_at'] as String,

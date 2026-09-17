@@ -59,11 +59,11 @@ class _ConversationManagementScreenState
 
   bool get _canUpdateRoles => _isGroup && _isAdminLike;
 
-  /// GROUP deletion remains admin-like.
-  /// DIRECT deletion is not group-management. The documented endpoint only
-  /// says authenticated conversation deletion/archive, so the direct screen can
-  /// show this as a normal conversation action.
-  bool get _canDeleteConversation => _isGroup ? _isAdminLike : true;
+  /// DELETE /api/v1/conversations/{id} is a hard delete restricted to
+  /// admin/owner for BOTH group and direct conversations (the backend has no
+  /// archived state). A direct member who is not admin/owner always gets 403,
+  /// so the action must stay gated on an admin-like role everywhere.
+  bool get _canDeleteConversation => _isAdminLike;
 
   String get _screenTitle {
     return _isGroup ? 'Group Conversation' : 'Direct Conversation';
@@ -414,8 +414,9 @@ class _ConversationManagementScreenState
         return AlertDialog(
           backgroundColor: _backgroundColor,
           title: const Text('Delete conversation?'),
+          // Hard delete for all members — the backend has no archive state.
           content: const Text(
-            'This will delete/archive this conversation.',
+            'This will permanently delete this conversation for all members. This action cannot be undone.',
           ),
           actions: [
             TextButton(
@@ -996,7 +997,7 @@ class _DirectActionsSection extends StatelessWidget {
           const SizedBox(height: 10),
           if (canDeleteConversation) ...[
             const Text(
-              'Delete or archive this direct conversation.',
+              'Delete this direct conversation.',
               style: TextStyle(
                 color: Color(0xFF5D656B),
                 fontSize: 12,
@@ -1689,14 +1690,13 @@ class _RolePopupButton extends StatelessWidget {
       tooltip: 'Change role',
       onSelected: onChanged,
       itemBuilder: (context) {
+        // Backend roles are member|admin|owner only (Postgres enum is
+        // lowercase; there is no 'moderator' value), so "Make moderator"
+        // can never be persisted and is not offered.
         return const [
           PopupMenuItem(
             value: ConversationRole.admin,
             child: Text('Make admin'),
-          ),
-          PopupMenuItem(
-            value: ConversationRole.moderator,
-            child: Text('Make moderator'),
           ),
           PopupMenuItem(
             value: ConversationRole.member,

@@ -81,14 +81,18 @@ Future<void> updateLastReadSeqId(String conversationId, String userId, int seqId
   );
 }
 
+/// Mirrors the backend's GREATEST() semantics: the sync cursor only ever
+/// moves forward. Without the guard, a sync started with an explicit
+/// lastSeqId below the stored cursor (or an out-of-order page) would move
+/// the watermark backwards and re-fetch / re-count already-synced messages.
 Future<void> updateLastSyncedSeqId(String conversationId, String userId, int seqId) async {
   debugPrint('CHAT_DIAG: UPDATE LAST SYNCED START conversationId=$conversationId userId=$userId seqId=$seqId');
   final db = await AppDatabase.instance.database;
   await db.update(
     'conversation_members',
     {'last_synced_seq_id': seqId},
-    where: 'conversation_id = ? AND user_id = ?',
-    whereArgs: [conversationId, userId],
+    where: 'conversation_id = ? AND user_id = ? AND last_synced_seq_id < ?',
+    whereArgs: [conversationId, userId, seqId],
   );
   debugPrint('CHAT_DIAG: UPDATE LAST SYNCED SUCCESS');
 }

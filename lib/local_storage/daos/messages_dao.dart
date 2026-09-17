@@ -17,7 +17,7 @@ class MessagesDao {
     final db = await AppDatabase.instance.database;
     final existing = await db.query(
       'messages',
-      columns: ['status'],
+      columns: ['status', 'duration_ms'],
       where: 'local_id = ?',
       whereArgs: [message.localId],
       limit: 1,
@@ -33,6 +33,14 @@ class MessagesDao {
     final map = message.toMap();
     map['status'] = 'PENDING';
     map['seq_id'] = null;
+    // A retry of a FAILED row replaces it wholesale
+    // (ConflictAlgorithm.replace below) — never let that wipe a duration
+    // that was already persisted for this local_id.
+    if (map['duration_ms'] == null &&
+        existing.isNotEmpty &&
+        existing.first['duration_ms'] != null) {
+      map['duration_ms'] = existing.first['duration_ms'];
+    }
     await db.insert(
       'messages',
       map,
@@ -192,6 +200,22 @@ class MessagesDao {
     );
   }
 
+  /// Persists the client-owned voice duration (milliseconds) for a
+  /// message — written at send time (recording timer) or after computing
+  /// it from locally cached audio bytes. Deliberately does not touch
+  /// updated_at: learning a duration is not a message modification, and
+  /// updated_at feeds conversation preview timestamps.
+  Future<void> updateMessageDuration(String localId, int durationMs) async {
+    if (durationMs <= 0) return;
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      'messages',
+      {'duration_ms': durationMs},
+      where: 'local_id = ?',
+      whereArgs: [localId],
+    );
+  }
+
   /// Bulk-advances the CALLER'S OWN messages (sender_id = [senderId]) in
   /// [conversationId] up to [seqId] from SENT to DELIVERED.
   Future<int> markMessagesDelivered(
@@ -254,6 +278,12 @@ class MessagesDao {
 
       final map = message.toMap();
       map['status'] = merged.backendValue;
+      // Server-synced rows carry no duration (the backend contract has no
+      // such field) — a BATCH_PUSH replay must never overwrite a locally
+      // persisted/computed duration with NULL.
+      if (map['duration_ms'] == null) {
+        map.remove('duration_ms');
+      }
       await db.update(
         'messages',
         map,
@@ -292,6 +322,20 @@ class MessagesDao {
       'messages',
       where: "conversation_id = ? AND status = 'PENDING'",
       whereArgs: [conversationId],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(MessageRow.fromMap).toList();
+  }
+
+  /// All still-PENDING rows across every conversation, oldest first — the
+  /// reconnect outbox source (SEND_BATCH, contract §6.1/§14.6). Re-sending
+  /// these with their original local_ids is idempotent server-side
+  /// (message_processed:<local_id>, 24h TTL).
+  Future<List<MessageRow>> getAllPendingMessages() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'messages',
+      where: "status = 'PENDING'",
       orderBy: 'created_at ASC',
     );
     return rows.map(MessageRow.fromMap).toList();
@@ -348,7 +392,6 @@ class MessagesDao {
       where:
           'conversation_id = ? AND asset_id IS NOT NULL AND seq_id IN ($placeholders)',
       whereArgs: [conversationId, ...normalizedSeqIds],
-      distinct: true,
     );
 
     final assetIds = assetRows

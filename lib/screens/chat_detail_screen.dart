@@ -13,7 +13,6 @@ import 'package:record/record.dart';
 
 import '../local_storage/models/asset_cache_row.dart';
 import '../models/chat_models.dart';
-import '../models/workspace_model.dart';
 import '../services/chat_service.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
@@ -738,10 +737,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         _onConversationUpdated(frame);
         break;
       case 'CONVERSATION_DELETED':
-        _service.ackConversationUpdate(
-          (frame['conversation_id'] ?? frame['conversationId'] ?? _chat.id)
-              .toString(),
-        );
+        // ACK + local cascade delete are handled centrally by ChatService
+        // (_handleConversationDeleted) with the event's own conversation
+        // id. This screen only leaves the now-deleted conversation — a
+        // second ack from here would duplicate the service's.
         if (mounted) Navigator.maybePop(context);
         break;
       case 'ERROR':
@@ -1098,21 +1097,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   void _onConversationUpdated(Map<String, dynamic> frame) {
+    // ACK_CONVERSATION_UPDATE is sent centrally by ChatService
+    // (_handleConversationUpdated) using the conversation id from the
+    // event itself — including updates for OTHER conversations, which
+    // this screen must never ack with the open chat's id. Here we only
+    // refresh the visible chat when the event actually targets it.
     try {
       final updated = ChatConversation.fromJson(frame);
 
       if (updated.id.isEmpty || updated.id != _chat.id) {
-        _service.ackConversationUpdate(_chat.id);
         return;
       }
 
       setState(() => _chat = updated);
 
-      _service.ackConversationUpdate(_chat.id);
       _resolveHeaderName();
       _loadHeaderPhoto();
     } catch (_) {
-      _service.ackConversationUpdate(_chat.id);
+      // Parse failures are logged by the service; nothing to refresh.
     }
   }
 
@@ -1599,11 +1601,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       await _service.sendTextMessage(
         localId: localId,
         conversationId: _chat.id,
-        text: resolvedKind == ChatMessageKind.voice
-            ? ''
-            : fileName.trim().isNotEmpty
-                ? fileName.trim()
-                : 'Attachment',
+        // Voice notes must carry non-empty text like every other
+        // attachment: the backend skips envelope encryption for empty
+        // text, leaving nonce/encrypted_text NULL, which violates the
+        // NOT NULL constraint (backend limitation B-6) — an empty-text
+        // voice send always fails. The file name is what the attachment
+        // path already sends, and hydration reads it back from the text.
+        text: fileName.trim().isNotEmpty ? fileName.trim() : 'Attachment',
         assetId: uploadedAttachment.assetId,
         repliedToSeqId: reply?.seqId,
       );
@@ -1974,11 +1978,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       await _service.sendTextMessage(
         localId: message.localId,
         conversationId: _chat.id,
-        text: message.kind == ChatMessageKind.voice
-            ? ''
-            : message.text?.trim().isNotEmpty == true
-                ? message.text!
-                : message.attachment?.fileName ?? '',
+        // Same non-empty-text rule as the initial send (backend B-6):
+        // a voice retry falls back to the attachment file name when the
+        // in-memory text is empty. The original local_id is reused, so
+        // the server dedupes if the first send actually persisted.
+        text: message.text?.trim().isNotEmpty == true
+            ? message.text!
+            : message.attachment?.fileName ?? '',
         assetId:
             assetId.isEmpty || assetId.startsWith('local_file:') ? null : assetId,
         repliedToSeqId: message.replyTo?.seqId,
@@ -2036,11 +2042,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         await _service.sendTextMessage(
           localId: message.localId,
           conversationId: _chat.id,
-          text: message.kind == ChatMessageKind.voice
-              ? ''
-              : message.text?.trim().isNotEmpty == true
-                  ? message.text!
-                  : message.attachment?.fileName ?? '',
+          // Same non-empty-text rule as the initial send (backend B-6):
+          // a voice retry falls back to the attachment file name when the
+          // in-memory text is empty. The original local_id is reused, so
+          // the server dedupes if the first send actually persisted.
+          text: message.text?.trim().isNotEmpty == true
+              ? message.text!
+              : message.attachment?.fileName ?? '',
           assetId: assetId.isEmpty || assetId.startsWith('local_file:')
               ? null
               : assetId,

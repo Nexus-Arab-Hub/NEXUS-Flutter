@@ -92,9 +92,8 @@ class AuthService {
         'LOGIN STATUS: ${response.statusCode}',
       );
 
-      print(
-        'LOGIN BODY: ${response.body}',
-      );
+      // Response body not logged: it contains live access/refresh
+      // tokens (credential-leak fix).
 
       if (response.statusCode >= 200 &&
           response.statusCode < 300) {
@@ -173,9 +172,8 @@ class AuthService {
         'VERIFY OTP STATUS: ${response.statusCode}',
       );
 
-      print(
-        'VERIFY OTP BODY: ${response.body}',
-      );
+      // Response body not logged: it contains live access/refresh
+      // tokens (credential-leak fix).
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {
@@ -252,8 +250,8 @@ class AuthService {
   //
   // Uses the stored refresh token to obtain a new access +
   // refresh token pair, without requiring the user to log in
-  // again. Called automatically at app startup (and can also be
-  // called from an HTTP interceptor later if you add one) when
+  // again. Called automatically at app startup (and can also
+  // be called from an HTTP interceptor later if you add one) when
   // the current access token has expired.
   // ============================================================
 
@@ -276,7 +274,8 @@ class AuthService {
           .timeout(const Duration(seconds: 15));
 
       print('REFRESH STATUS: ${response.statusCode}');
-      print('REFRESH BODY: ${response.body}');
+      // Response body not logged: it contains live access/refresh
+      // tokens (credential-leak fix).
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         // Refresh token itself is invalid/expired — the user must
@@ -405,9 +404,8 @@ class AuthService {
         'DELETE ACCOUNT STATUS: ${response.statusCode}',
       );
 
-      print(
-        'DELETE ACCOUNT BODY: ${response.body}',
-      );
+      // Response body not logged: it contains live access/refresh
+      // tokens (credential-leak fix).
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {
@@ -490,9 +488,8 @@ class AuthService {
         'VERIFY DELETE OTP STATUS: ${response.statusCode}',
       );
 
-      print(
-        'VERIFY DELETE OTP BODY: ${response.body}',
-      );
+      // Response body not logged: it contains live access/refresh
+      // tokens (credential-leak fix).
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {
@@ -579,9 +576,8 @@ class AuthService {
         'RESTORE ACCOUNT STATUS: ${response.statusCode}',
       );
 
-      print(
-        'RESTORE ACCOUNT BODY: ${response.body}',
-      );
+      // Response body not logged: it contains live access/refresh
+      // tokens (credential-leak fix).
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {
@@ -677,9 +673,8 @@ class AuthService {
         'VERIFY RESTORE OTP STATUS: ${response.statusCode}',
       );
 
-      print(
-        'VERIFY RESTORE OTP BODY: ${response.body}',
-      );
+      // Response body not logged: it contains live access/refresh
+      // tokens (credential-leak fix).
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {

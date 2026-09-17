@@ -339,16 +339,25 @@ ConversationRole parseConversationRole(String? raw) {
 }
 
 extension ConversationRoleX on ConversationRole {
+  /// Wire value for PUT .../members/{id}/role and the local SQLite row.
+  ///
+  /// The backend Postgres enum `conversation_role` only accepts lowercase
+  /// 'member' | 'admin' | 'owner' (contract §3 / mismatch M1) — an
+  /// uppercase value fails with 22P02 (HTTP 400). 'moderator' does not
+  /// exist on the backend at all; it remains a local legacy value that is
+  /// unreachable from the role UI once "Make moderator" is removed.
+  /// parseConversationRole is case-insensitive, so rows stored earlier with
+  /// the uppercase values keep parsing correctly.
   String get backendValue {
     switch (this) {
       case ConversationRole.owner:
-        return 'OWNER';
+        return 'owner';
       case ConversationRole.admin:
-        return 'ADMIN';
+        return 'admin';
       case ConversationRole.moderator:
-        return 'MODERATOR';
+        return 'moderator';
       case ConversationRole.member:
-        return 'MEMBER';
+        return 'member';
     }
   }
 
@@ -1129,6 +1138,7 @@ class ChatMessage {
       text: text,
       assetId: attachment?.assetId,
       replyToSeqId: replyTo?.seqId,
+      durationMs: attachment?.duration?.inMilliseconds,
       status: isDeleted ? 'DELETED' : status.backendValue,
       createdAt: createdAt.toUtc().toIso8601String(),
       updatedAt: DateTime.now().toUtc().toIso8601String(),
@@ -1149,6 +1159,9 @@ class ChatMessage {
             mimeType: '',
             sizeBytes: 0,
             uploadState: ChatUploadState.uploaded,
+            duration: row.durationMs == null
+                ? null
+                : Duration(milliseconds: row.durationMs!),
           );
 
     final repliedTo = row.replyToSeqId;
@@ -1190,14 +1203,22 @@ extension _ChatMessageStatusRank on ChatMessageStatus {
   int get _rank {
     switch (this) {
       case ChatMessageStatus.pending:
-      case ChatMessageStatus.failed:
         return 0;
-      case ChatMessageStatus.sent:
+      // FAILED must outrank PENDING: mergeChatMessageStatus(pending,
+      // failed) has to resolve to failed, otherwise a SEND_ACK{FAILED}
+      // leaves the in-memory bubble stuck on "sending" forever while the
+      // DB row already says FAILED. It must stay below SENT/DELIVERED/READ
+      // so a late or spurious FAILED can never regress an advanced state.
+      // DB-level transitions are guarded separately in MessagesDao and are
+      // unaffected by this rank.
+      case ChatMessageStatus.failed:
         return 1;
-      case ChatMessageStatus.delivered:
+      case ChatMessageStatus.sent:
         return 2;
-      case ChatMessageStatus.read:
+      case ChatMessageStatus.delivered:
         return 3;
+      case ChatMessageStatus.read:
+        return 4;
     }
   }
 }
@@ -1209,4 +1230,104 @@ ChatMessageStatus mergeChatMessageStatus(
   ChatMessageStatus incoming,
 ) {
   return incoming._rank > current._rank ? incoming : current;
+}
+
+/// Parses the total playback duration out of an ISO-BMFF / MP4 container
+/// (.m4a voice notes) by walking the top-level boxes, locating the `moov`
+/// box, and reading its `mvhd` (movie header) atom — the same duration
+/// source every audio player uses.
+///
+/// Returns null when the bytes are not an MP4 container, when no usable
+/// `mvhd` is found, or when the header carries the "duration unknown"
+/// sentinel. Pure byte parsing: no plugins, no audio decoding, no network.
+/// Used by the lazy-duration policy — a duration is only ever computed
+/// from bytes that are already local.
+Duration? parseM4aDuration(List<int> bytes) {
+  if (bytes.length < 8) return null;
+
+  int readU32(int offset) =>
+      (bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3];
+
+  int readU64(int offset) => (readU32(offset) << 32) | readU32(offset + 4);
+
+  // Walk the top-level boxes: [size(4) type(4) payload…].
+  // size == 0 → box extends to EOF; size == 1 → 64-bit size follows.
+  var offset = 0;
+  while (offset + 8 <= bytes.length) {
+    final size32 = readU32(offset);
+    final type = String.fromCharCodes(bytes.sublist(offset + 4, offset + 8));
+
+    var boxSize = size32;
+    var headerSize = 8;
+
+    if (size32 == 1) {
+      if (offset + 16 > bytes.length) return null;
+      boxSize = readU64(offset + 8);
+      headerSize = 16;
+    } else if (size32 == 0) {
+      boxSize = bytes.length - offset;
+    }
+
+    if (boxSize < headerSize || offset + boxSize > bytes.length) return null;
+
+    if (type == 'moov') {
+      // Scan the moov children for the mvhd (movie header) atom.
+      var child = offset + headerSize;
+      final moovEnd = offset + boxSize;
+
+      while (child + 8 <= moovEnd) {
+        final childSize = readU32(child);
+        final childType =
+            String.fromCharCodes(bytes.sublist(child + 4, child + 8));
+
+        if (childSize < 8 || child + childSize > moovEnd) return null;
+
+        if (childType == 'mvhd') {
+          final p = child + 8; // first byte after the box header
+
+          if (p >= moovEnd) return null;
+
+          final version = bytes[p];
+
+          int timescale;
+          int duration;
+
+          if (version == 1) {
+            // version+flags(4) created(8) modified(8) timescale(4)
+            // duration(8)
+            if (p + 32 > child + childSize) return null;
+            timescale = readU32(p + 20);
+            duration = readU64(p + 24);
+          } else {
+            // version+flags(4) created(4) modified(4) timescale(4)
+            // duration(4)
+            if (p + 20 > child + childSize) return null;
+            timescale = readU32(p + 12);
+            duration = readU32(p + 16);
+          }
+
+          // 0 or the all-ones sentinel means "duration unknown". A
+          // wrapped negative 64-bit read also lands here.
+          if (timescale <= 0 || duration <= 0) return null;
+          if (duration == 0xFFFFFFFF) return null;
+
+          final ms = (duration * 1000) ~/ timescale;
+          if (ms <= 0 || ms > 24 * 60 * 60 * 1000) return null;
+
+          return Duration(milliseconds: ms);
+        }
+
+        child += childSize;
+      }
+
+      return null;
+    }
+
+    offset += boxSize;
+  }
+
+  return null;
 }

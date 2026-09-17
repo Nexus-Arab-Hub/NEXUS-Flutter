@@ -73,6 +73,24 @@ class ChatService {
   WebSocket? _socket;
   StreamSubscription? _socketSub;
 
+  /// Auto-reconnect state. The socket's onDone/onError schedule a bounded
+  /// exponential backoff retry; a successful connect resets the counter.
+  Timer? _reconnectTimer;
+  int _reconnectAttempts = 0;
+  bool _disposed = false;
+
+  /// Guards the one-per-conversation repair sync scheduled after a
+  /// FAILED SEND_ACK (see _repairSyncAfterFailedAck).
+  final Set<String> _failedAckRepairSyncs = {};
+
+  /// Single-flight access-token refresh. The backend's refresh token is
+  /// single-use — `RefreshToken` sets `revoked_at` on it before issuing a
+  /// new pair — so two concurrent 401 handlers must share ONE refresh
+  /// attempt: the loser of a race would fail with the just-rotated token,
+  /// and AuthService.refreshToken() clears the stored tokens on failure
+  /// (forced logout).
+  Future<bool>? _tokenRefreshInFlight;
+
   final StreamController<Map<String, dynamic>> _frames =
       StreamController<Map<String, dynamic>>.broadcast();
 
@@ -319,13 +337,14 @@ class ChatService {
       }
 
       try {
-        final headers = await _authHeaders();
-        final response = await _client
-            .get(
-              Uri.parse('$baseUrl/api/v1/users/${member.userId.trim()}'),
-              headers: headers,
-            )
-            .timeout(const Duration(seconds: 15));
+        final response = await _withAuthRefresh(
+          () async => await _client
+              .get(
+                Uri.parse('$baseUrl/api/v1/users/${member.userId.trim()}'),
+                headers: await _authHeaders(),
+              )
+              .timeout(const Duration(seconds: 15)),
+        );
 
         _debugResponse('GET USER ${member.userId}', response);
 
@@ -579,20 +598,21 @@ class ChatService {
     final name = fileName.trim().isEmpty ? 'file' : fileName.trim();
 
     try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .post(
-            Uri.parse('$baseUrl/api/v1/conversations/upload'),
-            headers: headers,
-            body: jsonEncode({
-              'conversation_id': conversationId.trim(),
-              'owner_id': ownerId.trim(),
-              'file_name': name,
-              'mime_type': mime,
-              'size_bytes': bytes.length,
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .post(
+              Uri.parse('$baseUrl/api/v1/conversations/upload'),
+              headers: await _authHeaders(),
+              body: jsonEncode({
+                'conversation_id': conversationId.trim(),
+                'owner_id': ownerId.trim(),
+                'file_name': name,
+                'mime_type': mime,
+                'size_bytes': bytes.length,
+              }),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       _debugResponse('CHAT UPLOAD URL', response);
       _ensureSuccess(response);
@@ -664,18 +684,19 @@ class ChatService {
     }
 
     try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .post(
-            Uri.parse('$baseUrl/api/v1/conversations/download'),
-            headers: headers,
-            body: jsonEncode({
-              'asset_id': assetId.trim(),
-              'conversation_id': conversationId.trim(),
-              if (seqId != null) 'seq_id': seqId,
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .post(
+              Uri.parse('$baseUrl/api/v1/conversations/download'),
+              headers: await _authHeaders(),
+              body: jsonEncode({
+                'asset_id': assetId.trim(),
+                'conversation_id': conversationId.trim(),
+                'seq_id': ?seqId,
+              }),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       _debugResponse('CHAT DOWNLOAD URL', response);
       _ensureSuccess(response);
@@ -770,18 +791,19 @@ class ChatService {
     if (q.isEmpty) return const [];
 
     try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .post(
-            Uri.parse('$baseUrl/api/v1/users/search'),
-            headers: headers,
-            body: jsonEncode({
-              'query': q,
-              'page': page,
-              'page_size': pageSize,
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .post(
+              Uri.parse('$baseUrl/api/v1/users/search'),
+              headers: await _authHeaders(),
+              body: jsonEncode({
+                'query': q,
+                'page': page,
+                'page_size': pageSize,
+              }),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       _debugResponse('SEARCH USERS', response);
       _ensureSuccess(response);
@@ -864,17 +886,18 @@ class ChatService {
     ];
 
     try {
-      final headers = await _authHeaders();
       http.Response? last;
 
       for (final body in bodies) {
-        final response = await _client
-            .post(
-              Uri.parse('$baseUrl/api/v1/conversations'),
-              headers: headers,
-              body: jsonEncode(body),
-            )
-            .timeout(const Duration(seconds: 15));
+        final response = await _withAuthRefresh(
+          () async => await _client
+              .post(
+                Uri.parse('$baseUrl/api/v1/conversations'),
+                headers: await _authHeaders(),
+                body: jsonEncode(body),
+              )
+              .timeout(const Duration(seconds: 15)),
+        );
 
         _debugResponse('CREATE CONVERSATION', response);
         last = response;
@@ -1034,13 +1057,14 @@ class ChatService {
 
   Future<List<ChatConversation>> getConversations() async {
     try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .get(
-            Uri.parse('$baseUrl/api/v1/conversations'),
-            headers: headers,
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .get(
+              Uri.parse('$baseUrl/api/v1/conversations'),
+              headers: await _authHeaders(),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       _debugResponse('GET CONVERSATIONS', response);
       _ensureSuccess(response);
@@ -1098,6 +1122,32 @@ class ChatService {
           }
         } catch (e) {
           debugPrint('SKIP CONVERSATION PARSE ERROR: $e');
+        }
+      }
+
+      // The server list is the authoritative membership set — GET
+      // /conversations returns ALL conversations of the user with NO
+      // pagination (contract §3) — so a local conversation absent from a
+      // successful response was deleted (or we were removed) server-side.
+      // Prune it so it does not linger as a ghost with stale unread state.
+      // Only runs on a well-formed non-empty response: an empty list is
+      // deliberately NOT treated as "delete everything locally" — that
+      // would cascade-delete cached history on any malformed-but-2xx body.
+      final serverIds = conversations
+          .map((c) => c.id)
+          .where((id) => id.isNotEmpty)
+          .toSet();
+
+      if (serverIds.isNotEmpty) {
+        final localRows = await _conversationsDao.getAllConversations();
+        for (final row in localRows) {
+          if (!serverIds.contains(row.id)) {
+            debugPrint(
+              'CHAT_DIAG: pruning local conversation absent from the '
+              'server list conv=${row.id}',
+            );
+            await _conversationsDao.deleteConversation(row.id);
+          }
         }
       }
 
@@ -1194,13 +1244,14 @@ class ChatService {
 
   Future<ChatConversation> getConversation(String id) async {
     try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .get(
-            Uri.parse('$baseUrl/api/v1/conversations/$id'),
-            headers: headers,
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .get(
+              Uri.parse('$baseUrl/api/v1/conversations/$id'),
+              headers: await _authHeaders(),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       _debugResponse('GET CONVERSATION', response);
       _ensureSuccess(response);
@@ -1297,17 +1348,18 @@ class ChatService {
     String description = '',
   }) async {
     try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .put(
-            Uri.parse('$baseUrl/api/v1/conversations/$id'),
-            headers: headers,
-            body: jsonEncode({
-              'title': title.trim(),
-              'description': description.trim(),
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .put(
+              Uri.parse('$baseUrl/api/v1/conversations/$id'),
+              headers: await _authHeaders(),
+              body: jsonEncode({
+                'title': title.trim(),
+                'description': description.trim(),
+              }),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       _debugResponse('UPDATE CONVERSATION', response);
       _ensureSuccess(response);
@@ -1323,13 +1375,14 @@ class ChatService {
 
   Future<void> deleteConversation(String id) async {
     try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .delete(
-            Uri.parse('$baseUrl/api/v1/conversations/$id'),
-            headers: headers,
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .delete(
+              Uri.parse('$baseUrl/api/v1/conversations/$id'),
+              headers: await _authHeaders(),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       _debugResponse('DELETE CONVERSATION', response);
       _ensureSuccess(response);
@@ -1340,10 +1393,15 @@ class ChatService {
     } catch (e) {
       debugPrint('DELETE CONVERSATION ERROR: $e');
       throw ChatServiceException('Could not delete the conversation.');
-    } finally {
-      await _conversationsDao.deleteConversation(id);
-      await refreshUnreadIndicator();
     }
+
+    // Mirror the server state locally only after it confirmed the delete.
+    // The previous `finally` wipe destroyed the local history even when the
+    // REST call failed — e.g. a direct-chat member always gets 403 (only
+    // admin/owner may delete, contract §3). ConversationsDao cascades
+    // members + messages.
+    await _conversationsDao.deleteConversation(id);
+    await refreshUnreadIndicator();
   }
 
   Future<void> addUsers({
@@ -1351,19 +1409,21 @@ class ChatService {
     required List<String> userIds,
   }) async {
     try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .post(
-            Uri.parse('$baseUrl/api/v1/conversations/$conversationId/members'),
-            headers: headers,
-            body: jsonEncode({
-              'user_ids': userIds
-                  .map((id) => id.trim())
-                  .where((id) => id.isNotEmpty)
-                  .toList(),
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .post(
+              Uri.parse(
+                  '$baseUrl/api/v1/conversations/$conversationId/members'),
+              headers: await _authHeaders(),
+              body: jsonEncode({
+                'user_ids': userIds
+                    .map((id) => id.trim())
+                    .where((id) => id.isNotEmpty)
+                    .toList(),
+              }),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       _debugResponse('ADD CONVERSATION USERS', response);
       _ensureSuccess(response);
@@ -1382,23 +1442,28 @@ class ChatService {
     required List<String> userIds,
   }) async {
     try {
-      final headers = await _authHeaders();
-      final request = http.Request(
-        'DELETE',
-        Uri.parse('$baseUrl/api/v1/conversations/$conversationId/members'),
-      );
-      request.headers.addAll(headers);
-      request.body = jsonEncode({
-        'user_ids': userIds
-            .map((id) => id.trim())
-            .where((id) => id.isNotEmpty)
-            .toList(),
-      });
+      Future<http.Response> send() async {
+        final request = http.Request(
+          'DELETE',
+          Uri.parse(
+            '$baseUrl/api/v1/conversations/$conversationId/members',
+          ),
+        );
+        request.headers.addAll(await _authHeaders());
+        request.body = jsonEncode({
+          'user_ids': userIds
+              .map((id) => id.trim())
+              .where((id) => id.isNotEmpty)
+              .toList(),
+        });
 
-      final streamed = await _client.send(request).timeout(
-            const Duration(seconds: 15),
-          );
-      final response = await http.Response.fromStream(streamed);
+        final streamed = await _client.send(request).timeout(
+              const Duration(seconds: 15),
+            );
+        return http.Response.fromStream(streamed);
+      }
+
+      final response = await _withAuthRefresh(send);
 
       _debugResponse('REMOVE CONVERSATION USERS', response);
       _ensureSuccess(response);
@@ -1418,16 +1483,17 @@ class ChatService {
     required ConversationRole role,
   }) async {
     try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .put(
-            Uri.parse(
-              '$baseUrl/api/v1/conversations/$conversationId/members/$memberId/role',
-            ),
-            headers: headers,
-            body: jsonEncode({'role': role.backendValue}),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .put(
+              Uri.parse(
+                '$baseUrl/api/v1/conversations/$conversationId/members/$memberId/role',
+              ),
+              headers: await _authHeaders(),
+              body: jsonEncode({'role': role.backendValue}),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       _debugResponse('UPDATE MEMBER ROLE', response);
       _ensureSuccess(response);
@@ -1480,19 +1546,12 @@ class ChatService {
       final errStr = e.toString();
 
       if (errStr.contains('401') || errStr.contains('UNAUTHENTICATED')) {
-        try {
-          final authService = AuthService();
-          final newTokens = await authService.refreshToken();
-
-          await _tokenStorage.saveTokens(
-            accessToken: newTokens.accessToken,
-            refreshToken: newTokens.refreshToken,
-          );
-
+        // Single-flight refresh: the backend rotates (single-use) refresh
+        // tokens, so this must never race a REST-triggered refresh — the
+        // loser's failure clears the stored tokens (forced logout).
+        if (await _refreshAccessTokenOnce()) {
           await connect();
           return;
-        } catch (refreshErr) {
-          debugPrint('TOKEN REFRESH FAILED: $refreshErr');
         }
       }
 
@@ -1503,16 +1562,161 @@ class ChatService {
       _onSocketData,
       onError: (error) {
         debugPrint('CHAT WS ERROR: $error');
+        _scheduleReconnect();
       },
       onDone: () {
         debugPrint(
           'CHAT WS CLOSED: ${_socket?.closeCode} ${_socket?.closeReason}',
         );
+        _scheduleReconnect();
       },
       cancelOnError: false,
     );
 
     _flushPendingAcks();
+
+    // Contract §14.6: on (re)connect — after the ack backlog flush — send
+    // everything still PENDING via SEND_BATCH with the original local_ids.
+    // Runs in the background so callers of connect() are not delayed.
+    unawaited(_flushPendingOutbox());
+  }
+
+  /// Bounded exponential backoff for an unplanned socket loss: 2s, 4s, 8s,
+  /// 16s, then 30s. Cancelled by disconnect()/dispose() so an intentional
+  /// close never resurrects the socket.
+  void _scheduleReconnect() {
+    if (_disposed) return;
+
+    _reconnectTimer?.cancel();
+    _reconnectAttempts++;
+
+    final backoffSeconds =
+        math.min(30, math.pow(2, _reconnectAttempts).toInt());
+
+    debugPrint(
+      'CHAT_DIAG: RECONNECT scheduled in ${backoffSeconds}s '
+      '(attempt=$_reconnectAttempts)',
+    );
+
+    _reconnectTimer = Timer(Duration(seconds: backoffSeconds), () {
+      unawaited(_reconnect());
+    });
+  }
+
+  Future<void> _reconnect() async {
+    if (_disposed) return;
+
+    try {
+      await connect();
+      _reconnectAttempts = 0;
+    } catch (e) {
+      debugPrint('CHAT_DIAG: RECONNECT failed: $e');
+      _scheduleReconnect();
+    }
+  }
+
+  /// Reconnect outbox (contract §6.1 / §14.5–14.6): rows still PENDING are
+  /// unconfirmed sends. Re-sending them with the SAME local_ids is safe —
+  /// the backend dedupes on message_processed:<local_id> for 24h and
+  /// returns the same seq_id. Per-item SEND_ACKs then advance each row to
+  /// SENT/FAILED.
+  ///
+  /// FAILED rows are deliberately NOT re-sent: the server explicitly
+  /// rejected them (INVALID_MESSAGE / INVALID_CONVERSATION / UNAUTHORIZED /
+  /// STORAGE_FAILED / ENCRYPTION_FAILED); only the indeterminate
+  /// INTERNAL_ERROR case needs the post-failure repair sync.
+  static const int _sendBatchChunkSize = 50;
+
+  Future<void> _flushPendingOutbox() async {
+    if (!isConnected) return;
+
+    final List<MessageRow> pending;
+    try {
+      pending = await _messagesDao.getAllPendingMessages();
+    } catch (e) {
+      debugPrint('CHAT_DIAG: outbox read error: $e');
+      return;
+    }
+
+    if (pending.isEmpty) return;
+
+    debugPrint(
+      'CHAT_DIAG: flushing outbox — ${pending.length} pending message(s) '
+      'in chunks of $_sendBatchChunkSize',
+    );
+
+    for (var i = 0; i < pending.length; i += _sendBatchChunkSize) {
+      final chunk = pending.skip(i).take(_sendBatchChunkSize).toList();
+
+      try {
+        await sendBatch([
+          for (final row in chunk)
+            {
+              'local_id': row.localId,
+              'conversation_id': row.conversationId,
+              'text': row.text ?? '',
+              if (row.assetId != null && row.assetId!.trim().isNotEmpty)
+                'asset_id': row.assetId!.trim(),
+              if (row.replyToSeqId != null)
+                'replied_to_seq_id': row.replyToSeqId,
+            }
+        ]);
+      } catch (e) {
+        // Rows stay PENDING; the next successful connect flushes them again.
+        debugPrint(
+          'CHAT_DIAG: outbox chunk send failed (rows stay PENDING for the '
+          'next flush): $e',
+        );
+        return;
+      }
+    }
+
+    // Re-sync the affected conversations so rows the server already holds
+    // (ambiguous sends whose per-item SEND_ACK was lost) are reconciled by
+    // BATCH_PUSH. Sequential: syncConversation is guarded by a single
+    // _isSyncing flag.
+    final conversationIds = pending
+        .map((row) => row.conversationId)
+        .where((id) => id.trim().isNotEmpty)
+        .toSet();
+
+    for (final conversationId in conversationIds) {
+      try {
+        await syncConversation(conversationId);
+      } catch (e) {
+        debugPrint(
+          'CHAT_DIAG: post-outbox sync error conv=$conversationId: $e',
+        );
+      }
+    }
+  }
+
+  /// One bounded, deduplicated repair sync after a FAILED SEND_ACK. A burst
+  /// of failures in the same conversation triggers a single sync; the sync
+  /// itself is guarded (_isSyncing + 12s page timeout + page cap), so this
+  /// can never loop. If BATCH_PUSH returns the message, the FAILED row is
+  /// recovered to SENT by upsertOwnSyncedMessage; if it does not, the
+  /// message stays FAILED and remains retryable by the user.
+  Future<void> _repairSyncAfterFailedAck(String conversationId) async {
+    if (conversationId.trim().isEmpty) return;
+    if (_failedAckRepairSyncs.contains(conversationId)) return;
+
+    _failedAckRepairSyncs.add(conversationId);
+    try {
+      if (!isConnected) return;
+
+      debugPrint(
+        'CHAT_DIAG: repair sync after FAILED ack conv=$conversationId',
+      );
+
+      await syncConversation(conversationId);
+    } catch (e) {
+      debugPrint(
+        'CHAT_DIAG: repair sync error conv=$conversationId: $e',
+      );
+    } finally {
+      _failedAckRepairSyncs.remove(conversationId);
+    }
   }
 
   void _onSocketData(dynamic data) {
@@ -1561,7 +1765,7 @@ class ChatService {
 
       unawaited(_handleIncomingFrame(frame, type));
 
-      if (_isSyncReply(type)) {
+      if (_isSyncReply(type, frame)) {
         final pending = _pendingSync;
         if (pending != null && !pending.isCompleted) {
           pending.complete(frame);
@@ -1610,8 +1814,37 @@ class ChatService {
         }
 
         if (status.contains('FAILED')) {
+          // Contract §6.2 / M3: a FAILED SEND_ACK means the server did NOT
+          // confirm persistence — it is not proof of rejection. Single
+          // sends carry an empty error_code (gRPC-error path); only
+          // SEND_BATCH items carry definitive codes. Keep the row FAILED
+          // for the UI, then schedule one bounded repair sync: if the
+          // message was actually persisted, BATCH_PUSH returns it with its
+          // seq_id and upsertOwnSyncedMessage recovers it to SENT.
+          final errorCode = (frame['error_code'] ??
+                  frame['errorCode'] ??
+                  payload['error_code'] ??
+                  payload['errorCode'] ??
+                  '')
+              .toString();
+
           if (localId.isNotEmpty) {
             await _messagesDao.markMessageFailed(localId);
+          }
+
+          debugPrint(
+            'CHAT_DIAG: SEND_ACK FAILED local_id=$localId error_code='
+            '${errorCode.isEmpty ? "NONE" : errorCode} — send UNCONFIRMED '
+            '(server may still have persisted it; repair sync scheduled)',
+          );
+
+          if (localId.isNotEmpty) {
+            final row = await _messagesDao.getMessageByLocalId(localId);
+            if (row != null && row.conversationId.isNotEmpty) {
+              unawaited(
+                _repairSyncAfterFailedAck(row.conversationId),
+              );
+            }
           }
         } else if (seqId != null && localId.isNotEmpty) {
           String? convId;
@@ -1746,10 +1979,112 @@ class ChatService {
           ackDelete(conversationId: convId, seqId: seqId);
           await refreshUnreadIndicator(conversationIds: [convId]);
         }
+      } else if (type == 'CONVERSATION_UPDATED') {
+        await _handleConversationUpdated(frame, payload);
+      } else if (type == 'CONVERSATION_DELETED') {
+        await _handleConversationDeleted(frame, payload);
       }
     } catch (e) {
       debugPrint('PERSIST INCOMING FRAME ERROR: $e');
     }
+  }
+
+  /// CONVERSATION_UPDATED: {type, conversation:{conversation_id, title,
+  /// description?, type, members:[{user_id, role}], created_at?}}.
+  ///
+  /// The roster in this frame is authoritative — a full-roster replacement
+  /// per event (contract §11) — so members absent from it are removed
+  /// locally. The ACK must use the conversation id from the event itself:
+  /// that is what clears the server-side obligation row (it is re-pushed on
+  /// every connect until acked), never the id of whichever chat happens to
+  /// be open on screen.
+  Future<void> _handleConversationUpdated(
+    Map<String, dynamic> frame,
+    Map<String, dynamic> payload,
+  ) async {
+    ChatConversation? parseConversation(Map<String, dynamic> source) {
+      try {
+        final parsed = ChatConversation.fromJson(source);
+        return parsed.id.isNotEmpty ? parsed : null;
+      } catch (e) {
+        debugPrint('CHAT_DIAG: CONVERSATION_UPDATED parse error: $e');
+        return null;
+      }
+    }
+
+    final conversation = parseConversation(frame) ?? parseConversation(payload);
+
+    if (conversation == null) {
+      debugPrint(
+        'CHAT_DIAG: CONVERSATION_UPDATED ignored — no conversation id',
+      );
+      return;
+    }
+
+    final convId = conversation.id;
+
+    await _conversationsDao.upsertConversation(conversation.toRow());
+
+    for (final member in conversation.members) {
+      await _membersDao.upsertMember(member.toRow(convId));
+    }
+
+    // Full-roster replacement: drop local member rows the server no longer
+    // reports. upsertMember preserves last_read_seq_id / last_synced_seq_id
+    // for the members that stay.
+    if (conversation.members.isNotEmpty) {
+      final rosterIds = conversation.members
+          .map((m) => m.userId.trim())
+          .where((id) => id.isNotEmpty)
+          .toSet();
+
+      final localMembers = await _membersDao.getMembers(convId);
+      for (final local in localMembers) {
+        if (!rosterIds.contains(local.userId.trim())) {
+          await _membersDao.removeMember(convId, local.userId);
+        }
+      }
+    }
+
+    debugPrint(
+      'CHAT_DIAG: CONVERSATION_UPDATED applied conv=$convId '
+      'members=${conversation.members.length}',
+    );
+
+    ackConversationUpdate(convId);
+  }
+
+  /// CONVERSATION_DELETED: {type, conversation_id}.
+  ///
+  /// Hard-deletes the local conversation (members + messages cascade inside
+  /// ConversationsDao.deleteConversation) and acks with the event's own
+  /// conversation id. Without the ACK the server re-pushes the deletion on
+  /// every future connect.
+  Future<void> _handleConversationDeleted(
+    Map<String, dynamic> frame,
+    Map<String, dynamic> payload,
+  ) async {
+    final convId = (frame['conversation_id'] ??
+            frame['conversationId'] ??
+            payload['conversation_id'] ??
+            payload['conversationId'] ??
+            '')
+        .toString()
+        .trim();
+
+    if (convId.isEmpty) {
+      debugPrint(
+        'CHAT_DIAG: CONVERSATION_DELETED ignored — no conversation id',
+      );
+      return;
+    }
+
+    await _conversationsDao.deleteConversation(convId);
+    await refreshUnreadIndicator();
+
+    debugPrint('CHAT_DIAG: CONVERSATION_DELETED applied conv=$convId');
+
+    ackConversationUpdate(convId);
   }
 
   String _wsType(Map<String, dynamic> frame) {
@@ -1768,10 +2103,22 @@ class ChatService {
     return frame;
   }
 
-  bool _isSyncReply(String type) {
-    if (type == 'BATCH_PUSH' || type == 'ERROR') return true;
-    if (type.contains('BATCH_PUSH')) return true;
-    if (type.contains('ERROR')) return true;
+  /// A pending SYNC_CONVERSATION may only be completed by its own reply:
+  /// BATCH_PUSH, or ERROR carrying code SYNC_FAILED (the codes are
+  /// INVALID_FRAME / UNKNOWN_FRAME_TYPE / SYNC_FAILED / DELETE_FAILED,
+  /// contract §10). An unrelated ERROR frame must NOT abort an in-flight
+  /// sync — it then simply runs into the page timeout instead.
+  bool _isSyncReply(String type, Map<String, dynamic> frame) {
+    if (type == 'BATCH_PUSH' || type.contains('BATCH_PUSH')) return true;
+
+    if (type == 'ERROR' || type.contains('ERROR')) {
+      final payload = _wsPayload(frame);
+      final code = (frame['code'] ?? payload['code'] ?? '')
+          .toString()
+          .toUpperCase();
+      return code == 'SYNC_FAILED';
+    }
+
     return false;
   }
 
@@ -1872,7 +2219,16 @@ class ChatService {
       debugPrint('CHAT_DIAG: ERROR TYPE = ${e.runtimeType}');
       debugPrint('CHAT_DIAG: ERROR = $e');
 
-      await _messagesDao.markMessageFailed(localId);
+      // Transport failure (connect()/sendFrame() threw): the server never
+      // confirmed anything, so the send is INDETERMINATE, not rejected.
+      // Keep the row PENDING — the reconnect outbox re-sends it with the
+      // same local_id, which the server dedupes (contract §14.5). A
+      // definitive failure only ever comes from SEND_ACK{FAILED}, handled
+      // in _handleIncomingFrame.
+      debugPrint(
+        'CHAT_DIAG: send transport failure local_id=$localId — row kept '
+        'PENDING for the outbox flush',
+      );
       rethrow;
     }
   }
@@ -1958,7 +2314,10 @@ class ChatService {
 
     if (_isSyncing) {
       debugPrint('CHAT SYNC SKIPPED: already syncing.');
-      return [];
+      // A sync is already in flight; returning an empty list would make
+      // callers render an empty conversation. Return the current cache —
+      // the running sync refreshes the DB behind it.
+      return _withSenderNames(await loadCachedMessages(conversationId));
     }
 
     _isSyncing = true;
@@ -1978,6 +2337,7 @@ class ChatService {
       final collected = <ChatMessage>[];
       var hasMore = true;
       var pages = 0;
+      var pageRetries = 0;
 
       while (hasMore && pages < 20) {
         pages++;
@@ -1997,10 +2357,24 @@ class ChatService {
           batch = await _pendingSync!.future.timeout(
             const Duration(seconds: 12),
           );
+          pageRetries = 0;
         } on TimeoutException {
           debugPrint(
             'CHAT SYNC TIMEOUT conversation=$conversationId last_seq_id=$cursor',
           );
+
+          // SYNC_FAILED causes and timeouts are transient (contract §10).
+          // Retry the same page (same cursor) at most twice before giving
+          // up and falling back to the local cache. Retries count towards
+          // the 20-page safety budget above.
+          pageRetries++;
+          if (pageRetries <= 2) {
+            debugPrint(
+              'CHAT_DIAG: SYNC page retry $pageRetries/2 after timeout '
+              'conv=$conversationId cursor=$cursor',
+            );
+            continue;
+          }
           break;
         } finally {
           _pendingSync = null;
@@ -2021,10 +2395,14 @@ class ChatService {
 
           debugPrint('CHAT SYNC ERROR (code=$code): $message');
 
-          _pendingSync?.completeError(
-            ChatServiceException('Sync error: $message (code=$code)'),
-          );
-
+          pageRetries++;
+          if (pageRetries <= 2) {
+            debugPrint(
+              'CHAT_DIAG: SYNC page retry $pageRetries/2 after ERROR '
+              'code=$code conv=$conversationId cursor=$cursor',
+            );
+            continue;
+          }
           break;
         }
 
@@ -2340,6 +2718,12 @@ class ChatService {
   }
 
   Future<void> disconnect() async {
+    // Cancel any pending auto-reconnect first so a scheduled retry cannot
+    // fire after an intentional close.
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _reconnectAttempts = 0;
+
     await _socketSub?.cancel();
     _socketSub = null;
 
@@ -2348,6 +2732,66 @@ class ChatService {
     } catch (_) {}
 
     _socket = null;
+  }
+
+  /// Runs a REST call and, on HTTP 401, refreshes the access token once
+  /// and retries the call once (P-08).
+  ///
+  /// The WS socket survives access-token expiry (JWT auth happens only at
+  /// the upgrade handshake), so chat keeps flowing while every REST call
+  /// starts failing 401 — without this wrapper the service silently
+  /// degrades to cached data until the user re-logs in.
+  ///
+  /// [run] MUST build its headers via _authHeaders() on every invocation
+  /// so the retry picks up the refreshed token.
+  Future<http.Response> _withAuthRefresh(
+    Future<http.Response> Function() run,
+  ) async {
+    final response = await run();
+
+    if (response.statusCode != 401) return response;
+
+    debugPrint(
+      'CHAT_DIAG: REST 401 — refreshing the access token and retrying once',
+    );
+
+    final refreshed = await _refreshAccessTokenOnce();
+    if (!refreshed) {
+      // Surface the original 401 to the caller's normal error handling.
+      return response;
+    }
+
+    return run();
+  }
+
+  /// One shared refresh attempt for concurrent callers (single-flight).
+  Future<bool> _refreshAccessTokenOnce() {
+    final inFlight = _tokenRefreshInFlight;
+    if (inFlight != null) return inFlight;
+
+    final future = _performTokenRefresh();
+    _tokenRefreshInFlight = future;
+    unawaited(future.whenComplete(() => _tokenRefreshInFlight = null));
+    return future;
+  }
+
+  Future<bool> _performTokenRefresh() async {
+    try {
+      final authService = AuthService();
+      try {
+        // Saves the rotated pair itself on success; on failure it clears
+        // the stored tokens (the user must re-login) — which is exactly
+        // why this must never race a second refresh.
+        await authService.refreshToken();
+      } finally {
+        authService.dispose();
+      }
+      debugPrint('CHAT_DIAG: access token refreshed');
+      return true;
+    } catch (e) {
+      debugPrint('CHAT_DIAG: access token refresh failed: $e');
+      return false;
+    }
   }
 
   Future<Map<String, String>> _authHeaders() async {
@@ -2437,6 +2881,7 @@ class ChatService {
   }
 
   Future<void> dispose() async {
+    _disposed = true;
     await disconnect();
 
     if (!_frames.isClosed) {

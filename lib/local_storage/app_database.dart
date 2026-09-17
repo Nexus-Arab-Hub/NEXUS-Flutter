@@ -32,13 +32,24 @@ class AppDatabase {
 
     return openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
       onCreate: (db, version) async {
         for (final statement in Tables.createStatements) {
           await db.execute(statement);
+        }
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        // v1 → v2: messages.duration_ms — client-owned voice duration
+        // (the backend contract has no duration field). Non-destructive:
+        // existing rows keep everything; old messages simply have a NULL
+        // duration until it is recomputed from locally cached audio.
+        if (oldVersion < 2) {
+          await db.execute(
+            'ALTER TABLE messages ADD COLUMN duration_ms INTEGER',
+          );
         }
       },
     );
