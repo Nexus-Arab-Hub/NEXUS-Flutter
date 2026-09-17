@@ -756,6 +756,10 @@ class AuthService {
   Future<void> logout() async {
     await _tokenStorage.clearTokens();
     ChatService.clearAllCachedIdentities();
+    // The app-scoped shared socket is authorized with THIS user's token —
+    // it must not survive into the next account's session (frames of the
+    // previous user would otherwise reach the next user's screens).
+    await ChatService.disconnectShared();
     print('LOGGED OUT — TOKENS CLEARED');
   }
 

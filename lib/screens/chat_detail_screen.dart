@@ -719,7 +719,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     switch (type) {
       case 'SEND_ACK':
-        _onSendAck(frame);
+        unawaited(_onSendAck(frame));
         break;
       case 'PUSH_MESSAGE':
         _onPushMessage(frame);
@@ -728,10 +728,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         _onMessageDeleted(frame);
         break;
       case 'MESSAGE_DELIVERED':
-        _onReceipt(frame, ChatMessageStatus.delivered);
-        break;
       case 'MESSAGE_READ':
-        _onReceipt(frame, ChatMessageStatus.read);
+        unawaited(_onReceipt(frame));
         break;
       case 'CONVERSATION_UPDATED':
         _onConversationUpdated(frame);
@@ -743,15 +741,29 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         // second ack from here would duplicate the service's.
         if (mounted) Navigator.maybePop(context);
         break;
+      case 'DELETE_FAILED':
       case 'ERROR':
+        // When this answers OUR outstanding delete request, ChatService
+        // (running ahead in its serialized frame chain) has already
+        // restored the optimistically tombstoned row and injected the
+        // delete's coordinates into this frame. Reload so the message
+        // reappears, then tell the user. A generic ERROR unrelated to
+        // deletion just shows its message.
         final message =
             (frame['message'] ?? frame['code'] ?? 'Chat error').toString();
-        _showSnackBar(message);
+        _showSnackBar(
+          type == 'DELETE_FAILED'
+              ? (message == 'Chat error'
+                  ? 'The message could not be deleted.'
+                  : message)
+              : message,
+        );
+        unawaited(_loadMessages());
         break;
     }
   }
 
-  void _onSendAck(Map<String, dynamic> frame) {
+  Future<void> _onSendAck(Map<String, dynamic> frame) async {
     final payload = _service.framePayload(frame);
 
     final localId = (frame['local_id'] ??
@@ -807,12 +819,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         failed ? ChatMessageStatus.failed : ChatMessageStatus.sent;
 
     if (!failed && seqId != null) {
-      final readWm = _service.getReadWatermark(_chat.id);
-      final deliveredWm = _service.getDeliveredWatermark(_chat.id);
+      // Aggregate per-member watermarks ("EVERY other member has
+      // delivered/read up to X"), 0 when no aggregate level is known.
+      final readWm = await _service.getReadWatermark(_chat.id);
+      final deliveredWm = await _service.getDeliveredWatermark(_chat.id);
 
-      if (readWm != null && seqId <= readWm) {
+      if (seqId <= readWm) {
         incomingStatus = ChatMessageStatus.read;
-      } else if (deliveredWm != null && seqId <= deliveredWm) {
+      } else if (seqId <= deliveredWm) {
         incomingStatus = ChatMessageStatus.delivered;
       }
     }
@@ -1003,9 +1017,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   /// Sends the documented WebSocket DELETE_MESSAGE frame.
   ///
-  /// No REST endpoint is used. The app enforces the product's one-hour delete
-  /// window before sending the frame and the service enforces the same rule
-  /// again when [sentAt] is supplied.
+  /// No REST endpoint is used and no client-side time window is enforced:
+  /// the backend is the single authority on whether a message may still be
+  /// deleted (MESSAGE_DELETED broadcast = success, DELETE_FAILED/ERROR =
+  /// rejection, handled with a local restore).
   Future<void> _deleteMessage(ChatMessage message) async {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       return;
@@ -1032,7 +1047,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       await _service.deleteMessage(
         conversationId: _chat.id,
         seqId: seqId,
-        sentAt: message.createdAt,
       );
 
       _markMessageDeletedInMemory(seqId);
@@ -1054,7 +1068,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
-  void _onReceipt(Map<String, dynamic> frame, ChatMessageStatus status) {
+  /// MESSAGE_DELIVERED / MESSAGE_READ: a SINGLE member acked everything up
+  /// to some seq. The screen never turns that raw cursor into a display
+  /// status on its own — the per-member receipts persisted by ChatService
+  /// (ahead of this frame in the serialized chain) are recomputed into
+  /// "delivered/read by EVERY other member" statuses, and only those are
+  /// applied here to the caller's own messages.
+  Future<void> _onReceipt(Map<String, dynamic> frame) async {
     final payload = _service.framePayload(frame);
 
     final conversationId = (frame['conversation_id'] ??
@@ -1068,28 +1088,35 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       return;
     }
 
-    final seqId = parseSeqId(
-      frame['seq_id'] ??
-          frame['seqId'] ??
-          payload['seq_id'] ??
-          payload['seqId'],
-    );
-
-    if (seqId == null) return;
-
     debugPrint(
-      '[CHAT_DIAG] Receipt frame received: status=${status.name}, seq_id=$seqId, conv=${_chat.id}',
+      '[CHAT_DIAG] Receipt frame received: conv=${_chat.id} — applying '
+      'aggregate receipt statuses from local DB',
     );
+
+    await _applyReceiptStatusesFromDb();
+  }
+
+  Future<void> _applyReceiptStatusesFromDb() async {
+    final currentUserId = await _service.getCurrentUserId() ?? '';
+    if (currentUserId.isEmpty) return;
+
+    final statuses =
+        await _service.messagesDao.getOwnSeqStatusMap(_chat.id, currentUserId);
+
+    if (!mounted || statuses.isEmpty) return;
 
     setState(() {
       _messages = _prepareMessages(
         _messages.map((message) {
-          if (!message.isMe || message.seqId == null || message.seqId! > seqId) {
-            return message;
-          }
+          if (!message.isMe) return message;
+          final raw = statuses[message.seqId];
+          if (raw == null || raw.isEmpty) return message;
 
           return message.copyWith(
-            status: mergeChatMessageStatus(message.status, status),
+            status: mergeChatMessageStatus(
+              message.status,
+              parseChatMessageStatus(raw),
+            ),
           );
         }).toList(),
       );
@@ -1398,6 +1425,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
       if (index == -1) return;
 
+      // ChatTransportException = the frame never provably left: the row
+      // stays PENDING in SQLite and the reconnect outbox re-sends it with
+      // the same local_id (server dedupes). Showing FAILED would invite a
+      // manual duplicate send, so the bubble stays pending-retryable.
+      if (e is ChatTransportException) {
+        _showSnackBar(e.message);
+        return;
+      }
+
       setState(() {
         final updatedMessages = List<ChatMessage>.from(_messages);
         updatedMessages[index] = updatedMessages[index].copyWith(
@@ -1617,6 +1653,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       final failIndex = _messages.indexWhere((item) => item.localId == localId);
 
       if (failIndex == -1) return;
+
+      // Transport failure: the outbox will re-send this row automatically
+      // — the upload itself already succeeded and only the SEND_MESSAGE
+      // frame did not provably leave, so there is nothing for the user to
+      // retry and nothing to mark failed.
+      if (e is ChatTransportException) {
+        _showSnackBar(e.message);
+        return;
+      }
 
       setState(() {
         final updatedMessages = List<ChatMessage>.from(_messages);
@@ -1991,6 +2036,20 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       );
     } catch (e) {
       if (!mounted) return;
+
+      // Transport failure on a retry: the row is still PENDING and the
+      // outbox keeps ownership of it.
+      if (e is ChatTransportException) {
+        setState(() {
+          final updatedMessages = List<ChatMessage>.from(_messages);
+          updatedMessages[index] = updatedMessages[index].copyWith(
+            status: ChatMessageStatus.pending,
+          );
+          _messages = _prepareMessages(updatedMessages);
+        });
+        _showSnackBar(e.message);
+        return;
+      }
 
       setState(() {
         final updatedMessages = List<ChatMessage>.from(_messages);

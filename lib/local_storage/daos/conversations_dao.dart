@@ -45,6 +45,29 @@ class ConversationsDao {
     return rows.map(ConversationRow.fromMap).toList();
   }
 
+  /// Authoritative reconciliation of the full local conversation list
+  /// against the server's complete (unpaginated) GET /conversations
+  /// response: every local conversation whose id is NOT in [keepIds] is
+  /// deleted (members + messages cascade, orphan assets cleaned).
+  ///
+  /// This also covers the VALID EMPTY LIST case — the server reporting "you
+  /// have no conversations" must not leave ghost conversations behind. The
+  /// caller is responsible for only invoking this on a successfully parsed
+  /// server response, never on a malformed body.
+  Future<int> deleteAllConversationsNotIn(Set<String> keepIds) async {
+    final rows = await getAllConversations();
+    var removed = 0;
+
+    for (final row in rows) {
+      if (!keepIds.contains(row.id)) {
+        await deleteConversation(row.id);
+        removed++;
+      }
+    }
+
+    return removed;
+  }
+
   /// Deletes the conversation. conversation_members and messages cascade
   /// automatically (ON DELETE CASCADE). Any asset that was only referenced
   /// by messages in this conversation is cleaned up afterwards.

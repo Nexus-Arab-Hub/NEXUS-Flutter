@@ -9,9 +9,11 @@ import 'package:http/http.dart' as http;
 import '../local_storage/daos/asset_cache_dao.dart';
 import '../local_storage/daos/conversation_members_dao.dart';
 import '../local_storage/daos/conversations_dao.dart';
+import '../local_storage/daos/message_receipts_dao.dart';
 import '../local_storage/daos/messages_dao.dart';
 import '../local_storage/daos/users_dao.dart';
 import '../local_storage/models/asset_cache_row.dart';
+import '../local_storage/models/conversation_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../local_storage/models/user_row.dart';
 import '../models/chat_models.dart';
@@ -29,10 +31,26 @@ const String FrameTypeSendMessage = frameTypeSendMessage;
 class ChatServiceException implements Exception {
   final String message;
 
-  ChatServiceException(this.message);
+  /// HTTP status of the failing REST response when the failure came from
+  /// the server (null for transport-level failures). Used to decide
+  /// whether cached local data may stand in: 4xx responses are
+  /// authoritative (e.g. 403 = no longer a member, 404 = conversation
+  /// gone) and must NOT be masked by a cache fallback.
+  final int? statusCode;
+
+  ChatServiceException(this.message, {this.statusCode});
 
   @override
   String toString() => message;
+}
+
+/// A transport-level failure: the frame could not be delivered to (or the
+/// socket to) the backend, so the server confirmed NOTHING. Distinct from
+/// a definitive server rejection (SEND_ACK FAILED): callers must keep the
+/// message PENDING and let the reconnect outbox re-send it with the same
+/// local_id, which the backend dedupes (message_processed:<local_id>).
+class ChatTransportException extends ChatServiceException {
+  ChatTransportException(super.message);
 }
 
 /// REST: /api/v1/conversations
@@ -42,12 +60,51 @@ class ChatService {
   static const String baseUrl = WorkspaceService.baseUrl;
   static const String wsUrl = 'ws://10.0.2.2:8081/ws';
 
-  /// Client-side delete window requested by product.
+  /// One application-scoped service/socket.
   ///
-  /// The provided Messaging/WebSocket docs only define DELETE_MESSAGE as a
-  /// frame containing conversation_id + seq_id; they do not document a server
-  /// time limit. The app enforces the one-hour limit before sending that frame.
-  static const Duration messageDeletionWindow = Duration(hours: 1);
+  /// The backend fans every frame out to EVERY active session of a user —
+  /// before this existed, each chat screen opened its own ChatService and
+  /// therefore its own WebSocket, so one process received every push
+  /// multiple times (duplicate ACK_DELIVERY/DB writes/receipt events,
+  /// competing sync loops). All screens use [shared]; they never dispose
+  /// it. [AuthService.logout] calls [disconnectShared].
+  static ChatService? _sharedInstance;
+
+  static ChatService get shared => _sharedInstance ??= ChatService();
+
+  /// Closes the shared socket (logout) while keeping the instance reusable
+  /// for the next login. Intentionally does NOT dispose the HTTP client.
+  static Future<void> disconnectShared() async {
+    final instance = _sharedInstance;
+    if (instance == null) return;
+    await instance.disconnect();
+  }
+
+  /// Chat attachment upload rules enforced before hitting
+  /// POST /api/v1/conversations/upload: the assets service rejects MIME
+  /// types outside its allow-list (notably application/octet-stream and
+  /// audio/opus) and files above the 1 GB limit. The base allow-list is the
+  /// same assets-service whitelist the workspace upload already mirrors;
+  /// chat additionally allows the audio formats the app records/picks.
+  static const Set<String> allowedChatAudioMimeTypes = {
+    'audio/mp4',
+    'audio/m4a',
+    'audio/x-m4a',
+    'audio/mpeg',
+    'audio/wav',
+    'audio/x-wav',
+    'audio/ogg',
+    'audio/aac',
+    'audio/flac',
+  };
+
+  static const int maxChatAssetBytes = 1 << 30; // 1 GiB
+
+  static bool isAllowedChatAssetMimeType(String mimeType) {
+    final mime = mimeType.toLowerCase().trim();
+    return WorkspaceService.allowedWorkspaceMimeTypes.contains(mime) ||
+        allowedChatAudioMimeTypes.contains(mime);
+  }
 
   /// Shared unread-dot state for the app shell / bottom navigation.
   ///
@@ -69,9 +126,15 @@ class ChatService {
   final MessagesDao _messagesDao;
   final UsersDao _usersDao;
   final AssetCacheDao _assetCacheDao;
+  final MessageReceiptsDao _receiptsDao;
 
   WebSocket? _socket;
   StreamSubscription? _socketSub;
+
+  /// Single-flight connect: with one app-wide service, several screens may
+  /// call connect() concurrently and must share ONE handshake instead of
+  /// racing to open parallel sockets.
+  Future<void>? _connectInFlight;
 
   /// Auto-reconnect state. The socket's onDone/onError schedule a bounded
   /// exponential backoff retry; a successful connect resets the counter.
@@ -94,17 +157,59 @@ class ChatService {
   final StreamController<Map<String, dynamic>> _frames =
       StreamController<Map<String, dynamic>>.broadcast();
 
+  /// Frame-processing chain: incoming frames mutate SQLite, so frames are
+  /// persisted BEFORE they are broadcast to screens — a screen reacting to
+  /// a frame always reads committed database state.
+  Future<void> _frameChain = Future<void>.value();
+
   Completer<Map<String, dynamic>>? _pendingSync;
-  int _activeSyncCount = 0;
-  bool _isSyncing = false;
+
+  /// Sync coordination: one in-flight sync per conversation (a repeated
+  /// request for the same conversation joins the running one), serialized
+  /// through [_syncTail] because BATCH_PUSH pages are not tagged with a
+  /// conversation id, so concurrent page streams could not be attributed.
+  /// Every conversation still gets its own sync — none is dropped the way
+  /// the old global "already syncing" flag dropped them.
+  final Map<String, Future<List<ChatMessage>>> _activeSyncs = {};
+  Future<List<ChatMessage>> _syncTail = Future.value(const <ChatMessage>[]);
+
   String? _lastSentLocalId;
+
+  /// local_ids currently inside sendTextMessage (insert → connect →
+  /// SEND_MESSAGE). The reconnect outbox filters these out so a message is
+  /// never sent twice concurrently as SEND_BATCH + SEND_MESSAGE sharing
+  /// one local_id.
+  final Set<String> _inFlightSends = {};
+
+  /// Single outbox flush at a time.
+  Future<void>? _outboxFlushInFlight;
 
   final Map<String, int> _pendingDeliveryAcks = {};
   final Map<String, int> _pendingReadAcks = {};
   final Map<String, Set<int>> _pendingDeleteAcks = {};
 
-  static final Map<String, int> _deliveredWatermarks = {};
-  static final Map<String, int> _readWatermarks = {};
+  /// Per-member receipt cursors, mirroring the backend's
+  /// conversation_members.last_synced_seq_id / last_read_seq_id:
+  /// { conversationId: { memberId: highestAckedSeq } }. Unlike the
+  /// message_receipts rows (which only cover messages that exist locally),
+  /// these are updated for EVERY receipt frame, so a receipt that raced
+  /// ahead of its SEND_ACK still advances the aggregate watermark used to
+  /// boost that ACK's status.
+  static final Map<String, Map<String, int>> _deliveredCursorByMember = {};
+  static final Map<String, Map<String, int>> _readCursorByMember = {};
+
+  /// Serialized DELETE_MESSAGE tracking (the backend sends no delete
+  /// success ACK and its DELETE_FAILED ERROR carries no seq_id, so exactly
+  /// one deletion may be in flight at a time — the in-flight one is the
+  /// only possible failure target).
+  String? _inFlightDeleteConversationId;
+  int? _inFlightDeleteSeqId;
+  DateTime? _inFlightDeleteAt;
+  static const Duration _deleteInFlightTtl = Duration(seconds: 20);
+
+  /// Tombstoned seq ids that a DELETE_FAILED repair sync is allowed to
+  /// resurrect ('conversationId:seqId'). Normal tombstones are terminal.
+  final Set<String> _revivableTombstones = {};
 
   ChatService({
     http.Client? client,
@@ -114,13 +219,15 @@ class ChatService {
     MessagesDao? messagesDao,
     UsersDao? usersDao,
     AssetCacheDao? assetCacheDao,
+    MessageReceiptsDao? receiptsDao,
   })  : _client = client ?? http.Client(),
         _workspace = workspace ?? WorkspaceService(),
         _conversationsDao = conversationsDao ?? const ConversationsDao(),
         _membersDao = membersDao ?? const ConversationMembersDao(),
         _messagesDao = messagesDao ?? const MessagesDao(),
         _usersDao = usersDao ?? const UsersDao(),
-        _assetCacheDao = assetCacheDao ?? const AssetCacheDao();
+        _assetCacheDao = assetCacheDao ?? const AssetCacheDao(),
+        _receiptsDao = receiptsDao ?? const MessageReceiptsDao();
 
   Stream<Map<String, dynamic>> get frames => _frames.stream;
 
@@ -136,42 +243,110 @@ class ChatService {
   ValueListenable<bool> get unreadIndicatorListenable =>
       unreadChatIndicatorNotifier;
 
-  int? getDeliveredWatermark(String conversationId) {
-    return _deliveredWatermarks[conversationId];
+  /// Aggregate "every OTHER member has delivered everything up to X"
+  /// watermark, derived from the per-member receipt cursors. Returns 0 when
+  /// no aggregate delivery level is known (e.g. cold start before any
+  /// receipt frame). Used to boost a late SEND_ACK straight to DELIVERED.
+  Future<int> getDeliveredWatermark(String conversationId) {
+    return _aggregateWatermark(_deliveredCursorByMember, conversationId);
   }
 
-  int? getReadWatermark(String conversationId) {
-    return _readWatermarks[conversationId];
+  /// Same aggregate for read receipts — used to boost a late SEND_ACK
+  /// straight to READ.
+  Future<int> getReadWatermark(String conversationId) {
+    return _aggregateWatermark(_readCursorByMember, conversationId);
+  }
+
+  /// The aggregate is the MINIMUM across the other members: a group message
+  /// may only be presented as delivered/read to everyone once the slowest
+  /// member's cursor covers it. One member's cursor must never mark the
+  /// whole group's copy delivered/read.
+  Future<int> _aggregateWatermark(
+    Map<String, Map<String, int>> cursors,
+    String conversationId,
+  ) async {
+    final currentUserId = await getCurrentUserId() ?? '';
+    if (currentUserId.isEmpty) return 0;
+
+    final audience = await _audienceMemberIds(conversationId, currentUserId);
+    if (audience.isEmpty) return 0;
+
+    // Merge the volatile cursors with the PERSISTED receipt rows so the
+    // aggregate survives an app restart (the in-memory map starts empty
+    // while SQLite still holds the rows). The per-member value is the MAX
+    // of both sources — cursors only ever move forward.
+    final isReadMap = identical(cursors, _readCursorByMember);
+    Map<String, ({int deliveredUpTo, int readUpTo})> persisted = const {};
+    try {
+      persisted = await _receiptsDao.getMemberMaxima(conversationId);
+    } catch (e) {
+      debugPrint('CHAT_RECEIPTS: member maxima lookup failed: $e');
+    }
+
+    final perMember = cursors[conversationId];
+
+    // Seed the in-memory map from SQLite so later lookups get cheaper and
+    // the two sources can never diverge downwards.
+    if (persisted.isNotEmpty) {
+      final target = cursors.putIfAbsent(conversationId, () => <String, int>{});
+      for (final entry in persisted.entries) {
+        final value =
+            isReadMap ? entry.value.readUpTo : entry.value.deliveredUpTo;
+        if (value > (target[entry.key] ?? 0)) target[entry.key] = value;
+      }
+    }
+
+    final merged = cursors[conversationId];
+    if (merged == null || merged.isEmpty) return 0;
+
+    var minimum = 1 << 62;
+    for (final memberId in audience) {
+      final value = merged[memberId] ?? 0;
+      if (value < minimum) minimum = value;
+    }
+
+    return minimum == 1 << 62 ? 0 : minimum;
+  }
+
+  Future<Set<String>> _audienceMemberIds(
+    String conversationId,
+    String currentUserId,
+  ) async {
+    try {
+      final members = await _membersDao.getMembers(conversationId);
+      return members
+          .map((m) => m.userId.trim())
+          .where((id) => id.isNotEmpty && id != currentUserId)
+          .toSet();
+    } catch (e) {
+      debugPrint('CHAT_RECEIPTS: audience lookup failed: $e');
+      return const {};
+    }
   }
 
   static String? _cachedUserId;
 
   static void clearAllCachedIdentities() {
     _cachedUserId = null;
-    _deliveredWatermarks.clear();
-    _readWatermarks.clear();
+    _deliveredCursorByMember.clear();
+    _readCursorByMember.clear();
     unreadChatIndicatorNotifier.value = false;
-    debugPrint('CHAT_DIAG: Stored identities, watermarks, and unread state cleared');
+    debugPrint('CHAT_DIAG: Stored identities, receipt cursors, and unread state cleared');
   }
 
-  static bool isWithinMessageDeletionWindow(
-    DateTime sentAt, {
-    DateTime? now,
-  }) {
-    final age = (now ?? DateTime.now()).difference(sentAt);
-    return age.isNegative || age <= messageDeletionWindow;
-  }
-
+  /// Whether the client may offer deletion for [message].
+  ///
+  /// The backend authorizes DELETE_MESSAGE purely by identity/role (the
+  /// message sender, or an admin/owner) — it has NO time-based limit, and
+  /// since server messages carry no timestamp the client could not enforce
+  /// one reliably anyway. The only client-side requirement is the
+  /// server-assigned seq_id the frame needs.
   static bool canRequestMessageDeletionFromClient(ChatMessage message) {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       return false;
     }
 
-    if (message.seqId == null) {
-      return false;
-    }
-
-    return isWithinMessageDeletionWindow(message.createdAt);
+    return message.seqId != null;
   }
 
   static String deleteMessageUnavailableReason(ChatMessage message) {
@@ -181,10 +356,6 @@ class ChatService {
 
     if (message.seqId == null) {
       return 'Only sent messages can be deleted after the server assigns a sequence id.';
-    }
-
-    if (!isWithinMessageDeletionWindow(message.createdAt)) {
-      return 'Messages can only be deleted within 1 hour of sending.';
     }
 
     return '';
@@ -525,7 +696,7 @@ class ChatService {
         final info = await downloadConversationAsset(
           conversationId: message.conversationId,
           assetId: assetId,
-          seqId: message.seqId,
+          seqId: message.seqId!,
         );
 
         if (info.fileName.trim().isNotEmpty) {
@@ -593,8 +764,21 @@ class ChatService {
       throw ChatServiceException('The file is empty.');
     }
 
-    final mime =
-        mimeType.trim().isEmpty ? 'application/octet-stream' : mimeType.trim();
+    if (bytes.length > maxChatAssetBytes) {
+      throw ChatServiceException('Files larger than 1 GB cannot be sent.');
+    }
+
+    final mime = mimeType.trim();
+
+    if (mime.isEmpty || !isAllowedChatAssetMimeType(mime)) {
+      // The assets service rejects MIME types outside its allow-list with a
+      // 400 — fail fast locally so the attachment bubble gets a clean,
+      // accurate error instead of a confusing server round-trip.
+      throw ChatServiceException(
+        'This file type is not supported for chat attachments.',
+      );
+    }
+
     final name = fileName.trim().isEmpty ? 'file' : fileName.trim();
 
     try {
@@ -674,13 +858,26 @@ class ChatService {
     }
   }
 
+  /// [seqId] is REQUIRED: the backend authorizes a chat download by
+  /// checking that the asset is attached to the message identified by
+  /// conversation_id + seq_id. Omitting it serializes the proto default 0,
+  /// which can never authorize a real message — and requesting download
+  /// permission for a message whose asset pointer is nil can crash the
+  /// messaging service. Messages without a server seq_id (still PENDING)
+  /// must use their local file path instead of this endpoint.
   Future<WorkspaceAssetDownload> downloadConversationAsset({
     required String conversationId,
     required String assetId,
-    int? seqId,
+    required int seqId,
   }) async {
     if (conversationId.trim().isEmpty || assetId.trim().isEmpty) {
       throw ChatServiceException('Asset download information is missing.');
+    }
+
+    if (seqId <= 0) {
+      throw ChatServiceException(
+        'The message must be sent before its attachment can be downloaded.',
+      );
     }
 
     try {
@@ -692,7 +889,7 @@ class ChatService {
               body: jsonEncode({
                 'asset_id': assetId.trim(),
                 'conversation_id': conversationId.trim(),
-                'seq_id': ?seqId,
+                'seq_id': seqId,
               }),
             )
             .timeout(const Duration(seconds: 15)),
@@ -837,6 +1034,12 @@ class ChatService {
   // POST /api/v1/conversations
   // ============================================================
 
+  /// POST /api/v1/conversations — creates the conversation and returns the
+  /// SERVER-GENERATED conversation_id (never a client id).
+  ///
+  /// Contract note: creation is not safely idempotent (the backend performs
+  /// no direct-conversation de-dup), so this method deliberately sends a
+  /// single request and never retries with alternate payload shapes.
   Future<String> createConversation({
     required ChatType type,
     required String title,
@@ -852,69 +1055,36 @@ class ChatService {
     final trimmedTitle = title.trim();
     final trimmedDescription = description.trim();
 
-    Map<String, dynamic> buildBody({
-      required String typeKey,
-      required String typeValue,
-      required bool includeTitle,
-    }) {
-      return {
-        typeKey: typeValue,
-        if (includeTitle && trimmedTitle.isNotEmpty) 'title': trimmedTitle,
-        if (isGroup && trimmedDescription.isNotEmpty)
-          'description': trimmedDescription,
-        'members_ids': ids,
-      };
-    }
-
-    final bodies = <Map<String, dynamic>>[
-      buildBody(
-        typeKey: 'conversation_type',
-        typeValue: chatTypeToApi(type),
-        includeTitle: isGroup,
-      ),
-      buildBody(
-        typeKey: 'conversationType',
-        typeValue: isGroup ? 'group' : 'direct',
-        includeTitle: isGroup,
-      ),
-      if (!isGroup && trimmedTitle.isNotEmpty)
-        buildBody(
-          typeKey: 'conversation_type',
-          typeValue: chatTypeToApi(type),
-          includeTitle: true,
-        ),
-    ];
+    // Exactly ONE canonical request is sent (see method contract note above):
+    // conversation_type = CONVERSATION_TYPE_* enum + members_ids + optional
+    // title/description. The older multi-shape retry (camelCase key with
+    // lowercase enum aliases) was invalid per the protobuf contract, and
+    // retrying a non-idempotent create could yield duplicate conversations.
+    final body = <String, dynamic>{
+      'conversation_type': chatTypeToApi(type),
+      if (trimmedTitle.isNotEmpty) 'title': trimmedTitle,
+      if (isGroup && trimmedDescription.isNotEmpty)
+        'description': trimmedDescription,
+      'members_ids': ids,
+    };
 
     try {
-      http.Response? last;
+      final response = await _withAuthRefresh(
+        () async => await _client
+            .post(
+              Uri.parse('$baseUrl/api/v1/conversations'),
+              headers: await _authHeaders(),
+              body: jsonEncode(body),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
-      for (final body in bodies) {
-        final response = await _withAuthRefresh(
-          () async => await _client
-              .post(
-                Uri.parse('$baseUrl/api/v1/conversations'),
-                headers: await _authHeaders(),
-                body: jsonEncode(body),
-              )
-              .timeout(const Duration(seconds: 15)),
-        );
+      _debugResponse('CREATE CONVERSATION', response);
 
-        _debugResponse('CREATE CONVERSATION', response);
-        last = response;
+      final id = _conversationIdFromResponse(response);
+      if (id.isNotEmpty) return id;
 
-        final id = _conversationIdFromResponse(response);
-        if (id.isNotEmpty) return id;
-
-        final retryable = response.statusCode == 400 ||
-            response.statusCode == 409 ||
-            response.statusCode == 422;
-        if (retryable && body != bodies.last) {
-          continue;
-        }
-        break;
-      }
-
-      _ensureSuccess(last!);
+      _ensureSuccess(response);
       throw ChatServiceException('Could not create the conversation.');
     } on ChatServiceException {
       rethrow;
@@ -1116,39 +1286,46 @@ class ChatService {
             conversations.add(conversation);
             await _conversationsDao.upsertConversation(conversation.toRow());
 
-            for (final member in conversation.members) {
-              await _membersDao.upsertMember(member.toRow(conversation.id));
-            }
+            // REST rosters are authoritative too: replaceRoster removes
+            // local members absent from the server list (previously only a
+            // CONVERSATION_UPDATED WS event did this, so members removed
+            // while the socket was down lingered in SQLite), while
+            // preserving the remaining members' sync/read cursors.
+            await _membersDao.replaceRoster(
+              conversation.id,
+              [
+                for (final member in conversation.members)
+                  member.toRow(conversation.id),
+              ],
+            );
           }
         } catch (e) {
           debugPrint('SKIP CONVERSATION PARSE ERROR: $e');
         }
       }
 
-      // The server list is the authoritative membership set — GET
+      // The server list is the authoritative membership set and GET
       // /conversations returns ALL conversations of the user with NO
-      // pagination (contract §3) — so a local conversation absent from a
-      // successful response was deleted (or we were removed) server-side.
-      // Prune it so it does not linger as a ghost with stale unread state.
-      // Only runs on a well-formed non-empty response: an empty list is
-      // deliberately NOT treated as "delete everything locally" — that
-      // would cascade-delete cached history on any malformed-but-2xx body.
+      // pagination, so a local conversation absent from a successfully
+      // parsed response was deleted (or we were removed) server-side.
+
       final serverIds = conversations
           .map((c) => c.id)
           .where((id) => id.isNotEmpty)
           .toSet();
 
-      if (serverIds.isNotEmpty) {
-        final localRows = await _conversationsDao.getAllConversations();
-        for (final row in localRows) {
-          if (!serverIds.contains(row.id)) {
-            debugPrint(
-              'CHAT_DIAG: pruning local conversation absent from the '
-              'server list conv=${row.id}',
-            );
-            await _conversationsDao.deleteConversation(row.id);
-          }
-        }
+      // Pruning is unconditional: the response above parsed successfully,
+      // so an EMPTY server list is authoritative too (no conversations at
+      // all) and every absent local row is a ghost. Malformed bodies never
+      // reach here because the guarded returns above fall back to the
+      // cache without pruning anything.
+      final pruned =
+          await _conversationsDao.deleteAllConversationsNotIn(serverIds);
+      if (pruned > 0) {
+        debugPrint(
+          'CHAT_DIAG: pruned $pruned local conversation(s) absent from '
+          'the authoritative server list',
+        );
       }
 
       return conversations;
@@ -1312,6 +1489,21 @@ class ChatService {
         members: members,
       );
     } catch (e) {
+      // 4xx is an AUTHORITATIVE answer about the conversation itself:
+      // 404 = deleted server-side, 403 = we are no longer a member.
+      // Falling back to the cache would resurrect a ghost, so the local
+      // copy is pruned and the error is rethrown. (401 is excluded — an
+      // expired-token race says nothing about membership.)
+      if (e is ChatServiceException &&
+          (e.statusCode == 403 || e.statusCode == 404)) {
+        debugPrint(
+          'GET CONVERSATION: server answered ${e.statusCode} for $id — '
+          'pruning the stale local copy',
+        );
+        await _conversationsDao.deleteConversation(id);
+        rethrow;
+      }
+
       debugPrint('GET CONVERSATION ERROR (falling back to cache): $e');
 
       final cachedRow = await _conversationsDao.getConversationById(id);
@@ -1363,6 +1555,23 @@ class ChatService {
 
       _debugResponse('UPDATE CONVERSATION', response);
       _ensureSuccess(response);
+
+      // Persist the mutation locally as well: without this the change
+      // lived only in the caller's in-memory object and vanished on
+      // restart if no conversation-list fetch happened in between.
+      final local = await _conversationsDao.getConversationById(id);
+      if (local != null) {
+        await _conversationsDao.upsertConversation(
+          ConversationRow(
+            id: local.id,
+            type: local.type,
+            // Mirror exactly what the server accepted.
+            title: title.trim(),
+            description: description.trim(),
+            createdAt: local.createdAt,
+          ),
+        );
+      }
     } on ChatServiceException {
       rethrow;
     } on http.ClientException {
@@ -1511,7 +1720,23 @@ class ChatService {
   // WEBSOCKET
   // ============================================================
 
-  Future<void> connect() async {
+  /// Single-flight: concurrent callers share ONE WebSocket.connect attempt.
+  /// Without this, two callers racing past the isConnected check could both
+  /// open a socket — the loser's connection would leak (no listener, never
+  /// closed, still receiving frames and holding a backend session).
+  Future<void> connect() {
+    final inFlight = _connectInFlight;
+    if (inFlight != null) return inFlight;
+
+    final attempt = _openSocket();
+    _connectInFlight = attempt;
+    attempt.whenComplete(() {
+      if (identical(_connectInFlight, attempt)) _connectInFlight = null;
+    });
+    return attempt;
+  }
+
+  Future<void> _openSocket() async {
     if (isConnected) return;
 
     final token = await _tokenStorage.getAccessToken();
@@ -1609,9 +1834,33 @@ class ChatService {
     try {
       await connect();
       _reconnectAttempts = 0;
+      unawaited(_reconnectCatchUp());
     } catch (e) {
       debugPrint('CHAT_DIAG: RECONNECT failed: $e');
       _scheduleReconnect();
+    }
+  }
+
+  /// After an UNPLANNED reconnect, sync every locally known conversation:
+  /// the outbox flush that connect() already triggered only re-syncs
+  /// conversations that still have PENDING rows, so a gap in any other
+  /// conversation (messages missed while the socket was down) would linger
+  /// until the next app start. Syncs are serialized by syncConversation's
+  /// queue and are cheap for fully caught-up conversations (one empty
+  /// page each), so this adds no meaningful load.
+  Future<void> _reconnectCatchUp() async {
+    try {
+      final rows = await _conversationsDao.getAllConversations();
+      for (final row in rows) {
+        if (_disposed || !isConnected) return;
+        await syncConversation(row.id);
+      }
+      debugPrint(
+        'CHAT_DIAG: reconnect catch-up finished for ${rows.length} '
+        'conversation(s)',
+      );
+    } catch (e) {
+      debugPrint('CHAT_DIAG: reconnect catch-up error: $e');
     }
   }
 
@@ -1627,12 +1876,32 @@ class ChatService {
   /// INTERNAL_ERROR case needs the post-failure repair sync.
   static const int _sendBatchChunkSize = 50;
 
-  Future<void> _flushPendingOutbox() async {
+  Future<void> _flushPendingOutbox() {
+    final inFlight = _outboxFlushInFlight;
+    if (inFlight != null) return inFlight;
+
+    final attempt = _flushPendingOutboxInternal();
+    _outboxFlushInFlight = attempt;
+    attempt.whenComplete(() {
+      if (identical(_outboxFlushInFlight, attempt)) {
+        _outboxFlushInFlight = null;
+      }
+    });
+    return attempt;
+  }
+
+  Future<void> _flushPendingOutboxInternal() async {
     if (!isConnected) return;
 
     final List<MessageRow> pending;
     try {
-      pending = await _messagesDao.getAllPendingMessages();
+      pending = [
+        for (final row in await _messagesDao.getAllPendingMessages())
+          // Rows currently being sent via an individual SEND_MESSAGE:
+          // putting them into a SEND_BATCH now would duplicate the
+          // local_id on the wire concurrently.
+          if (!_inFlightSends.contains(row.localId)) row,
+      ];
     } catch (e) {
       debugPrint('CHAT_DIAG: outbox read error: $e');
       return;
@@ -1673,8 +1942,8 @@ class ChatService {
 
     // Re-sync the affected conversations so rows the server already holds
     // (ambiguous sends whose per-item SEND_ACK was lost) are reconciled by
-    // BATCH_PUSH. Sequential: syncConversation is guarded by a single
-    // _isSyncing flag.
+    // BATCH_PUSH. Sequential: syncConversation serializes via the
+    // per-conversation _activeSyncs map + the global _syncTail queue.
     final conversationIds = pending
         .map((row) => row.conversationId)
         .where((id) => id.trim().isNotEmpty)
@@ -1693,8 +1962,8 @@ class ChatService {
 
   /// One bounded, deduplicated repair sync after a FAILED SEND_ACK. A burst
   /// of failures in the same conversation triggers a single sync; the sync
-  /// itself is guarded (_isSyncing + 12s page timeout + page cap), so this
-  /// can never loop. If BATCH_PUSH returns the message, the FAILED row is
+  /// itself is serialized and bounded (12s page timeout + 20-page cap), so
+  /// this can never loop. If BATCH_PUSH returns the message, the FAILED row is
   /// recovered to SENT by upsertOwnSyncedMessage; if it does not, the
   /// message stays FAILED and remains retryable by the user.
   Future<void> _repairSyncAfterFailedAck(String conversationId) async {
@@ -1735,36 +2004,10 @@ class ChatService {
       final frame = Map<String, dynamic>.from(decoded);
       final type = _wsType(frame);
 
-      if (type == 'MESSAGE_DELIVERED' || type == 'MESSAGE_READ') {
-        final payload = _wsPayload(frame);
-        final convId = (frame['conversation_id'] ??
-                frame['conversationId'] ??
-                payload['conversation_id'] ??
-                payload['conversationId'] ??
-                '')
-            .toString();
-        final seqId = parseSeqId(
-          frame['seq_id'] ??
-              frame['seqId'] ??
-              payload['seq_id'] ??
-              payload['seqId'],
-        );
-        if (convId.isNotEmpty && seqId != null) {
-          _deliveredWatermarks[convId] = math.max(
-            _deliveredWatermarks[convId] ?? 0,
-            seqId,
-          );
-          if (type == 'MESSAGE_READ') {
-            _readWatermarks[convId] = math.max(
-              _readWatermarks[convId] ?? 0,
-              seqId,
-            );
-          }
-        }
-      }
-
-      unawaited(_handleIncomingFrame(frame, type));
-
+      // Sync pages are routed to the awaiting sync loop directly. This is a
+      // pure completer hand-off (no DB access), so it stays OUTSIDE the
+      // serialized frame chain — a sync must never stall behind frames that
+      // are still being persisted.
       if (_isSyncReply(type, frame)) {
         final pending = _pendingSync;
         if (pending != null && !pending.isCompleted) {
@@ -1772,11 +2015,29 @@ class ChatService {
         }
       }
 
-      if (!_frames.isClosed) {
-        _frames.add(frame);
-      }
+      // Everything else is processed strictly one frame at a time, in
+      // arrival order. Serializing DB writes removes the race where, say,
+      // a MESSAGE_READ lands before the PUSH_MESSAGE it refers to has been
+      // persisted, and guarantees that listeners of the frame stream only
+      // observe an event AFTER its state is committed locally.
+      _frameChain = _frameChain.then((_) => _processFrame(frame, type));
     } catch (e) {
       debugPrint('CHAT WS PARSE ERROR: $e');
+    }
+  }
+
+  Future<void> _processFrame(Map<String, dynamic> frame, String type) async {
+    try {
+      await _handleIncomingFrame(frame, type);
+    } catch (e) {
+      debugPrint('PERSIST INCOMING FRAME ERROR: $e');
+    }
+
+    // The broadcast reaches screens only after the frame's DB effects are
+    // committed above, so a listener that immediately reloads from SQLite
+    // always sees a consistent state.
+    if (!_frames.isClosed) {
+      _frames.add(frame);
     }
   }
 
@@ -1857,9 +2118,18 @@ class ChatService {
             localId,
             seqId,
             deliveredWatermark:
-                convId != null ? _deliveredWatermarks[convId] : null,
-            readWatermark: convId != null ? _readWatermarks[convId] : null,
+                convId != null ? await getDeliveredWatermark(convId) : null,
+            readWatermark:
+                convId != null ? await getReadWatermark(convId) : null,
           );
+
+          // Receipts for this seq may have arrived BEFORE the SEND_ACK
+          // (out-of-order frames): fold the persisted receipt rows into the
+          // freshly acked row right away instead of waiting for the next
+          // receipt frame.
+          if (convId != null) {
+            await _applyAggregatedReceipts(convId, currentUserId);
+          }
         }
       } else if (type == 'PUSH_MESSAGE') {
         if (currentUserId.isEmpty) {
@@ -1876,8 +2146,13 @@ class ChatService {
           if (msg.isMe) {
             await _messagesDao.upsertOwnSyncedMessage(
               msg.toRow(),
-              deliveredWatermark: _deliveredWatermarks[msg.conversationId],
-              readWatermark: _readWatermarks[msg.conversationId],
+              deliveredWatermark:
+                  await getDeliveredWatermark(msg.conversationId),
+              readWatermark: await getReadWatermark(msg.conversationId),
+            );
+            await _applyAggregatedReceipts(
+              msg.conversationId,
+              currentUserId,
             );
           } else {
             await _messagesDao.upsertIncomingMessage(
@@ -1891,70 +2166,13 @@ class ChatService {
         if (!msg.isMe && pushSeqId != null && msg.conversationId.isNotEmpty) {
           ackDelivery(conversationId: msg.conversationId, seqId: pushSeqId);
         }
-      } else if (type == 'MESSAGE_DELIVERED') {
-        final convId = (frame['conversation_id'] ??
-                frame['conversationId'] ??
-                payload['conversation_id'] ??
-                payload['conversationId'] ??
-                '')
-            .toString();
-
-        final seqId = parseSeqId(
-          frame['seq_id'] ??
-              frame['seqId'] ??
-              payload['seq_id'] ??
-              payload['seqId'],
+      } else if (type == 'MESSAGE_DELIVERED' || type == 'MESSAGE_READ') {
+        await _applyReceiptFrame(
+          type,
+          frame,
+          payload,
+          currentUserId,
         );
-
-        if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
-          _deliveredWatermarks[convId] = math.max(
-            _deliveredWatermarks[convId] ?? 0,
-            seqId,
-          );
-
-          final rows = await _messagesDao.markMessagesDelivered(
-            convId,
-            seqId,
-            currentUserId,
-          );
-
-          debugPrint(
-            'CHAT_DIAG: READ_PATH MESSAGE_DELIVERED applied conversationId=$convId '
-            'seqId=$seqId currentUserId=$currentUserId rows_affected=$rows',
-          );
-        }
-      } else if (type == 'MESSAGE_READ') {
-        final convId = (frame['conversation_id'] ??
-                frame['conversationId'] ??
-                payload['conversation_id'] ??
-                payload['conversationId'] ??
-                '')
-            .toString();
-
-        final seqId = parseSeqId(
-          frame['seq_id'] ??
-              frame['seqId'] ??
-              payload['seq_id'] ??
-              payload['seqId'],
-        );
-
-        if (convId.isNotEmpty && seqId != null && currentUserId.isNotEmpty) {
-          _readWatermarks[convId] = math.max(
-            _readWatermarks[convId] ?? 0,
-            seqId,
-          );
-
-          final rows = await _messagesDao.markMessagesRead(
-            convId,
-            seqId,
-            currentUserId,
-          );
-
-          debugPrint(
-            'CHAT_DIAG: READ_PATH MESSAGE_READ applied conversationId=$convId '
-            'seqId=$seqId currentUserId=$currentUserId rows_affected=$rows',
-          );
-        }
       } else if (type == 'MESSAGE_DELETED') {
         final convId = (frame['conversation_id'] ??
                 frame['conversationId'] ??
@@ -1971,6 +2189,11 @@ class ChatService {
         );
 
         if (convId.isNotEmpty && seqId != null) {
+          // A real deletion won over any DELETE_FAILED repair marker for
+          // this message, and resolves an in-flight delete request.
+          _revivableTombstones.remove('$convId:$seqId');
+          _clearInFlightDelete(convId, seqId);
+
           await _messagesDao.deleteMessagesBySeqIds(convId, [seqId]);
 
           // Per spec 4.5.4, DELETE_ACK clears the backend's pending
@@ -1979,6 +2202,8 @@ class ChatService {
           ackDelete(conversationId: convId, seqId: seqId);
           await refreshUnreadIndicator(conversationIds: [convId]);
         }
+      } else if (type == 'DELETE_FAILED' || type == 'ERROR') {
+        await _handleDeleteFailureFrame(type, frame, payload);
       } else if (type == 'CONVERSATION_UPDATED') {
         await _handleConversationUpdated(frame, payload);
       } else if (type == 'CONVERSATION_DELETED') {
@@ -1988,6 +2213,241 @@ class ChatService {
       debugPrint('PERSIST INCOMING FRAME ERROR: $e');
     }
   }
+
+  /// Applies a MESSAGE_DELIVERED / MESSAGE_READ frame as PER-MEMBER receipt
+  /// state.
+  ///
+  /// sender_id is the MEMBER WHO ACKED (per the backend contract) — never
+  /// the author of the message and never assumed to be the current user.
+  /// The pre-fix code wrote one global watermark keyed by currentUserId, so
+  /// in a group, any single member's ack marked the message delivered/read
+  /// for everyone.
+  Future<void> _applyReceiptFrame(
+    String type,
+    Map<String, dynamic> frame,
+    Map<String, dynamic> payload,
+    String currentUserId,
+  ) async {
+    final convId = (frame['conversation_id'] ??
+            frame['conversationId'] ??
+            payload['conversation_id'] ??
+            payload['conversationId'] ??
+            '')
+        .toString();
+
+    final seqId = parseSeqId(
+      frame['seq_id'] ??
+          frame['seqId'] ??
+          payload['seq_id'] ??
+          payload['seqId'],
+    );
+
+    final senderId = (frame['sender_id'] ??
+            frame['senderId'] ??
+            payload['sender_id'] ??
+            payload['senderId'] ??
+            '')
+        .toString()
+        .trim();
+
+    if (convId.isEmpty || seqId == null || currentUserId.isEmpty) return;
+
+    if (senderId.isEmpty) {
+      // Frames without sender_id cannot be attributed to one member and
+      // must NOT be treated as "everyone acked" — that corrupts group
+      // receipt state. The backend always sends sender_id; ignore frames
+      // that lack it rather than guess.
+      debugPrint(
+        'CHAT_RECEIPTS: $type frame without sender_id ignored '
+        '(conv=$convId seq=$seqId)',
+      );
+      return;
+    }
+
+    if (senderId == currentUserId) {
+      // An echo of our OWN ack: receipts only advance when OTHER members
+      // ack OUR messages.
+      return;
+    }
+
+    // 1) Bump the volatile per-member cursor FIRST: receipt ROWS only cover
+    //    messages that already exist locally, so a receipt arriving before
+    //    the SEND_ACK/SYNC page of the very message it covers would be lost
+    //    without this. The cursor survives until the row exists and is
+    //    merged with the persisted rows when computing aggregates.
+    final deliveredCursors =
+        _deliveredCursorByMember.putIfAbsent(convId, () => <String, int>{});
+    deliveredCursors[senderId] = math.max(
+      deliveredCursors[senderId] ?? 0,
+      seqId,
+    );
+    if (type == 'MESSAGE_READ') {
+      final readCursors =
+          _readCursorByMember.putIfAbsent(convId, () => <String, int>{});
+      readCursors[senderId] = math.max(
+        readCursors[senderId] ?? 0,
+        seqId,
+      );
+    }
+
+    // 2) Persist the receipt rows (only ever for OUR OWN messages).
+    if (type == 'MESSAGE_READ') {
+      await _receiptsDao.markReadByMember(
+        conversationId: convId,
+        upToSeqId: seqId,
+        memberId: senderId,
+        ownSenderId: currentUserId,
+      );
+    } else {
+      await _receiptsDao.markDeliveredByMember(
+        conversationId: convId,
+        upToSeqId: seqId,
+        memberId: senderId,
+        ownSenderId: currentUserId,
+      );
+    }
+
+    // 3) Fold receipts into visible statuses: a message of ours turns
+    //    DELIVERED once EVERY other member holds a delivered cursor at or
+    //    past its seq, and READ once every member holds a read cursor.
+    await _applyAggregatedReceipts(convId, currentUserId);
+  }
+
+  Future<void> _applyAggregatedReceipts(
+    String conversationId,
+    String currentUserId,
+  ) async {
+    if (conversationId.isEmpty || currentUserId.isEmpty) return;
+
+    try {
+      final audience = await _audienceMemberIds(
+        conversationId,
+        currentUserId,
+      );
+      await _messagesDao.applyAggregatedReceiptStatuses(
+        conversationId,
+        currentUserId,
+        audienceSize: audience.length,
+      );
+    } catch (e) {
+      debugPrint('CHAT_RECEIPTS: aggregate status update failed: $e');
+    }
+  }
+
+  /// DELETE_FAILED / ERROR: our DELETE_MESSAGE request was REJECTED — the
+  /// server kept the message. The client never tombstones optimistically
+  /// when sending the request, so no local restore is normally needed. The
+  /// revivable marker covers the race where a MESSAGE_DELETED broadcast was
+  /// applied right before the failure frame: if that row later reappears in
+  /// a sync page, the DAO's tombstone early-return is bypassed for it.
+  /// The screens tombstone a message optimistically right after the
+  /// DELETE_MESSAGE frame is sent, so a rejection must actively repair
+  /// local state:
+  ///   1. mark the seq revivable (the DAO's tombstone early-return is
+  ///      bypassed for it),
+  ///   2. re-sync from seq-1 so the server echo restores the wiped row,
+  ///   3. inject the delete's coordinates into the broadcast frame so the
+  ///      open screen can revert its in-memory tombstone.
+  /// Steps 1-2 run before the frame reaches listeners because this method
+  /// is awaited inside the serialized frame chain.
+  Future<void> _handleDeleteFailureFrame(
+    String type,
+    Map<String, dynamic> frame,
+    Map<String, dynamic> payload,
+  ) async {
+    final inFlightConv = _inFlightDeleteConversationId;
+    final inFlightSeq = _inFlightDeleteSeqId;
+    final inFlightAt = _inFlightDeleteAt;
+
+    // Without a fresh in-flight delete, an ERROR frame concerns another
+    // operation and must not be attributed to deletion.
+    if (inFlightConv == null || inFlightSeq == null || inFlightAt == null) {
+      return;
+    }
+    if (DateTime.now().difference(inFlightAt) > _deleteInFlightTtl) {
+      return;
+    }
+
+    // If the frame carries explicit coordinates they must match the
+    // in-flight delete; an ERROR with no coordinates is attributed to it
+    // only because no other delete is outstanding (delete requests are
+    // issued one at a time).
+    final frameConv = (frame['conversation_id'] ??
+            frame['conversationId'] ??
+            payload['conversation_id'] ??
+            payload['conversationId'] ??
+            '')
+        .toString();
+    final frameSeq = parseSeqId(
+      frame['seq_id'] ??
+          frame['seqId'] ??
+          payload['seq_id'] ??
+          payload['seqId'],
+    );
+    if (frameConv.isNotEmpty && frameConv != inFlightConv) return;
+    if (frameSeq != null && frameSeq != inFlightSeq) return;
+
+    debugPrint(
+      'CHAT_DIAG: DELETE request REJECTED ($type) conv=$inFlightConv '
+      'seq=$inFlightSeq — the message survives server-side; restoring '
+      'the optimistic local tombstone via a targeted re-sync',
+    );
+
+    _revivableTombstones.add('$inFlightConv:$inFlightSeq');
+    _clearInFlightDelete(inFlightConv, inFlightSeq);
+
+    // Give the broadcast frame the coordinates screens need to react; an
+    // ERROR frame generally carries none on its own.
+    frame['conversation_id'] = inFlightConv;
+    frame['seq_id'] = inFlightSeq;
+
+    // Re-pull the page that contains the rejected seq: the row was wiped
+    // by the optimistic tombstone, and only the server copy can restore
+    // its content. Forward-only cursor writes make this rewind safe
+    // (applySyncPage never lowers last_synced_seq_id). Bounded so a dead
+    // backend cannot stall the frame chain for a full page timeout.
+    try {
+      await syncConversation(
+        inFlightConv,
+        lastSeqId: math.max(0, inFlightSeq - 1),
+      ).timeout(const Duration(seconds: 6));
+      // Repair finished — the marker did its job. (If the server itself
+      // also deleted the message, the page's deleted_seq_ids simply
+      // re-tombstone it below the marker's notice.)
+      _revivableTombstones.remove('$inFlightConv:$inFlightSeq');
+    } catch (e) {
+      // Keep the marker: the next reconnect catch-up / full sync revives
+      // the row when the server echoes it again.
+      debugPrint(
+        'CHAT_DIAG: delete-rejection repair sync failed '
+        '(row will be restored by the next full sync instead): $e',
+      );
+    }
+  }
+
+  void _clearInFlightDelete(String conversationId, int seqId) {
+    if (_inFlightDeleteConversationId == conversationId &&
+        _inFlightDeleteSeqId == seqId) {
+      _inFlightDeleteConversationId = null;
+      _inFlightDeleteSeqId = null;
+      _inFlightDeleteAt = null;
+    }
+  }
+
+  /// seq ids in [conversationId] whose local tombstones may be resurrected
+  /// by a server echo (their DELETE requests were explicitly rejected).
+  Set<int> _revivableSeqIdsFor(String conversationId) {
+    final prefix = '$conversationId:';
+    final result = <int>{};
+    for (final key in _revivableTombstones) {
+      if (!key.startsWith(prefix)) continue;
+      final seq = int.tryParse(key.substring(prefix.length));
+      if (seq != null && seq > 0) result.add(seq);
+    }
+    return result;
+  }
+
+
 
   /// CONVERSATION_UPDATED: {type, conversation:{conversation_id, title,
   /// description?, type, members:[{user_id, role}], created_at?}}.
@@ -2126,7 +2586,7 @@ class ChatService {
     final socket = _socket;
 
     if (socket == null || socket.readyState != WebSocket.open) {
-      throw ChatServiceException('Chat is not connected.');
+      throw ChatTransportException('Chat is not connected.');
     }
 
     final encoded = jsonEncode(frame);
@@ -2182,6 +2642,12 @@ class ChatService {
       rethrow;
     }
 
+    // Marked in-flight for the whole transport window so the outbox flush
+    // can NEVER pick the same row for a SEND_BATCH while its SEND_MESSAGE
+    // is still on the wire (that would send the same local_id twice
+    // concurrently).
+    _inFlightSends.add(localId);
+
     try {
       await connect();
 
@@ -2229,7 +2695,17 @@ class ChatService {
         'CHAT_DIAG: send transport failure local_id=$localId — row kept '
         'PENDING for the outbox flush',
       );
-      rethrow;
+
+      // Distinct type so callers can tell "the frame never provably left"
+      // (row stays PENDING, outbox will retry — the UI must keep showing
+      // it as pending-retryable, NOT failed) from a definite server-side
+      // rejection (SEND_ACK{FAILED}).
+      throw ChatTransportException(
+        'Message could not be sent right now (transport failure). '
+        'It stays queued and will be retried automatically.',
+      );
+    } finally {
+      _inFlightSends.remove(localId);
     }
   }
 
@@ -2285,6 +2761,38 @@ class ChatService {
   Future<List<ChatMessage>> syncConversation(
     String conversationId, {
     int lastSeqId = 0,
+  }) {
+    // BATCH_PUSH pages are NOT tagged with a page number and there is only
+    // one shared _pendingSync completer, so two concurrent syncs would
+    // steal each other's pages. Syncs are serialized instead: a second
+    // request for a conversation with a running sync attaches to it;
+    // syncs for DIFFERENT conversations queue behind each other on
+    // _syncTail (the pre-fix single _isSyncing flag made every concurrent
+    // caller fall back to a possibly-stale cache).
+    final active = _activeSyncs[conversationId];
+    if (active != null) return active;
+
+    final run = _syncTail.then(
+      (_) => _performSync(conversationId, lastSeqId: lastSeqId),
+    );
+
+    _activeSyncs[conversationId] = run;
+    // A failing sync must never poison the queue behind it.
+    _syncTail = run.then(
+      (_) => const <ChatMessage>[],
+      onError: (_) => const <ChatMessage>[],
+    );
+    run.whenComplete(() {
+      if (identical(_activeSyncs[conversationId], run)) {
+        _activeSyncs.remove(conversationId);
+      }
+    });
+    return run;
+  }
+
+  Future<List<ChatMessage>> _performSync(
+    String conversationId, {
+    int lastSeqId = 0,
   }) async {
     try {
       await connect();
@@ -2312,29 +2820,11 @@ class ChatService {
       );
     }
 
-    if (_isSyncing) {
-      debugPrint('CHAT SYNC SKIPPED: already syncing.');
-      // A sync is already in flight; returning an empty list would make
-      // callers render an empty conversation. Return the current cache —
-      // the running sync refreshes the DB behind it.
-      return _withSenderNames(await loadCachedMessages(conversationId));
-    }
-
-    _isSyncing = true;
-
     try {
       debugPrint(
         'CHAT_DIAG: SYNC START conversationId=$conversationId cursor=$cursor',
       );
 
-      _activeSyncCount++;
-      debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
-
-      if (_activeSyncCount > 1) {
-        debugPrint('CHAT_DIAG: WARNING overlapping sync detected');
-      }
-
-      final collected = <ChatMessage>[];
       var hasMore = true;
       var pages = 0;
       var pageRetries = 0;
@@ -2413,6 +2903,8 @@ class ChatService {
 
         final list = rawMessages is List ? rawMessages : const [];
         final pageItems = <ChatMessage>[];
+        final ownRows = <MessageRow>[];
+        final incomingRows = <MessageRow>[];
 
         for (final item in list.whereType<Map>()) {
           final incoming = messageFromWs(
@@ -2423,33 +2915,12 @@ class ChatService {
           pageItems.add(incoming);
 
           if (incoming.isMe) {
-            await _messagesDao.upsertOwnSyncedMessage(
-              incoming.toRow(),
-              deliveredWatermark: _deliveredWatermarks[conversationId],
-              readWatermark: _readWatermarks[conversationId],
-            );
+            ownRows.add(incoming.toRow());
           } else {
-            await _messagesDao.upsertIncomingMessage(
+            incomingRows.add(
               incoming.copyWith(status: ChatMessageStatus.delivered).toRow(),
             );
           }
-        }
-
-        collected.addAll(pageItems);
-
-        int? deliveredSeqId;
-        for (final message in pageItems) {
-          if (message.isMe || message.seqId == null) continue;
-          if (deliveredSeqId == null || message.seqId! > deliveredSeqId) {
-            deliveredSeqId = message.seqId;
-          }
-        }
-
-        if (deliveredSeqId != null) {
-          debugPrint(
-            '[CHAT_DIAG] Acking delivery for synced messages: conv=$conversationId seq=$deliveredSeqId',
-          );
-          ackDelivery(conversationId: conversationId, seqId: deliveredSeqId);
         }
 
         final deleted = payload['deleted_seq_ids'] ??
@@ -2466,18 +2937,6 @@ class ChatService {
           }
         }
 
-        if (deletedIds.isNotEmpty) {
-          await _messagesDao.deleteMessagesBySeqIds(
-            conversationId,
-            deletedIds,
-          );
-        }
-
-        hasMore = payload['has_more'] == true ||
-            payload['hasMore'] == true ||
-            batch['has_more'] == true ||
-            batch['hasMore'] == true;
-
         var maxSeq = cursor;
 
         for (final message in pageItems) {
@@ -2485,13 +2944,47 @@ class ChatService {
           if (seq != null && seq > maxSeq) maxSeq = seq;
         }
 
-        if (maxSeq > cursor) {
-          await _membersDao.updateLastSyncedSeqId(
-            conversationId,
-            currentUserId,
-            maxSeq,
-          );
+        // ONE transaction for the whole page: message upserts, tombstones
+        // and the forward-only cursor move either all commit or all roll
+        // back. SYNC_ACK below is sent strictly AFTER the commit, matching
+        // the backend's "ack only once locally durable" requirement — the
+        // pre-fix code intertwined per-row writes with the cursor update,
+        // so a crash mid-page could ack rows that never got persisted.
+        await _messagesDao.applySyncPage(
+          conversationId,
+          currentUserId,
+          ownMessages: ownRows,
+          incomingMessages: incomingRows,
+          deletedSeqIds: deletedIds,
+          newCursorSeqId: maxSeq > cursor ? maxSeq : null,
+          deliveredWatermark: await getDeliveredWatermark(conversationId),
+          readWatermark: await getReadWatermark(conversationId),
+          revivableDeletedSeqIds: _revivableSeqIdsFor(conversationId),
+        );
+
+        // Freshly persisted rows may now be covered by receipt rows that
+        // arrived earlier (out-of-order): fold them in immediately.
+        await _applyAggregatedReceipts(conversationId, currentUserId);
+
+        int? deliveredSeqId;
+        for (final message in pageItems) {
+          if (message.isMe || message.seqId == null) continue;
+          if (deliveredSeqId == null || message.seqId! > deliveredSeqId) {
+            deliveredSeqId = message.seqId;
+          }
         }
+
+        if (deliveredSeqId != null) {
+          debugPrint(
+            '[CHAT_DIAG] Acking delivery for synced messages: conv=$conversationId seq=$deliveredSeqId',
+          );
+          ackDelivery(conversationId: conversationId, seqId: deliveredSeqId);
+        }
+
+        hasMore = payload['has_more'] == true ||
+            payload['hasMore'] == true ||
+            batch['has_more'] == true ||
+            batch['hasMore'] == true;
 
         sendFrame({
           'type': 'SYNC_ACK',
@@ -2507,14 +3000,6 @@ class ChatService {
     } catch (e) {
       debugPrint('SYNC CONVERSATION ERROR: $e');
     } finally {
-      _activeSyncCount--;
-      debugPrint('CHAT_DIAG: ACTIVE SYNC COUNT = $_activeSyncCount');
-
-      if (_activeSyncCount < 0) {
-        debugPrint('CHAT_DIAG: WARNING active sync count negative');
-      }
-
-      _isSyncing = false;
       await refreshUnreadIndicator(conversationIds: [conversationId]);
     }
 
@@ -2657,10 +3142,17 @@ class ChatService {
     }
   }
 
+  /// Sends a DELETE_MESSAGE request for one seq id.
+  ///
+  /// There is NO client-side deletion window anymore: the backend is the
+  /// single authority on whether a message may still be deleted and answers
+  /// with the MESSAGE_DELETED broadcast (success — applied like any other
+  /// member's delete) or DELETE_FAILED / ERROR (rejection — handled by
+  /// [_handleDeleteFailureFrame]). The request is recorded as in-flight so
+  /// exactly one outstanding delete can be attributed to such a rejection.
   Future<void> deleteMessage({
     required String conversationId,
     required int seqId,
-    DateTime? sentAt,
   }) async {
     if (conversationId.trim().isEmpty) {
       throw ChatServiceException('Conversation id is missing.');
@@ -2672,13 +3164,11 @@ class ChatService {
       );
     }
 
-    if (sentAt != null && !isWithinMessageDeletionWindow(sentAt)) {
-      throw ChatServiceException(
-        'Messages can only be deleted within 1 hour of sending.',
-      );
-    }
-
     await connect();
+
+    _inFlightDeleteConversationId = conversationId.trim();
+    _inFlightDeleteSeqId = seqId;
+    _inFlightDeleteAt = DateTime.now();
 
     sendFrame({
       'type': 'DELETE_MESSAGE',
@@ -2843,7 +3333,10 @@ class ChatService {
 
   void _ensureSuccess(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ChatServiceException(_extractError(response));
+      throw ChatServiceException(
+        _extractError(response),
+        statusCode: response.statusCode,
+      );
     }
   }
 
