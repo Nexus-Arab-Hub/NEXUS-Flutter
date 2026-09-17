@@ -13,7 +13,14 @@ ChatType _parseChatType(String? raw) {
     return ChatType.group;
   }
 
-  return ChatType.direct;
+  if (normalized.contains('DIRECT') || normalized.contains('ONE_TO_ONE')) {
+    return ChatType.direct;
+  }
+
+  // The backend's proto mapper treats CONVERSATION_TYPE_UNSPECIFIED (and
+  // any unknown value) as a GROUP conversation — the client parse fallback
+  // must resolve the same way instead of inventing a direct conversation.
+  return ChatType.group;
 }
 
 String chatTypeToApi(ChatType type) {
@@ -69,13 +76,6 @@ DateTime _asDateTime(dynamic value, {DateTime? fallback}) {
 
 /// Frontend-only accent color for unread badges / active chat indicators.
 const Color kChatAccentColor = Color(0xFF7D0418);
-
-/// Client-side delete availability window.
-///
-/// The provided Messaging/WebSocket API documents DELETE_MESSAGE but does not
-/// document a backend-side deletion time limit. The Flutter client therefore
-/// enforces the requested one-hour rule before sending DELETE_MESSAGE.
-const Duration kChatMessageDeleteWindow = Duration(hours: 1);
 
 /// Shared bottom-navigation unread indicator.
 ///
@@ -320,18 +320,21 @@ class ChatConversation {
 enum ConversationRole {
   owner,
   admin,
-  moderator,
   member,
 }
 
+/// The backend Postgres enum `conversation_role` only has the lowercase
+/// values 'member' | 'admin' | 'owner' — there is no 'moderator' value on
+/// the backend at all. Any legacy/unknown role string (including a
+/// 'MODERATOR' written by an older app build) parses down to member, the
+/// only non-elevated role the backend recognizes, so stale local rows can
+/// never grant permissions the backend would reject.
 ConversationRole parseConversationRole(String? raw) {
   switch ((raw ?? '').toUpperCase()) {
     case 'OWNER':
       return ConversationRole.owner;
     case 'ADMIN':
       return ConversationRole.admin;
-    case 'MODERATOR':
-      return ConversationRole.moderator;
     case 'MEMBER':
     default:
       return ConversationRole.member;
@@ -343,9 +346,7 @@ extension ConversationRoleX on ConversationRole {
   ///
   /// The backend Postgres enum `conversation_role` only accepts lowercase
   /// 'member' | 'admin' | 'owner' (contract §3 / mismatch M1) — an
-  /// uppercase value fails with 22P02 (HTTP 400). 'moderator' does not
-  /// exist on the backend at all; it remains a local legacy value that is
-  /// unreachable from the role UI once "Make moderator" is removed.
+  /// uppercase value fails with 22P02 (HTTP 400).
   /// parseConversationRole is case-insensitive, so rows stored earlier with
   /// the uppercase values keep parsing correctly.
   String get backendValue {
@@ -354,8 +355,6 @@ extension ConversationRoleX on ConversationRole {
         return 'owner';
       case ConversationRole.admin:
         return 'admin';
-      case ConversationRole.moderator:
-        return 'moderator';
       case ConversationRole.member:
         return 'member';
     }
@@ -367,8 +366,6 @@ extension ConversationRoleX on ConversationRole {
         return 'Owner';
       case ConversationRole.admin:
         return 'Admin';
-      case ConversationRole.moderator:
-        return 'Moderator';
       case ConversationRole.member:
         return 'Member';
     }
@@ -378,10 +375,6 @@ extension ConversationRoleX on ConversationRole {
 
   bool get isAdminLike {
     return this == ConversationRole.owner || this == ConversationRole.admin;
-  }
-
-  bool get isModerator {
-    return this == ConversationRole.moderator;
   }
 
   bool get isRegularMember {
@@ -872,21 +865,17 @@ class ChatMessage {
 
   bool get isFailed => status == ChatMessageStatus.failed;
 
-  bool get isWithinDeleteWindow {
-    final elapsed = DateTime.now().difference(createdAt);
-
-    // If the local clock is behind the server timestamp, do not block delete
-    // prematurely. The one-hour limit starts once the message is no longer in
-    // the future relative to the device clock.
-    if (elapsed.isNegative) return true;
-
-    return elapsed <= kChatMessageDeleteWindow;
-  }
-
+  /// Whether the client may offer deletion for this message.
+  ///
+  /// The backend authorizes DELETE_MESSAGE by identity/role only (the
+  /// message sender, or an admin/owner of the conversation) — it has NO
+  /// time-based limit, so the client must not invent one. The only
+  /// client-side prerequisite is a server-assigned seq_id, which the
+  /// DELETE_MESSAGE frame requires.
   bool get canRequestDeletionFromClient {
     if (isDeleted || kind == ChatMessageKind.deleted) return false;
     if (seqId == null) return false;
-    return isWithinDeleteWindow;
+    return true;
   }
 
   String get deleteUnavailableReason {
@@ -896,10 +885,6 @@ class ChatMessage {
 
     if (seqId == null) {
       return 'Message is not sent yet';
-    }
-
-    if (!isWithinDeleteWindow) {
-      return 'Delete is available for 1 hour after sending';
     }
 
     return '';

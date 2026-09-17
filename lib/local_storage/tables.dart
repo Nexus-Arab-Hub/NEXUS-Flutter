@@ -94,6 +94,27 @@ CREATE TABLE workspace_asset_cache (
 CREATE INDEX idx_workspace_assets_expiry ON workspace_asset_cache(expires_at)
 ''';
 
+  /// Per-member delivery/read receipts.
+  ///
+  /// The backend represents delivery/read state as PER-MEMBER cursors:
+  /// MESSAGE_DELIVERED.sender_id is the member who persisted the message,
+  /// MESSAGE_READ.sender_id is the member who advanced their read cursor.
+  /// A single status column cannot represent that for group conversations,
+  /// so each frame rows (conversation_id, seq_id, user_id) is recorded here.
+  /// Rows are only stored for messages the CURRENT user sent — that is the
+  /// only place the UI derives a display status from receipts.
+  static const String messageReceipts = '''
+CREATE TABLE message_receipts (
+  conversation_id TEXT NOT NULL,
+  seq_id INTEGER NOT NULL,
+  user_id TEXT NOT NULL,
+  delivered_at TEXT,
+  read_at TEXT,
+  PRIMARY KEY (conversation_id, seq_id, user_id),
+  FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+)
+''';
+
   static const List<String> createStatements = [
     users,
     conversations,
@@ -103,5 +124,6 @@ CREATE INDEX idx_workspace_assets_expiry ON workspace_asset_cache(expires_at)
     indexMessagesConvSeq,
     workspaceAssetCache,
     indexWorkspaceAssetsExpiry,
+    messageReceipts,
   ];
 }

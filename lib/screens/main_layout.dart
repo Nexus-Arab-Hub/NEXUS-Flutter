@@ -19,8 +19,13 @@ class _MainLayoutState extends State<MainLayout> {
   int _currentIndex = 0;
   late final PageController _pageController;
 
-  final ChatService _chatIndicatorService = ChatService();
+  /// The application-scoped service/socket: the bottom-nav dot used to
+  /// open its OWN second WebSocket through a dedicated ChatService
+  /// instance, doubling every frame and every ack. ChatService.shared is
+  /// the single connection now; opening/closing screens reuse it.
+  final ChatService _chatIndicatorService = ChatService.shared;
   StreamSubscription<Map<String, dynamic>>? _chatIndicatorSubscription;
+  VoidCallback? _unreadDotListener;
 
   final List<Widget> _screens = [
     const _KeepAlive(child: HomeScreen()),
@@ -37,14 +42,40 @@ class _MainLayoutState extends State<MainLayout> {
 
   @override
   void dispose() {
+    final listener = _unreadDotListener;
+    if (listener != null) {
+      _chatIndicatorService.unreadIndicatorListenable
+          .removeListener(listener);
+    }
     _chatIndicatorSubscription?.cancel();
-    _chatIndicatorService.dispose();
+    // Never dispose() the shared service: other screens still use it. The
+    // socket belongs to the app session, not to this widget (logout calls
+    // ChatService.disconnectShared()).
     _pageController.dispose();
     super.dispose();
   }
 
   Future<void> _bootstrapChatUnreadIndicator() async {
     await _refreshChatUnreadIndicator();
+
+    // Mirror the service-maintained unread state (driven by PUSH_MESSAGE /
+    // MESSAGE_DELETED / MESSAGE_READ frames + the per-conversation syncs of
+    // whichever screen is open) onto the legacy static indicator all
+    // badges read. The REST repaint in _onTabTapped remains as a broader
+    // reconciliation for conversation-level changes.
+    void syncDot() {
+      ChatUnreadIndicator.setHasUnread(
+        _chatIndicatorService.unreadIndicatorListenable.value,
+      );
+    }
+
+    _unreadDotListener = syncDot;
+    _chatIndicatorService.unreadIndicatorListenable.addListener(syncDot);
+    syncDot();
+
+    // Shared-socket miss-risk window: this layout does not own frames.
+    // Keep the subscription purely as a wake-up for the REST repaint —
+    // every frame type means 'something changed, the dot may be stale'.
     await _connectChatUnreadIndicator();
   }
 
@@ -66,40 +97,24 @@ class _MainLayoutState extends State<MainLayout> {
 
       _chatIndicatorSubscription =
           _chatIndicatorService.frames.listen((frame) {
-        unawaited(_handleChatIndicatorFrame(frame));
+        // PUSH_MESSAGE is fully covered by the service-driven notifier —
+        // no repaint needed. MESSAGE_READ / MESSAGE_DELETED can clear the
+        // dot: recompute it from SQLite (offline-proof, no REST storm per
+        // frame). Only conversation-level changes justify a full REST
+        // repaint of the list.
+        switch (_chatIndicatorService.frameType(frame)) {
+          case 'CONVERSATION_UPDATED':
+          case 'CONVERSATION_DELETED':
+            unawaited(_refreshChatUnreadIndicator());
+            break;
+          case 'MESSAGE_READ':
+          case 'MESSAGE_DELETED':
+            unawaited(_chatIndicatorService.refreshUnreadIndicator());
+            break;
+        }
       });
     } catch (e) {
       debugPrint('CHAT_DIAG: bottom-nav unread socket failed: $e');
-    }
-  }
-
-  Future<void> _handleChatIndicatorFrame(Map<String, dynamic> frame) async {
-    final type = _chatIndicatorService.frameType(frame);
-
-    switch (type) {
-      case 'PUSH_MESSAGE':
-        try {
-          final currentUserId =
-              await _chatIndicatorService.getCurrentUserId() ?? '';
-          final incoming = _chatIndicatorService.messageFromWs(
-            frame,
-            currentUserId: currentUserId,
-          );
-
-          if (!incoming.isMe) {
-            ChatUnreadIndicator.setHasUnread(true);
-          }
-        } catch (e) {
-          debugPrint('CHAT_DIAG: bottom-nav PUSH_MESSAGE unread failed: $e');
-        }
-        break;
-
-      case 'MESSAGE_DELETED':
-      case 'CONVERSATION_DELETED':
-      case 'CONVERSATION_UPDATED':
-      case 'MESSAGE_READ':
-        unawaited(_refreshChatUnreadIndicator());
-        break;
     }
   }
 

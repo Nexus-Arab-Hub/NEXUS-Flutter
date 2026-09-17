@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart';
+
 import '../app_database.dart';
 import '../models/conversation_member_row.dart';
 
@@ -9,8 +10,13 @@ class ConversationMembersDao {
   /// state - they are not part of what a roster refresh (REST/CONVERSATION_
   /// UPDATED) sends. A blind replace-the-whole-row upsert here would reset
   /// a member's read/sync position every time their role is refreshed, so
-  /// only role/joined_at are overwritten; the checkpoints are only ever
+  /// only the role is overwritten; the checkpoints are only ever
   /// changed through updateLastReadSeqId/updateLastSyncedSeqId.
+  ///
+  /// joined_at is likewise not touched on refresh: the backend protobuf has
+  /// no joined_at field, so the stored value is only the local FIRST-SEEN
+  /// time captured when the member row was inserted — overwriting it on
+  /// every refresh would fabricate a new "join time" and must not happen.
   Future<void> upsertMember(ConversationMemberRow member) async {
     final db = await AppDatabase.instance.database;
     final existing = await db.query(
@@ -25,14 +31,84 @@ class ConversationMembersDao {
     } else {
       await db.update(
         'conversation_members',
-        {
-          'role': member.role,
-          'joined_at': member.joinedAt,
-        },
+        {'role': member.role},
         where: 'conversation_id = ? AND user_id = ?',
         whereArgs: [member.conversationId, member.userId],
       );
     }
+  }
+
+  /// Atomically replaces the local roster of [conversationId] with the
+  /// authoritative server roster (from a REST snapshot or a full-roster
+  /// CONVERSATION_UPDATED frame):
+  ///
+  /// - members present in [members] are upserted; existing members keep
+  ///   their last_read_seq_id / last_synced_seq_id / joined_at (same rules
+  ///   as [upsertMember]),
+  /// - local member rows ABSENT from the server roster are deleted
+  ///   (previously only CONVERSATION_UPDATED did this, so a member removed
+  ///   while the socket was down lingered in SQLite forever),
+  /// - everything commits in ONE transaction so the roster can never be
+  ///   observed half-replaced.
+  ///
+  /// An empty server roster is treated as anomalous and does NOT prune
+  /// existing rows: a conversation always contains at least the current
+  /// user, so an empty list means "payload we could not trust" rather than
+  /// "everyone left".
+  Future<void> replaceRoster(
+    String conversationId,
+    List<ConversationMemberRow> members,
+  ) async {
+    if (conversationId.trim().isEmpty) return;
+
+    final db = await AppDatabase.instance.database;
+
+    await db.transaction((txn) async {
+      for (final member in members) {
+        final existing = await txn.query(
+          'conversation_members',
+          where: 'conversation_id = ? AND user_id = ?',
+          whereArgs: [member.conversationId, member.userId],
+          limit: 1,
+        );
+
+        if (existing.isEmpty) {
+          await txn.insert('conversation_members', member.toMap());
+        } else {
+          await txn.update(
+            'conversation_members',
+            {'role': member.role},
+            where: 'conversation_id = ? AND user_id = ?',
+            whereArgs: [member.conversationId, member.userId],
+          );
+        }
+      }
+
+      if (members.isNotEmpty) {
+        final keepIds = members
+            .map((m) => m.userId.trim())
+            .where((id) => id.isNotEmpty)
+            .toSet();
+
+        final localRows = await txn.query(
+          'conversation_members',
+          columns: ['user_id'],
+          where: 'conversation_id = ?',
+          whereArgs: [conversationId],
+        );
+
+        for (final local in localRows) {
+          final userId = (local['user_id'] as String? ?? '').trim();
+          if (userId.isNotEmpty && !keepIds.contains(userId)) {
+            await txn.delete(
+              'conversation_members',
+              where: 'conversation_id = ? AND user_id = ?',
+              whereArgs: [conversationId, userId],
+            );
+          }
+        }
+      }
+    });
   }
 
   Future<List<ConversationMemberRow>> getMembers(String conversationId) async {
@@ -86,7 +162,6 @@ Future<void> updateLastReadSeqId(String conversationId, String userId, int seqId
 /// lastSeqId below the stored cursor (or an out-of-order page) would move
 /// the watermark backwards and re-fetch / re-count already-synced messages.
 Future<void> updateLastSyncedSeqId(String conversationId, String userId, int seqId) async {
-  debugPrint('CHAT_DIAG: UPDATE LAST SYNCED START conversationId=$conversationId userId=$userId seqId=$seqId');
   final db = await AppDatabase.instance.database;
   await db.update(
     'conversation_members',
@@ -94,7 +169,6 @@ Future<void> updateLastSyncedSeqId(String conversationId, String userId, int seq
     where: 'conversation_id = ? AND user_id = ? AND last_synced_seq_id < ?',
     whereArgs: [conversationId, userId, seqId],
   );
-  debugPrint('CHAT_DIAG: UPDATE LAST SYNCED SUCCESS');
 }
 
   /// Returns 0 if this member row is not cached locally yet, meaning
@@ -102,5 +176,19 @@ Future<void> updateLastSyncedSeqId(String conversationId, String userId, int seq
   Future<int> getLastSyncedSeqId(String conversationId, String userId) async {
     final member = await getMember(conversationId, userId);
     return member?.lastSyncedSeqId ?? 0;
+  }
+
+  /// Number of members excluding [userId] — the receipt "audience" for the
+  /// current user's own messages. Used to aggregate per-member receipts
+  /// into one display status (delivered/read only once EVERYONE else
+  /// delivered/read).
+  Future<int> getAudienceSize(String conversationId, String userId) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS cnt FROM conversation_members '
+      'WHERE conversation_id = ? AND user_id != ?',
+      [conversationId, userId],
+    );
+    return Sqflite.firstIntValue(rows) ?? 0;
   }
 }

@@ -12,8 +12,10 @@ class ConversationManagementScreen extends StatefulWidget {
 
   const ConversationManagementScreen({
     super.key,
-    required this.chat,
-    this.currentUserRole = ConversationRole.admin,
+    // Least-privilege default: callers that do not know the viewer's role
+    // must not get an admin UI. The loaded conversation overrides this
+    // with the real role in _loadConversation() anyway.
+    this.currentUserRole = ConversationRole.member,
   });
 
   @override
@@ -51,11 +53,11 @@ class _ConversationManagementScreenState
 
   bool get _isAdminLike => _currentUserRole.isAdminLike;
 
-  bool get _isModerator => _currentUserRole.isModerator;
-
   bool get _canUpdateInfo => _isAdminLike;
 
-  bool get _canAddMembers => _isGroup && (_isAdminLike || _isModerator);
+  // Conversation roles are member|admin|owner only (there is no
+  // moderator); member-management is restricted to admin-likes.
+  bool get _canAddMembers => _isGroup && _isAdminLike;
 
   bool get _canUpdateRoles => _isGroup && _isAdminLike;
 
@@ -210,16 +212,15 @@ class _ConversationManagementScreenState
   bool _canRemoveMember(ChatMember member) {
     if (!_isGroup) return false;
     if (member.isMe) return false;
+    if (!_isAdminLike) return false;
 
-    if (_isAdminLike) {
-      return true;
+    // Contract: an admin CANNOT remove another admin or the owner — the
+    // backend rejects it; only the owner may remove an admin.
+    if (member.role.isAdminLike) {
+      return _currentUserRole == ConversationRole.owner;
     }
 
-    if (_isModerator) {
-      return member.role == ConversationRole.member;
-    }
-
-    return false;
+    return true;
   }
 
   Future<void> _updateConversationInfo() async {

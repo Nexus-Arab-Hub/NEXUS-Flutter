@@ -57,11 +57,31 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<ChatData> _loadChats() async {
-    final data = await _service.fetchChats();
-    _liveConversations = List<ChatConversation>.from(data.conversations);
-    _publishUnreadIndicator();
-    _prefetchPhotos(data.conversations);
-    return data;
+    // Render the local cache immediately (instant start, works offline),
+    // then refresh from the server. If the server fetch fails while a
+    // cache exists, the cached list itself is the result and no error UI
+    // is shown.
+    final cached = await _service.getCachedConversations();
+    if (cached.isNotEmpty) {
+      _liveConversations = List<ChatConversation>.from(cached);
+      _publishUnreadIndicator();
+    }
+
+    try {
+      final data = await _service.fetchChats();
+      _liveConversations = List<ChatConversation>.from(data.conversations);
+      _publishUnreadIndicator();
+      _prefetchPhotos(data.conversations);
+      return data;
+    } catch (e) {
+      if (cached.isNotEmpty) {
+        debugPrint(
+          'CHAT_DIAG: chat list refresh failed — keeping cached list: $e',
+        );
+        return ChatData(conversations: cached);
+      }
+      rethrow;
+    }
   }
 
   void _publishUnreadIndicator() {
@@ -85,9 +105,31 @@ class _ChatScreenState extends State<ChatScreen> {
         break;
       case 'CONVERSATION_DELETED':
       case 'CONVERSATION_UPDATED':
-      case 'MESSAGE_READ':
         unawaited(_refreshUnreadIndicatorFromServer());
         break;
+      case 'MESSAGE_READ':
+        unawaited(_refreshUnreadIndicatorFromDb());
+        break;
+    }
+  }
+
+  /// DB-driven unread-dot refresh: works without a REST round-trip and
+  /// therefore also while the network is down (a REST-only refresh silently
+  /// kept a stale dot in that case).
+  Future<void> _refreshUnreadIndicatorFromDb() async {
+    try {
+      final conversations = _liveConversations;
+      if (conversations == null) return;
+
+      final counts = await _service.getUnreadCounts(
+        [for (final chat in conversations) chat.id],
+      );
+
+      ChatUnreadIndicator.setHasUnread(
+        counts.values.any((count) => count > 0),
+      );
+    } catch (e) {
+      debugPrint('CHAT_DIAG: DB unread indicator refresh failed: $e');
     }
   }
 

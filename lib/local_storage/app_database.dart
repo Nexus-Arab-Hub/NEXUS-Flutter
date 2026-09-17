@@ -32,7 +32,7 @@ class AppDatabase {
 
     return openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -50,6 +50,13 @@ class AppDatabase {
           await db.execute(
             'ALTER TABLE messages ADD COLUMN duration_ms INTEGER',
           );
+        }
+        // v2 → v3: message_receipts — per-member delivery/read receipts
+        // (backend MESSAGE_DELIVERED/MESSAGE_READ frames carry the acking
+        // member in sender_id). Pure additive table: all existing
+        // conversations/messages/members are preserved untouched.
+        if (oldVersion < 3) {
+          await db.execute(Tables.messageReceipts);
         }
       },
     );

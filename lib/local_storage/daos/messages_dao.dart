@@ -68,10 +68,12 @@ class MessagesDao {
   /// deliberately excluded so a stale or duplicate SEND_ACK can never
   /// regress a message that has already advanced further.
   ///
-  /// If a [readWatermark] or [deliveredWatermark] is provided and already
-  /// covers [seqId] (e.g. because MESSAGE_DELIVERED or MESSAGE_READ arrived
-  /// before SEND_ACK), the message immediately advances to READ or
-  /// DELIVERED instead of staying stuck at SENT.
+  /// The watermarks are the AGGREGATE "every other member has
+  /// delivered/read everything up to this seq" values derived from
+  /// message_receipts: if a watermark already covers [seqId] (e.g. because
+  /// MESSAGE_DELIVERED or MESSAGE_READ arrived before SEND_ACK), the
+  /// message immediately advances to READ or DELIVERED instead of staying
+  /// stuck at SENT.
   Future<void> markMessageSent(
     String localId,
     int seqId, {
@@ -116,20 +118,44 @@ class MessagesDao {
     );
   }
 
-  /// Safely persists an own message returned by server sync (SYNC_CONVERSATION
+  /// Persists an own message returned by server sync (SYNC_CONVERSATION
   /// or BATCH_PUSH) or a server push echo. If the message was already present
   /// locally (e.g. sent from this device as PENDING), backfills seq_id and
   /// advances status to at least SENT (or DELIVERED/READ if watermarks match)
   /// without regressing already-advanced states. If the message does not exist
   /// locally (e.g. sent from another device, or app reinstalled/cache cleared),
   /// inserts it so it is never dropped from the local chat history.
+  ///
+  /// A raw DELETED row is a terminal tombstone: replays must never
+  /// resurrect it. The ONLY exception is [revivableDeletedSeqIds], the
+  /// narrowly-scoped DELETE_FAILED repair path where the server proved it
+  /// still holds the message.
   Future<void> upsertOwnSyncedMessage(
     MessageRow message, {
     int? deliveredWatermark,
     int? readWatermark,
+    Set<int> revivableDeletedSeqIds = const {},
   }) async {
     final db = await AppDatabase.instance.database;
-    final existing = await db.query(
+    await db.transaction((txn) async {
+      await _upsertOwnSyncedTx(
+        txn,
+        message,
+        deliveredWatermark: deliveredWatermark,
+        readWatermark: readWatermark,
+        revivableDeletedSeqIds: revivableDeletedSeqIds,
+      );
+    });
+  }
+
+  Future<void> _upsertOwnSyncedTx(
+    Transaction txn,
+    MessageRow message, {
+    int? deliveredWatermark,
+    int? readWatermark,
+    Set<int> revivableDeletedSeqIds = const {},
+  }) async {
+    final existing = await txn.query(
       'messages',
       columns: ['status', 'seq_id'],
       where: 'local_id = ?',
@@ -139,6 +165,32 @@ class MessagesDao {
 
     if (existing.isNotEmpty) {
       final currentStatus = existing.first['status'] as String? ?? 'SENT';
+
+      if (currentStatus == 'DELETED') {
+        final seq = message.seqId ?? existing.first['seq_id'] as int?;
+        if (seq == null || !revivableDeletedSeqIds.contains(seq)) {
+          // Terminal tombstone — never resurrect from a replay.
+          return;
+        }
+        // DELETE_FAILED repair: the server still holds the message, so the
+        // optimistic local tombstone is reversed and full content restored.
+        final map = message.toMap();
+        map['status'] = 'SENT';
+        // Keep the original first-seen local timestamp (the backend has no
+        // message timestamps; the parsed value is only DateTime.now()).
+        map.remove('created_at');
+        if (map['duration_ms'] == null) {
+          map.remove('duration_ms');
+        }
+        await txn.update(
+          'messages',
+          map,
+          where: 'local_id = ?',
+          whereArgs: [message.localId],
+        );
+        return;
+      }
+
       if (currentStatus == 'PENDING' || currentStatus == 'FAILED') {
         var targetStatus = 'SENT';
         final seq = message.seqId ?? existing.first['seq_id'] as int?;
@@ -149,7 +201,7 @@ class MessagesDao {
             targetStatus = 'DELIVERED';
           }
         }
-        await db.update(
+        await txn.update(
           'messages',
           {
             if (message.seqId != null) 'seq_id': message.seqId,
@@ -160,7 +212,7 @@ class MessagesDao {
           whereArgs: [message.localId],
         );
       } else if (existing.first['seq_id'] == null && message.seqId != null) {
-        await db.update(
+        await txn.update(
           'messages',
           {'seq_id': message.seqId, 'updated_at': _now()},
           where: 'local_id = ?',
@@ -181,7 +233,7 @@ class MessagesDao {
       }
     }
     map['status'] = targetStatus;
-    await db.insert(
+    await txn.insert(
       'messages',
       map,
       conflictAlgorithm: ConflictAlgorithm.replace,
@@ -189,7 +241,9 @@ class MessagesDao {
   }
 
   /// Only downgrades a PENDING message to FAILED, and only when it has no
-  /// seq_id yet.
+  /// seq_id yet — i.e. a definitive server-side rejection (SEND_ACK FAILED).
+  /// Transport failures never reach this method: those rows stay PENDING
+  /// for the reconnect outbox.
   Future<void> markMessageFailed(String localId) async {
     final db = await AppDatabase.instance.database;
     await db.update(
@@ -216,75 +270,152 @@ class MessagesDao {
     );
   }
 
-  /// Bulk-advances the CALLER'S OWN messages (sender_id = [senderId]) in
-  /// [conversationId] up to [seqId] from SENT to DELIVERED.
-  Future<int> markMessagesDelivered(
+  /// Advances the caller's OWN messages in [conversationId] to the
+  /// AGGREGATE receipt state implied by message_receipts (backend receipt
+  /// state is per member; a single global status is only a display
+  /// aggregate):
+  ///   READ      — every one of the [audienceSize] other members has read it
+  ///   DELIVERED — every other member has delivered it
+  /// Monotonic: never downgrades (FAILED rows with a seq_id may recover,
+  /// mirroring the previous bulk-cursor behaviour).
+  Future<void> applyAggregatedReceiptStatuses(
     String conversationId,
-    int seqId,
-    String senderId,
-  ) async {
+    String ownSenderId, {
+    required int audienceSize,
+  }) async {
+    if (audienceSize <= 0) return;
+
     final db = await AppDatabase.instance.database;
-    return db.update(
-      'messages',
-      {'status': 'DELIVERED', 'updated_at': _now()},
-      where: 'conversation_id = ? AND sender_id = ? AND seq_id IS NOT NULL '
-          'AND seq_id <= ? AND status IN (?, ?)',
-      whereArgs: [conversationId, senderId, seqId, 'SENT', 'FAILED'],
-    );
+    final now = _now();
+
+    await db.transaction((txn) async {
+      // READ first: rows where every other member recorded a read receipt.
+      await txn.rawUpdate(
+        'UPDATE messages SET status = ?, updated_at = ? '
+        'WHERE conversation_id = ? AND sender_id = ? '
+        "AND status IN ('SENT', 'DELIVERED', 'FAILED') "
+        'AND seq_id IN ('
+        'SELECT seq_id FROM message_receipts '
+        'WHERE conversation_id = ? AND read_at IS NOT NULL '
+        'GROUP BY seq_id HAVING COUNT(*) >= ?)',
+        ['READ', now, conversationId, ownSenderId, conversationId, audienceSize],
+      );
+      // Then DELIVERED for the remainder (never touching READ rows).
+      await txn.rawUpdate(
+        'UPDATE messages SET status = ?, updated_at = ? '
+        'WHERE conversation_id = ? AND sender_id = ? '
+        "AND status IN ('SENT', 'FAILED') "
+        'AND seq_id IN ('
+        'SELECT seq_id FROM message_receipts '
+        'WHERE conversation_id = ? AND delivered_at IS NOT NULL '
+        'GROUP BY seq_id HAVING COUNT(*) >= ?)',
+        [
+          'DELIVERED',
+          now,
+          conversationId,
+          ownSenderId,
+          conversationId,
+          audienceSize
+        ],
+      );
+    });
   }
 
-  /// Bulk-advances the CALLER'S OWN messages (sender_id = [senderId]) in
-  /// [conversationId] up to [seqId] to READ.
-  Future<int> markMessagesRead(
+  /// { seq_id -> raw status } for the caller's own server-acked messages
+  /// in one conversation. The chat screen applies these as receipt-driven
+  /// display overrides after MESSAGE_DELIVERED / MESSAGE_READ frames.
+  Future<Map<int, String>> getOwnSeqStatusMap(
     String conversationId,
-    int seqId,
-    String senderId,
+    String ownSenderId,
   ) async {
     final db = await AppDatabase.instance.database;
-    return db.update(
+    final rows = await db.query(
       'messages',
-      {'status': 'READ', 'updated_at': _now()},
-      where: 'conversation_id = ? AND sender_id = ? AND seq_id IS NOT NULL '
-          'AND seq_id <= ? AND status IN (?, ?, ?)',
-      whereArgs: [
-        conversationId,
-        senderId,
-        seqId,
-        'SENT',
-        'DELIVERED',
-        'FAILED',
-      ],
+      columns: ['seq_id', 'status'],
+      where: 'conversation_id = ? AND sender_id = ? AND seq_id IS NOT NULL',
+      whereArgs: [conversationId, ownSenderId],
     );
+    return {
+      for (final row in rows)
+        (row['seq_id'] as num).toInt(): (row['status'] as String? ?? ''),
+    };
   }
 
   /// A message arriving from the server (PUSH_MESSAGE / BATCH_PUSH) for
   /// another sender. Safely preserves local status to ensure monotonic
-  /// progression.
-  Future<void> upsertIncomingMessage(MessageRow message) async {
+  /// progression, preserves the first-seen local created_at (the backend
+  /// sends no message timestamps, so a replay must never move it), and
+  /// never resurrects a DELETED tombstone (same revivable exception as
+  /// [upsertOwnSyncedMessage]).
+  Future<void> upsertIncomingMessage(
+    MessageRow message, {
+    Set<int> revivableDeletedSeqIds = const {},
+  }) async {
     final db = await AppDatabase.instance.database;
-    final existing = await db.query(
+    await db.transaction((txn) async {
+      await _upsertIncomingTx(
+        txn,
+        message,
+        revivableDeletedSeqIds: revivableDeletedSeqIds,
+      );
+    });
+  }
+
+  Future<void> _upsertIncomingTx(
+    Transaction txn,
+    MessageRow message, {
+    Set<int> revivableDeletedSeqIds = const {},
+  }) async {
+    final existing = await txn.query(
       'messages',
-      columns: ['status'],
+      columns: ['status', 'seq_id'],
       where: 'local_id = ?',
       whereArgs: [message.localId],
       limit: 1,
     );
 
     if (existing.isNotEmpty) {
-      final currentStatus =
-          parseChatMessageStatus(existing.first['status'] as String?);
+      final rawStatus = existing.first['status'] as String?;
+
+      if (rawStatus == 'DELETED') {
+        final seq = message.seqId ?? existing.first['seq_id'] as int?;
+        if (seq == null || !revivableDeletedSeqIds.contains(seq)) {
+          // Terminal tombstone — a late/replayed copy must not resurrect it.
+          return;
+        }
+        // DELETE_FAILED repair: restore full content from the server copy.
+        final map = message.toMap();
+        map['status'] = 'SENT';
+        map.remove('created_at');
+        if (map['duration_ms'] == null) {
+          map.remove('duration_ms');
+        }
+        await txn.update(
+          'messages',
+          map,
+          where: 'local_id = ?',
+          whereArgs: [message.localId],
+        );
+        return;
+      }
+
+      final currentStatus = parseChatMessageStatus(rawStatus);
       final incomingStatus = parseChatMessageStatus(message.status);
       final merged = mergeChatMessageStatus(currentStatus, incomingStatus);
 
       final map = message.toMap();
       map['status'] = merged.backendValue;
+      // Server frames carry no message timestamps; a replayed/resynced row
+      // would otherwise stamp created_at = DateTime.now() every time and
+      // move previews/list ordering. The first local observation wins.
+      map.remove('created_at');
       // Server-synced rows carry no duration (the backend contract has no
       // such field) — a BATCH_PUSH replay must never overwrite a locally
       // persisted/computed duration with NULL.
       if (map['duration_ms'] == null) {
         map.remove('duration_ms');
       }
-      await db.update(
+      await txn.update(
         'messages',
         map,
         where: 'local_id = ?',
@@ -293,11 +424,82 @@ class MessagesDao {
       return;
     }
 
-    await db.insert(
+    await txn.insert(
       'messages',
       message.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  /// Atomically applies ONE BATCH_PUSH sync page for [conversationId]:
+  ///   1. upserts server messages (own → SEND_ACK-style recovery, others →
+  ///      incoming DELIVERED path),
+  ///   2. applies deleted_seq_ids tombstones,
+  ///   3. advances the caller's local last_synced_seq_id (forward-only).
+  ///
+  /// Everything commits in a SINGLE transaction — the caller must only
+  /// send SYNC_ACK after this method returns, so the server's "page
+  /// applied" signal always matches a fully-committed local page.
+  ///
+  /// Asset-cache FILE cleanup cannot be transactional (filesystem I/O); it
+  /// runs after COMMIT and a failure there is non-fatal.
+  Future<void> applySyncPage(
+    String conversationId,
+    String currentUserId, {
+    required List<MessageRow> ownMessages,
+    required List<MessageRow> incomingMessages,
+    required List<int> deletedSeqIds,
+    int? newCursorSeqId,
+    int? deliveredWatermark,
+    int? readWatermark,
+    Set<int> revivableDeletedSeqIds = const {},
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final deletedAssetIds = <String>{};
+
+    await db.transaction((txn) async {
+      for (final message in ownMessages) {
+        await _upsertOwnSyncedTx(
+          txn,
+          message,
+          deliveredWatermark: deliveredWatermark,
+          readWatermark: readWatermark,
+          revivableDeletedSeqIds: revivableDeletedSeqIds,
+        );
+      }
+
+      for (final message in incomingMessages) {
+        await _upsertIncomingTx(
+          txn,
+          message,
+          revivableDeletedSeqIds: revivableDeletedSeqIds,
+        );
+      }
+
+      if (deletedSeqIds.isNotEmpty) {
+        deletedAssetIds.addAll(
+          await _tombstoneBySeqIdsTx(txn, conversationId, deletedSeqIds),
+        );
+      }
+
+      // Forward-only cursor (mirrors the backend's GREATEST() semantics).
+      if (newCursorSeqId != null && newCursorSeqId > 0) {
+        await txn.update(
+          'conversation_members',
+          {'last_synced_seq_id': newCursorSeqId},
+          where:
+              'conversation_id = ? AND user_id = ? AND last_synced_seq_id < ?',
+          whereArgs: [conversationId, currentUserId, newCursorSeqId],
+        );
+      }
+    });
+
+    if (deletedAssetIds.isNotEmpty) {
+      const assetCacheDao = AssetCacheDao();
+      for (final assetId in deletedAssetIds) {
+        await assetCacheDao.cleanupOrphanedAsset(assetId);
+      }
+    }
   }
 
   /// Server-acknowledged messages first, ordered by seq_id ascending, then
@@ -330,7 +532,7 @@ class MessagesDao {
   /// All still-PENDING rows across every conversation, oldest first — the
   /// reconnect outbox source (SEND_BATCH, contract §6.1/§14.6). Re-sending
   /// these with their original local_ids is idempotent server-side
-  /// (message_processed:<local_id>, 24h TTL).
+  /// (message_processed:<local_id>, Redis record held 24h).
   Future<List<MessageRow>> getAllPendingMessages() async {
     final db = await AppDatabase.instance.database;
     final rows = await db.query(
@@ -376,17 +578,43 @@ class MessagesDao {
   ///
   /// The original content and attachment reference are cleared so deleted
   /// images, PDFs, voice notes, and other files are no longer visible.
+  ///
+  /// The row update runs inside a transaction — the caller sends
+  /// DELETE_ACK / SYNC_ACK only after this method returns, matching the
+  /// backend's "ack only after local deletion succeeded" requirement.
+  /// Asset-cache file cleanup runs after COMMIT (filesystem is not
+  /// transactional).
   Future<void> deleteMessagesBySeqIds(
     String conversationId,
     List<int> seqIds,
   ) async {
     if (seqIds.isEmpty) return;
 
-    final normalizedSeqIds = seqIds.toSet().toList();
     final db = await AppDatabase.instance.database;
+    var assetIds = <String>{};
+
+    await db.transaction((txn) async {
+      assetIds = await _tombstoneBySeqIdsTx(txn, conversationId, seqIds);
+    });
+
+    const assetCacheDao = AssetCacheDao();
+    for (final assetId in assetIds) {
+      await assetCacheDao.cleanupOrphanedAsset(assetId);
+    }
+  }
+
+  /// Shared tombstone write used by MESSAGE_DELETED handling and sync page
+  /// application. Returns the asset ids that lost their message reference
+  /// (caller cleans those up after COMMIT).
+  Future<Set<String>> _tombstoneBySeqIdsTx(
+    Transaction txn,
+    String conversationId,
+    List<int> seqIds,
+  ) async {
+    final normalizedSeqIds = seqIds.toSet().toList();
     final placeholders = List.filled(normalizedSeqIds.length, '?').join(', ');
 
-    final assetRows = await db.query(
+    final assetRows = await txn.query(
       'messages',
       columns: ['asset_id'],
       where:
@@ -394,12 +622,7 @@ class MessagesDao {
       whereArgs: [conversationId, ...normalizedSeqIds],
     );
 
-    final assetIds = assetRows
-        .map((row) => row['asset_id']?.toString() ?? '')
-        .where((assetId) => assetId.trim().isNotEmpty)
-        .toSet();
-
-    await db.update(
+    await txn.update(
       'messages',
       {
         'text': '',
@@ -412,10 +635,10 @@ class MessagesDao {
       whereArgs: [conversationId, ...normalizedSeqIds],
     );
 
-    const assetCacheDao = AssetCacheDao();
-    for (final assetId in assetIds) {
-      await assetCacheDao.cleanupOrphanedAsset(assetId);
-    }
+    return assetRows
+        .map((row) => row['asset_id']?.toString() ?? '')
+        .where((assetId) => assetId.trim().isNotEmpty)
+        .toSet();
   }
 
   /// Hard-deletes a local row by local_id.
@@ -445,6 +668,10 @@ class MessagesDao {
 
   /// Count of messages from other members, per conversation, with
   /// seq_id > the caller's last_read_seq_id for that conversation.
+  ///
+  /// NOTE: this is a LOCALLY SYNCHRONIZED estimate — the backend has no
+  /// unread-count contract, so the value is only as complete as the local
+  /// message history.
   Future<Map<String, int>> getUnreadCounts(
     Map<String, int> conversationLastReadSeqIds,
     String currentUserId,
