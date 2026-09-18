@@ -115,6 +115,18 @@ CREATE TABLE message_receipts (
 )
 ''';
 
+  static const String privacySettings = '''
+CREATE TABLE privacy_settings (
+  user_id TEXT PRIMARY KEY,
+  avatar_visibility INTEGER NOT NULL DEFAULT 0,
+  email_visibility INTEGER NOT NULL DEFAULT 0,
+  last_seen_visibility INTEGER NOT NULL DEFAULT 0,
+  read_receipts_enabled INTEGER NOT NULL DEFAULT 1,
+  find_by_username INTEGER NOT NULL DEFAULT 1,
+  cached_at TEXT NOT NULL
+)
+''';
+
   static const List<String> createStatements = [
     users,
     conversations,
@@ -125,5 +137,6 @@ CREATE TABLE message_receipts (
     workspaceAssetCache,
     indexWorkspaceAssetsExpiry,
     messageReceipts,
+    privacySettings,
   ];
 }

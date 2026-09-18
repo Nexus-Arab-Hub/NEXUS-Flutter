@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../local_storage/daos/privacy_settings_dao.dart';
 import '../local_storage/daos/users_dao.dart';
+import '../local_storage/models/privacy_settings_row.dart';
 import '../local_storage/models/user_row.dart';
 import 'token_storage.dart';
 
@@ -324,10 +326,9 @@ class UserService {
   })  : _client = client ?? http.Client(),
         _usersDao = usersDao ?? const UsersDao();
 
+  Future<String?> getCurrentUserId() => _tokenStorage.getUserId();
 
-
-
-   Future<void> registerContact({
+  Future<void> registerContact({
   String? phone,
   String? email,
 }) async {
@@ -1074,12 +1075,14 @@ class PrivacySettings {
 class PrivacySettingsStore {
   static PrivacySettings? _current;
   static bool _loading = false;
+  static const PrivacySettingsDao _privacyDao = PrivacySettingsDao();
 
   static final ValueNotifier<PrivacySettings?> notifier = ValueNotifier(null);
 
   static PrivacySettings? get current => _current;
 
-  static bool get readReceiptsEnabled => _current?.readReceiptsEnabled ?? true;
+  /// In unknown/loading state, direct read receipts are conservatively disabled.
+  static bool get readReceiptsEnabled => _current?.readReceiptsEnabled ?? false;
 
   static bool get isAvatarNobody => (_current?.avatarVisibility ?? 0) == 3;
 
@@ -1087,38 +1090,95 @@ class PrivacySettingsStore {
 
   static bool get isEmailNobody => (_current?.emailVisibility ?? 0) == 3;
 
-  static Future<PrivacySettings> ensureLoaded({bool force = false}) async {
-    if (_current != null && !force) return _current!;
-    if (_loading && _current != null) return _current!;
+  static bool get isLastSeenNobody => (_current?.lastSeenVisibility ?? 0) == 3;
+
+  static Future<PrivacySettings?> ensureLoaded({bool force = false}) async {
+    if (_current != null && !force) return _current;
+    if (_loading && _current != null) return _current;
     _loading = true;
 
     final users = UserService();
     try {
+      final userId = await users.getCurrentUserId();
+
+      // 1. Check local SQLite cache first if in-memory is empty
+      if (userId != null && userId.isNotEmpty && _current == null) {
+        final cached = await _privacyDao.getSettings(userId);
+        if (cached != null) {
+          _current = PrivacySettings(
+            avatarVisibility: cached.avatarVisibility,
+            phoneVisibility: 0,
+            emailVisibility: cached.emailVisibility,
+            lastSeenVisibility: cached.lastSeenVisibility,
+            readReceiptsEnabled: cached.readReceiptsEnabled,
+            findByUsername: cached.findByUsername,
+          );
+          notifier.value = _current;
+        }
+      }
+
+      // 2. Fetch fresh settings from network
       final settings = await users.getPrivacySettings();
       _current = settings;
       notifier.value = settings;
+
+      // 3. Persist verified server settings to SQLite
+      if (userId != null && userId.isNotEmpty) {
+        await _privacyDao.upsertSettings(
+          PrivacySettingsRow(
+            userId: userId,
+            avatarVisibility: settings.avatarVisibility,
+            emailVisibility: settings.emailVisibility,
+            lastSeenVisibility: settings.lastSeenVisibility,
+            readReceiptsEnabled: settings.readReceiptsEnabled,
+            findByUsername: settings.findByUsername,
+            cachedAt: DateTime.now().toUtc().toIso8601String(),
+          ),
+        );
+      }
       return settings;
-    } catch (_) {
-      final fallback = _current ??
-          PrivacySettings(
-            avatarVisibility: 0,
-            phoneVisibility: 2,
-            emailVisibility: 1,
-            lastSeenVisibility: 3,
-            readReceiptsEnabled: true,
-            findByUsername: true,
-          );
-      _current = fallback;
-      notifier.value = fallback;
-      return fallback;
+    } catch (e) {
+      debugPrint('PRIVACY: Failed to load privacy settings from network: $e');
+      // Network or parse failure: retain cached row if available.
+      // If no cache existed, _current remains null (unknown state).
+      // Temporary defaults are NEVER persisted to SQLite.
+      return _current;
     } finally {
       _loading = false;
       users.dispose();
     }
   }
 
-  static void update(PrivacySettings settings) {
+  static Future<void> update(PrivacySettings settings) async {
     _current = settings;
     notifier.value = settings;
+
+    final users = UserService();
+    try {
+      final userId = await users.getCurrentUserId();
+      if (userId != null && userId.isNotEmpty) {
+        await _privacyDao.upsertSettings(
+          PrivacySettingsRow(
+            userId: userId,
+            avatarVisibility: settings.avatarVisibility,
+            emailVisibility: settings.emailVisibility,
+            lastSeenVisibility: settings.lastSeenVisibility,
+            readReceiptsEnabled: settings.readReceiptsEnabled,
+            findByUsername: settings.findByUsername,
+            cachedAt: DateTime.now().toUtc().toIso8601String(),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('PRIVACY: Failed to persist updated settings to SQLite: $e');
+    } finally {
+      users.dispose();
+    }
+  }
+
+  static void clear() {
+    _current = null;
+    notifier.value = null;
+    _loading = false;
   }
 }

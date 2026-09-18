@@ -13,6 +13,7 @@ import '../local_storage/daos/message_receipts_dao.dart';
 import '../local_storage/daos/messages_dao.dart';
 import '../local_storage/daos/users_dao.dart';
 import '../local_storage/models/asset_cache_row.dart';
+import '../local_storage/models/conversation_member_row.dart';
 import '../local_storage/models/conversation_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../local_storage/models/user_row.dart';
@@ -197,6 +198,21 @@ class ChatService {
   /// boost that ACK's status.
   static final Map<String, Map<String, int>> _deliveredCursorByMember = {};
   static final Map<String, Map<String, int>> _readCursorByMember = {};
+  static final Set<String> _completedRosters = {};
+
+  @visibleForTesting
+  static void markRosterComplete(String conversationId) {
+    _completedRosters.add(conversationId);
+  }
+
+  @visibleForTesting
+  static bool isRosterComplete(String conversationId) {
+    return _completedRosters.contains(conversationId);
+  }
+
+  @visibleForTesting
+  static Map<String, Map<String, int>> get readCursorsByMember =>
+      _readCursorByMember;
 
   /// Serialized DELETE_MESSAGE tracking (the backend sends no delete
   /// success ACK and its DELETE_FAILED ERROR carries no seq_id, so exactly
@@ -251,10 +267,17 @@ class ChatService {
     return _aggregateWatermark(_deliveredCursorByMember, conversationId);
   }
 
-  /// Same aggregate for read receipts — used to boost a late SEND_ACK
-  /// straight to READ.
-  Future<int> getReadWatermark(String conversationId) {
-    return _aggregateWatermark(_readCursorByMember, conversationId);
+  /// Canonical read watermark: derived from conversation_members.last_read_seq_id
+  /// once the roster has been confirmed authoritative (_completedRosters).
+  /// Returns 0 if cold-started without a fresh roster or if any member has not read.
+  Future<int> getReadWatermark(String conversationId) async {
+    if (conversationId.isEmpty) return 0;
+    if (!_completedRosters.contains(conversationId)) {
+      return 0;
+    }
+    final currentUserId = await getCurrentUserId() ?? '';
+    if (currentUserId.isEmpty) return 0;
+    return _membersDao.getFullyReadWatermark(conversationId, currentUserId);
   }
 
   /// The aggregate is the MINIMUM across the other members: a group message
@@ -282,8 +305,6 @@ class ChatService {
     } catch (e) {
       debugPrint('CHAT_RECEIPTS: member maxima lookup failed: $e');
     }
-
-    final perMember = cursors[conversationId];
 
     // Seed the in-memory map from SQLite so later lookups get cheaper and
     // the two sources can never diverge downwards.
@@ -330,6 +351,7 @@ class ChatService {
     _cachedUserId = null;
     _deliveredCursorByMember.clear();
     _readCursorByMember.clear();
+    _completedRosters.clear();
     unreadChatIndicatorNotifier.value = false;
     debugPrint('CHAT_DIAG: Stored identities, receipt cursors, and unread state cleared');
   }
@@ -1147,8 +1169,8 @@ class ChatService {
       if (row == null) return conversation;
 
       final preview = ChatMessage.fromRow(row, currentUserId: '').previewText;
-      final timestamp = DateTime.tryParse(row.updatedAt) ??
-          DateTime.tryParse(row.createdAt) ??
+      final timestamp = parseServerDateTime(row.createdAt) ??
+          parseServerDateTime(row.updatedAt) ??
           conversation.timestamp;
 
       return conversation.copyWith(lastMessage: preview, timestamp: timestamp);
@@ -1274,6 +1296,8 @@ class ChatService {
 
       final conversations = <ChatConversation>[];
 
+      final currentUserId = await getCurrentUserId() ?? '';
+
       for (final item in raw) {
         if (item is! Map) continue;
 
@@ -1286,17 +1310,16 @@ class ChatService {
             conversations.add(conversation);
             await _conversationsDao.upsertConversation(conversation.toRow());
 
-            // REST rosters are authoritative too: replaceRoster removes
-            // local members absent from the server list (previously only a
-            // CONVERSATION_UPDATED WS event did this, so members removed
-            // while the socket was down lingered in SQLite), while
-            // preserving the remaining members' sync/read cursors.
-            await _membersDao.replaceRoster(
+            // REST rosters are authoritative: _applyAuthoritativeRoster replaces
+            // local members, preserves/merges volatile cursors, marks roster complete,
+            // and applies canonical read watermark.
+            await _applyAuthoritativeRoster(
               conversation.id,
               [
                 for (final member in conversation.members)
                   member.toRow(conversation.id),
               ],
+              currentUserId,
             );
           }
         } catch (e) {
@@ -1436,11 +1459,15 @@ class ChatService {
       final conversation = ChatConversation.fromJson(_decodeMap(response));
       await _conversationsDao.upsertConversation(conversation.toRow());
 
-      for (final member in conversation.members) {
-        await _membersDao.upsertMember(member.toRow(conversation.id));
-      }
-
       final currentUserId = await getCurrentUserId() ?? '';
+      await _applyAuthoritativeRoster(
+        conversation.id,
+        [
+          for (final member in conversation.members)
+            member.toRow(conversation.id),
+        ],
+        currentUserId,
+      );
       final ids = conversation.members
           .map((m) => m.userId)
           .where((userId) => userId.isNotEmpty)
@@ -2290,14 +2317,29 @@ class ChatService {
       );
     }
 
-    // 2) Persist the receipt rows (only ever for OUR OWN messages).
+    // 2) Check roster completeness and local membership:
+    //    If roster is incomplete or sender is absent from local SQLite,
+    //    volatile cursor is stored above, but we DO NOT persist cursor
+    //    or calculate/advance group read watermark yet!
+    final isComplete = _completedRosters.contains(convId);
+    final member = await _membersDao.getMember(convId, senderId);
+    if (!isComplete || member == null) {
+      debugPrint(
+        'CHAT_RECEIPTS: $type frame deferred — roster incomplete or sender not in SQLite '
+        '(conv=$convId sender=$senderId isComplete=$isComplete inRoster=${member != null})',
+      );
+      return;
+    }
+
+    // 3) Persist the receipt rows and advance watermark (only ever for OUR OWN messages).
     if (type == 'MESSAGE_READ') {
-      await _receiptsDao.markReadByMember(
+      await _receiptsDao.applyMemberReadReceiptTransaction(
         conversationId: convId,
-        upToSeqId: seqId,
         memberId: senderId,
+        seqId: seqId,
         ownSenderId: currentUserId,
       );
+      await _applyAggregatedReceipts(convId, currentUserId);
     } else {
       await _receiptsDao.markDeliveredByMember(
         conversationId: convId,
@@ -2305,12 +2347,18 @@ class ChatService {
         memberId: senderId,
         ownSenderId: currentUserId,
       );
+      final audience = await _audienceMemberIds(
+        convId,
+        currentUserId,
+      );
+      if (audience.isNotEmpty) {
+        await _messagesDao.applyAggregatedReceiptStatuses(
+          convId,
+          currentUserId,
+          audienceSize: audience.length,
+        );
+      }
     }
-
-    // 3) Fold receipts into visible statuses: a message of ours turns
-    //    DELIVERED once EVERY other member holds a delivered cursor at or
-    //    past its seq, and READ once every member holds a read cursor.
-    await _applyAggregatedReceipts(convId, currentUserId);
   }
 
   Future<void> _applyAggregatedReceipts(
@@ -2320,18 +2368,41 @@ class ChatService {
     if (conversationId.isEmpty || currentUserId.isEmpty) return;
 
     try {
-      final audience = await _audienceMemberIds(
-        conversationId,
-        currentUserId,
-      );
-      await _messagesDao.applyAggregatedReceiptStatuses(
-        conversationId,
-        currentUserId,
-        audienceSize: audience.length,
-      );
+      final watermark = await getReadWatermark(conversationId);
+      if (watermark > 0) {
+        await _messagesDao.applyReadWatermark(
+          conversationId,
+          currentUserId,
+          watermark,
+        );
+      }
     } catch (e) {
       debugPrint('CHAT_RECEIPTS: aggregate status update failed: $e');
     }
+  }
+
+  Future<void> _applyAuthoritativeRoster(
+    String conversationId,
+    List<ConversationMemberRow> memberRows,
+    String currentUserId,
+  ) async {
+    final pendingCursors =
+        _readCursorByMember[conversationId] ?? const <String, int>{};
+    final removed = await _membersDao.replaceRoster(
+      conversationId,
+      memberRows,
+      initialReadCursors: Map<String, int>.from(pendingCursors),
+    );
+    if (removed.isNotEmpty) {
+      final readMap = _readCursorByMember[conversationId];
+      final delMap = _deliveredCursorByMember[conversationId];
+      for (final id in removed) {
+        readMap?.remove(id);
+        delMap?.remove(id);
+      }
+    }
+    _completedRosters.add(conversationId);
+    await _applyAggregatedReceipts(conversationId, currentUserId);
   }
 
   /// DELETE_FAILED / ERROR: our DELETE_MESSAGE request was REJECTED — the
@@ -2485,26 +2556,15 @@ class ChatService {
 
     await _conversationsDao.upsertConversation(conversation.toRow());
 
-    for (final member in conversation.members) {
-      await _membersDao.upsertMember(member.toRow(convId));
-    }
-
-    // Full-roster replacement: drop local member rows the server no longer
-    // reports. upsertMember preserves last_read_seq_id / last_synced_seq_id
-    // for the members that stay.
-    if (conversation.members.isNotEmpty) {
-      final rosterIds = conversation.members
-          .map((m) => m.userId.trim())
-          .where((id) => id.isNotEmpty)
-          .toSet();
-
-      final localMembers = await _membersDao.getMembers(convId);
-      for (final local in localMembers) {
-        if (!rosterIds.contains(local.userId.trim())) {
-          await _membersDao.removeMember(convId, local.userId);
-        }
-      }
-    }
+    final currentUserId = await getCurrentUserId() ?? '';
+    await _applyAuthoritativeRoster(
+      convId,
+      [
+        for (final member in conversation.members)
+          member.toRow(convId),
+      ],
+      currentUserId,
+    );
 
     debugPrint(
       'CHAT_DIAG: CONVERSATION_UPDATED applied conv=$convId '

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/user_service.dart';
 import '../widgets/current_user_avatar.dart';
 
 class ConversationManagementScreen extends StatefulWidget {
@@ -147,6 +148,9 @@ class _ConversationManagementScreenState
     _chat = widget.chat;
     _currentUserRole = widget.currentUserRole;
 
+    PrivacySettingsStore.ensureLoaded();
+    PrivacySettingsStore.notifier.addListener(_onPrivacyChanged);
+
     _titleController = TextEditingController(text: widget.chat.name);
     _descriptionController = TextEditingController(
       text: widget.chat.description,
@@ -156,8 +160,13 @@ class _ConversationManagementScreenState
     _loadConversation();
   }
 
+  void _onPrivacyChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
     _titleController.dispose();
     _descriptionController.dispose();
     _addMemberController.dispose();
@@ -1580,6 +1589,7 @@ class _MemberIdentity extends StatelessWidget {
   }
 }
 
+// AFTER
 class _MemberAvatar extends StatelessWidget {
   final ChatMember member;
   final Uint8List? photo;
@@ -1604,7 +1614,7 @@ class _MemberAvatar extends StatelessWidget {
         ),
       );
     }
-
+    
     final avatarUrl = member.avatarUrl.trim();
 
     if (avatarUrl.startsWith('http://') || avatarUrl.startsWith('https://')) {

@@ -79,7 +79,17 @@ DateTime _asDateTime(dynamic value, {DateTime? fallback}) {
 
   return fallback ?? DateTime.now();
 }
-
+/// Parses a server/SQLite timestamp string the same way [_asDateTime] does
+/// for [ChatMessage.createdAt]: UTC values are converted to local time.
+/// Returns null (instead of "now") when the value is missing or
+/// unparseable, so callers can fall back to another field or the existing
+/// value without ever fabricating a timestamp.
+DateTime? parseServerDateTime(String? value) {
+  if (value == null || value.trim().isEmpty) return null;
+  final parsed = DateTime.tryParse(value);
+  if (parsed == null) return null;
+  return parsed.isUtc ? parsed.toLocal() : parsed;
+}
 /// Frontend-only accent color for unread badges / active chat indicators.
 const Color kChatAccentColor = Color(0xFF7D0418);
 
@@ -142,6 +152,8 @@ class ChatConversation {
     this.memberAvatars = const [],
     this.members = const [],
   });
+
+  bool get isGroup => type == ChatType.group;
 
   bool get hasUnread => unreadCount > 0;
 

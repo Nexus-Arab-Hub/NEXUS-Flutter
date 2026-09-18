@@ -96,6 +96,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     unawaited(_configureAudioPlayback());
 
+    PrivacySettingsStore.notifier.addListener(_onPrivacyChanged);
+
     _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((_) {
       if (mounted) {
         setState(() => _playingVoiceMessageLocalId = null);
@@ -105,8 +107,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     _loadMessages();
   }
 
+  void _onPrivacyChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
     _messageController.dispose();
     _searchController.dispose();
     _messageFocusNode.dispose();
@@ -2416,26 +2423,27 @@ final assetId = attachment.assetId.trim();
         final isReplyJumpHighlighted =
             message.seqId != null && message.seqId == _replyJumpHighlightedSeqId;
 
-        return Container(
-          key: key,
-          child: ConversationMessageBubble(
-            message: message,
-            isHighlighted:
-                highlightedLocalId == message.localId || isReplyJumpHighlighted,
-            searchQuery: _searchText,
-            onDoubleTap: () => _startReply(message),
-            onRetry: () => _retryMessage(message),
-            onDeleteMessage: _deleteMessage,
-            onReplyPreviewTap: _jumpToRepliedMessage,
-            onDownloadAttachment: () => _downloadAttachment(message),
-            onPlayVoice: _toggleVoicePlayback,
-            isPlayingVoice: _playingVoiceMessageLocalId == message.localId,
-            photo: _senderPhotos[message.senderId],
-            readReceiptsEnabled: PrivacySettingsStore.readReceiptsEnabled,
-            hideAvatar: message.isMe && PrivacySettingsStore.isAvatarNobody,
-            inlineImageBytes: inlineImageBytes,
-          ),
-        );
+// AFTER
+return Container(
+  key: key,
+  child: ConversationMessageBubble(
+    message: message,
+    isHighlighted:
+        highlightedLocalId == message.localId || isReplyJumpHighlighted,
+    searchQuery: _searchText,
+    onDoubleTap: () => _startReply(message),
+    onRetry: () => _retryMessage(message),
+    onDeleteMessage: _deleteMessage,
+    onReplyPreviewTap: _jumpToRepliedMessage,
+    onDownloadAttachment: () => _downloadAttachment(message),
+    onPlayVoice: _toggleVoicePlayback,
+    isPlayingVoice: _playingVoiceMessageLocalId == message.localId,
+    photo: _senderPhotos[message.senderId],
+    readReceiptsEnabled: PrivacySettingsStore.readReceiptsEnabled,
+    isGroup: _chat.isGroup,
+    inlineImageBytes: inlineImageBytes,
+  ),
+);
       },
     );
   }

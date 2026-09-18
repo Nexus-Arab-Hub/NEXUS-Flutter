@@ -18,6 +18,7 @@ class ConversationMessageBubble extends StatelessWidget {
   final Uint8List? photo;
   final bool readReceiptsEnabled;
   final bool hideAvatar;
+  final bool isGroup;
 
   /// Actual image bytes for inline image rendering.
   ///
@@ -40,6 +41,7 @@ class ConversationMessageBubble extends StatelessWidget {
     this.photo,
     this.readReceiptsEnabled = true,
     this.hideAvatar = false,
+    this.isGroup = false,
     this.inlineImageBytes,
   });
 
@@ -303,6 +305,7 @@ class ConversationMessageBubble extends StatelessWidget {
         _BubbleFooter(
           message: message,
           readReceiptsEnabled: readReceiptsEnabled,
+          isGroup: isGroup,
         ),
       );
 
@@ -400,6 +403,7 @@ class ConversationMessageBubble extends StatelessWidget {
       _BubbleFooter(
         message: message,
         readReceiptsEnabled: readReceiptsEnabled,
+        isGroup: isGroup,
       ),
     );
 
@@ -541,10 +545,12 @@ class _SenderMetaLine extends StatelessWidget {
 class _BubbleFooter extends StatelessWidget {
   final ChatMessage message;
   final bool readReceiptsEnabled;
+  final bool isGroup;
 
   const _BubbleFooter({
     required this.message,
     this.readReceiptsEnabled = true,
+    this.isGroup = false,
   });
 
   @override
@@ -577,6 +583,7 @@ class _BubbleFooter extends StatelessWidget {
             _MessageStatusIndicator(
               status: message.status,
               readReceiptsEnabled: readReceiptsEnabled,
+              isGroup: isGroup,
             ),
           ],
         ],
@@ -596,10 +603,12 @@ class _BubbleFooter extends StatelessWidget {
 class _MessageStatusIndicator extends StatelessWidget {
   final ChatMessageStatus status;
   final bool readReceiptsEnabled;
+  final bool isGroup;
 
   const _MessageStatusIndicator({
     required this.status,
     this.readReceiptsEnabled = true,
+    this.isGroup = false,
   });
 
   @override
@@ -626,8 +635,20 @@ class _MessageStatusIndicator extends StatelessWidget {
           size: 14,
         );
 
-case ChatMessageStatus.read:
-  return const Icon(Icons.done_all_rounded, color: kChatAccentColor, size: 14);
+      case ChatMessageStatus.read:
+        Color tickColor;
+        if (isGroup) {
+          tickColor = const Color(0xFF8F2030); // Crimson RED for group read receipts
+        } else if (readReceiptsEnabled) {
+          tickColor = const Color(0xFF8F2030); // WhatsApp Blue
+        } else {
+          tickColor = const Color(0xFF6C7378); // Grey double checkmarks when read receipts disabled
+        }
+        return Icon(
+          Icons.done_all_rounded,
+          color: tickColor,
+          size: 14,
+        );
 
       case ChatMessageStatus.failed:
         return const Icon(

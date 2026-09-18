@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/workspace_model.dart';
+import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../widgets/current_user_avatar.dart';
 
@@ -49,11 +50,18 @@ class _MembersScreenState extends State<MembersScreen> {
   void initState() {
     super.initState();
     _service = WorkspaceService();
+    PrivacySettingsStore.ensureLoaded();
+    PrivacySettingsStore.notifier.addListener(_onPrivacyChanged);
     _load();
+  }
+
+  void _onPrivacyChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
     _service.dispose();
     super.dispose();
   }
@@ -605,7 +613,9 @@ class _MemberCard extends StatelessWidget {
                 // GET /api/v1/users/{id} returns email unconditionally and
                 // Flutter cannot check another user's email_visibility setting
                 // (privacy-settings is a self-only endpoint).
-                if (member.isYou && member.email.trim().isNotEmpty) ...[
+                if (member.isYou &&
+                    member.email.trim().isNotEmpty &&
+                    !PrivacySettingsStore.isEmailNobody) ...[
                   const SizedBox(height: 2),
                   Text(
                     member.email,

@@ -32,7 +32,7 @@ class AppDatabase {
 
     return openDatabase(
       dbPath,
-      version: 3,
+      version: 4,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -57,6 +57,11 @@ class AppDatabase {
         // conversations/messages/members are preserved untouched.
         if (oldVersion < 3) {
           await db.execute(Tables.messageReceipts);
+        }
+        // v3 → v4: privacy_settings — local offline cache of user privacy choices.
+        // Pure additive table: existing conversations/messages are untouched.
+        if (oldVersion < 4) {
+          await db.execute(Tables.privacySettings);
         }
       },
     );

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:sqflite/sqflite.dart';
 
 import '../app_database.dart';
@@ -55,13 +57,15 @@ class ConversationMembersDao {
   /// existing rows: a conversation always contains at least the current
   /// user, so an empty list means "payload we could not trust" rather than
   /// "everyone left".
-  Future<void> replaceRoster(
+  Future<List<String>> replaceRoster(
     String conversationId,
-    List<ConversationMemberRow> members,
-  ) async {
-    if (conversationId.trim().isEmpty) return;
+    List<ConversationMemberRow> members, {
+    Map<String, int> initialReadCursors = const {},
+  }) async {
+    if (conversationId.trim().isEmpty) return const [];
 
     final db = await AppDatabase.instance.database;
+    final removedUserIds = <String>[];
 
     await db.transaction((txn) async {
       for (final member in members) {
@@ -72,12 +76,22 @@ class ConversationMembersDao {
           limit: 1,
         );
 
+        final pendingCursor = initialReadCursors[member.userId] ?? 0;
+
         if (existing.isEmpty) {
-          await txn.insert('conversation_members', member.toMap());
+          final rowWithCursor = member.copyWith(lastReadSeqId: pendingCursor);
+          await txn.insert('conversation_members', rowWithCursor.toMap());
         } else {
+          final existingCursor =
+              (existing.first['last_read_seq_id'] as num?)?.toInt() ?? 0;
+          final mergedCursor = math.max(existingCursor, pendingCursor);
+
           await txn.update(
             'conversation_members',
-            {'role': member.role},
+            {
+              'role': member.role,
+              'last_read_seq_id': mergedCursor,
+            },
             where: 'conversation_id = ? AND user_id = ?',
             whereArgs: [member.conversationId, member.userId],
           );
@@ -105,10 +119,13 @@ class ConversationMembersDao {
               where: 'conversation_id = ? AND user_id = ?',
               whereArgs: [conversationId, userId],
             );
+            removedUserIds.add(userId);
           }
         }
       }
     });
+
+    return removedUserIds;
   }
 
   Future<List<ConversationMemberRow>> getMembers(String conversationId) async {
@@ -186,6 +203,25 @@ Future<void> updateLastSyncedSeqId(String conversationId, String userId, int seq
     final db = await AppDatabase.instance.database;
     final rows = await db.rawQuery(
       'SELECT COUNT(*) AS cnt FROM conversation_members '
+      'WHERE conversation_id = ? AND user_id != ?',
+      [conversationId, userId],
+    );
+    return Sqflite.firstIntValue(rows) ?? 0;
+  }
+
+  /// Returns the MIN(last_read_seq_id) across all current members of [conversationId]
+  /// except [userId]. Returns 0 if audience size is 0 or if any member has
+  /// last_read_seq_id == 0.
+  Future<int> getFullyReadWatermark(String conversationId, String userId) async {
+    if (conversationId.trim().isEmpty || userId.trim().isEmpty) return 0;
+    final db = await AppDatabase.instance.database;
+
+    final audienceSize = await getAudienceSize(conversationId, userId);
+    if (audienceSize <= 0) return 0;
+
+    final rows = await db.rawQuery(
+      'SELECT MIN(last_read_seq_id) AS min_seq '
+      'FROM conversation_members '
       'WHERE conversation_id = ? AND user_id != ?',
       [conversationId, userId],
     );

@@ -1,3 +1,5 @@
+import 'package:sqflite/sqflite.dart';
+
 import '../app_database.dart';
 
 /// Persistence for per-member delivery/read receipts (message_receipts).
@@ -45,12 +47,12 @@ class MessageReceiptsDao {
   }
 
   /// Records that [memberId] has READ every message the current user sent up
+  /// Records that [memberId] has READ every message the current user sent up
   /// to and including [upToSeqId].
   ///
-  /// A member cannot read a message without having received it first, so
-  /// brand-new rows are inserted with delivered_at already set, and rows that
-  /// previously only recorded delivery are advanced to read — both inside
-  /// ONE transaction so a crash cannot leave a half-applied watermark.
+  /// Brand-new rows are inserted with delivered_at = NULL (never fabricated from
+  /// a read receipt), and existing rows that previously only recorded delivery
+  /// have read_at updated — both inside ONE transaction.
   Future<void> markReadByMember({
     required String conversationId,
     required int upToSeqId,
@@ -71,10 +73,10 @@ class MessageReceiptsDao {
       await txn.rawInsert(
         'INSERT OR IGNORE INTO message_receipts '
         '(conversation_id, seq_id, user_id, delivered_at, read_at) '
-        'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
+        'SELECT conversation_id, seq_id, ?, NULL, ? FROM messages '
         'WHERE conversation_id = ? AND sender_id = ? '
         'AND seq_id IS NOT NULL AND seq_id <= ?',
-        [memberId, now, now, conversationId, ownSenderId, upToSeqId],
+        [memberId, now, conversationId, ownSenderId, upToSeqId],
       );
       await txn.rawUpdate(
         'UPDATE message_receipts SET read_at = ? '
@@ -83,6 +85,88 @@ class MessageReceiptsDao {
         [now, conversationId, memberId, upToSeqId],
       );
     });
+  }
+
+  /// Atomically:
+  /// 1. Updates conversation_members.last_read_seq_id monotonically
+  /// 2. Records per-message read receipt in message_receipts (without fabricating delivered_at)
+  /// 3. Computes canonical watermark from conversation_members
+  /// 4. Updates messages status to READ up to watermark
+  Future<int> applyMemberReadReceiptTransaction({
+    required String conversationId,
+    required String memberId,
+    required int seqId,
+    required String ownSenderId,
+  }) async {
+    if (conversationId.trim().isEmpty ||
+        memberId.trim().isEmpty ||
+        seqId <= 0 ||
+        ownSenderId.trim().isEmpty) {
+      return 0;
+    }
+
+    final db = await AppDatabase.instance.database;
+    final now = _now();
+    var watermark = 0;
+
+    await db.transaction((txn) async {
+      // 1. Advance cumulative cursor in conversation_members
+      await txn.update(
+        'conversation_members',
+        {'last_read_seq_id': seqId},
+        where: 'conversation_id = ? AND user_id = ? AND last_read_seq_id < ?',
+        whereArgs: [conversationId, memberId, seqId],
+      );
+
+      // 2. Insert missing receipt rows (with delivered_at = NULL, read_at = now)
+      await txn.rawInsert(
+        'INSERT OR IGNORE INTO message_receipts '
+        '(conversation_id, seq_id, user_id, delivered_at, read_at) '
+        'SELECT conversation_id, seq_id, ?, NULL, ? FROM messages '
+        'WHERE conversation_id = ? AND sender_id = ? '
+        'AND seq_id IS NOT NULL AND seq_id <= ?',
+        [memberId, now, conversationId, ownSenderId, seqId],
+      );
+
+      // 3. Update existing receipt rows that had read_at IS NULL (preserving delivered_at)
+      await txn.rawUpdate(
+        'UPDATE message_receipts SET read_at = ? '
+        'WHERE conversation_id = ? AND user_id = ? '
+        'AND seq_id <= ? AND read_at IS NULL',
+        [now, conversationId, memberId, seqId],
+      );
+
+      // 4. Calculate canonical watermark
+      final audienceRows = await txn.rawQuery(
+        'SELECT COUNT(*) AS cnt FROM conversation_members '
+        'WHERE conversation_id = ? AND user_id != ?',
+        [conversationId, ownSenderId],
+      );
+      final audienceSize = Sqflite.firstIntValue(audienceRows) ?? 0;
+
+      if (audienceSize > 0) {
+        final watermarkRows = await txn.rawQuery(
+          'SELECT MIN(last_read_seq_id) AS min_seq '
+          'FROM conversation_members '
+          'WHERE conversation_id = ? AND user_id != ?',
+          [conversationId, ownSenderId],
+        );
+        watermark = Sqflite.firstIntValue(watermarkRows) ?? 0;
+
+        // 5. Apply watermark to messages
+        if (watermark > 0) {
+          await txn.rawUpdate(
+            'UPDATE messages SET status = ?, updated_at = ? '
+            'WHERE conversation_id = ? AND sender_id = ? '
+            'AND seq_id IS NOT NULL AND seq_id <= ? '
+            "AND status IN ('SENT', 'DELIVERED')",
+            ['READ', now, conversationId, ownSenderId, watermark],
+          );
+        }
+      }
+    });
+
+    return watermark;
   }
 
   /// Furthest acked seq per member for the current user's messages in this

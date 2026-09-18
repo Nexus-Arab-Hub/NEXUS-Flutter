@@ -5,6 +5,7 @@ import 'package:jwt_decoder/jwt_decoder.dart';
 
 import 'token_storage.dart';
 import 'chat_service.dart';
+import 'user_service.dart';
 
 class AuthServiceException implements Exception {
   final String message;
@@ -281,6 +282,8 @@ class AuthService {
         // Refresh token itself is invalid/expired — the user must
         // log in again. Clear whatever tokens remain.
         await _tokenStorage.clearTokens();
+        ChatService.clearAllCachedIdentities();
+        PrivacySettingsStore.clear();
         throw AuthServiceException(_extractError(response));
       }
 
@@ -292,6 +295,8 @@ class AuthService {
 
       if (newAccessToken == null || newRefreshToken == null) {
         await _tokenStorage.clearTokens();
+        ChatService.clearAllCachedIdentities();
+        PrivacySettingsStore.clear();
         throw AuthServiceException(
           'Server did not return refreshed authentication tokens.',
         );
@@ -307,6 +312,8 @@ class AuthService {
 
       if (userId == null || userId.isEmpty) {
         await _tokenStorage.clearTokens();
+        ChatService.clearAllCachedIdentities();
+        PrivacySettingsStore.clear();
         throw AuthServiceException(
           'User ID was not found in the refreshed access token.',
         );
@@ -499,6 +506,9 @@ class AuthService {
       }
 
       await _tokenStorage.clearTokens();
+      ChatService.clearAllCachedIdentities();
+      PrivacySettingsStore.clear();
+      await ChatService.disconnectShared();
 
       print(
         'ACCOUNT DELETED — TOKENS CLEARED',
@@ -756,6 +766,7 @@ class AuthService {
   Future<void> logout() async {
     await _tokenStorage.clearTokens();
     ChatService.clearAllCachedIdentities();
+    PrivacySettingsStore.clear();
     // The app-scoped shared socket is authorized with THIS user's token —
     // it must not survive into the next account's session (frames of the
     // previous user would otherwise reach the next user's screens).

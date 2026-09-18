@@ -270,6 +270,32 @@ class MessagesDao {
     );
   }
 
+  /// Applies the canonical read watermark to all own outgoing messages
+  /// where seq_id <= [watermark]. Never touches PENDING outbox messages or
+  /// messages without a server-assigned seq_id.
+  Future<void> applyReadWatermark(
+    String conversationId,
+    String ownSenderId,
+    int watermark,
+  ) async {
+    if (conversationId.trim().isEmpty ||
+        ownSenderId.trim().isEmpty ||
+        watermark <= 0) {
+      return;
+    }
+
+    final db = await AppDatabase.instance.database;
+    final now = _now();
+
+    await db.rawUpdate(
+      'UPDATE messages SET status = ?, updated_at = ? '
+      'WHERE conversation_id = ? AND sender_id = ? '
+      'AND seq_id IS NOT NULL AND seq_id <= ? '
+      "AND status IN ('SENT', 'DELIVERED')",
+      ['READ', now, conversationId, ownSenderId, watermark],
+    );
+  }
+
   /// Advances the caller's OWN messages in [conversationId] to the
   /// AGGREGATE receipt state implied by message_receipts (backend receipt
   /// state is per member; a single global status is only a display

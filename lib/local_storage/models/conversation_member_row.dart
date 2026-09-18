@@ -24,6 +24,23 @@ class ConversationMemberRow {
         'last_synced_seq_id': lastSyncedSeqId,
       };
 
+  ConversationMemberRow copyWith({
+    String? conversationId,
+    String? userId,
+    String? role,
+    String? joinedAt,
+    int? lastReadSeqId,
+    int? lastSyncedSeqId,
+  }) =>
+      ConversationMemberRow(
+        conversationId: conversationId ?? this.conversationId,
+        userId: userId ?? this.userId,
+        role: role ?? this.role,
+        joinedAt: joinedAt ?? this.joinedAt,
+        lastReadSeqId: lastReadSeqId ?? this.lastReadSeqId,
+        lastSyncedSeqId: lastSyncedSeqId ?? this.lastSyncedSeqId,
+      );
+
   factory ConversationMemberRow.fromMap(Map<String, Object?> map) => ConversationMemberRow(
         conversationId: map['conversation_id'] as String,
         userId: map['user_id'] as String,
