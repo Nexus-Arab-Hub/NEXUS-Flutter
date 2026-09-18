@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
+import 'package:flutter/gestures.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
@@ -821,7 +823,7 @@ class _BubbleReplyPreview extends StatelessWidget {
   }
 }
 
-class _HighlightedMessageText extends StatelessWidget {
+class _HighlightedMessageText extends StatefulWidget {
   final String text;
   final String searchQuery;
   final TextStyle style;
@@ -833,54 +835,80 @@ class _HighlightedMessageText extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final query = searchQuery.trim();
+  State<_HighlightedMessageText> createState() =>
+      _HighlightedMessageTextState();
+}
 
-    if (query.isEmpty) {
-      return Text(text, style: style);
+class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  String? _builtForText;
+  String? _builtForQuery;
+  List<InlineSpan>? _cachedSpans;
+
+  @override
+  void dispose() {
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
+    }
+    super.dispose();
+  }
+
+  List<InlineSpan> _spans() {
+    if (_cachedSpans != null &&
+        _builtForText == widget.text &&
+        _builtForQuery == widget.searchQuery) {
+      return _cachedSpans!;
     }
 
-    final lowerText = text.toLowerCase();
-    final lowerQuery = query.toLowerCase();
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
+    }
+    _recognizers.clear();
 
-    if (!lowerText.contains(lowerQuery)) {
-      return Text(text, style: style);
+    final spans = _buildMessageSpans(
+      text: widget.text,
+      searchQuery: widget.searchQuery,
+      baseStyle: widget.style,
+      onTapUrl: _launchUrl,
+      recognizers: _recognizers,
+    );
+
+    _builtForText = widget.text;
+    _builtForQuery = widget.searchQuery;
+    _cachedSpans = spans;
+
+    return spans;
+  }
+
+  Future<void> _launchUrl(String url) async {
+    var opened = false;
+
+    try {
+      final uri = Uri.tryParse(url);
+      if (uri != null) {
+        opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    } catch (e) {
+      debugPrint('CHAT_DIAG: failed to open link "$url": $e');
+      opened = false;
     }
 
-    final spans = <TextSpan>[];
-    var start = 0;
-
-    while (true) {
-      final index = lowerText.indexOf(lowerQuery, start);
-
-      if (index < 0) {
-        spans.add(TextSpan(text: text.substring(start)));
-        break;
-      }
-
-      if (index > start) {
-        spans.add(TextSpan(text: text.substring(start, index)));
-      }
-
-      spans.add(
-        TextSpan(
-          text: text.substring(index, index + query.length),
-          style: style.copyWith(
-            backgroundColor: const Color(0xFFFFE08A),
-            color: const Color(0xFF111315),
-            fontWeight: FontWeight.w800,
-          ),
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open the link.'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: kChatAccentColor,
         ),
       );
-
-      start = index + query.length;
     }
+  }
 
+  @override
+  Widget build(BuildContext context) {
     return RichText(
-      text: TextSpan(
-        style: style,
-        children: spans,
-      ),
+      text: TextSpan(style: widget.style, children: _spans()),
     );
   }
 }
@@ -1433,6 +1461,179 @@ String _formatTimestamp(DateTime timestamp, bool isLocalOnly) {
   final hour12 = hour % 12 == 0 ? 12 : hour % 12;
 
   return '$hour12:$minute $period';
+}
+
+
+/// Matches http(s):// URLs and schemeless www. URLs up to the next
+/// whitespace. Trailing punctuation is trimmed separately below, so this
+/// pattern is intentionally greedy.
+final RegExp _urlPattern = RegExp(
+  r'((https?:\/\/)|(www\.))[^\s]+',
+  caseSensitive: false,
+);
+
+class _UrlMatch {
+  final int start;
+  final int end;
+  final String url;
+  final String launchUrl;
+
+  const _UrlMatch({
+    required this.start,
+    required this.end,
+    required this.url,
+    required this.launchUrl,
+  });
+}
+
+/// Finds URL occurrences in [text], trimming trailing punctuation
+/// (sentence periods, commas, closing quotes/brackets, etc.) that is
+/// almost certainly not part of the URL. A trailing ')' is only trimmed
+/// when it isn't balanced by an earlier '(' within the same match, so
+/// URLs that legitimately contain a parenthesis are left intact.
+List<_UrlMatch> _findUrlMatches(String text) {
+  final matches = <_UrlMatch>[];
+
+  for (final match in _urlPattern.allMatches(text)) {
+    var end = match.end;
+    var raw = text.substring(match.start, end);
+
+    const trailingChars = '.,!?;:\'"“”‘’)]}>';
+
+    while (raw.isNotEmpty && trailingChars.contains(raw[raw.length - 1])) {
+      if (raw[raw.length - 1] == ')') {
+        final opens = '('.allMatches(raw).length;
+        final closes = ')'.allMatches(raw).length;
+        if (opens >= closes) break;
+      }
+      raw = raw.substring(0, raw.length - 1);
+      end--;
+    }
+
+    if (raw.isEmpty) continue;
+
+    final launch =
+        raw.toLowerCase().startsWith('www.') ? 'https://$raw' : raw;
+
+    matches.add(
+      _UrlMatch(start: match.start, end: end, url: raw, launchUrl: launch),
+    );
+  }
+
+  return matches;
+}
+
+/// Builds spans for [text]: URL substrings become tappable, underlined
+/// links; everything else goes through the existing search-highlight
+/// logic unchanged. [recognizers] collects the created recognizers so the
+/// caller can dispose them.
+List<InlineSpan> _buildMessageSpans({
+  required String text,
+  required String searchQuery,
+  required TextStyle baseStyle,
+  required void Function(String url) onTapUrl,
+  required List<TapGestureRecognizer> recognizers,
+}) {
+  final urlMatches = _findUrlMatches(text);
+
+  if (urlMatches.isEmpty) {
+    return _buildSearchHighlightSpans(text, searchQuery, baseStyle);
+  }
+
+  final spans = <InlineSpan>[];
+  var cursor = 0;
+
+  for (final match in urlMatches) {
+    if (match.start > cursor) {
+      spans.addAll(
+        _buildSearchHighlightSpans(
+          text.substring(cursor, match.start),
+          searchQuery,
+          baseStyle,
+        ),
+      );
+    }
+
+    final recognizer = TapGestureRecognizer()
+      ..onTap = () => onTapUrl(match.launchUrl);
+    recognizers.add(recognizer);
+
+    spans.add(
+      TextSpan(
+        text: match.url,
+        style: baseStyle.copyWith(
+          color: kChatAccentColor,
+          decoration: TextDecoration.underline,
+          decorationColor: kChatAccentColor,
+          fontWeight: FontWeight.w600,
+        ),
+        recognizer: recognizer,
+      ),
+    );
+
+    cursor = match.end;
+  }
+
+  if (cursor < text.length) {
+    spans.addAll(
+      _buildSearchHighlightSpans(text.substring(cursor), searchQuery, baseStyle),
+    );
+  }
+
+  return spans;
+}
+
+/// The original search-highlight algorithm, unchanged, scoped to run over
+/// one plain-text segment (a segment is either the whole message, when it
+/// has no URLs, or the text between/around URL matches).
+List<InlineSpan> _buildSearchHighlightSpans(
+  String segment,
+  String searchQuery,
+  TextStyle baseStyle,
+) {
+  final query = searchQuery.trim();
+
+  if (query.isEmpty) {
+    return [TextSpan(text: segment)];
+  }
+
+  final lowerSegment = segment.toLowerCase();
+  final lowerQuery = query.toLowerCase();
+
+  if (!lowerSegment.contains(lowerQuery)) {
+    return [TextSpan(text: segment)];
+  }
+
+  final spans = <InlineSpan>[];
+  var start = 0;
+
+  while (true) {
+    final index = lowerSegment.indexOf(lowerQuery, start);
+
+    if (index < 0) {
+      spans.add(TextSpan(text: segment.substring(start)));
+      break;
+    }
+
+    if (index > start) {
+      spans.add(TextSpan(text: segment.substring(start, index)));
+    }
+
+    spans.add(
+      TextSpan(
+        text: segment.substring(index, index + query.length),
+        style: baseStyle.copyWith(
+          backgroundColor: const Color(0xFFFFE08A),
+          color: const Color(0xFF111315),
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+
+    start = index + query.length;
+  }
+
+  return spans;
 }
 
 bool _isImageAttachment(ChatAttachment attachment) {
