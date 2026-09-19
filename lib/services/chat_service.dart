@@ -1327,30 +1327,6 @@ class ChatService {
         }
       }
 
-      // The server list is the authoritative membership set and GET
-      // /conversations returns ALL conversations of the user with NO
-      // pagination, so a local conversation absent from a successfully
-      // parsed response was deleted (or we were removed) server-side.
-
-      final serverIds = conversations
-          .map((c) => c.id)
-          .where((id) => id.isNotEmpty)
-          .toSet();
-
-      // Pruning is unconditional: the response above parsed successfully,
-      // so an EMPTY server list is authoritative too (no conversations at
-      // all) and every absent local row is a ghost. Malformed bodies never
-      // reach here because the guarded returns above fall back to the
-      // cache without pruning anything.
-      final pruned =
-          await _conversationsDao.deleteAllConversationsNotIn(serverIds);
-      if (pruned > 0) {
-        debugPrint(
-          'CHAT_DIAG: pruned $pruned local conversation(s) absent from '
-          'the authoritative server list',
-        );
-      }
-
       return conversations;
     } on ChatServiceException {
       rethrow;
