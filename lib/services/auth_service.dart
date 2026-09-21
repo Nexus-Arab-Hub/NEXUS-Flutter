@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:jwt_decoder/jwt_decoder.dart';
 
+import '../local_storage/app_database.dart';
 import 'token_storage.dart';
 import 'chat_service.dart';
 import 'user_service.dart';
@@ -764,14 +765,16 @@ class AuthService {
   // ============================================================
 
   Future<void> logout() async {
+    // 1. Explicit teardown barrier for the shared ChatService & socket
+    await ChatService.resetShared();
+    // 2. Close local database connection without wiping persistent chat state
+    await AppDatabase.instance.close();
+    // 3. Clear stored authentication tokens
     await _tokenStorage.clearTokens();
+    // 4. Clear in-memory identity & privacy caches
     ChatService.clearAllCachedIdentities();
     PrivacySettingsStore.clear();
-    // The app-scoped shared socket is authorized with THIS user's token —
-    // it must not survive into the next account's session (frames of the
-    // previous user would otherwise reach the next user's screens).
-    await ChatService.disconnectShared();
-    print('LOGGED OUT — TOKENS CLEARED');
+    print('LOGGED OUT — SERVICE RESET, DB CLOSED, TOKENS CLEARED');
   }
 
   // ============================================================

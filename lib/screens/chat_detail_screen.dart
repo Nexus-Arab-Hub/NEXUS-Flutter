@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
 import '../local_storage/models/asset_cache_row.dart';
+import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/user_service.dart';
@@ -34,7 +35,7 @@ class ChatDetailScreen extends StatefulWidget {
 }
 
 class _ChatDetailScreenState extends State<ChatDetailScreen> {
-  final ChatService _service = ChatService();
+  final ChatService _service = ChatService.shared;
 
   final TextEditingController _messageController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
@@ -131,15 +132,27 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     _audioRecorder.dispose();
     _audioPlayer.dispose();
-    _service.dispose();
 
     super.dispose();
   }
 
   Future<void> _configureAudioPlayback() async {
     try {
+      await _audioPlayer.setAudioContext(
+        AudioContext(
+          android: const AudioContextAndroid(
+            isSpeakerphoneOn: true,
+            audioMode: AndroidAudioMode.normal,
+            stayAwake: true,
+            contentType: AndroidContentType.music,
+            usageType: AndroidUsageType.media,
+            audioFocus: AndroidAudioFocus.gain,
+          ),
+        ),
+      );
       await _audioPlayer.setReleaseMode(ReleaseMode.stop);
       await _audioPlayer.setVolume(1.0);
+      debugPrint('CHAT_DIAG: audio playback configured with AudioContextAndroid (media/speaker)');
     } catch (e) {
       debugPrint('CHAT_DIAG: audio playback configuration failed: $e');
     }
@@ -228,9 +241,37 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   List<ChatMessage> _prepareMessages(List<ChatMessage> messages) {
-    final prepared = _withResolvedReplyPreviews(messages);
+    final sorted = List<ChatMessage>.from(messages)..sort(_compareMessages);
+    final prepared = _withResolvedReplyPreviews(sorted);
     _syncMessageKeys(prepared);
     return prepared;
+  }
+
+  static int _compareMessages(ChatMessage a, ChatMessage b) {
+    final aSeq = a.seqId;
+    final bSeq = b.seqId;
+
+    // 1. Both have seq_id: seq_id ASC
+    if (aSeq != null && bSeq != null) {
+      return aSeq.compareTo(bSeq);
+    }
+
+    // 2. One has seq_id: sequenced message before unsequenced pending message
+    if (aSeq != null && bSeq == null) {
+      return -1;
+    }
+    if (aSeq == null && bSeq != null) {
+      return 1;
+    }
+
+    // 3. Neither has seq_id: createdAt only as a local fallback
+    final timeComparison = a.createdAt.compareTo(b.createdAt);
+    if (timeComparison != 0) {
+      return timeComparison;
+    }
+
+    // 4. If createdAt ties: localId deterministic tie-breaker
+    return a.localId.compareTo(b.localId);
   }
 
   void _syncMessageKeys(List<ChatMessage> messages) {
@@ -1598,13 +1639,50 @@ final assetId = attachment.assetId.trim();
             ? ChatMessageKind.voice
             : ChatMessageKind.attachment;
 
-    final localPreviewAssetId =
-        localPreviewPath != null && localPreviewPath.trim().isNotEmpty
-            ? 'local_file:${localPreviewPath.trim()}'
-            : '';
+    // Persist file into app documents storage before upload
+    final appDir = await getApplicationDocumentsDirectory();
+    final mediaDir = Directory('${appDir.path}/chat_assets');
+    if (!await mediaDir.exists()) {
+      await mediaDir.create(recursive: true);
+    }
+
+    final safeFileName = _safeStoredFileName(
+      assetId: localId,
+      fileName: fileName,
+      mimeType: mime,
+    );
+    final persistentFile = File('${mediaDir.path}/$safeFileName');
+
+    if (localPreviewPath != null &&
+        localPreviewPath.trim().isNotEmpty &&
+        File(localPreviewPath.trim()).existsSync() &&
+        persistentFile.path == localPreviewPath.trim()) {
+      // Already at target persistent path
+    } else {
+      await persistentFile.writeAsBytes(bytes, flush: true);
+    }
+
+    final localMarker = 'local_file:${persistentFile.path}';
+    final textContent =
+        fileName.trim().isNotEmpty ? fileName.trim() : 'Attachment';
+
+    // Persist to SQLite as PENDING before upload
+    final pendingRow = MessageRow(
+      localId: localId,
+      conversationId: _chat.id,
+      senderId: _currentUserId,
+      text: textContent,
+      assetId: localMarker,
+      replyToSeqId: reply?.seqId,
+      durationMs: duration?.inMilliseconds,
+      status: 'PENDING',
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    await _service.messagesDao.insertPendingMessage(pendingRow);
 
     final pendingAttachment = ChatAttachment(
-      assetId: localPreviewAssetId,
+      assetId: localMarker,
       fileName: fileName,
       mimeType: mime,
       sizeBytes: bytes.length,
@@ -1629,7 +1707,7 @@ final assetId = attachment.assetId.trim();
       senderAvatar: '',
       isMe: true,
       kind: resolvedKind,
-      text: '',
+      text: textContent,
       attachment: pendingAttachment,
       replyTo: reply,
       status: ChatMessageStatus.pending,
@@ -1685,6 +1763,13 @@ final assetId = attachment.assetId.trim();
             Uint8List.fromList(bytes);
       }
 
+      // Update SAME SQLite row with server asset_id
+      await _service.messagesDao.updateMessageAssetId(
+        localId,
+        uploadedAttachment.assetId,
+        text: textContent,
+      );
+
       if (!mounted) return;
 
       final index = _messages.indexWhere((item) => item.localId == localId);
@@ -1703,12 +1788,16 @@ final assetId = attachment.assetId.trim();
       await _service.sendTextMessage(
         localId: localId,
         conversationId: _chat.id,
-        text: fileName.trim().isNotEmpty ? fileName.trim() : 'Attachment',
+        text: textContent,
         assetId: uploadedAttachment.assetId,
         repliedToSeqId: reply?.seqId,
         durationMs: duration?.inMilliseconds,
       );
     } catch (e) {
+      try {
+        await _service.messagesDao.markMessageFailed(localId);
+      } catch (_) {}
+
       if (!mounted) return;
 
       final failIndex = _messages.indexWhere((item) => item.localId == localId);
@@ -1814,9 +1903,13 @@ final assetId = attachment.assetId.trim();
       return;
     }
 
-    final dir = await getTemporaryDirectory();
+    final dir = await getApplicationDocumentsDirectory();
+    final mediaDir = Directory('${dir.path}/chat_assets');
+    if (!await mediaDir.exists()) {
+      await mediaDir.create(recursive: true);
+    }
     final path =
-        '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+        '${mediaDir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
 
     try {
       await _audioRecorder.start(
@@ -1965,6 +2058,10 @@ final assetId = attachment.assetId.trim();
 
     if (attachment == null) return;
 
+    debugPrint(
+      'CHAT_DIAG: voice playback toggle: localId=${message.localId} assetId=${attachment.assetId}',
+    );
+
     if (_playingVoiceMessageLocalId == message.localId) {
       await _audioPlayer.stop();
 
@@ -2039,6 +2136,7 @@ final assetId = attachment.assetId.trim();
       throw FileSystemException('Voice file is empty.', path);
     }
 
+    debugPrint('CHAT_DIAG: voice playback started: path=$path length=$length');
     await _audioPlayer.setVolume(1.0);
     await _audioPlayer.play(DeviceFileSource(file.path));
   }
@@ -2058,22 +2156,137 @@ final assetId = attachment.assetId.trim();
 
     if (index == -1) return;
 
-    final assetId = message.attachment?.assetId.trim() ?? '';
+    var assetId = message.attachment?.assetId.trim() ?? '';
 
-    if (message.kind != ChatMessageKind.text &&
-        (assetId.isEmpty || assetId.startsWith('local_file:'))) {
-      _showSnackBar(
-        'Voice and files need an uploaded asset_id before they can be sent.',
-      );
-      return;
+    // If message is in local_file state (failed upload or pending restart):
+    if (assetId.startsWith('local_file:')) {
+      final filePath = assetId.substring('local_file:'.length);
+      final file = File(filePath);
+
+      if (!await file.exists()) {
+        _showSnackBar('Local file no longer exists: cannot retry upload.');
+        return;
+      }
+
+      final fileName = message.attachment?.fileName.trim().isNotEmpty == true
+          ? message.attachment!.fileName.trim()
+          : (message.text?.trim().isNotEmpty == true
+              ? message.text!.trim()
+              : filePath.split(Platform.isWindows ? r'\' : '/').last);
+
+      final mime = message.attachment?.mimeType.trim().isNotEmpty == true
+          ? message.attachment!.mimeType.trim()
+          : (message.kind == ChatMessageKind.voice
+              ? 'audio/m4a'
+              : 'application/octet-stream');
+
+      setState(() {
+        final updatedMessages = List<ChatMessage>.from(_messages);
+        final curIdx =
+            updatedMessages.indexWhere((m) => m.localId == message.localId);
+        if (curIdx != -1) {
+          updatedMessages[curIdx] = message.copyWith(
+            status: ChatMessageStatus.pending,
+            attachment: message.attachment?.copyWith(
+              uploadState: ChatUploadState.uploading,
+            ),
+          );
+          _messages = _prepareMessages(updatedMessages);
+        }
+      });
+
+      try {
+        final bytes = await file.readAsBytes();
+        final uploaded = await _service.uploadConversationAsset(
+          conversationId: _chat.id,
+          ownerId: _currentUserId,
+          fileName: fileName,
+          mimeType: mime,
+          bytes: bytes,
+        );
+
+        final uploadedAttachment = uploaded.copyWith(
+          fileName: fileName,
+          mimeType: mime,
+          sizeBytes: bytes.length,
+          duration: message.attachment?.duration,
+          uploadState: ChatUploadState.uploaded,
+          uploadProgress: 1,
+        );
+
+        await _cacheAttachmentMetadata(uploadedAttachment);
+
+        try {
+          await _writeAssetBytesToCache(
+            assetId: uploadedAttachment.assetId,
+            fileName: uploadedAttachment.fileName,
+            mimeType: uploadedAttachment.mimeType,
+            sizeBytes: uploadedAttachment.sizeBytes,
+            bytes: bytes,
+          );
+        } catch (_) {}
+
+        // Update SAME SQLite row with server asset_id
+        await _service.messagesDao.updateMessageAssetId(
+          message.localId,
+          uploadedAttachment.assetId,
+          text: fileName,
+        );
+
+        assetId = uploadedAttachment.assetId;
+
+        if (mounted) {
+          final curIndex =
+              _messages.indexWhere((m) => m.localId == message.localId);
+          if (curIndex != -1) {
+            setState(() {
+              final updated = List<ChatMessage>.from(_messages);
+              updated[curIndex] = updated[curIndex].copyWith(
+                attachment: uploadedAttachment,
+              );
+              _messages = _prepareMessages(updated);
+            });
+          }
+        }
+      } catch (e) {
+        try {
+          await _service.messagesDao.markMessageFailed(message.localId);
+        } catch (_) {}
+
+        if (!mounted) return;
+
+        setState(() {
+          final updatedMessages = List<ChatMessage>.from(_messages);
+          final curIdx =
+              updatedMessages.indexWhere((m) => m.localId == message.localId);
+          if (curIdx != -1) {
+            updatedMessages[curIdx] = message.copyWith(
+              status: ChatMessageStatus.failed,
+              attachment: message.attachment?.copyWith(
+                uploadState: ChatUploadState.failed,
+              ),
+            );
+            _messages = _prepareMessages(updatedMessages);
+          }
+        });
+
+        _showSnackBar(
+          e is ChatServiceException ? e.message : 'Could not upload the file.',
+        );
+        return;
+      }
     }
 
     setState(() {
       final updatedMessages = List<ChatMessage>.from(_messages);
-      updatedMessages[index] = message.copyWith(
-        status: ChatMessageStatus.pending,
-      );
-      _messages = _prepareMessages(updatedMessages);
+      final curIdx =
+          updatedMessages.indexWhere((m) => m.localId == message.localId);
+      if (curIdx != -1) {
+        updatedMessages[curIdx] = message.copyWith(
+          status: ChatMessageStatus.pending,
+        );
+        _messages = _prepareMessages(updatedMessages);
+      }
     });
 
     debugPrint(
@@ -2084,16 +2297,13 @@ final assetId = attachment.assetId.trim();
       await _service.sendTextMessage(
         localId: message.localId,
         conversationId: _chat.id,
-        // Same non-empty-text rule as the initial send (backend B-6):
-        // a voice retry falls back to the attachment file name when the
-        // in-memory text is empty. The original local_id is reused, so
-        // the server dedupes if the first send actually persisted.
         text: message.text?.trim().isNotEmpty == true
             ? message.text!
             : message.attachment?.fileName ?? '',
         assetId:
             assetId.isEmpty || assetId.startsWith('local_file:') ? null : assetId,
         repliedToSeqId: message.replyTo?.seqId,
+        durationMs: message.attachment?.duration?.inMilliseconds,
       );
     } catch (e) {
       if (!mounted) return;
@@ -2103,10 +2313,14 @@ final assetId = attachment.assetId.trim();
       if (e is ChatTransportException) {
         setState(() {
           final updatedMessages = List<ChatMessage>.from(_messages);
-          updatedMessages[index] = updatedMessages[index].copyWith(
-            status: ChatMessageStatus.pending,
-          );
-          _messages = _prepareMessages(updatedMessages);
+          final curIdx =
+              updatedMessages.indexWhere((m) => m.localId == message.localId);
+          if (curIdx != -1) {
+            updatedMessages[curIdx] = updatedMessages[curIdx].copyWith(
+              status: ChatMessageStatus.pending,
+            );
+            _messages = _prepareMessages(updatedMessages);
+          }
         });
         _showSnackBar(e.message);
         return;
@@ -2114,10 +2328,14 @@ final assetId = attachment.assetId.trim();
 
       setState(() {
         final updatedMessages = List<ChatMessage>.from(_messages);
-        updatedMessages[index] = updatedMessages[index].copyWith(
-          status: ChatMessageStatus.failed,
-        );
-        _messages = _prepareMessages(updatedMessages);
+        final curIdx =
+            updatedMessages.indexWhere((m) => m.localId == message.localId);
+        if (curIdx != -1) {
+          updatedMessages[curIdx] = updatedMessages[curIdx].copyWith(
+            status: ChatMessageStatus.failed,
+          );
+          _messages = _prepareMessages(updatedMessages);
+        }
       });
     }
   }

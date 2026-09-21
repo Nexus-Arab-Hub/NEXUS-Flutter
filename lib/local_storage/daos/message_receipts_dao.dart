@@ -35,24 +35,33 @@ class MessageReceiptsDao {
     }
 
     final db = await AppDatabase.instance.database;
+    final now = _now();
 
-    await db.rawInsert(
-      'INSERT OR IGNORE INTO message_receipts '
-      '(conversation_id, seq_id, user_id, delivered_at) '
-      'SELECT conversation_id, seq_id, ?, ? FROM messages '
-      'WHERE conversation_id = ? AND sender_id = ? '
-      'AND seq_id IS NOT NULL AND seq_id <= ?',
-      [memberId, _now(), conversationId, ownSenderId, upToSeqId],
-    );
+    await db.transaction((txn) async {
+      await txn.rawInsert(
+        'INSERT OR IGNORE INTO message_receipts '
+        '(conversation_id, seq_id, user_id, delivered_at) '
+        'SELECT conversation_id, seq_id, ?, ? FROM messages '
+        'WHERE conversation_id = ? AND sender_id = ? '
+        'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
+        [memberId, now, conversationId, ownSenderId, upToSeqId, 'DELETED'],
+      );
+      await txn.rawUpdate(
+        'UPDATE message_receipts SET delivered_at = ? '
+        'WHERE conversation_id = ? AND user_id = ? '
+        'AND seq_id <= ? AND delivered_at IS NULL',
+        [now, conversationId, memberId, upToSeqId],
+      );
+    });
   }
 
   /// Records that [memberId] has READ every message the current user sent up
-  /// Records that [memberId] has READ every message the current user sent up
   /// to and including [upToSeqId].
   ///
-  /// Brand-new rows are inserted with delivered_at = NULL (never fabricated from
-  /// a read receipt), and existing rows that previously only recorded delivery
-  /// have read_at updated — both inside ONE transaction.
+  /// Enforces the invariant: read_at != NULL => delivered_at != NULL.
+  /// Brand-new rows are inserted with delivered_at = now, read_at = now,
+  /// and existing rows have read_at and delivered_at updated — both inside
+  /// ONE transaction. Tombstones (status == 'DELETED') are never converted.
   Future<void> markReadByMember({
     required String conversationId,
     required int upToSeqId,
@@ -73,25 +82,25 @@ class MessageReceiptsDao {
       await txn.rawInsert(
         'INSERT OR IGNORE INTO message_receipts '
         '(conversation_id, seq_id, user_id, delivered_at, read_at) '
-        'SELECT conversation_id, seq_id, ?, NULL, ? FROM messages '
+        'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
         'WHERE conversation_id = ? AND sender_id = ? '
-        'AND seq_id IS NOT NULL AND seq_id <= ?',
-        [memberId, now, conversationId, ownSenderId, upToSeqId],
+        'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
+        [memberId, now, now, conversationId, ownSenderId, upToSeqId, 'DELETED'],
       );
       await txn.rawUpdate(
-        'UPDATE message_receipts SET read_at = ? '
+        'UPDATE message_receipts SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) '
         'WHERE conversation_id = ? AND user_id = ? '
-        'AND seq_id <= ? AND read_at IS NULL',
-        [now, conversationId, memberId, upToSeqId],
+        'AND seq_id <= ? AND (read_at IS NULL OR delivered_at IS NULL)',
+        [now, now, conversationId, memberId, upToSeqId],
       );
     });
   }
 
   /// Atomically:
   /// 1. Updates conversation_members.last_read_seq_id monotonically
-  /// 2. Records per-message read receipt in message_receipts (without fabricating delivered_at)
+  /// 2. Records per-message read receipt in message_receipts (enforcing read => delivered)
   /// 3. Computes canonical watermark from conversation_members
-  /// 4. Updates messages status to READ up to watermark
+  /// 4. Updates messages status to READ up to watermark (never touching DELETED rows)
   Future<int> applyMemberReadReceiptTransaction({
     required String conversationId,
     required String memberId,
@@ -118,22 +127,22 @@ class MessageReceiptsDao {
         whereArgs: [conversationId, memberId, seqId],
       );
 
-      // 2. Insert missing receipt rows (with delivered_at = NULL, read_at = now)
+      // 2. Insert missing receipt rows (read_at != null => delivered_at != null)
       await txn.rawInsert(
         'INSERT OR IGNORE INTO message_receipts '
         '(conversation_id, seq_id, user_id, delivered_at, read_at) '
-        'SELECT conversation_id, seq_id, ?, NULL, ? FROM messages '
+        'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
         'WHERE conversation_id = ? AND sender_id = ? '
-        'AND seq_id IS NOT NULL AND seq_id <= ?',
-        [memberId, now, conversationId, ownSenderId, seqId],
+        'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
+        [memberId, now, now, conversationId, ownSenderId, seqId, 'DELETED'],
       );
 
-      // 3. Update existing receipt rows that had read_at IS NULL (preserving delivered_at)
+      // 3. Update existing receipt rows ensuring both read_at and delivered_at are set
       await txn.rawUpdate(
-        'UPDATE message_receipts SET read_at = ? '
+        'UPDATE message_receipts SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) '
         'WHERE conversation_id = ? AND user_id = ? '
-        'AND seq_id <= ? AND read_at IS NULL',
-        [now, conversationId, memberId, seqId],
+        'AND seq_id <= ? AND (read_at IS NULL OR delivered_at IS NULL)',
+        [now, now, conversationId, memberId, seqId],
       );
 
       // 4. Calculate canonical watermark
@@ -153,7 +162,7 @@ class MessageReceiptsDao {
         );
         watermark = Sqflite.firstIntValue(watermarkRows) ?? 0;
 
-        // 5. Apply watermark to messages
+        // 5. Apply watermark to messages (never touching DELETED rows)
         if (watermark > 0) {
           await txn.rawUpdate(
             'UPDATE messages SET status = ?, updated_at = ? '
@@ -167,6 +176,52 @@ class MessageReceiptsDao {
     });
 
     return watermark;
+  }
+
+  /// Materializes read receipts from a peer's read cursor (e.g. from BATCH_PUSH
+  /// messages_reads or cursor sync frames) into concrete rows in message_receipts.
+  ///
+  /// CRITICAL INVARIANTS:
+  /// - [peerUserId]: The peer/member who advanced their read cursor (reader).
+  /// - [ownSenderId]: The current local authenticated user (author of outgoing messages).
+  /// - ONLY inserts/updates receipts for messages where `messages.sender_id == ownSenderId`.
+  ///   Peer-authored messages are NEVER touched or converted into receipts.
+  /// - Enforces `read_at != NULL => delivered_at != NULL`.
+  /// - Preserves tombstones (`messages.status != 'DELETED'`).
+  Future<void> translateReadCursorToReceiptsTx({
+    required DatabaseExecutor executor,
+    required String conversationId,
+    required String peerUserId,
+    required String ownSenderId,
+    required int lastReadSeqId,
+    String? timestamp,
+  }) async {
+    if (conversationId.trim().isEmpty ||
+        peerUserId.trim().isEmpty ||
+        ownSenderId.trim().isEmpty ||
+        lastReadSeqId <= 0) {
+      return;
+    }
+
+    final now = timestamp ?? _now();
+
+    // 1. Insert missing receipts for local user's messages up to peer's read cursor
+    await executor.rawInsert(
+      'INSERT OR IGNORE INTO message_receipts '
+      '(conversation_id, seq_id, user_id, delivered_at, read_at) '
+      'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
+      'WHERE conversation_id = ? AND sender_id = ? '
+      'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
+      [peerUserId, now, now, conversationId, ownSenderId, lastReadSeqId, 'DELETED'],
+    );
+
+    // 2. Update existing receipts where read_at was NULL (and ensure delivered_at is set)
+    await executor.rawUpdate(
+      'UPDATE message_receipts SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) '
+      'WHERE conversation_id = ? AND user_id = ? '
+      'AND seq_id <= ? AND (read_at IS NULL OR delivered_at IS NULL)',
+      [now, now, conversationId, peerUserId, lastReadSeqId],
+    );
   }
 
   /// Furthest acked seq per member for the current user's messages in this

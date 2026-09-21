@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../services/token_storage.dart';
 import 'tables.dart';
 
-/// Opens (and creates, on first run) the local chat database, and gives
-/// access to the on-disk folder where cached asset files are kept.
+/// Opens (and creates, on first run) the local account-scoped chat database,
+/// and gives access to the on-disk folder where cached asset files are kept.
 ///
 /// This class only knows how to open the database and run the schema.
 /// It does not know anything about REST, WebSocket, or the rest of the app.
@@ -17,21 +20,84 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._internal();
 
   Database? _db;
+  String? _currentUserId;
+  String? _openingUserId;
+  Completer<Database>? _openCompleter;
 
   Future<Database> get database async {
-    final existing = _db;
-    if (existing != null) return existing;
-    final opened = await _open();
-    _db = opened;
-    return opened;
+    final userId = await TokenStorage().getUserId();
+    if (userId == null || userId.trim().isEmpty) {
+      throw StateError(
+        'AppDatabase: Cannot access chat database without an authenticated user session.',
+      );
+    }
+
+    final targetId = userId.trim();
+
+    // 1. Return existing handle if already open for this user.
+    if (_db != null && _currentUserId == targetId && _db!.isOpen) {
+      return _db!;
+    }
+
+    // 2. If an open is already in-flight for this user, wait for it.
+    if (_openCompleter != null && _openingUserId == targetId) {
+      return _openCompleter!.future;
+    }
+
+    final completer = Completer<Database>();
+    _openCompleter = completer;
+    _openingUserId = targetId;
+
+    try {
+      // If a database is open for a different user, close it first.
+      if (_db != null) {
+        await _db!.close();
+        _db = null;
+        _currentUserId = null;
+      }
+
+      final opened = await _open(targetId);
+
+      // Guard against session change while opening.
+      if (_openingUserId != targetId) {
+        await opened.close();
+        throw StateError(
+          'AppDatabase: User session changed during database open.',
+        );
+      }
+
+      _db = opened;
+      _currentUserId = targetId;
+      completer.complete(opened);
+      return opened;
+    } catch (e, st) {
+      completer.completeError(e, st);
+      rethrow;
+    } finally {
+      if (identical(_openCompleter, completer)) {
+        _openCompleter = null;
+        _openingUserId = null;
+      }
+    }
   }
 
-  Future<Database> _open() async {
+  Future<Database> _open(String userId) async {
     final appDir = await getApplicationDocumentsDirectory();
-    final dbPath = join(appDir.path, 'nexus_chat.db');
+    final targetPath = join(appDir.path, 'nexus_chat_$userId.db');
+    final legacyPath = join(appDir.path, 'nexus_chat.db');
+
+    // One-time legacy database migration:
+    // If nexus_chat_$userId.db does not exist, but legacy nexus_chat.db exists,
+    // verify ownership before renaming.
+    final targetFile = File(targetPath);
+    final legacyFile = File(legacyPath);
+
+    if (!await targetFile.exists() && await legacyFile.exists()) {
+      await _migrateLegacyDatabaseIfOwned(legacyPath, targetPath, userId);
+    }
 
     return openDatabase(
-      dbPath,
+      targetPath,
       version: 4,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
@@ -67,6 +133,86 @@ class AppDatabase {
     );
   }
 
+  Future<void> _migrateLegacyDatabaseIfOwned(
+    String legacyPath,
+    String targetPath,
+    String userId,
+  ) async {
+    try {
+      var isOwner = false;
+      try {
+        final legacyDb = await openReadOnlyDatabase(legacyPath);
+        try {
+          // Check privacy_settings
+          final privacyRows = await legacyDb.query(
+            'privacy_settings',
+            columns: ['user_id'],
+            limit: 1,
+          );
+          if (privacyRows.isNotEmpty) {
+            final ownerId = privacyRows.first['user_id'] as String?;
+            if (ownerId == userId) {
+              isOwner = true;
+            }
+          }
+
+          // If privacy_settings was empty, check conversation_members cursors
+          if (!isOwner) {
+            final memberRows = await legacyDb.rawQuery(
+              'SELECT user_id FROM conversation_members '
+              'WHERE (last_read_seq_id > 0 OR last_synced_seq_id > 0) '
+              'LIMIT 1',
+            );
+            if (memberRows.isNotEmpty) {
+              final activeUserId = memberRows.first['user_id'] as String?;
+              if (activeUserId == userId) {
+                isOwner = true;
+              }
+            }
+          }
+        } finally {
+          await legacyDb.close();
+        }
+      } catch (e) {
+        debugPrint('AppDatabase: Legacy DB inspection error: $e');
+      }
+
+      if (isOwner) {
+        debugPrint(
+          'AppDatabase: Migrating legacy nexus_chat.db -> nexus_chat_$userId.db',
+        );
+        final legacyFile = File(legacyPath);
+        await legacyFile.rename(targetPath);
+
+        // Also rename or clean companion files if present
+        final journalFile = File('$legacyPath-journal');
+        if (await journalFile.exists()) {
+          try {
+            await journalFile.rename('$targetPath-journal');
+          } catch (_) {
+            await journalFile.delete().catchError((_) => journalFile);
+          }
+        }
+        final walFile = File('$legacyPath-wal');
+        if (await walFile.exists()) {
+          try {
+            await walFile.rename('$targetPath-wal');
+          } catch (_) {
+            await walFile.delete().catchError((_) => walFile);
+          }
+        }
+        final shmFile = File('$legacyPath-shm');
+        if (await shmFile.exists()) {
+          try {
+            await shmFile.delete().catchError((_) => shmFile);
+          } catch (_) {}
+        }
+      }
+    } catch (e) {
+      debugPrint('AppDatabase: Migration failed, will open fresh database: $e');
+    }
+  }
+
   /// Folder where downloaded asset files should be saved.
   /// Creates the folder if it does not exist yet.
   Future<Directory> assetsDirectory() async {
@@ -78,11 +224,57 @@ class AppDatabase {
     return dir;
   }
 
+  /// Wipes all local chat data in strict child-to-parent order for the
+  /// currently authenticated account.
+  ///
+  /// Foreign-key enforcement is already active on the connection via
+  /// [openDatabase]'s onConfigure callback. Tables are deleted in strict
+  /// dependency order to prevent constraint errors. After committing the DB
+  /// transaction, cached on-disk media directories are purged.
+  Future<void> clearAllData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('message_receipts');
+      await txn.delete('messages');
+      await txn.delete('conversation_members');
+      await txn.delete('conversations');
+      await txn.delete('workspace_asset_cache');
+      await txn.delete('asset_cache');
+      await txn.delete('users');
+      await txn.delete('privacy_settings');
+    });
+
+    try {
+      final appDir = await getApplicationDocumentsDirectory();
+      final assetsDir = Directory(join(appDir.path, 'assets'));
+      if (await assetsDir.exists()) {
+        final entries = assetsDir.listSync();
+        for (final entry in entries) {
+          try {
+            entry.deleteSync(recursive: true);
+          } catch (_) {}
+        }
+      }
+
+      final chatAssetsDir = Directory(join(appDir.path, 'chat_assets'));
+      if (await chatAssetsDir.exists()) {
+        final entries = chatAssetsDir.listSync();
+        for (final entry in entries) {
+          try {
+            entry.deleteSync(recursive: true);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> close() async {
+    _currentUserId = null;
+    _openingUserId = null;
     final db = _db;
-    if (db != null) {
+    _db = null;
+    if (db != null && db.isOpen) {
       await db.close();
-      _db = null;
     }
   }
 }

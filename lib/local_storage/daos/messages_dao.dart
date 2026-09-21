@@ -4,6 +4,7 @@ import '../../models/chat_models.dart';
 import '../app_database.dart';
 import '../models/message_row.dart';
 import 'asset_cache_dao.dart';
+import 'message_receipts_dao.dart';
 
 class MessagesDao {
   const MessagesDao();
@@ -60,6 +61,21 @@ class MessagesDao {
     return MessageRow.fromMap(rows.first);
   }
 
+  Future<MessageRow?> getMessageBySeqId(
+    String conversationId,
+    int seqId,
+  ) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'messages',
+      where: 'conversation_id = ? AND seq_id = ?',
+      whereArgs: [conversationId, seqId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return MessageRow.fromMap(rows.first);
+  }
+
   /// Allowed starting statuses: PENDING (normal path), SENT (idempotent
   /// duplicate SEND_ACK), and FAILED. FAILED is included so that a message
   /// wrongly marked FAILED by an unreliable SEND_ACK signal can still be
@@ -94,6 +110,15 @@ class MessagesDao {
       where: 'local_id = ? AND status IN (?, ?, ?)',
       whereArgs: [localId, 'PENDING', 'SENT', 'FAILED'],
     );
+
+    // If the message was optimistically deleted while in-flight, link seq_id
+    // while strictly preserving the terminal DELETED status.
+    await db.update(
+      'messages',
+      {'seq_id': seqId, 'updated_at': _now()},
+      where: 'local_id = ? AND seq_id IS NULL AND status = ?',
+      whereArgs: [localId, 'DELETED'],
+    );
   }
 
   /// Backfills seq_id for an own-message row only if it currently has
@@ -115,6 +140,15 @@ class MessagesDao {
       {'seq_id': seqId, 'status': 'SENT', 'updated_at': _now()},
       where: 'local_id = ? AND seq_id IS NULL AND status IN (?, ?)',
       whereArgs: [localId, 'PENDING', 'FAILED'],
+    );
+
+    // If the message was optimistically deleted, link seq_id while strictly
+    // preserving the terminal DELETED status.
+    await db.update(
+      'messages',
+      {'seq_id': seqId, 'updated_at': _now()},
+      where: 'local_id = ? AND seq_id IS NULL AND status = ?',
+      whereArgs: [localId, 'DELETED'],
     );
   }
 
@@ -157,13 +191,19 @@ class MessagesDao {
   }) async {
     final existing = await txn.query(
       'messages',
-      columns: ['status', 'seq_id'],
-      where: 'local_id = ?',
-      whereArgs: [message.localId],
+      columns: ['status', 'seq_id', 'local_id'],
+      where: message.seqId != null
+          ? 'local_id = ? OR (conversation_id = ? AND seq_id = ?)'
+          : 'local_id = ?',
+      whereArgs: message.seqId != null
+          ? [message.localId, message.conversationId, message.seqId]
+          : [message.localId],
       limit: 1,
     );
 
     if (existing.isNotEmpty) {
+      final targetLocalId =
+          existing.first['local_id'] as String? ?? message.localId;
       final currentStatus = existing.first['status'] as String? ?? 'SENT';
 
       if (currentStatus == 'DELETED') {
@@ -176,6 +216,7 @@ class MessagesDao {
         // optimistic local tombstone is reversed and full content restored.
         final map = message.toMap();
         map['status'] = 'SENT';
+        map['local_id'] = targetLocalId;
         // Keep the original first-seen local timestamp (the backend has no
         // message timestamps; the parsed value is only DateTime.now()).
         map.remove('created_at');
@@ -186,7 +227,7 @@ class MessagesDao {
           'messages',
           map,
           where: 'local_id = ?',
-          whereArgs: [message.localId],
+          whereArgs: [targetLocalId],
         );
         return;
       }
@@ -209,14 +250,14 @@ class MessagesDao {
             'updated_at': _now(),
           },
           where: 'local_id = ?',
-          whereArgs: [message.localId],
+          whereArgs: [targetLocalId],
         );
       } else if (existing.first['seq_id'] == null && message.seqId != null) {
         await txn.update(
           'messages',
           {'seq_id': message.seqId, 'updated_at': _now()},
           where: 'local_id = ?',
-          whereArgs: [message.localId],
+          whereArgs: [targetLocalId],
         );
       }
       return;
@@ -265,6 +306,26 @@ class MessagesDao {
     await db.update(
       'messages',
       {'duration_ms': durationMs},
+      where: 'local_id = ?',
+      whereArgs: [localId],
+    );
+  }
+
+  /// Updates the asset_id (and optional text) on an existing message row
+  /// after local file upload finishes and a server asset_id is assigned.
+  Future<void> updateMessageAssetId(
+    String localId,
+    String assetId, {
+    String? text,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      'messages',
+      {
+        'asset_id': assetId,
+        'text': ?text,
+        'updated_at': _now(),
+      },
       where: 'local_id = ?',
       whereArgs: [localId],
     );
@@ -394,13 +455,19 @@ class MessagesDao {
   }) async {
     final existing = await txn.query(
       'messages',
-      columns: ['status', 'seq_id'],
-      where: 'local_id = ?',
-      whereArgs: [message.localId],
+      columns: ['status', 'seq_id', 'local_id'],
+      where: message.seqId != null
+          ? 'local_id = ? OR (conversation_id = ? AND seq_id = ?)'
+          : 'local_id = ?',
+      whereArgs: message.seqId != null
+          ? [message.localId, message.conversationId, message.seqId]
+          : [message.localId],
       limit: 1,
     );
 
     if (existing.isNotEmpty) {
+      final targetLocalId =
+          existing.first['local_id'] as String? ?? message.localId;
       final rawStatus = existing.first['status'] as String?;
 
       if (rawStatus == 'DELETED') {
@@ -412,6 +479,7 @@ class MessagesDao {
         // DELETE_FAILED repair: restore full content from the server copy.
         final map = message.toMap();
         map['status'] = 'SENT';
+        map['local_id'] = targetLocalId;
         map.remove('created_at');
         if (map['duration_ms'] == null) {
           map.remove('duration_ms');
@@ -420,7 +488,7 @@ class MessagesDao {
           'messages',
           map,
           where: 'local_id = ?',
-          whereArgs: [message.localId],
+          whereArgs: [targetLocalId],
         );
         return;
       }
@@ -431,6 +499,7 @@ class MessagesDao {
 
       final map = message.toMap();
       map['status'] = merged.backendValue;
+      map['local_id'] = targetLocalId;
       // Server frames carry no message timestamps; a replayed/resynced row
       // would otherwise stamp created_at = DateTime.now() every time and
       // move previews/list ordering. The first local observation wins.
@@ -445,7 +514,7 @@ class MessagesDao {
         'messages',
         map,
         where: 'local_id = ?',
-        whereArgs: [message.localId],
+        whereArgs: [targetLocalId],
       );
       return;
     }
@@ -475,6 +544,7 @@ class MessagesDao {
     required List<MessageRow> ownMessages,
     required List<MessageRow> incomingMessages,
     required List<int> deletedSeqIds,
+    List<({String userId, int lastReadSeqId})> messagesReads = const [],
     int? newCursorSeqId,
     int? deliveredWatermark,
     int? readWatermark,
@@ -506,6 +576,28 @@ class MessagesDao {
         deletedAssetIds.addAll(
           await _tombstoneBySeqIdsTx(txn, conversationId, deletedSeqIds),
         );
+      }
+
+      if (messagesReads.isNotEmpty) {
+        const receiptsDao = MessageReceiptsDao();
+        for (final read in messagesReads) {
+          // 1. Advance cumulative read cursor in conversation_members
+          await txn.update(
+            'conversation_members',
+            {'last_read_seq_id': read.lastReadSeqId},
+            where:
+                'conversation_id = ? AND user_id = ? AND last_read_seq_id < ?',
+            whereArgs: [conversationId, read.userId, read.lastReadSeqId],
+          );
+          // 2. Materialize receipts ONLY for local user's messages (sender_id == currentUserId)
+          await receiptsDao.translateReadCursorToReceiptsTx(
+            executor: txn,
+            conversationId: conversationId,
+            peerUserId: read.userId,
+            ownSenderId: currentUserId,
+            lastReadSeqId: read.lastReadSeqId,
+          );
+        }
       }
 
       // Forward-only cursor (mirrors the backend's GREATEST() semantics).
@@ -555,15 +647,22 @@ class MessagesDao {
     return rows.map(MessageRow.fromMap).toList();
   }
 
-  /// All still-PENDING rows across every conversation, oldest first — the
-  /// reconnect outbox source (SEND_BATCH, contract §6.1/§14.6). Re-sending
-  /// these with their original local_ids is idempotent server-side
-  /// (message_processed:<local_id>, Redis record held 24h).
-  Future<List<MessageRow>> getAllPendingMessages() async {
+  /// All still-PENDING rows across every conversation for [senderId], oldest first — the
+  /// reconnect outbox source (SEND_BATCH, contract §6.1/§14.6). Excludes local_file:
+  /// attachment references that have not yet been uploaded to the server.
+  /// Fail-closed: missing/empty senderId returns an empty list.
+  Future<List<MessageRow>> getAllPendingMessages({
+    required String senderId,
+  }) async {
+    if (senderId.trim().isEmpty) {
+      return [];
+    }
     final db = await AppDatabase.instance.database;
     final rows = await db.query(
       'messages',
-      where: "status = 'PENDING'",
+      where:
+          "status = 'PENDING' AND sender_id = ? AND (asset_id IS NULL OR asset_id NOT LIKE 'local_file:%')",
+      whereArgs: [senderId.trim()],
       orderBy: 'created_at ASC',
     );
     return rows.map(MessageRow.fromMap).toList();
@@ -648,6 +747,8 @@ class MessagesDao {
       whereArgs: [conversationId, ...normalizedSeqIds],
     );
 
+    final now = _now();
+
     await txn.update(
       'messages',
       {
@@ -655,16 +756,55 @@ class MessagesDao {
         'asset_id': null,
         'reply_to_seq_id': null,
         'status': 'DELETED',
-        'updated_at': _now(),
+        'updated_at': now,
       },
       where: 'conversation_id = ? AND seq_id IN ($placeholders)',
       whereArgs: [conversationId, ...normalizedSeqIds],
     );
 
+    // If any deleted_seq_id does not exist locally yet (out-of-order delete
+    // arriving before the message itself), insert a stub tombstone so that
+    // subsequent sync/push upserts find status == 'DELETED' and drop the message.
+    for (final seqId in normalizedSeqIds) {
+      final existing = await txn.query(
+        'messages',
+        columns: ['local_id'],
+        where: 'conversation_id = ? AND seq_id = ?',
+        whereArgs: [conversationId, seqId],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        await txn.insert(
+          'messages',
+          {
+            'local_id': 'stub_del_${conversationId}_$seqId',
+            'conversation_id': conversationId,
+            'sender_id': '',
+            'seq_id': seqId,
+            'text': '',
+            'status': 'DELETED',
+            'created_at': now,
+            'updated_at': now,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    }
+
     return assetRows
         .map((row) => row['asset_id']?.toString() ?? '')
         .where((assetId) => assetId.trim().isNotEmpty)
         .toSet();
+  }
+
+  /// Restores a message from an optimistic deletion when DELETE_FAILED is received.
+  Future<void> restoreMessageFromDelete(MessageRow originalMessage) async {
+    final db = await AppDatabase.instance.database;
+    await db.insert(
+      'messages',
+      originalMessage.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   /// Hard-deletes a local row by local_id.

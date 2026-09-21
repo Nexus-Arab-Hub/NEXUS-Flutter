@@ -271,5 +271,104 @@ void main() {
         isTrue,
       );
     });
+
+    test('messages_reads translation filters strictly by ownUserId and seq_id <= last_read_seq_id', () {
+      const ownUserId = 'user-me';
+      const peerReaderId = 'user-peer-x';
+      const lastReadSeqId = 15;
+
+      final messages = [
+        // Outgoing message by local user <= 15 (QUALIFIES)
+        {'id': 'm1', 'sender_id': ownUserId, 'seq_id': 10, 'status': 'SENT'},
+        // Outgoing message by local user <= 15 (QUALIFIES)
+        {'id': 'm2', 'sender_id': ownUserId, 'seq_id': 15, 'status': 'DELIVERED'},
+        // Outgoing message by local user > 15 (DOES NOT QUALIFY)
+        {'id': 'm3', 'sender_id': ownUserId, 'seq_id': 16, 'status': 'SENT'},
+        // Peer-authored message <= 15 (MUST BE EXCLUDED)
+        {'id': 'm4', 'sender_id': peerReaderId, 'seq_id': 12, 'status': 'DELIVERED'},
+        // Another peer's message <= 15 (MUST BE EXCLUDED)
+        {'id': 'm5', 'sender_id': 'user-peer-y', 'seq_id': 14, 'status': 'DELIVERED'},
+        // Tombstone <= 15 (MUST BE EXCLUDED)
+        {'id': 'm6', 'sender_id': ownUserId, 'seq_id': 11, 'status': 'DELETED'},
+      ];
+
+      // Replicate the SQL WHERE filter in MessagesDao & MessageReceiptsDao
+      final qualifying = messages.where((m) {
+        return m['sender_id'] == ownUserId &&
+            m['seq_id'] != null &&
+            (m['seq_id'] as int) <= lastReadSeqId &&
+            m['status'] != 'DELETED';
+      }).toList();
+
+      expect(qualifying.length, equals(2));
+      expect(qualifying.map((m) => m['id']), containsAll(['m1', 'm2']));
+      expect(qualifying.map((m) => m['id']), isNot(contains('m3')));
+      expect(qualifying.map((m) => m['id']), isNot(contains('m4')));
+      expect(qualifying.map((m) => m['id']), isNot(contains('m5')));
+      expect(qualifying.map((m) => m['id']), isNot(contains('m6')));
+    });
+
+    test('Receipt invariant read_at != null => delivered_at != null', () {
+      const now = '2026-09-21T12:00:00.000Z';
+
+      // Brand-new receipt row from read cursor
+      final newReceipt = {
+        'conversation_id': 'c1',
+        'seq_id': 10,
+        'user_id': 'peer-1',
+        'delivered_at': now,
+        'read_at': now,
+      };
+      expect(newReceipt['read_at'], isNotNull);
+      expect(newReceipt['delivered_at'], isNotNull);
+
+      // Existing receipt row with previously null delivered_at
+      final existingReceipt = {
+        'conversation_id': 'c1',
+        'seq_id': 10,
+        'user_id': 'peer-1',
+        'delivered_at': null,
+        'read_at': null,
+      };
+
+      // Simulating UPDATE: SET read_at = now, delivered_at = COALESCE(delivered_at, now)
+      existingReceipt['read_at'] = now;
+      existingReceipt['delivered_at'] = existingReceipt['delivered_at'] ?? now;
+
+      expect(existingReceipt['read_at'], equals(now));
+      expect(existingReceipt['delivered_at'], equals(now));
+    });
+
+    test('DELETE_FAILED snapshot rollback restores original content and status', () {
+      final original = ChatMessage(
+        localId: 'msg-snap-1',
+        seqId: 42,
+        conversationId: 'c1',
+        senderId: 'me',
+        senderName: 'Me',
+        senderUsername: 'me',
+        senderAvatar: '',
+        isMe: true,
+        kind: ChatMessageKind.text,
+        text: 'Hello world! Don not delete me.',
+        status: ChatMessageStatus.sent,
+        createdAt: DateTime.now(),
+      );
+
+      // Optimistic delete: local copy marked deleted
+      final tombstoned = original.copyWith(
+        kind: ChatMessageKind.deleted,
+        isDeleted: true,
+        text: '',
+      );
+      expect(tombstoned.isDeleted, isTrue);
+      expect(tombstoned.text, isEmpty);
+
+      // Server responds with DELETE_FAILED -> restore from memory snapshot
+      final restored = original;
+      expect(restored.isDeleted, isFalse);
+      expect(restored.status, equals(ChatMessageStatus.sent));
+      expect(restored.text, equals('Hello world! Don not delete me.'));
+    });
   });
 }

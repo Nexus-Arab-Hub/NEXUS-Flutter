@@ -70,9 +70,7 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
   void initState() {
     super.initState();
     CurrentUserAvatarStore.ensureLoaded();
-    PrivacySettingsStore.ensureLoaded();
     CurrentUserAvatarStore.photo.addListener(_onChange);
-    PrivacySettingsStore.notifier.addListener(_onChange);
   }
 
   void _onChange() {
@@ -82,7 +80,6 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
   @override
   void dispose() {
     CurrentUserAvatarStore.photo.removeListener(_onChange);
-    PrivacySettingsStore.notifier.removeListener(_onChange);
     super.dispose();
   }
 
@@ -99,7 +96,6 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
   Widget build(BuildContext context) {
     final bytes = CurrentUserAvatarStore.photo.value;
     final size = widget.radius * 2;
-    final isAvatarHidden = PrivacySettingsStore.isAvatarNobody;
 
     return ClipOval(
       child: Material(
@@ -109,7 +105,7 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
           child: SizedBox(
             width: size,
             height: size,
-            child: (bytes != null && bytes.isNotEmpty && !isAvatarHidden)
+            child: (bytes != null && bytes.isNotEmpty)
                 ? Image.memory(
                     bytes,
                     fit: BoxFit.cover,

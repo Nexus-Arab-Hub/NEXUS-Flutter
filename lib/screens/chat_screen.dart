@@ -18,7 +18,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final ChatService _service = ChatService();
+  final ChatService _service = ChatService.shared;
   late Future<ChatData> _chatDataFuture;
   final Map<String, Uint8List> _photos = {};
 
@@ -42,7 +42,6 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     _frameSubscription?.cancel();
     _searchController.dispose();
-    _service.dispose();
     super.dispose();
   }
 
@@ -72,6 +71,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _liveConversations = List<ChatConversation>.from(data.conversations);
       _publishUnreadIndicator();
       _prefetchPhotos(data.conversations);
+      unawaited(_service.syncActiveConversations());
       return data;
     } catch (e) {
       if (cached.isNotEmpty) {
@@ -102,6 +102,16 @@ class _ChatScreenState extends State<ChatScreen> {
         break;
       case 'MESSAGE_DELETED':
         unawaited(_handleMessageDeletedPreview(frame));
+        break;
+      case 'CONVERSATION_SYNCED':
+        final convId = (frame['conversation_id'] ??
+                frame['conversationId'] ??
+                _service.framePayload(frame)['conversation_id'] ??
+                '')
+            .toString();
+        if (convId.isNotEmpty) {
+          unawaited(_refreshSingleConversationPreview(convId));
+        }
         break;
       case 'CONVERSATION_DELETED':
       case 'CONVERSATION_UPDATED':

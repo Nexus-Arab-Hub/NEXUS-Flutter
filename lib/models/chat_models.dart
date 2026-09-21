@@ -1178,6 +1178,20 @@ class ChatMessage {
     Map<String, String> names = const {},
   }) {
     final attachmentId = row.assetId ?? '';
+    final ChatUploadState uploadState;
+    if (attachmentId.startsWith('local_file:')) {
+      final normStatus = row.status.toUpperCase();
+      if (normStatus == 'PENDING') {
+        uploadState = ChatUploadState.uploading;
+      } else if (normStatus == 'FAILED') {
+        uploadState = ChatUploadState.failed;
+      } else {
+        uploadState = ChatUploadState.uploaded;
+      }
+    } else {
+      uploadState = ChatUploadState.uploaded;
+    }
+
     final attachment = attachmentId.isEmpty
         ? null
         : ChatAttachment(
@@ -1185,7 +1199,7 @@ class ChatMessage {
             fileName: attachmentId,
             mimeType: '',
             sizeBytes: 0,
-            uploadState: ChatUploadState.uploaded,
+            uploadState: uploadState,
             duration: row.durationMs == null
                 ? null
                 : Duration(milliseconds: row.durationMs!),

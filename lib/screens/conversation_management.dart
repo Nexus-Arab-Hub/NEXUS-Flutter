@@ -34,7 +34,7 @@ class _ConversationManagementScreenState
   static const Color _mutedTextColor = Color(0xFF5D656B);
   static const Color _dangerColor = Color(0xFF7D0418);
 
-  final ChatService _service = ChatService();
+  final ChatService _service = ChatService.shared;
 
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
@@ -170,7 +170,6 @@ class _ConversationManagementScreenState
     _titleController.dispose();
     _descriptionController.dispose();
     _addMemberController.dispose();
-    _service.dispose();
     super.dispose();
   }
 
@@ -567,7 +566,6 @@ class _ConversationManagementScreenState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _ConversationInformationSection(
-            conversationId: _conversationId,
             titleController: _titleController,
             descriptionController: _descriptionController,
             canUpdate: _canUpdateInfo,
@@ -1071,7 +1069,6 @@ class _DirectActionsSection extends StatelessWidget {
 }
 
 class _ConversationInformationSection extends StatelessWidget {
-  final String conversationId;
   final TextEditingController titleController;
   final TextEditingController descriptionController;
   final bool canUpdate;
@@ -1079,7 +1076,6 @@ class _ConversationInformationSection extends StatelessWidget {
   final VoidCallback onUpdate;
 
   const _ConversationInformationSection({
-    required this.conversationId,
     required this.titleController,
     required this.descriptionController,
     required this.canUpdate,
@@ -1093,39 +1089,20 @@ class _ConversationInformationSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          const Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.forum_outlined,
                 color: kChatAccentColor,
                 size: 18,
               ),
-              const SizedBox(width: 5),
-              const Text(
+              SizedBox(width: 5),
+              Text(
                 'Conversation Information',
                 style: TextStyle(
                   color: Color(0xFF171A1C),
                   fontSize: 14,
                   fontWeight: FontWeight.w800,
-                ),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE9E9EC),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'ID: $conversationId',
-                  style: const TextStyle(
-                    color: Color(0xFF5D656B),
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                  ),
                 ),
               ),
             ],

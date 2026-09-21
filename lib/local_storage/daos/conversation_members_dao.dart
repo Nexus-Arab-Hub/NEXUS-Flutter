@@ -175,9 +175,12 @@ Future<void> updateLastReadSeqId(String conversationId, String userId, int seqId
 }
 
 /// Mirrors the backend's GREATEST() semantics: the sync cursor only ever
-/// moves forward. Without the guard, a sync started with an explicit
-/// lastSeqId below the stored cursor (or an out-of-order page) would move
-/// the watermark backwards and re-fetch / re-count already-synced messages.
+/// moves forward.
+///
+/// CRITICAL INVARIANT:
+/// [userId] MUST ALWAYS be the local authenticated user. Peer members'
+/// last_synced_seq_id is never tracked, stored, or used for peer delivery.
+/// Peer delivery is exclusively derived from `message_receipts.delivered_at`.
 Future<void> updateLastSyncedSeqId(String conversationId, String userId, int seqId) async {
   final db = await AppDatabase.instance.database;
   await db.update(
