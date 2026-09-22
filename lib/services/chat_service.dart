@@ -19,6 +19,8 @@ import '../local_storage/models/message_row.dart';
 import '../local_storage/models/user_row.dart';
 import '../models/chat_models.dart';
 import '../models/workspace_model.dart';
+import 'package:path_provider/path_provider.dart';
+
 import 'auth_service.dart';
 import 'token_storage.dart';
 import 'workspace_service.dart';
@@ -1054,6 +1056,176 @@ class ChatService {
 
   Future<Uint8List> fetchPresignedBytes(String url) {
     return _workspace.fetchPresignedBytes(url);
+  }
+
+  /// Downloads an attachment via presigned URL if not already cached, saves
+  /// it to the local app documents directory under chat_assets, records it
+  /// in AssetCacheDao, and returns the local File.
+  Future<File> downloadAndCacheAttachmentFile({
+    required String conversationId,
+    required String assetId,
+    required int seqId,
+    String? fallbackFileName,
+    String? fallbackMimeType,
+  }) async {
+    final cleanAssetId = assetId.trim();
+    if (cleanAssetId.isEmpty || cleanAssetId.startsWith('local_file:')) {
+      throw ChatServiceException('Attachment is not available on the server.');
+    }
+
+    // 1. Return immediately if already cached on disk
+    final cached = await _assetCacheDao.getAssetCache(cleanAssetId);
+    if (cached?.localPath != null && cached!.localPath!.trim().isNotEmpty) {
+      final existingFile = File(cached.localPath!);
+      if (await existingFile.exists() && await existingFile.length() > 0) {
+        return existingFile;
+      }
+    }
+
+    // 2. Fetch presigned download information from API
+    final info = await downloadConversationAsset(
+      conversationId: conversationId,
+      assetId: cleanAssetId,
+      seqId: seqId,
+    );
+
+    // 3. Fetch bytes from storage
+    final bytes = await fetchPresignedBytes(info.url);
+    if (bytes.isEmpty) {
+      throw ChatServiceException('Downloaded file is empty.');
+    }
+
+    // 4. Ensure local storage directory exists
+    final dir = await getApplicationDocumentsDirectory();
+    final assetDir = Directory('${dir.path}/chat_assets');
+    if (!await assetDir.exists()) {
+      await assetDir.create(recursive: true);
+    }
+
+    final resolvedName = info.fileName.trim().isNotEmpty
+        ? info.fileName.trim()
+        : (fallbackFileName != null && fallbackFileName.trim().isNotEmpty)
+            ? fallbackFileName.trim()
+            : cleanAssetId;
+
+    final resolvedMime = info.fileType.trim().isNotEmpty
+        ? info.fileType.trim()
+        : (fallbackMimeType != null && fallbackMimeType.trim().isNotEmpty)
+            ? fallbackMimeType.trim()
+            : '';
+
+    final resolvedSize = info.sizeBytes > 0 ? info.sizeBytes : bytes.length;
+
+    final safeName = _safeStoredFileName(
+      assetId: cleanAssetId,
+      fileName: resolvedName,
+      mimeType: resolvedMime,
+    );
+
+    final file = File('${assetDir.path}/$safeName');
+    await file.writeAsBytes(bytes, flush: true);
+
+    await _assetCacheDao.upsertAssetMetadata(
+      AssetCacheRow(
+        assetId: cleanAssetId,
+        fileName: resolvedName,
+        mimeType: resolvedMime.isNotEmpty ? resolvedMime : null,
+        sizeBytes: resolvedSize,
+        fetchedAt: DateTime.now().toUtc().toIso8601String(),
+      ),
+    );
+
+    await _assetCacheDao.markDownloaded(cleanAssetId, file.path);
+    return file;
+  }
+
+  /// Returns the cached file on disk for [assetId] if available and non-empty.
+  Future<File?> getCachedAttachmentFile(String assetId) async {
+    final cleanAssetId = assetId.trim();
+    if (cleanAssetId.isEmpty || cleanAssetId.startsWith('local_file:')) {
+      return null;
+    }
+    try {
+      final cached = await _assetCacheDao.getAssetCache(cleanAssetId);
+      if (cached?.localPath != null && cached!.localPath!.trim().isNotEmpty) {
+        final file = File(cached.localPath!);
+        if (await file.exists() && await file.length() > 0) {
+          return file;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  String _safeStoredFileName({
+    required String assetId,
+    required String fileName,
+    required String mimeType,
+  }) {
+    final cleanAssetId = assetId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+
+    var cleanName = fileName.trim();
+    if (cleanName.isEmpty || cleanName == assetId) {
+      cleanName = cleanAssetId;
+    }
+
+    cleanName = cleanName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+
+    final hasExtension =
+        cleanName.contains('.') && !cleanName.trim().endsWith('.');
+
+    if (!hasExtension) {
+      final ext = _extensionForMime(mimeType);
+      if (ext.isNotEmpty) {
+        cleanName = '$cleanName.$ext';
+      }
+    }
+
+    if (cleanName.startsWith(cleanAssetId)) {
+      return cleanName;
+    }
+
+    return '${cleanAssetId}_$cleanName';
+  }
+
+  String _extensionForMime(String mimeType) {
+    final mime = mimeType.toLowerCase().trim();
+
+    switch (mime) {
+      case 'image/jpeg':
+        return 'jpg';
+      case 'image/png':
+        return 'png';
+      case 'image/gif':
+        return 'gif';
+      case 'image/webp':
+        return 'webp';
+      case 'application/pdf':
+        return 'pdf';
+      case 'audio/mp4':
+      case 'audio/m4a':
+      case 'audio/x-m4a':
+        return 'm4a';
+      case 'audio/mpeg':
+        return 'mp3';
+      case 'audio/wav':
+      case 'audio/x-wav':
+        return 'wav';
+      case 'audio/ogg':
+        return 'ogg';
+      case 'audio/opus':
+        return 'opus';
+      case 'audio/aac':
+        return 'aac';
+      case 'audio/flac':
+        return 'flac';
+      case 'video/mp4':
+        return 'mp4';
+      case 'video/quicktime':
+        return 'mov';
+      default:
+        return '';
+    }
   }
 
   // ============================================================

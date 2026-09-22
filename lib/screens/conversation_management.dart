@@ -6,6 +6,7 @@ import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/user_service.dart';
 import '../widgets/current_user_avatar.dart';
+import 'conversation_media_screen.dart';
 
 class ConversationManagementScreen extends StatefulWidget {
   final ChatConversation chat;
@@ -50,6 +51,7 @@ class _ConversationManagementScreenState
   bool _isAddingMember = false;
   bool _isDeleting = false;
   bool _isLoading = true;
+  int _mediaCount = 0;
 
   bool get _isGroup => _chat.type == ChatType.group;
 
@@ -199,6 +201,7 @@ class _ConversationManagementScreenState
       });
 
       _loadPhotos();
+      _loadMediaCount();
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -216,6 +219,31 @@ class _ConversationManagementScreenState
       if (!mounted || bytes == null || bytes.isEmpty) continue;
       setState(() => _photos[member.userId] = bytes);
     }
+  }
+
+  Future<void> _loadMediaCount() async {
+    try {
+      final messages = await _service.loadCachedMessages(_conversationId);
+      final count = _calculateMediaCount(messages);
+      if (mounted) setState(() => _mediaCount = count);
+    } catch (_) {}
+  }
+
+  int _calculateMediaCount(List<ChatMessage> messages) {
+    var count = 0;
+    final urlRegex =
+        RegExp(r'((https?:\/\/)|(www\.))[^\s]+', caseSensitive: false);
+    for (final m in messages) {
+      if (m.isDeleted || m.kind == ChatMessageKind.deleted) continue;
+      if (m.attachment != null && m.attachment!.assetId.trim().isNotEmpty) {
+        count++;
+      }
+      final text = m.text?.trim() ?? '';
+      if (text.isNotEmpty) {
+        count += urlRegex.allMatches(text).length;
+      }
+    }
+    return count;
   }
 
   bool _canRemoveMember(ChatMember member) {
@@ -471,9 +499,15 @@ class _ConversationManagementScreenState
   }
 
   void _openMediaDocs() {
-    _showSnackBar(
-      'Chat messages support asset_id attachments, but a shared-media listing endpoint is not documented yet.',
-    );
+    Navigator.of(context)
+        .push(
+      MaterialPageRoute(
+        builder: (context) => ConversationMediaScreen(chat: _chat),
+      ),
+    )
+        .then((_) {
+      if (mounted) _loadMediaCount();
+    });
   }
 
   void _showRoleInfo() {
@@ -574,7 +608,7 @@ class _ConversationManagementScreenState
           ),
           const SizedBox(height: 18),
           _MediaLinksDocsSection(
-            count: 1,
+            count: _mediaCount,
             onTap: _openMediaDocs,
           ),
           const SizedBox(height: 18),
@@ -622,6 +656,7 @@ class _ConversationManagementScreenState
           ),
           const SizedBox(height: 18),
           _DirectSharedMediaSection(
+            count: _mediaCount,
             onTap: _openMediaDocs,
           ),
           const SizedBox(height: 18),
@@ -882,9 +917,11 @@ class _DirectInfoRow extends StatelessWidget {
 }
 
 class _DirectSharedMediaSection extends StatelessWidget {
+  final int count;
   final VoidCallback onTap;
 
   const _DirectSharedMediaSection({
+    required this.count,
     required this.onTap,
   });
 
@@ -898,66 +935,39 @@ class _DirectSharedMediaSection extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(11),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-            child: Column(
+          child: Container(
+            height: 58,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.collections_bookmark_outlined,
-                      color: Color(0xFF334047),
-                      size: 18,
-                    ),
-                    const SizedBox(width: 7),
-                    const Text(
-                      'Media, links and docs',
-                      style: TextStyle(
-                        color: Color(0xFF171A1C),
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE8E8EB),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Text(
-                        'Not available',
-                        style: TextStyle(
-                          color: Color(0xFF5D656B),
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Icon(
-                      Icons.chevron_right_rounded,
-                      color: Color(0xFF5D656B),
-                      size: 19,
-                    ),
-                  ],
+                const Icon(
+                  Icons.collections_bookmark_outlined,
+                  color: Color(0xFF334047),
+                  size: 17,
                 ),
-                const SizedBox(height: 12),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Chat messages can reference files through asset_id. '
-                    'A dedicated shared-media listing endpoint is not documented yet, so no fake media items are shown here.',
-                    style: TextStyle(
-                      color: Color(0xFF5D656B),
-                      fontSize: 11.5,
-                      height: 1.35,
-                      fontWeight: FontWeight.w500,
-                    ),
+                const SizedBox(width: 5),
+                const Text(
+                  'Media, links and docs',
+                  style: TextStyle(
+                    color: Color(0xFF171A1C),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
                   ),
+                ),
+                const Spacer(),
+                Text(
+                  '$count',
+                  style: const TextStyle(
+                    color: Color(0xFF5D656B),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: Color(0xFF5D656B),
+                  size: 19,
                 ),
               ],
             ),
