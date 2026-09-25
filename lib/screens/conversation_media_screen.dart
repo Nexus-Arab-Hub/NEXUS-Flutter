@@ -199,6 +199,29 @@ String _extensionOf(String fileName) {
   return ext;
 }
 
+bool _isAudioOrVoice(ChatMessage message, ChatAttachment attachment) {
+  if (message.kind == ChatMessageKind.voice) return true;
+
+  final mime = attachment.mimeType.trim().toLowerCase();
+  if (mime.startsWith('audio/') || mime.contains('voice')) return true;
+
+  var ext = _extensionOf(attachment.fileName);
+  if (ext.isEmpty && message.text != null) {
+    ext = _extensionOf(message.text!);
+  }
+
+  return const {
+    'm4a',
+    'mp3',
+    'wav',
+    'aac',
+    'ogg',
+    'opus',
+    'flac',
+    'amr',
+  }.contains(ext);
+}
+
 class ConversationMediaScreen extends StatefulWidget {
   final ChatConversation chat;
 
@@ -302,18 +325,20 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
 
       final attachment = message.attachment;
       if (attachment != null && attachment.assetId.trim().isNotEmpty) {
-        final mediaItem = ConversationMediaItem(
-          message: message,
-          attachment: attachment,
-        );
-
-        if (mediaItem.isImage || mediaItem.isVideo) {
-          media.add(mediaItem);
-        } else {
-          docs.add(ConversationDocItem(
+        if (!_isAudioOrVoice(message, attachment)) {
+          final mediaItem = ConversationMediaItem(
             message: message,
             attachment: attachment,
-          ));
+          );
+
+          if (mediaItem.isImage || mediaItem.isVideo) {
+            media.add(mediaItem);
+          } else {
+            docs.add(ConversationDocItem(
+              message: message,
+              attachment: attachment,
+            ));
+          }
         }
       }
 

@@ -2171,6 +2171,7 @@ class ChatService {
               'local_id': row.localId,
               'conversation_id': row.conversationId,
               'text': row.text ?? '',
+              'created_at': row.createdAt,
               if (row.assetId != null &&
                   row.assetId!.trim().isNotEmpty &&
                   !row.assetId!.trim().startsWith('local_file:'))
@@ -2416,6 +2417,7 @@ class ChatService {
           } else {
             await _messagesDao.upsertIncomingMessage(
               msg.copyWith(status: ChatMessageStatus.delivered).toRow(),
+              hasAuthoritativeCreatedAt: msg.hasAuthoritativeCreatedAt,
             );
             _setUnreadIndicator(true);
           }
@@ -2977,6 +2979,7 @@ class ChatService {
         'local_id': localId,
         'conversation_id': conversationId,
         'text': safeText,
+        'created_at': pendingRow.createdAt,
       };
 
       if (assetId != null &&
@@ -3245,6 +3248,7 @@ class ChatService {
         final pageItems = <ChatMessage>[];
         final ownRows = <MessageRow>[];
         final incomingRows = <MessageRow>[];
+        final authoritativeIncomingLocalIds = <String>{};
 
         for (final item in list.whereType<Map>()) {
           final incoming = messageFromWs(
@@ -3257,9 +3261,12 @@ class ChatService {
           if (incoming.isMe) {
             ownRows.add(incoming.toRow());
           } else {
-            incomingRows.add(
-              incoming.copyWith(status: ChatMessageStatus.delivered).toRow(),
-            );
+            final row =
+                incoming.copyWith(status: ChatMessageStatus.delivered).toRow();
+            incomingRows.add(row);
+            if (incoming.hasAuthoritativeCreatedAt) {
+              authoritativeIncomingLocalIds.add(row.localId);
+            }
           }
         }
 
@@ -3326,6 +3333,7 @@ class ChatService {
           deliveredWatermark: await getDeliveredWatermark(conversationId),
           readWatermark: await getReadWatermark(conversationId),
           revivableDeletedSeqIds: _revivableSeqIdsFor(conversationId),
+          authoritativeCreatedAtLocalIds: authoritativeIncomingLocalIds,
         );
 
         if (_disposed) return const [];

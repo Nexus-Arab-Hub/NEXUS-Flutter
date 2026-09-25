@@ -437,6 +437,7 @@ class MessagesDao {
   Future<void> upsertIncomingMessage(
     MessageRow message, {
     Set<int> revivableDeletedSeqIds = const {},
+    bool hasAuthoritativeCreatedAt = false,
   }) async {
     final db = await AppDatabase.instance.database;
     await db.transaction((txn) async {
@@ -444,6 +445,7 @@ class MessagesDao {
         txn,
         message,
         revivableDeletedSeqIds: revivableDeletedSeqIds,
+        hasAuthoritativeCreatedAt: hasAuthoritativeCreatedAt,
       );
     });
   }
@@ -452,6 +454,7 @@ class MessagesDao {
     Transaction txn,
     MessageRow message, {
     Set<int> revivableDeletedSeqIds = const {},
+    bool hasAuthoritativeCreatedAt = false,
   }) async {
     final existing = await txn.query(
       'messages',
@@ -480,7 +483,9 @@ class MessagesDao {
         final map = message.toMap();
         map['status'] = 'SENT';
         map['local_id'] = targetLocalId;
-        map.remove('created_at');
+        if (!hasAuthoritativeCreatedAt) {
+          map.remove('created_at');
+        }
         if (map['duration_ms'] == null) {
           map.remove('duration_ms');
         }
@@ -500,10 +505,14 @@ class MessagesDao {
       final map = message.toMap();
       map['status'] = merged.backendValue;
       map['local_id'] = targetLocalId;
-      // Server frames carry no message timestamps; a replayed/resynced row
-      // would otherwise stamp created_at = DateTime.now() every time and
-      // move previews/list ordering. The first local observation wins.
-      map.remove('created_at');
+      if (!hasAuthoritativeCreatedAt) {
+        // Fallback: when server frame carries no valid timestamp,
+        // keep the existing first-seen local observation.
+        map.remove('created_at');
+      }
+      if (map['seq_id'] == null && existing.first['seq_id'] != null) {
+        map['seq_id'] = existing.first['seq_id'];
+      }
       // Server-synced rows carry no duration (the backend contract has no
       // such field) — a BATCH_PUSH replay must never overwrite a locally
       // persisted/computed duration with NULL.
@@ -549,6 +558,7 @@ class MessagesDao {
     int? deliveredWatermark,
     int? readWatermark,
     Set<int> revivableDeletedSeqIds = const {},
+    Set<String> authoritativeCreatedAtLocalIds = const {},
   }) async {
     final db = await AppDatabase.instance.database;
     final deletedAssetIds = <String>{};
@@ -569,6 +579,8 @@ class MessagesDao {
           txn,
           message,
           revivableDeletedSeqIds: revivableDeletedSeqIds,
+          hasAuthoritativeCreatedAt:
+              authoritativeCreatedAtLocalIds.contains(message.localId),
         );
       }
 

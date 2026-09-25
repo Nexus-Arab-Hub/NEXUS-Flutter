@@ -221,8 +221,8 @@ class _ChatScreenState extends State<ChatScreen> {
       }
 
       final preview = ChatMessage.fromRow(row, currentUserId: '').previewText;
-      final timestamp = parseServerDateTime(row.updatedAt) ??
-          parseServerDateTime(row.createdAt) ??
+      final timestamp = parseServerDateTime(row.createdAt) ??
+          parseServerDateTime(row.updatedAt) ??
           list[index].timestamp;
 
       list[index] = list[index].copyWith(

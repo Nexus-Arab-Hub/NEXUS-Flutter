@@ -71,6 +71,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   /// backend returns the asset_id.
   final Map<String, Uint8List> _inlineImageBytes = {};
 
+  /// Asset IDs currently being downloaded by [_preloadVoiceAttachments]
+  /// to guard against duplicate concurrent downloads.
+  final Set<String> _preloadingVoiceAssetIds = {};
+
   bool _isLoading = true;
   String? _errorMessage;
 
@@ -196,6 +200,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
         _loadSenderPhotos(hydratedCached);
         _preloadInlineImages(hydratedCached, allowDownload: false);
+        _preloadVoiceAttachments(hydratedCached, allowDownload: false);
         _scrollToBottom();
       }
 
@@ -226,6 +231,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
       _loadSenderPhotos(hydratedMessages);
       _preloadInlineImages(hydratedMessages, allowDownload: true);
+      _preloadVoiceAttachments(hydratedMessages, allowDownload: true);
       _ackLatestRead();
       _scrollToBottom();
     } catch (e) {
@@ -437,8 +443,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       attachment = attachment.copyWith(fileName: textFallback);
     }
 
+    AssetCacheRow? cached;
     try {
-      final cached = await _service.assetCacheDao.getAssetCache(assetId);
+      cached = await _service.assetCacheDao.getAssetCache(assetId);
       if (cached != null) {
         attachment = _mergeCachedAssetMetadata(attachment, cached);
       }
@@ -452,7 +459,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         attachment.fileName.trim() == assetId ||
         attachment.sizeBytes <= 0;
 
-// REPLACE WITH THIS:
     final metadataSeqId = message.seqId;
 
     if (stillMissingMetadata &&
@@ -462,7 +468,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         final info = await _service.downloadConversationAsset(
           conversationId: message.conversationId,
           assetId: assetId,
-          seqId: metadataSeqId,        // now a promoted, non-null local int
+          seqId: metadataSeqId,
         );
 
         final resolvedName = info.fileName.trim().isNotEmpty
@@ -483,6 +489,32 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         await _cacheAttachmentMetadata(attachment);
       } catch (e) {
         debugPrint('CHAT_DIAG: attachment metadata resolve failed: $e');
+      }
+    }
+
+    if (attachment.duration == null &&
+        (message.kind == ChatMessageKind.voice ||
+            _attachmentLooksAudio(attachment))) {
+      final localPath = cached?.localPath;
+      if (localPath != null && localPath.trim().isNotEmpty) {
+        final file = File(localPath);
+        if (await file.exists() && await file.length() > 0) {
+          try {
+            final bytes = await file.readAsBytes();
+            final computed = parseM4aDuration(bytes);
+            if (computed != null) {
+              attachment = attachment.copyWith(duration: computed);
+              unawaited(
+                _service.messagesDao.updateMessageDuration(
+                  message.localId,
+                  computed.inMilliseconds,
+                ),
+              );
+            }
+          } catch (e) {
+            debugPrint('CHAT_DIAG: cached voice duration parse failed: $e');
+          }
+        }
       }
     }
 
@@ -594,6 +626,89 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
+  Future<void> _preloadVoiceAttachments(
+    List<ChatMessage> messages, {
+    required bool allowDownload,
+  }) async {
+    for (final message in messages) {
+      if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+        continue;
+      }
+
+      final attachment = message.attachment;
+      if (attachment == null || attachment.duration != null) {
+        continue;
+      }
+
+      if (message.kind != ChatMessageKind.voice &&
+          !_attachmentLooksAudio(attachment)) {
+        continue;
+      }
+
+      final assetId = attachment.assetId.trim();
+      if (assetId.isEmpty || assetId.startsWith('local_file:')) {
+        continue;
+      }
+
+      if (_preloadingVoiceAssetIds.contains(assetId)) {
+        continue;
+      }
+
+      _preloadingVoiceAssetIds.add(assetId);
+
+      try {
+        final cached = await _service.assetCacheDao.getAssetCache(assetId);
+        final localPath = cached?.localPath;
+
+        if (localPath != null && localPath.trim().isNotEmpty) {
+          final file = File(localPath);
+          if (await file.exists() && await file.length() > 0) {
+            final bytes = await file.readAsBytes();
+            final computed = parseM4aDuration(bytes);
+            if (computed != null) {
+              await _service.messagesDao.updateMessageDuration(
+                message.localId,
+                computed.inMilliseconds,
+              );
+              if (mounted) {
+                final index = _messages.indexWhere(
+                  (item) => item.localId == message.localId,
+                );
+                if (index != -1) {
+                  final current = _messages[index];
+                  final currentAttachment = current.attachment;
+                  if (currentAttachment != null &&
+                      currentAttachment.duration == null) {
+                    setState(() {
+                      final updatedMessages = List<ChatMessage>.from(_messages);
+                      updatedMessages[index] = current.copyWith(
+                        attachment: currentAttachment.copyWith(
+                          duration: computed,
+                        ),
+                      );
+                      _messages = _prepareMessages(updatedMessages);
+                    });
+                  }
+                }
+              }
+            }
+            continue;
+          }
+        }
+
+        if (!allowDownload || message.seqId == null) {
+          continue;
+        }
+
+        await _downloadAttachmentFile(message);
+      } catch (e) {
+        debugPrint('CHAT_DIAG: voice preload failed: $e');
+      } finally {
+        _preloadingVoiceAssetIds.remove(assetId);
+      }
+    }
+  }
+
   Future<_DownloadedAttachmentFile> _downloadAttachmentFile(
     ChatMessage message,
   ) async {
@@ -660,7 +775,9 @@ final assetId = attachment.assetId.trim();
     // this is what turns a permanent 0:00 on another user's voice note
     // into a real duration once it has been opened/downloaded at least
     // once, and persists it so future reloads show it immediately.
-    if (attachment.duration == null && _metadataLooksAudio(mimeType, fileName)) {
+    if (attachment.duration == null &&
+        (message.kind == ChatMessageKind.voice ||
+            _metadataLooksAudio(mimeType, fileName))) {
       Duration? computedDuration;
 
       try {
@@ -1028,6 +1145,7 @@ final assetId = attachment.assetId.trim();
       });
 
       _preloadInlineImages([updated], allowDownload: true);
+      _preloadVoiceAttachments([updated], allowDownload: true);
     } else {
       setState(() {
         _messages = _prepareMessages([..._messages, incoming]);
@@ -1037,6 +1155,7 @@ final assetId = attachment.assetId.trim();
       _resolveSenderName(incoming);
       _loadSenderPhotos([incoming]);
       _preloadInlineImages([incoming], allowDownload: true);
+      _preloadVoiceAttachments([incoming], allowDownload: true);
     }
 
     // ACK_DELIVERY is sent centrally from ChatService for every incoming push.
@@ -2108,6 +2227,43 @@ final assetId = attachment.assetId.trim();
         final file = File(cachedPath);
 
         if (await file.exists() && await file.length() > 0) {
+          if (attachment.duration == null) {
+            try {
+              final bytes = await file.readAsBytes();
+              final computed = parseM4aDuration(bytes);
+              if (computed != null) {
+                unawaited(
+                  _service.messagesDao.updateMessageDuration(
+                    message.localId,
+                    computed.inMilliseconds,
+                  ),
+                );
+                if (mounted) {
+                  final index = _messages
+                      .indexWhere((item) => item.localId == message.localId);
+                  if (index != -1) {
+                    final current = _messages[index];
+                    final currentAttachment = current.attachment;
+                    if (currentAttachment != null) {
+                      setState(() {
+                        final updatedMessages =
+                            List<ChatMessage>.from(_messages);
+                        updatedMessages[index] = current.copyWith(
+                          attachment: currentAttachment.copyWith(
+                            duration: computed,
+                          ),
+                        );
+                        _messages = _prepareMessages(updatedMessages);
+                      });
+                    }
+                  }
+                }
+              }
+            } catch (e) {
+              debugPrint('CHAT_DIAG: playback duration parse failed: $e');
+            }
+          }
+
           await _playDeviceAudioFile(file.path);
           return;
         }

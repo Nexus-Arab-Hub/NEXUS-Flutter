@@ -72,7 +72,10 @@ DateTime _asDateTime(dynamic value, {DateTime? fallback}) {
   if (value == null) return fallback ?? DateTime.now();
   if (value is DateTime) return value.isUtc ? value.toLocal() : value;
 
-  final parsed = DateTime.tryParse(value.toString());
+  final str = value.toString().trim();
+  if (str.isEmpty) return fallback ?? DateTime.now();
+
+  final parsed = DateTime.tryParse(str);
   if (parsed != null) {
     return parsed.isUtc ? parsed.toLocal() : parsed;
   }
@@ -158,25 +161,28 @@ class ChatConversation {
   bool get hasUnread => unreadCount > 0;
 
   String get timeLabel {
+    final localTimestamp = timestamp.isUtc ? timestamp.toLocal() : timestamp;
     final now = DateTime.now();
 
-    final isToday = now.year == timestamp.year &&
-        now.month == timestamp.month &&
-        now.day == timestamp.day;
+    final isToday = now.year == localTimestamp.year &&
+        now.month == localTimestamp.month &&
+        now.day == localTimestamp.day;
 
     final yesterday = now.subtract(const Duration(days: 1));
 
-    final isYesterday = yesterday.year == timestamp.year &&
-        yesterday.month == timestamp.month &&
-        yesterday.day == timestamp.day;
+    final isYesterday = yesterday.year == localTimestamp.year &&
+        yesterday.month == localTimestamp.month &&
+        yesterday.day == localTimestamp.day;
 
     if (isToday) {
-      final hour = timestamp.hour.toString().padLeft(2, '0');
-      final minute = timestamp.minute.toString().padLeft(2, '0');
-      return '$hour:$minute';
+      final hour = localTimestamp.hour;
+      final minute = localTimestamp.minute.toString().padLeft(2, '0');
+      final period = hour >= 12 ? 'PM' : 'AM';
+      final hour12 = hour % 12 == 0 ? 12 : hour % 12;
+      return '$hour12:$minute $period';
     } else if (isYesterday) {
       return 'Yesterday';
-    } else if (now.difference(timestamp).inDays < 7) {
+    } else if (now.difference(localTimestamp).inDays < 7) {
       const weekdays = [
         'Mon',
         'Tue',
@@ -187,9 +193,9 @@ class ChatConversation {
         'Sun',
       ];
 
-      return weekdays[timestamp.weekday - 1];
+      return weekdays[localTimestamp.weekday - 1];
     } else {
-      return '${timestamp.month}/${timestamp.day}';
+      return '${localTimestamp.month}/${localTimestamp.day}';
     }
   }
 
@@ -854,6 +860,7 @@ class ChatMessage {
   final ChatMessageStatus status;
   final int? seqId;
   final DateTime createdAt;
+  final bool hasAuthoritativeCreatedAt;
   final bool isDeleted;
 
   const ChatMessage({
@@ -872,6 +879,7 @@ class ChatMessage {
     required this.status,
     this.seqId,
     required this.createdAt,
+    this.hasAuthoritativeCreatedAt = false,
     this.isDeleted = false,
   });
 
@@ -982,6 +990,7 @@ class ChatMessage {
     ChatMessageStatus? status,
     int? seqId,
     DateTime? createdAt,
+    bool? hasAuthoritativeCreatedAt,
     bool? isDeleted,
   }) {
     return ChatMessage(
@@ -1000,6 +1009,8 @@ class ChatMessage {
       status: status ?? this.status,
       seqId: seqId ?? this.seqId,
       createdAt: createdAt ?? this.createdAt,
+      hasAuthoritativeCreatedAt:
+          hasAuthoritativeCreatedAt ?? this.hasAuthoritativeCreatedAt,
       isDeleted: isDeleted ?? this.isDeleted,
     );
   }
@@ -1029,20 +1040,12 @@ class ChatMessage {
             uploadState: ChatUploadState.uploaded,
           );
 
-    // CHAT_DIAG timestamp fix: the raw created_at is pulled out first so
-    // a missing/unparseable value can be logged BEFORE _asDateTime silently
-    // substitutes DateTime.now() (the moment this frame happened to be
-    // parsed) as the message's creation time. This affects both
-    // PUSH_MESSAGE and BATCH_PUSH, since both funnel through this factory
-    // via ChatService.messageFromWs. Logged rather than silently guessed,
-    // so a real payload can be inspected to confirm whether the backend
-    // truly omits this field (under any key) before deciding on a deeper
-    // fix (e.g. a nullable createdAt with DAO-side "first insert wins"
-    // stamping).
     final rawCreatedAt = map['created_at'] ?? map['createdAt'];
+    final bool hasAuthoritativeCreatedAt = rawCreatedAt != null &&
+        rawCreatedAt.toString().trim().isNotEmpty &&
+        DateTime.tryParse(rawCreatedAt.toString().trim()) != null;
 
-    if (rawCreatedAt == null ||
-        DateTime.tryParse(rawCreatedAt.toString()) == null) {
+    if (!hasAuthoritativeCreatedAt) {
       debugPrint(
         'CHAT_DIAG: gateway message local_id='
         '${_asString(map['local_id'] ?? map['localId'])} '
@@ -1083,6 +1086,7 @@ class ChatMessage {
       status: status,
       seqId: _asInt(map['seq_id'] ?? map['seqId']),
       createdAt: _asDateTime(rawCreatedAt),
+      hasAuthoritativeCreatedAt: hasAuthoritativeCreatedAt,
     );
   }
 
@@ -1150,6 +1154,7 @@ class ChatMessage {
       'local_id': localId,
       'conversation_id': conversationId,
       'text': text ?? '',
+      'created_at': createdAt.toUtc().toIso8601String(),
       if (attachment != null && attachment!.assetId.isNotEmpty)
         'asset_id': attachment!.assetId,
       if (replyTo?.seqId != null) 'replied_to_seq_id': replyTo!.seqId,
