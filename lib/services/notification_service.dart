@@ -79,6 +79,7 @@ class _ConversationCoalesceBuffer {
   Timer? activeThrottleTimer;
   bool hasPendingUpdate = false;
   String? conversationTitle;
+  bool isTitleAuthoritative = false;
 
   _ConversationCoalesceBuffer({required this.conversationId});
 
@@ -180,16 +181,16 @@ class NotificationService {
         final userRow = await _usersDao.getUserById(senderId);
         if (userRow != null) {
           final display = (userRow.displayName ?? '').trim();
-          if (display.isNotEmpty) {
+          if (display.isNotEmpty && display.toLowerCase() != 'user') {
             _cacheSenderName(senderId, display);
             return display;
           }
           final username = (userRow.username ?? '').trim();
-          if (username.isNotEmpty) {
+          if (username.isNotEmpty && username.toLowerCase() != 'user') {
             final cleanUser = username.startsWith('@')
                 ? username.substring(1).trim()
                 : username;
-            if (cleanUser.isNotEmpty) {
+            if (cleanUser.isNotEmpty && cleanUser.toLowerCase() != 'user') {
               _cacheSenderName(senderId, cleanUser);
               return cleanUser;
             }
@@ -197,17 +198,17 @@ class NotificationService {
         }
       } catch (_) {}
 
-      // 4. Remote lookup if available with bounded timeout
+      // 4. Remote lookup if available with bounded fast timeout
       try {
         final nameMap = await _chatService
             .getUserNamesBatch([senderId])
             .timeout(const Duration(milliseconds: 1500));
         final resolved = (nameMap[senderId] ?? '').trim();
-        if (resolved.isNotEmpty) {
+        if (resolved.isNotEmpty && resolved.toLowerCase() != 'user') {
           final clean = resolved.startsWith('@')
               ? resolved.substring(1).trim()
               : resolved;
-          if (clean.isNotEmpty) {
+          if (clean.isNotEmpty && clean.toLowerCase() != 'user') {
             _cacheSenderName(senderId, clean);
             return clean;
           }
@@ -220,13 +221,52 @@ class NotificationService {
       final clean = directName.startsWith('@')
           ? directName.substring(1).trim()
           : directName;
-      if (clean.isNotEmpty) {
+      if (clean.isNotEmpty && clean.toLowerCase() != 'user') {
         if (senderId.isNotEmpty) _cacheSenderName(senderId, clean);
         return clean;
       }
     }
 
     return 'User';
+  }
+
+  /// Asynchronously completes sender name resolution in the background if the initial
+  /// attempt produced a provisional fallback, silently upgrading the notification card
+  /// in-place without triggering extra sound or vibration.
+  void _resolveAndUpgradeTitleInBackground(
+    String conversationId,
+    String senderId,
+    String? conversationTitle,
+  ) {
+    unawaited(() async {
+      try {
+        final nameMap = await _chatService
+            .getUserNamesBatch([senderId])
+            .timeout(const Duration(seconds: 5));
+        final resolved = (nameMap[senderId] ?? '').trim();
+        if (resolved.isEmpty || resolved.toLowerCase() == 'user') return;
+
+        final clean = resolved.startsWith('@')
+            ? resolved.substring(1).trim()
+            : resolved;
+        if (clean.isEmpty || clean.toLowerCase() == 'user') return;
+
+        _cacheSenderName(senderId, clean);
+
+        final buffer = _buffers[conversationId];
+        if (buffer != null && !buffer.isTitleAuthoritative) {
+          if (conversationTitle != null && conversationTitle.isNotEmpty) {
+            buffer.conversationTitle = conversationTitle;
+          } else {
+            buffer.conversationTitle = clean;
+          }
+          buffer.isTitleAuthoritative = true;
+
+          // Silent in-place notification update using the EXACT same notification ID
+          await _postNotification(buffer, alert: false);
+        }
+      } catch (_) {}
+    }());
   }
 
   static const String channelId = 'nexus_chat_notifications';
@@ -394,10 +434,25 @@ class NotificationService {
 
     buffer.addSnippet(snippet);
 
+    final wasProvisional = !buffer.isTitleAuthoritative;
+    final isGeneric = buffer.conversationTitle == null ||
+        buffer.conversationTitle!.trim().isEmpty ||
+        !buffer.isTitleAuthoritative ||
+        buffer.conversationTitle!.trim().toLowerCase() == 'user';
+
     if (conversationTitle != null && conversationTitle.isNotEmpty) {
       buffer.conversationTitle = conversationTitle;
+      buffer.isTitleAuthoritative = true;
+    } else if (isGeneric && sender.isNotEmpty && sender.toLowerCase() != 'user') {
+      buffer.conversationTitle = sender;
+      buffer.isTitleAuthoritative = true;
     } else if (buffer.conversationTitle == null || buffer.conversationTitle!.isEmpty) {
       buffer.conversationTitle = sender;
+      buffer.isTitleAuthoritative = (sender.isNotEmpty && sender.toLowerCase() != 'user');
+    }
+
+    if (!buffer.isTitleAuthoritative && message.senderId.trim().isNotEmpty) {
+      _resolveAndUpgradeTitleInBackground(convId, message.senderId.trim(), conversationTitle);
     }
 
     // 6. Alert Policy: check if alert cooldown has elapsed
@@ -419,6 +474,10 @@ class NotificationService {
     } else {
       // Burst in progress: do NOT spawn new timer or call OS IPC
       buffer.hasPendingUpdate = true;
+      if (wasProvisional && buffer.isTitleAuthoritative) {
+        // One-time silent update to immediately upgrade provisional "User" to authoritative name
+        await _postNotification(buffer, alert: false);
+      }
     }
   }
 
@@ -478,6 +537,29 @@ class NotificationService {
 
     buffer.unreadCount += qualifying.length;
 
+    final missingSenderIds = qualifying
+        .map((m) => m.senderId.trim())
+        .where((id) => id.isNotEmpty && !_senderNameCache.containsKey(id))
+        .toSet()
+        .toList();
+
+    if (missingSenderIds.isNotEmpty) {
+      try {
+        final nameMap = await _chatService
+            .getUserNamesBatch(missingSenderIds)
+            .timeout(const Duration(milliseconds: 2500));
+        for (final entry in nameMap.entries) {
+          final name = entry.value.trim();
+          if (name.isNotEmpty && name.toLowerCase() != 'user') {
+            final clean = name.startsWith('@') ? name.substring(1).trim() : name;
+            if (clean.isNotEmpty && clean.toLowerCase() != 'user') {
+              _cacheSenderName(entry.key, clean);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     for (final message in qualifying) {
       final sender = await _resolveSenderDisplayName(message);
       final snippet = conversationTitle != null && conversationTitle.isNotEmpty
@@ -485,10 +567,27 @@ class NotificationService {
           : message.previewText;
       buffer.addSnippet(snippet);
 
+      final isGeneric = buffer.conversationTitle == null ||
+          buffer.conversationTitle!.trim().isEmpty ||
+          !buffer.isTitleAuthoritative ||
+          buffer.conversationTitle!.trim().toLowerCase() == 'user';
+
       if (conversationTitle != null && conversationTitle.isNotEmpty) {
         buffer.conversationTitle = conversationTitle;
+        buffer.isTitleAuthoritative = true;
+      } else if (isGeneric && sender.isNotEmpty && sender.toLowerCase() != 'user') {
+        buffer.conversationTitle = sender;
+        buffer.isTitleAuthoritative = true;
       } else if (buffer.conversationTitle == null || buffer.conversationTitle!.isEmpty) {
         buffer.conversationTitle = sender;
+        buffer.isTitleAuthoritative = (sender.isNotEmpty && sender.toLowerCase() != 'user');
+      }
+    }
+
+    if (!buffer.isTitleAuthoritative && qualifying.isNotEmpty) {
+      final lastSenderId = qualifying.last.senderId.trim();
+      if (lastSenderId.isNotEmpty) {
+        _resolveAndUpgradeTitleInBackground(convId, lastSenderId, conversationTitle);
       }
     }
 

@@ -552,8 +552,111 @@ class ChatService {
     return _workspace.getUserPublicInfo(userId);
   }
 
-  Future<Map<String, String>> getUserNamesBatch(List<String> userIds) {
-    return _workspace.getUserNamesBatch(userIds);
+  Future<Map<String, String>> getUserNamesBatch(List<String> userIds) async {
+    final result = <String, String>{};
+    final ids = userIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    if (ids.isEmpty) return result;
+
+    try {
+      http.Response? batchResponse;
+      for (final idsKey in const ['userIds', 'user_ids']) {
+        batchResponse = await _withAuthRefresh(
+          () async => await _client
+              .post(
+                Uri.parse('$baseUrl/api/v1/users/summaries'),
+                headers: await _authHeaders(),
+                body: jsonEncode({idsKey: ids}),
+              )
+              .timeout(const Duration(seconds: 15)),
+        );
+        _debugResponse('GET USERS SUMMARIES', batchResponse);
+        if (batchResponse.statusCode >= 200 && batchResponse.statusCode < 300) {
+          break;
+        }
+        if (batchResponse.statusCode == 400 &&
+            batchResponse.body.toLowerCase().contains('user')) {
+          continue;
+        }
+        break;
+      }
+
+      final response = batchResponse;
+      if (response == null || response.statusCode < 200 || response.statusCode >= 300) {
+        return await _workspace.getUserNamesBatch(userIds);
+      }
+
+      dynamic raw;
+      try {
+        final decoded = _decodeMap(response);
+        raw = decoded['users'] ?? decoded['data'];
+        if (raw == null && response.body.trim().startsWith('[')) {
+          raw = jsonDecode(response.body);
+        }
+        if (raw is Map) {
+          raw = raw['users'] ?? raw['data'];
+        }
+      } catch (_) {
+        raw = jsonDecode(response.body);
+      }
+
+      if (raw is List) {
+        for (final item in raw.whereType<Map>()) {
+          final id = (item['id'] ?? '').toString().trim();
+          if (id.isEmpty) continue;
+          final name = item['display_name'] ??
+              item['displayName'] ??
+              item['username'] ??
+              item['name'];
+          if (name != null && name.toString().trim().isNotEmpty) {
+            result[id] = name.toString().trim();
+          }
+
+          final username = (item['username'] ?? '').toString().trim();
+          final displayName = (item['display_name'] ??
+                  item['displayName'] ??
+                  item['name'] ??
+                  '')
+              .toString()
+              .trim();
+          final email = (item['email'] ?? '').toString().trim();
+          final phone = (item['phone'] ?? '').toString().trim();
+          final profileImageId = (item['profile_image_id'] ??
+                  item['profileImageId'] ??
+                  '')
+              .toString()
+              .trim();
+
+          try {
+            await _usersDao.upsertUser(
+              UserRow(
+                id: id,
+                username: username.isNotEmpty ? username : null,
+                displayName: displayName.isNotEmpty ? displayName : null,
+                email: email.isNotEmpty ? email : null,
+                phone: phone.isNotEmpty ? phone : null,
+                profileImageId:
+                    profileImageId.isNotEmpty ? profileImageId : null,
+                fetchedAt: DateTime.now().toUtc().toIso8601String(),
+              ),
+            );
+          } catch (e) {
+            debugPrint('USERS DAO UPSERT BATCH ERROR: $e');
+          }
+        }
+      }
+
+      if (result.isNotEmpty) {
+        return result;
+      }
+    } catch (e) {
+      debugPrint('CHAT_SERVICE: getUserNamesBatch error: $e');
+    }
+
+    return await _workspace.getUserNamesBatch(userIds);
   }
 
   Future<Uint8List?> fetchUserAvatarBytes(String userId) {
@@ -2421,7 +2524,17 @@ class ChatService {
               hasAuthoritativeCreatedAt: msg.hasAuthoritativeCreatedAt,
             );
             _setUnreadIndicator(true);
-            unawaited(NotificationService.instance.handleIncomingPushMessage(msg));
+            String? convTitle;
+            try {
+              final convRow = await _conversationsDao.getConversationById(msg.conversationId);
+              if (convRow != null && convRow.title != null && convRow.title!.trim().isNotEmpty) {
+                convTitle = convRow.title!.trim();
+              }
+            } catch (_) {}
+            unawaited(NotificationService.instance.handleIncomingPushMessage(
+              msg,
+              conversationTitle: convTitle,
+            ));
           }
         }
 
@@ -3352,9 +3465,17 @@ class ChatService {
             .toList();
 
         if (genuinelyMissed.isNotEmpty) {
+          String? convTitle;
+          try {
+            final convRow = await _conversationsDao.getConversationById(conversationId);
+            if (convRow != null && convRow.title != null && convRow.title!.trim().isNotEmpty) {
+              convTitle = convRow.title!.trim();
+            }
+          } catch (_) {}
           await NotificationService.instance.handleRecoveredSyncMessages(
             conversationId,
             genuinelyMissed,
+            conversationTitle: convTitle,
           );
         }
 

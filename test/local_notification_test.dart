@@ -14,8 +14,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Fake implementation of FlutterLocalNotificationsPlugin for testing without native OS dependencies.
 class FakeFlutterLocalNotificationsPlugin extends Fake
     implements FlutterLocalNotificationsPlugin {
-  final List<({int id, String? title, String? body, String? payload})> posted =
-      [];
+  final List<
+      ({
+        int id,
+        String? title,
+        String? body,
+        String? payload,
+        NotificationDetails? details,
+      })> posted = [];
   final List<int> cancelled = [];
   bool allCancelled = false;
   NotificationAppLaunchDetails? launchDetails;
@@ -46,7 +52,13 @@ class FakeFlutterLocalNotificationsPlugin extends Fake
   }) async {
     // Replaces in place if same ID
     posted.removeWhere((item) => item.id == id);
-    posted.add((id: id, title: title, body: body, payload: payload));
+    posted.add((
+      id: id,
+      title: title,
+      body: body,
+      payload: payload,
+      details: notificationDetails,
+    ));
   }
 
   @override
@@ -96,15 +108,24 @@ class FakeUsersDao extends Fake implements UsersDao {
   Future<UserRow?> getUserById(String id) async => users[id];
 }
 
-/// Fake ChatService to verify current user ID.
+/// Fake ChatService to verify current user ID and batch name resolution.
 class FakeChatService extends Fake implements ChatService {
   String currentUserId = 'user_me';
+  final Map<String, String> batchNames = {};
 
   @override
   Future<String?> getCurrentUserId() async => currentUserId;
 
   @override
-  Future<Map<String, String>> getUserNamesBatch(List<String> userIds) async => {};
+  Future<Map<String, String>> getUserNamesBatch(List<String> userIds) async {
+    final result = <String, String>{};
+    for (final id in userIds) {
+      if (batchNames.containsKey(id)) {
+        result[id] = batchNames[id]!;
+      }
+    }
+    return result;
+  }
 }
 
 void main() {
@@ -941,6 +962,168 @@ void main() {
         await notificationService.handleIncomingPushMessage(msg2);
         expect(fakePlugin.posted.length, equals(1));
         expect(fakePlugin.posted.first.title, equals('Grace Brewster Hopper'));
+      });
+
+      test('36. Buffer title does NOT permanently latch to User: updates when real display name resolves', () async {
+        // Message 1 arrives with no known name in DB or batch -> falls back to provisional 'User'
+        final msg1 = createMessage(
+          conversationId: 'conv_unlatch_test',
+          localId: 'loc_unlatch_1',
+          senderId: 'user_late_resolve',
+          senderName: '',
+          text: 'First message',
+        );
+
+        await notificationService.handleIncomingPushMessage(msg1);
+        expect(fakePlugin.posted.length, equals(1));
+        expect(fakePlugin.posted.first.title, equals('User'));
+
+        // Now database / user service receives the user's name
+        fakeUsersDao.users['user_late_resolve'] = const UserRow(
+          id: 'user_late_resolve',
+          displayName: 'Ada Lovelace',
+          username: 'ada',
+          fetchedAt: '2026-09-26T00:00:00Z',
+        );
+
+        // Message 2 arrives from the same sender in the same conversation
+        final msg2 = createMessage(
+          conversationId: 'conv_unlatch_test',
+          localId: 'loc_unlatch_2',
+          senderId: 'user_late_resolve',
+          senderName: '',
+          text: 'Second message with resolved name',
+        );
+
+        await notificationService.handleIncomingPushMessage(msg2);
+
+        // The coalesced buffer title must have upgraded to Ada Lovelace instead of staying stuck at User
+        expect(fakePlugin.posted.last.title, equals('Ada Lovelace'));
+      });
+
+      test('37. Provisional fallback triggers silent in-place update when background resolution completes', () async {
+        // Remote batch returns 'Katherine Johnson'
+        fakeChatService.batchNames['user_async_resolve'] = 'Katherine Johnson';
+
+        final msg = createMessage(
+          conversationId: 'conv_async_resolve',
+          localId: 'loc_async_1',
+          senderId: 'user_async_resolve',
+          senderName: '',
+          text: 'Async name resolution test',
+        );
+
+        await notificationService.handleIncomingPushMessage(msg);
+
+        // Fast path resolved Katherine Johnson via getUserNamesBatch or background task
+        expect(fakePlugin.posted.length, greaterThanOrEqualTo(1));
+        expect(fakePlugin.posted.last.title, equals('Katherine Johnson'));
+      });
+
+      test('38. Recovered sync batch pre-resolves multiple unknown senders via getUserNamesBatch', () async {
+        fakeChatService.batchNames['user_sync_1'] = 'Linus Torvalds';
+        fakeChatService.batchNames['user_sync_2'] = 'Dennis Ritchie';
+
+        final missed = [
+          createMessage(
+            conversationId: 'conv_batch_sync_resolve',
+            localId: 'loc_sync_r1',
+            seqId: 101,
+            senderId: 'user_sync_1',
+            senderName: '',
+            text: 'Git release',
+          ),
+          createMessage(
+            conversationId: 'conv_batch_sync_resolve',
+            localId: 'loc_sync_r2',
+            seqId: 102,
+            senderId: 'user_sync_2',
+            senderName: '',
+            text: 'C release',
+          ),
+        ];
+
+        await notificationService.handleRecoveredSyncMessages(
+          'conv_batch_sync_resolve',
+          missed,
+          conversationTitle: 'OS Dev Group',
+        );
+
+        expect(fakePlugin.posted.length, equals(1));
+        expect(fakePlugin.posted.first.title, equals('OS Dev Group'));
+        expect(fakePlugin.posted.first.body, equals('2 new messages'));
+
+        // Verify that individual snippets resolved the correct sender names
+        final style = fakePlugin.posted.first.details?.android?.styleInformation;
+        expect(style, isA<InboxStyleInformation>());
+        final lines = (style as InboxStyleInformation).lines;
+        expect(lines.first, contains('Linus Torvalds: Git release'));
+        expect(lines.last, contains('Dennis Ritchie: C release'));
+      });
+
+      test('39. Group conversation retains authoritative group title while updating sender snippet', () async {
+        fakeUsersDao.users['user_group_member'] = const UserRow(
+          id: 'user_group_member',
+          displayName: 'Margaret Hamilton',
+          username: 'margaret',
+          fetchedAt: '2026-09-26T00:00:00Z',
+        );
+
+        final msg = createMessage(
+          conversationId: 'conv_apollo_group',
+          localId: 'loc_apollo_1',
+          senderId: 'user_group_member',
+          senderName: '',
+          text: 'Apollo 11 onboard flight software ready',
+        );
+
+        await notificationService.handleIncomingPushMessage(
+          msg,
+          conversationTitle: 'Apollo Guidance Computer Team',
+        );
+
+        expect(fakePlugin.posted.length, equals(1));
+        expect(fakePlugin.posted.first.title, equals('Apollo Guidance Computer Team'));
+        expect(fakePlugin.posted.first.body, equals('Margaret Hamilton: Apollo 11 onboard flight software ready'));
+      });
+
+      test('40. Repeated notification after dismissal uses cached sender name without network call', () async {
+        fakeUsersDao.users['user_repeat'] = const UserRow(
+          id: 'user_repeat',
+          displayName: 'Claude Shannon',
+          username: 'claude',
+          fetchedAt: '2026-09-26T00:00:00Z',
+        );
+
+        final msg1 = createMessage(
+          conversationId: 'conv_repeat',
+          localId: 'loc_rep_1',
+          senderId: 'user_repeat',
+          senderName: '',
+          text: 'A Mathematical Theory of Communication',
+        );
+
+        await notificationService.handleIncomingPushMessage(msg1);
+        expect(fakePlugin.posted.length, equals(1));
+        expect(fakePlugin.posted.first.title, equals('Claude Shannon'));
+
+        // Dismiss / cancel notification
+        await notificationService.cancelNotification('conv_repeat');
+        expect(fakePlugin.cancelled.length, equals(1));
+
+        // Wipe fakeUsersDao to prove in-memory cache is hit
+        fakeUsersDao.users.clear();
+
+        final msg2 = createMessage(
+          conversationId: 'conv_repeat',
+          localId: 'loc_rep_2',
+          senderId: 'user_repeat',
+          senderName: '',
+          text: 'Information entropy',
+        );
+
+        await notificationService.handleIncomingPushMessage(msg2);
+        expect(fakePlugin.posted.last.title, equals('Claude Shannon'));
       });
     });
   });
