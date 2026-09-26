@@ -1,0 +1,696 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../local_storage/daos/conversation_members_dao.dart';
+import '../local_storage/daos/users_dao.dart';
+import '../models/chat_models.dart';
+import '../screens/chat_detail_screen.dart';
+import 'chat_service.dart';
+
+/// Top-level navigator key used for notification-tap routing.
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
+/// Tracks which conversation is actively visible on screen and whether the
+/// application is currently in the foreground.
+class ActiveConversationTracker with WidgetsBindingObserver {
+  ActiveConversationTracker._();
+  static final ActiveConversationTracker instance =
+      ActiveConversationTracker._();
+
+  final List<String> _navigationStack = [];
+  bool _isAppInForeground = true;
+
+  bool get isAppInForeground => _isAppInForeground;
+
+  @visibleForTesting
+  set isAppInForegroundForTesting(bool value) => _isAppInForeground = value;
+
+  void init() {
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppInForeground = (state == AppLifecycleState.resumed);
+  }
+
+  /// Pushes a conversation ID onto the active navigation stack.
+  void pushConversation(String conversationId) {
+    if (conversationId.trim().isEmpty) return;
+    _navigationStack.add(conversationId);
+  }
+
+  /// Pops a conversation ID from the active navigation stack.
+  void popConversation(String conversationId) {
+    _navigationStack.remove(conversationId);
+  }
+
+  /// Whether the user is actively viewing [conversationId] on screen.
+  ///
+  /// Always returns false if the app is backgrounded/minimized so that incoming
+  /// messages can trigger system notifications even if ChatDetailScreen remains
+  /// mounted in the background.
+  bool isActivelyViewing(String conversationId) {
+    if (!_isAppInForeground) return false;
+    return _navigationStack.isNotEmpty &&
+        _navigationStack.last == conversationId;
+  }
+
+  /// Clears all navigation stack state (e.g. on logout).
+  void clear() {
+    _navigationStack.clear();
+    _isAppInForeground = true;
+  }
+}
+
+/// In-memory coalescing and throttling state for a single conversation.
+class _ConversationCoalesceBuffer {
+  final String conversationId;
+  int unreadCount = 0;
+  final List<String> recentSnippets = [];
+  DateTime? lastAlertTime;
+  Timer? activeThrottleTimer;
+  bool hasPendingUpdate = false;
+  String? conversationTitle;
+
+  _ConversationCoalesceBuffer({required this.conversationId});
+
+  void addSnippet(String snippet) {
+    recentSnippets.add(snippet);
+    if (recentSnippets.length > 5) {
+      recentSnippets.removeAt(0);
+    }
+  }
+
+  void dispose() {
+    activeThrottleTimer?.cancel();
+    activeThrottleTimer = null;
+  }
+}
+
+/// 100% client-side local notification service.
+///
+/// Handles notification display, deduplication, deterministic per-conversation
+/// IDs, anti-spam burst coalescing, and tap-to-open navigation.
+class NotificationService {
+  NotificationService._({
+    FlutterLocalNotificationsPlugin? plugin,
+    ConversationMembersDao? membersDao,
+    ChatService? chatService,
+    UsersDao? usersDao,
+  })  : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+        _membersDao = membersDao ?? const ConversationMembersDao(),
+        _chatService = chatService ?? ChatService.shared,
+        _usersDao = usersDao ?? const UsersDao();
+
+  @visibleForTesting
+  NotificationService.custom({
+    FlutterLocalNotificationsPlugin? plugin,
+    ConversationMembersDao? membersDao,
+    ChatService? chatService,
+    UsersDao? usersDao,
+  })  : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+        _membersDao = membersDao ?? const ConversationMembersDao(),
+        _chatService = chatService ?? ChatService.shared,
+        _usersDao = usersDao ?? const UsersDao();
+
+  static NotificationService? _instance;
+  static NotificationService get instance => _instance ??= NotificationService._();
+
+  @visibleForTesting
+  static void setInstanceForTesting(NotificationService service) {
+    _instance = service;
+  }
+
+  final FlutterLocalNotificationsPlugin _plugin;
+  final ConversationMembersDao _membersDao;
+  final ChatService _chatService;
+  final UsersDao _usersDao;
+
+  /// Bounded in-memory sender display name cache for fast burst lookups.
+  final Map<String, String> _senderNameCache = {};
+  final List<String> _senderNameCacheOrder = [];
+  static const int _maxSenderNameCacheSize = 200;
+
+  void _cacheSenderName(String userId, String name) {
+    if (userId.isEmpty || name.isEmpty) return;
+    if (_senderNameCache.containsKey(userId)) {
+      _senderNameCache[userId] = name;
+      return;
+    }
+    _senderNameCache[userId] = name;
+    _senderNameCacheOrder.add(userId);
+    if (_senderNameCacheOrder.length > _maxSenderNameCacheSize) {
+      final oldest = _senderNameCacheOrder.removeAt(0);
+      _senderNameCache.remove(oldest);
+    }
+  }
+
+  /// Resolves the sender's display name from message metadata, in-memory cache,
+  /// local SQLite users table, or remote batch lookup, avoiding generic usernames.
+  Future<String> _resolveSenderDisplayName(ChatMessage message) async {
+    final senderId = message.senderId.trim();
+
+    // 1. In-memory cache hit (0ms during message bursts)
+    if (senderId.isNotEmpty && _senderNameCache.containsKey(senderId)) {
+      return _senderNameCache[senderId]!;
+    }
+
+    // 2. Direct message senderName if non-generic display name
+    final directName = message.senderName.trim();
+    if (directName.isNotEmpty &&
+        directName.toLowerCase() != 'user' &&
+        !directName.startsWith('@')) {
+      if (senderId.isNotEmpty) {
+        _cacheSenderName(senderId, directName);
+      }
+      return directName;
+    }
+
+    // 3. Local SQLite query via UsersDao
+    if (senderId.isNotEmpty) {
+      try {
+        final userRow = await _usersDao.getUserById(senderId);
+        if (userRow != null) {
+          final display = (userRow.displayName ?? '').trim();
+          if (display.isNotEmpty) {
+            _cacheSenderName(senderId, display);
+            return display;
+          }
+          final username = (userRow.username ?? '').trim();
+          if (username.isNotEmpty) {
+            final cleanUser = username.startsWith('@')
+                ? username.substring(1).trim()
+                : username;
+            if (cleanUser.isNotEmpty) {
+              _cacheSenderName(senderId, cleanUser);
+              return cleanUser;
+            }
+          }
+        }
+      } catch (_) {}
+
+      // 4. Remote lookup if available with bounded timeout
+      try {
+        final nameMap = await _chatService
+            .getUserNamesBatch([senderId])
+            .timeout(const Duration(milliseconds: 1500));
+        final resolved = (nameMap[senderId] ?? '').trim();
+        if (resolved.isNotEmpty) {
+          final clean = resolved.startsWith('@')
+              ? resolved.substring(1).trim()
+              : resolved;
+          if (clean.isNotEmpty) {
+            _cacheSenderName(senderId, clean);
+            return clean;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 5. Fallback to directName cleaned of '@'
+    if (directName.isNotEmpty && directName.toLowerCase() != 'user') {
+      final clean = directName.startsWith('@')
+          ? directName.substring(1).trim()
+          : directName;
+      if (clean.isNotEmpty) {
+        if (senderId.isNotEmpty) _cacheSenderName(senderId, clean);
+        return clean;
+      }
+    }
+
+    return 'User';
+  }
+
+  static const String channelId = 'nexus_chat_notifications';
+  static const String channelName = 'Chat Messages';
+  static const String channelDescription = 'Incoming chat notifications';
+  static const String notificationGroupKey = 'com.nexus.app.CHAT_GROUP';
+
+  /// Conversation ID queued when the app was launched by tapping a notification
+  /// from a terminated state.
+  static String? pendingLaunchConversationId;
+
+  /// In-memory buffer per conversation for coalescing bursts.
+  final Map<String, _ConversationCoalesceBuffer> _buffers = {};
+
+  /// Circular FIFO deduplication set to avoid unbound memory growth.
+  final Set<String> _recentNotifiedKeys = {};
+  final List<String> _recentNotifiedKeysOrder = [];
+  static const int _maxDedupKeys = 500;
+
+  /// Cooldown window during which subsequent messages update silently.
+  static const Duration alertCooldown = Duration(seconds: 10);
+
+  /// Coalescing throttle duration during rapid message bursts.
+  static const Duration throttleDuration = Duration(milliseconds: 1000);
+
+  bool _isInitialized = false;
+
+  /// Initializes the local notification plugin, creates notification channels,
+  /// and checks for app launch from notification.
+  Future<void> init() async {
+    if (_isInitialized) return;
+
+    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const darwinSettings = DarwinInitializationSettings(
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
+    );
+
+    const initSettings = InitializationSettings(
+      android: androidSettings,
+      iOS: darwinSettings,
+    );
+
+    await _plugin.initialize(
+      initSettings,
+      onDidReceiveNotificationResponse: _onNotificationResponse,
+    );
+
+    // Create Android high-priority channel
+    final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+
+    if (androidPlugin != null) {
+      const channel = AndroidNotificationChannel(
+        channelId,
+        channelName,
+        description: channelDescription,
+        importance: Importance.high,
+        enableVibration: true,
+        playSound: true,
+      );
+      await androidPlugin.createNotificationChannel(channel);
+    }
+
+    // Capture launch details if opened from terminated state
+    final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+    if (launchDetails?.didNotificationLaunchApp ?? false) {
+      final payload = launchDetails?.notificationResponse?.payload;
+      if (payload != null && payload.isNotEmpty) {
+        pendingLaunchConversationId = payload;
+      }
+    }
+
+    _isInitialized = true;
+  }
+
+  /// Requests notification permission on Android 13+ (API 33+) and iOS.
+  Future<bool> requestPermissions() async {
+    final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    if (androidPlugin != null) {
+      final granted = await androidPlugin.requestNotificationsPermission();
+      return granted ?? false;
+    }
+
+    final iosPlugin = _plugin.resolvePlatformSpecificImplementation<
+        IOSFlutterLocalNotificationsPlugin>();
+    if (iosPlugin != null) {
+      final granted = await iosPlugin.requestPermissions(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      return granted ?? false;
+    }
+
+    return true;
+  }
+
+  /// Entry point called from ChatService._handleIncomingFrame when a
+  /// Atomically checks if [key] has been claimed. If not claimed, reserves it
+  /// immediately in the same synchronous turn and returns true. Returns false if already claimed.
+  bool reserveNotificationKey(String key) {
+    if (_recentNotifiedKeys.contains(key)) {
+      return false;
+    }
+    _addDedupKey(key);
+    return true;
+  }
+
+  /// Entry point called from ChatService._handleIncomingFrame when a
+  /// live PUSH_MESSAGE arrives.
+  Future<void> handleIncomingPushMessage(
+    ChatMessage message, {
+    String? conversationTitle,
+  }) async {
+    // 1. Must never notify for own messages or deleted messages
+    if (message.isMe || message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return;
+    }
+
+    final convId = message.conversationId.trim();
+    if (convId.isEmpty) return;
+
+    // 2. Read watermark check: if message sequence is already marked read in SQLite
+    String currentUserId = '';
+    try {
+      currentUserId = await _chatService.getCurrentUserId() ?? '';
+    } catch (_) {}
+
+    if (currentUserId.isNotEmpty && message.seqId != null) {
+      try {
+        final member = await _membersDao.getMember(convId, currentUserId);
+        if (member != null && message.seqId! <= member.lastReadSeqId) {
+          return;
+        }
+      } catch (_) {}
+    }
+
+    // 3. Race-safe atomic check and reserve
+    final dedupKey = '$convId:${message.seqId ?? message.localId}';
+    if (!reserveNotificationKey(dedupKey)) {
+      return;
+    }
+
+    // 4. Active conversation check: suppress if actively viewing in foreground
+    if (ActiveConversationTracker.instance.isActivelyViewing(convId)) {
+      return;
+    }
+
+    // 5. Retrieve or create conversation coalesce buffer
+    final buffer = _buffers.putIfAbsent(
+      convId,
+      () => _ConversationCoalesceBuffer(conversationId: convId),
+    );
+
+    buffer.unreadCount++;
+
+    // Format bounded snippet
+    final sender = await _resolveSenderDisplayName(message);
+    final snippet = conversationTitle != null && conversationTitle.isNotEmpty
+        ? '$sender: ${message.previewText}'
+        : message.previewText;
+
+    buffer.addSnippet(snippet);
+
+    if (conversationTitle != null && conversationTitle.isNotEmpty) {
+      buffer.conversationTitle = conversationTitle;
+    } else if (buffer.conversationTitle == null || buffer.conversationTitle!.isEmpty) {
+      buffer.conversationTitle = sender;
+    }
+
+    // 6. Alert Policy: check if alert cooldown has elapsed
+    final now = DateTime.now();
+    final shouldAlert = buffer.lastAlertTime == null ||
+        now.difference(buffer.lastAlertTime!) > alertCooldown;
+
+    // 7. Throttling / Coalescing:
+    if (buffer.activeThrottleTimer == null) {
+      // First message or throttle expired: alert immediately (0ms latency)!
+      await _postNotification(buffer, alert: shouldAlert);
+      if (shouldAlert) {
+        buffer.lastAlertTime = now;
+      }
+      buffer.activeThrottleTimer = Timer(
+        throttleDuration,
+        () => _onThrottleTick(convId),
+      );
+    } else {
+      // Burst in progress: do NOT spawn new timer or call OS IPC
+      buffer.hasPendingUpdate = true;
+    }
+  }
+
+  /// Handles a batch of genuinely missed messages recovered during sync.
+  Future<void> handleRecoveredSyncMessages(
+    String conversationId,
+    List<ChatMessage> messages, {
+    String? conversationTitle,
+  }) async {
+    final convId = conversationId.trim();
+    if (convId.isEmpty || messages.isEmpty) return;
+
+    String currentUserId = '';
+    try {
+      currentUserId = await _chatService.getCurrentUserId() ?? '';
+    } catch (_) {}
+
+    int lastReadSeqId = 0;
+    if (currentUserId.isNotEmpty) {
+      try {
+        final member = await _membersDao.getMember(convId, currentUserId);
+        lastReadSeqId = member?.lastReadSeqId ?? 0;
+      } catch (_) {}
+    }
+
+    final qualifying = <ChatMessage>[];
+
+    for (final message in messages) {
+      // 1. Must never notify for own messages or deleted messages
+      if (message.isMe || message.isDeleted || message.kind == ChatMessageKind.deleted) {
+        continue;
+      }
+      // 2. Read watermark check: ignore if already read
+      if (message.seqId != null && message.seqId! <= lastReadSeqId) {
+        continue;
+      }
+      // 3. Race-safe atomic check and reserve
+      final dedupKey = '$convId:${message.seqId ?? message.localId}';
+      if (!reserveNotificationKey(dedupKey)) {
+        continue;
+      }
+      qualifying.add(message);
+    }
+
+    if (qualifying.isEmpty) return;
+
+    // 4. Active conversation check: suppress if actively viewing in foreground
+    if (ActiveConversationTracker.instance.isActivelyViewing(convId)) {
+      return;
+    }
+
+    // 5. Retrieve or create conversation coalesce buffer
+    final buffer = _buffers.putIfAbsent(
+      convId,
+      () => _ConversationCoalesceBuffer(conversationId: convId),
+    );
+
+    buffer.unreadCount += qualifying.length;
+
+    for (final message in qualifying) {
+      final sender = await _resolveSenderDisplayName(message);
+      final snippet = conversationTitle != null && conversationTitle.isNotEmpty
+          ? '$sender: ${message.previewText}'
+          : message.previewText;
+      buffer.addSnippet(snippet);
+
+      if (conversationTitle != null && conversationTitle.isNotEmpty) {
+        buffer.conversationTitle = conversationTitle;
+      } else if (buffer.conversationTitle == null || buffer.conversationTitle!.isEmpty) {
+        buffer.conversationTitle = sender;
+      }
+    }
+
+    // 6. Alert Policy: check if alert cooldown has elapsed
+    final now = DateTime.now();
+    final shouldAlert = buffer.lastAlertTime == null ||
+        now.difference(buffer.lastAlertTime!) > alertCooldown;
+
+    // 7. Throttling / Coalescing:
+    if (buffer.activeThrottleTimer == null) {
+      await _postNotification(buffer, alert: shouldAlert);
+      if (shouldAlert) {
+        buffer.lastAlertTime = now;
+      }
+      buffer.activeThrottleTimer = Timer(
+        throttleDuration,
+        () => _onThrottleTick(convId),
+      );
+    } else {
+      buffer.hasPendingUpdate = true;
+    }
+  }
+
+  void _onThrottleTick(String conversationId) async {
+    final buffer = _buffers[conversationId];
+    if (buffer == null) return;
+
+    if (buffer.hasPendingUpdate) {
+      buffer.hasPendingUpdate = false;
+      // Post silent in-place update
+      await _postNotification(buffer, alert: false);
+      // Restart throttle timer for ongoing bursts
+      buffer.activeThrottleTimer = Timer(
+        throttleDuration,
+        () => _onThrottleTick(conversationId),
+      );
+    } else {
+      buffer.activeThrottleTimer = null;
+    }
+  }
+
+  Future<void> _postNotification(
+    _ConversationCoalesceBuffer buffer, {
+    required bool alert,
+  }) async {
+    try {
+      String currentUserId = '';
+      try {
+        currentUserId = await _chatService.getCurrentUserId() ?? '';
+      } catch (_) {}
+
+      final notificationId = await getPersistentNotificationId(
+        buffer.conversationId,
+        currentUserId,
+      );
+
+      final title = buffer.conversationTitle ?? 'New message';
+      final body = buffer.unreadCount <= 1
+          ? buffer.recentSnippets.last
+          : '${buffer.unreadCount} new messages';
+
+      final inboxStyle = InboxStyleInformation(
+        buffer.recentSnippets,
+        contentTitle: title,
+        summaryText: '${buffer.unreadCount} new messages',
+      );
+
+      final androidDetails = AndroidNotificationDetails(
+        channelId,
+        channelName,
+        channelDescription: channelDescription,
+        importance: Importance.high,
+        priority: Priority.high,
+        styleInformation: inboxStyle,
+        onlyAlertOnce: !alert,
+        groupKey: notificationGroupKey,
+        visibility: NotificationVisibility.private,
+        autoCancel: true,
+      );
+
+      final darwinDetails = DarwinNotificationDetails(
+        presentAlert: alert,
+        presentSound: alert,
+        presentBadge: true,
+      );
+
+      final details = NotificationDetails(
+        android: androidDetails,
+        iOS: darwinDetails,
+      );
+
+      await _plugin.show(
+        notificationId,
+        title,
+        body,
+        details,
+        payload: buffer.conversationId,
+      );
+    } catch (e) {
+      debugPrint('NOTIFICATION_SERVICE: show error: $e');
+    }
+  }
+
+  /// Cancels the notification for [conversationId] and clears its coalesce state.
+  Future<void> cancelNotification(String conversationId) async {
+    try {
+      String currentUserId = '';
+      try {
+        currentUserId = await _chatService.getCurrentUserId() ?? '';
+      } catch (_) {}
+
+      final notificationId = await getPersistentNotificationId(
+        conversationId,
+        currentUserId,
+      );
+      await _plugin.cancel(notificationId);
+    } catch (_) {}
+
+    final buffer = _buffers.remove(conversationId);
+    buffer?.dispose();
+  }
+
+  /// Fully clears all notifications, timers, buffers, and active scopes on logout.
+  Future<void> reset() async {
+    try {
+      await _plugin.cancelAll();
+    } catch (_) {}
+
+    for (final buffer in _buffers.values) {
+      buffer.dispose();
+    }
+    _buffers.clear();
+    _recentNotifiedKeys.clear();
+    _recentNotifiedKeysOrder.clear();
+    _senderNameCache.clear();
+    _senderNameCacheOrder.clear();
+    ActiveConversationTracker.instance.clear();
+    pendingLaunchConversationId = null;
+  }
+
+  void _addDedupKey(String key) {
+    if (_recentNotifiedKeys.contains(key)) return;
+    _recentNotifiedKeys.add(key);
+    _recentNotifiedKeysOrder.add(key);
+    if (_recentNotifiedKeysOrder.length > _maxDedupKeys) {
+      final oldest = _recentNotifiedKeysOrder.removeAt(0);
+      _recentNotifiedKeys.remove(oldest);
+    }
+  }
+
+  /// Generates a strictly unique, collision-safe, account-isolated 32-bit positive
+  /// integer ID that persists across app restarts.
+  static Future<int> getPersistentNotificationId(
+    String conversationId,
+    String userId,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final userKey = userId.trim().isEmpty ? 'local' : userId.trim();
+    final prefKey = 'notif_id_${userKey}_${conversationId.trim()}';
+
+    final existing = prefs.getInt(prefKey);
+    if (existing != null) {
+      return existing;
+    }
+
+    const counterKey = 'notif_counter_global';
+    final current = prefs.getInt(counterKey) ?? 1000;
+    final nextId = current + 1;
+
+    await prefs.setInt(counterKey, nextId);
+    await prefs.setInt(prefKey, nextId);
+
+    return nextId;
+  }
+
+  static void _onNotificationResponse(NotificationResponse response) {
+    final payload = response.payload;
+    if (payload != null && payload.trim().isNotEmpty) {
+      navigateToConversation(payload.trim());
+    }
+  }
+
+  /// Navigates to the conversation screen using the app's standard navigation.
+  static Future<void> navigateToConversation(String conversationId) async {
+    if (conversationId.trim().isEmpty) return;
+
+    if (ActiveConversationTracker.instance.isActivelyViewing(conversationId)) {
+      return;
+    }
+
+    try {
+      final chat = await ChatService.shared.getConversation(conversationId);
+      final nav = appNavigatorKey.currentState;
+      if (nav != null) {
+        nav.push(
+          MaterialPageRoute(
+            builder: (context) => ChatDetailScreen(chat: chat),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('NOTIFICATION_SERVICE: navigation failed for $conversationId: $e');
+    }
+  }
+}

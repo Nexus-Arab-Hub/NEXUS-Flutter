@@ -17,6 +17,9 @@ class ConversationMessageBubble extends StatelessWidget {
   final ValueChanged<ChatMessage>? onPlayVoice;
   final ValueChanged<ChatReplyPreview>? onReplyPreviewTap;
   final bool isPlayingVoice;
+  final bool isVoicePaused;
+  final ValueNotifier<Duration>? voicePositionNotifier;
+  final ValueChanged<Duration>? onSeekVoice;
   final Uint8List? photo;
   final bool readReceiptsEnabled;
   final bool hideAvatar;
@@ -40,6 +43,9 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onPlayVoice,
     this.onReplyPreviewTap,
     this.isPlayingVoice = false,
+    this.isVoicePaused = false,
+    this.voicePositionNotifier,
+    this.onSeekVoice,
     this.photo,
     this.readReceiptsEnabled = true,
     this.hideAvatar = false,
@@ -339,7 +345,10 @@ class ConversationMessageBubble extends StatelessWidget {
         _VoiceMessageContent(
           message: message,
           isPlaying: isPlayingVoice,
+          isPaused: isVoicePaused,
           onTap: onPlayVoice == null ? null : () => onPlayVoice!.call(message),
+          positionNotifier: voicePositionNotifier,
+          onSeek: onSeekVoice,
         ),
       );
     } else if (attachment != null && _isImageAttachment(attachment)) {
@@ -1340,31 +1349,183 @@ class _AttachmentProgressLine extends StatelessWidget {
   }
 }
 
-class _VoiceMessageContent extends StatelessWidget {
+class _VoiceMessageContent extends StatefulWidget {
   final ChatMessage message;
   final bool isPlaying;
+  final bool isPaused;
   final VoidCallback? onTap;
+  final ValueNotifier<Duration>? positionNotifier;
+  final ValueChanged<Duration>? onSeek;
 
   const _VoiceMessageContent({
     required this.message,
     required this.isPlaying,
+    this.isPaused = false,
     required this.onTap,
+    this.positionNotifier,
+    this.onSeek,
   });
 
   @override
+  State<_VoiceMessageContent> createState() => _VoiceMessageContentState();
+}
+
+class _VoiceMessageContentState extends State<_VoiceMessageContent> {
+  static const List<double> _barHeights = [
+    7, 12, 18, 10, 22, 14, 8, 19, 13, 16, 22, 11,
+    15, 20, 9, 17, 21, 12, 18, 10, 14, 19, 11, 8,
+  ];
+
+  double? _dragMilliseconds;
+
+  @override
+  void didUpdateWidget(covariant _VoiceMessageContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((!widget.isPlaying && !widget.isPaused) && _dragMilliseconds != null) {
+      _dragMilliseconds = null;
+    }
+  }
+
+  Widget _buildWaveform({
+    required BuildContext context,
+    required double progressFraction,
+    required bool isActive,
+    required bool canPlay,
+    required bool canSeek,
+    required double totalMs,
+  }) {
+    const waveformWidth = 120.0;
+    const waveformHeight = 26.0;
+    const thumbRadius = 4.25; // 8.5px diameter
+    final clampedFraction = progressFraction.clamp(0.0, 1.0);
+    final activeColor = canPlay ? kChatAccentColor : const Color(0xFF9AA0A6);
+    const inactiveColor = Color(0xFFCFD8DC);
+    final thumbColor = canPlay ? kChatAccentColor : const Color(0xFF9AA0A6);
+
+    final thumbX = (clampedFraction * (waveformWidth - thumbRadius * 2)) + thumbRadius;
+
+    final waveformWidget = SizedBox(
+      width: waveformWidth,
+      height: waveformHeight,
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              for (var i = 0; i < _barHeights.length; i++) ...[
+                Builder(
+                  builder: (context) {
+                    final barFraction = (i + 0.5) / _barHeights.length;
+                    final isBarActive = isActive && barFraction <= clampedFraction;
+                    return Container(
+                      width: 2.5,
+                      height: _barHeights[i],
+                      decoration: BoxDecoration(
+                        color: isBarActive ? activeColor : inactiveColor,
+                        borderRadius: BorderRadius.circular(1.5),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ],
+          ),
+          if (isActive)
+            Positioned(
+              left: thumbX - thumbRadius,
+              top: (waveformHeight / 2) - thumbRadius,
+              child: Container(
+                width: thumbRadius * 2,
+                height: thumbRadius * 2,
+                decoration: BoxDecoration(
+                  color: thumbColor,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 2.0,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Positioned(
+              left: 0,
+              top: (waveformHeight / 2) - thumbRadius,
+              child: Container(
+                width: thumbRadius * 2,
+                height: thumbRadius * 2,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFB0BEC5),
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    if (!canSeek) {
+      return waveformWidget;
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (details) {
+        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0);
+        final targetMs = (fraction * totalMs).round();
+        widget.onSeek?.call(Duration(milliseconds: targetMs));
+      },
+      onHorizontalDragStart: (details) {
+        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0);
+        setState(() {
+          _dragMilliseconds = fraction * totalMs;
+        });
+      },
+      onHorizontalDragUpdate: (details) {
+        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0);
+        setState(() {
+          _dragMilliseconds = fraction * totalMs;
+        });
+      },
+      onHorizontalDragEnd: (details) {
+        if (_dragMilliseconds != null) {
+          widget.onSeek?.call(Duration(milliseconds: _dragMilliseconds!.round()));
+        }
+        setState(() {
+          _dragMilliseconds = null;
+        });
+      },
+      onHorizontalDragCancel: () {
+        setState(() {
+          _dragMilliseconds = null;
+        });
+      },
+      child: waveformWidget,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final attachment = message.attachment;
-    final durationLabel = attachment?.readableDuration ?? '0:00';
+    final attachment = widget.message.attachment;
+    final totalDuration = attachment?.duration;
+    final totalDurationLabel = attachment?.readableDuration ?? '0:00';
+    final totalMs = totalDuration?.inMilliseconds.toDouble() ?? 0.0;
 
     final uploadState = attachment?.uploadState ?? ChatUploadState.none;
     final isUploading = uploadState == ChatUploadState.uploading;
     final isFailed = uploadState == ChatUploadState.failed;
-    final canPlay = !isUploading && !isFailed && onTap != null;
+    final canPlay = !isUploading && !isFailed && widget.onTap != null;
+
+    final isActive = canPlay && (widget.isPlaying || widget.isPaused);
+    final canSeek = isActive && totalMs > 0.0 && widget.onSeek != null;
 
     final progress =
         (attachment?.uploadProgress ?? 0).clamp(0.0, 1.0).toDouble();
-
-    final bars = <double>[8, 14, 18, 12, 22, 16, 10, 20, 13, 17, 9, 15];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1373,43 +1534,76 @@ class _VoiceMessageContent extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             InkWell(
-              onTap: canPlay ? onTap : null,
+              onTap: canPlay ? widget.onTap : null,
               borderRadius: BorderRadius.circular(18),
               child: Icon(
-                isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
+                widget.isPlaying
+                    ? Icons.pause_circle_filled
+                    : Icons.play_circle_fill,
                 color: canPlay ? kChatAccentColor : const Color(0xFF9AA0A6),
                 size: 32,
               ),
             ),
-            const SizedBox(width: 9),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                for (final height in bars)
-                  Container(
-                    width: 3,
-                    height: height,
-                    margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                    decoration: BoxDecoration(
+            const SizedBox(width: 4),
+            if (isActive && widget.positionNotifier != null)
+              ValueListenableBuilder<Duration>(
+                valueListenable: widget.positionNotifier!,
+                builder: (context, position, _) {
+                  final rawPosMs = _dragMilliseconds ??
+                      position.inMilliseconds.toDouble();
+                  final progressFraction = totalMs > 0.0
+                      ? (rawPosMs / totalMs).clamp(0.0, 1.0)
+                      : 0.0;
+
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildWaveform(
+                        context: context,
+                        progressFraction: progressFraction,
+                        isActive: true,
+                        canPlay: canPlay,
+                        canSeek: canSeek,
+                        totalMs: totalMs,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        totalDurationLabel,
+                        style: const TextStyle(
+                          color: Color(0xFF4E5960),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              )
+            else
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildWaveform(
+                    context: context,
+                    progressFraction: 0.0,
+                    isActive: false,
+                    canPlay: canPlay,
+                    canSeek: false,
+                    totalMs: totalMs,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    totalDurationLabel,
+                    style: TextStyle(
                       color: canPlay
-                          ? const Color(0xFF67727A)
-                          : const Color(0xFFA8ADB2),
-                      borderRadius: BorderRadius.circular(3),
+                          ? const Color(0xFF4E5960)
+                          : const Color(0xFF9AA0A6),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-              ],
-            ),
-            const SizedBox(width: 10),
-            Text(
-              durationLabel,
-              style: TextStyle(
-                color: canPlay
-                    ? const Color(0xFF4E5960)
-                    : const Color(0xFF9AA0A6),
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
+                ],
               ),
-            ),
           ],
         ),
         if (isUploading || isFailed) ...[

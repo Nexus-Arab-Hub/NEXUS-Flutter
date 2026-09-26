@@ -22,6 +22,7 @@ import '../models/workspace_model.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'auth_service.dart';
+import 'notification_service.dart';
 import 'token_storage.dart';
 import 'workspace_service.dart';
 
@@ -2420,6 +2421,7 @@ class ChatService {
               hasAuthoritativeCreatedAt: msg.hasAuthoritativeCreatedAt,
             );
             _setUnreadIndicator(true);
+            unawaited(NotificationService.instance.handleIncomingPushMessage(msg));
           }
         }
 
@@ -3150,6 +3152,8 @@ class ChatService {
       );
     }
 
+    final int initialSyncCursor = cursor;
+
     var anyRowsMutated = false;
 
     try {
@@ -3337,6 +3341,22 @@ class ChatService {
         );
 
         if (_disposed) return const [];
+
+        final genuinelyMissed = pageItems
+            .where((m) =>
+                !m.isMe &&
+                !m.isDeleted &&
+                m.kind != ChatMessageKind.deleted &&
+                m.seqId != null &&
+                m.seqId! > initialSyncCursor)
+            .toList();
+
+        if (genuinelyMissed.isNotEmpty) {
+          await NotificationService.instance.handleRecoveredSyncMessages(
+            conversationId,
+            genuinelyMissed,
+          );
+        }
 
         // Freshly persisted rows or receipts from messages_reads:
         // fold into aggregated statuses immediately.

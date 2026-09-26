@@ -6,6 +6,7 @@ import 'package:jwt_decoder/jwt_decoder.dart';
 import '../local_storage/app_database.dart';
 import 'token_storage.dart';
 import 'chat_service.dart';
+import 'notification_service.dart';
 import 'user_service.dart';
 
 class AuthServiceException implements Exception {
@@ -767,7 +768,9 @@ class AuthService {
   Future<void> logout() async {
     // 1. Explicit teardown barrier for the shared ChatService & socket
     await ChatService.resetShared();
-    // 2. Close local database connection without wiping persistent chat state
+    // 2. Clear all local notifications and in-memory notification state
+    await NotificationService.instance.reset();
+    // 3. Close local database connection without wiping persistent chat state
     await AppDatabase.instance.close();
     // 3. Clear stored authentication tokens
     await _tokenStorage.clearTokens();

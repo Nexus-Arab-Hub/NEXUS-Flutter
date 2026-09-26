@@ -21,6 +21,25 @@ class ConversationManagementScreen extends StatefulWidget {
     this.currentUserRole = ConversationRole.member,
   });
 
+  @visibleForTesting
+  static int calculateMediaCount(List<ChatMessage> messages) {
+    var count = 0;
+    final urlRegex =
+        RegExp(r'((https?:\/\/)|(www\.))[^\s]+', caseSensitive: false);
+    for (final m in messages) {
+      if (m.isDeleted || m.kind == ChatMessageKind.deleted) continue;
+      if (m.kind == ChatMessageKind.voice) continue;
+      if (m.attachment != null && m.attachment!.assetId.trim().isNotEmpty) {
+        count++;
+      }
+      final text = m.text?.trim() ?? '';
+      if (text.isNotEmpty) {
+        count += urlRegex.allMatches(text).length;
+      }
+    }
+    return count;
+  }
+
   @override
   State<ConversationManagementScreen> createState() =>
       _ConversationManagementScreenState();
@@ -224,26 +243,9 @@ class _ConversationManagementScreenState
   Future<void> _loadMediaCount() async {
     try {
       final messages = await _service.loadCachedMessages(_conversationId);
-      final count = _calculateMediaCount(messages);
+      final count = ConversationManagementScreen.calculateMediaCount(messages);
       if (mounted) setState(() => _mediaCount = count);
     } catch (_) {}
-  }
-
-  int _calculateMediaCount(List<ChatMessage> messages) {
-    var count = 0;
-    final urlRegex =
-        RegExp(r'((https?:\/\/)|(www\.))[^\s]+', caseSensitive: false);
-    for (final m in messages) {
-      if (m.isDeleted || m.kind == ChatMessageKind.deleted) continue;
-      if (m.attachment != null && m.attachment!.assetId.trim().isNotEmpty) {
-        count++;
-      }
-      final text = m.text?.trim() ?? '';
-      if (text.isNotEmpty) {
-        count += urlRegex.allMatches(text).length;
-      }
-    }
-    return count;
   }
 
   bool _canRemoveMember(ChatMember member) {

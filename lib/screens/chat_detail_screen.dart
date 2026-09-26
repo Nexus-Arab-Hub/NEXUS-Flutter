@@ -15,6 +15,7 @@ import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/notification_service.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../widgets/conversation_composer.dart';
@@ -89,6 +90,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   String? _recordingPath;
 
   String? _playingVoiceMessageLocalId;
+  bool _isVoicePlaying = false;
+  final ValueNotifier<Duration> _voicePositionNotifier =
+      ValueNotifier<Duration>(Duration.zero);
+  StreamSubscription<Duration>? _playerPositionSubscription;
   int? _replyJumpHighlightedSeqId;
 
   int _localMessageCounter = 0;
@@ -98,14 +103,26 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     super.initState();
 
     _chat = widget.chat;
+    ActiveConversationTracker.instance.pushConversation(_chat.id);
+    unawaited(NotificationService.instance.cancelNotification(_chat.id));
 
     unawaited(_configureAudioPlayback());
 
     PrivacySettingsStore.notifier.addListener(_onPrivacyChanged);
 
     _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((_) {
+      _voicePositionNotifier.value = Duration.zero;
       if (mounted) {
-        setState(() => _playingVoiceMessageLocalId = null);
+        setState(() {
+          _playingVoiceMessageLocalId = null;
+          _isVoicePlaying = false;
+        });
+      }
+    });
+
+    _playerPositionSubscription = _audioPlayer.onPositionChanged.listen((pos) {
+      if (_playingVoiceMessageLocalId != null) {
+        _voicePositionNotifier.value = pos;
       }
     });
 
@@ -128,12 +145,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     _recordingTimer?.cancel();
     _replyJumpHighlightTimer?.cancel();
     _playerCompleteSubscription?.cancel();
+    _playerPositionSubscription?.cancel();
+    _voicePositionNotifier.dispose();
     _frameSubscription?.cancel();
 
     if (_isRecording) {
       unawaited(_audioRecorder.stop());
     }
 
+    ActiveConversationTracker.instance.popConversation(_chat.id);
     _audioRecorder.dispose();
     _audioPlayer.dispose();
 
@@ -2182,20 +2202,29 @@ final assetId = attachment.assetId.trim();
     );
 
     if (_playingVoiceMessageLocalId == message.localId) {
-      await _audioPlayer.stop();
-
-      if (mounted) {
-        setState(() => _playingVoiceMessageLocalId = null);
+      if (_isVoicePlaying) {
+        await _audioPlayer.pause();
+        if (mounted) {
+          setState(() => _isVoicePlaying = false);
+        }
+      } else {
+        await _audioPlayer.resume();
+        if (mounted) {
+          setState(() => _isVoicePlaying = true);
+        }
       }
-
       return;
     }
 
     await _audioPlayer.stop();
+    _voicePositionNotifier.value = Duration.zero;
 
     if (!mounted) return;
 
-    setState(() => _playingVoiceMessageLocalId = message.localId);
+    setState(() {
+      _playingVoiceMessageLocalId = message.localId;
+      _isVoicePlaying = true;
+    });
 
     final assetId = attachment.assetId.trim();
 
@@ -2207,14 +2236,22 @@ final assetId = attachment.assetId.trim();
       } catch (e) {
         _showVoicePlaybackFailure(e);
         if (mounted) {
-          setState(() => _playingVoiceMessageLocalId = null);
+          _voicePositionNotifier.value = Duration.zero;
+          setState(() {
+            _playingVoiceMessageLocalId = null;
+            _isVoicePlaying = false;
+          });
         }
       }
       return;
     }
 
     if (assetId.isEmpty) {
-      setState(() => _playingVoiceMessageLocalId = null);
+      _voicePositionNotifier.value = Duration.zero;
+      setState(() {
+        _playingVoiceMessageLocalId = null;
+        _isVoicePlaying = false;
+      });
       _showSnackBar('Voice message is still preparing.');
       return;
     }
@@ -2274,9 +2311,19 @@ final assetId = attachment.assetId.trim();
     } catch (e) {
       _showVoicePlaybackFailure(e);
       if (mounted) {
-        setState(() => _playingVoiceMessageLocalId = null);
+        _voicePositionNotifier.value = Duration.zero;
+        setState(() {
+          _playingVoiceMessageLocalId = null;
+          _isVoicePlaying = false;
+        });
       }
     }
+  }
+
+  Future<void> _seekVoice(Duration position) async {
+    if (_playingVoiceMessageLocalId == null) return;
+    _voicePositionNotifier.value = position;
+    await _audioPlayer.seek(position);
   }
 
   Future<void> _playDeviceAudioFile(String path) async {
@@ -2811,7 +2858,16 @@ return Container(
     onReplyPreviewTap: _jumpToRepliedMessage,
     onDownloadAttachment: () => _downloadAttachment(message),
     onPlayVoice: _toggleVoicePlayback,
-    isPlayingVoice: _playingVoiceMessageLocalId == message.localId,
+    isPlayingVoice:
+        _playingVoiceMessageLocalId == message.localId && _isVoicePlaying,
+    isVoicePaused:
+        _playingVoiceMessageLocalId == message.localId && !_isVoicePlaying,
+    voicePositionNotifier:
+        _playingVoiceMessageLocalId == message.localId
+            ? _voicePositionNotifier
+            : null,
+    onSeekVoice:
+        _playingVoiceMessageLocalId == message.localId ? _seekVoice : null,
     photo: _senderPhotos[message.senderId],
     readReceiptsEnabled: PrivacySettingsStore.readReceiptsEnabled,
     isGroup: _chat.isGroup,

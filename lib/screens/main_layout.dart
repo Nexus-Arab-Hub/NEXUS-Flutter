@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/notification_service.dart';
 import 'home_screen.dart';
 import 'workspace_screen.dart';
 import 'chat_screen.dart';
@@ -38,6 +39,13 @@ class _MainLayoutState extends State<MainLayout> {
     super.initState();
     _pageController = PageController(initialPage: _currentIndex);
     unawaited(_bootstrapChatUnreadIndicator());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final pending = NotificationService.pendingLaunchConversationId;
+      if (pending != null) {
+        NotificationService.pendingLaunchConversationId = null;
+        NotificationService.navigateToConversation(pending);
+      }
+    });
   }
 
   @override
