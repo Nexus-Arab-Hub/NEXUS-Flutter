@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../config/api_config.dart';
 import '../local_storage/daos/privacy_settings_dao.dart';
 import '../local_storage/daos/users_dao.dart';
 import '../local_storage/models/privacy_settings_row.dart';
@@ -311,8 +312,7 @@ class UserService {
   // http://192.168.1.100:8080
   // ==========================================================
 
-  static const String baseUrl =
-      'http://10.0.2.2:8080';
+  static const String baseUrl = ApiConfig.httpBaseUrl;
 
   final http.Client _client;
   final UsersDao _usersDao;

@@ -21,6 +21,7 @@ import '../models/chat_models.dart';
 import '../models/workspace_model.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../config/api_config.dart';
 import 'auth_service.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
@@ -62,7 +63,7 @@ class ChatTransportException extends ChatServiceException {
 /// DB:   nexus_sqlite_local_storage (local SQLite database cache)
 class ChatService {
   static const String baseUrl = WorkspaceService.baseUrl;
-  static const String wsUrl = 'ws://10.0.2.2:8081/ws';
+  static const String wsUrl = ApiConfig.wsUrl;
 
   /// One application-scoped service/socket.
   ///
@@ -2098,7 +2099,7 @@ class ChatService {
       debugPrint('CHAT_DIAG: WS CONNECTED');
     } on SocketException {
       throw ChatServiceException(
-        'Could not connect to the chat server (ws://10.0.2.2:8081/ws).',
+        'Could not connect to the chat server ($wsUrl).',
       );
     } on TimeoutException {
       throw ChatServiceException('Chat connection timed out.');

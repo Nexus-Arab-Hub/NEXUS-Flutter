@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../config/api_config.dart';
 import '../local_storage/daos/asset_cache_dao.dart';
 import '../local_storage/daos/users_dao.dart';
 import '../local_storage/daos/workspace_asset_cache_dao.dart';
@@ -58,8 +59,7 @@ int _asInt(dynamic value) {
 }
 
 class WorkspaceService {
-  // Android Emulator -> Windows PC (same gateway as AvatarService)
-  static const String baseUrl = 'http://10.0.2.2:8080';
+  static const String baseUrl = ApiConfig.httpBaseUrl;
 
   /// Mirrors `allowedWorkspaceMIMETypes` in the gateway
   /// (services/api-gateway/internal/handlers/workspace_handler.go).
@@ -2032,9 +2032,9 @@ class WorkspaceService {
     final signedHost =
         uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
 
-    // Unreachable-from-emulator host → connect to 10.0.2.2, keep Host.
+    // Unreachable-from-emulator host → connect to storageBridgeHost, keep Host.
     if (_needsEmulatorBridge(uri.host)) {
-      final connectUri = uri.replace(host: '10.0.2.2');
+      final connectUri = uri.replace(host: ApiConfig.storageBridgeHost);
       final client = HttpClient()
         ..connectionTimeout = const Duration(seconds: 20);
       try {
@@ -2078,7 +2078,7 @@ class WorkspaceService {
         );
       } on SocketException {
         throw WorkspaceServiceException(
-          'Could not reach the file server (10.0.2.2:${uri.port}). '
+          'Could not reach the file server (${ApiConfig.storageBridgeHost}:${uri.port}). '
           'Is MinIO running on the PC (port ${uri.port})?',
         );
       } finally {

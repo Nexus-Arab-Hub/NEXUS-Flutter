@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:jwt_decoder/jwt_decoder.dart';
 
+import '../config/api_config.dart';
 import '../local_storage/app_database.dart';
 import 'token_storage.dart';
 import 'chat_service.dart';
@@ -39,8 +40,7 @@ class AuthTokens {
 // ============================================================
 
 class AuthService {
-  // Android Emulator → Windows PC
-  static const String baseUrl = 'http://10.0.2.2:8080';
+  static const String baseUrl = ApiConfig.httpBaseUrl;
 
   final http.Client _client;
 

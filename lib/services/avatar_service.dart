@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
+import '../config/api_config.dart';
 import 'token_storage.dart';
 
 // ============================================================
@@ -87,8 +88,7 @@ class AssetDownloadInfo {
 // ============================================================
 
 class AvatarService {
-  // Android Emulator -> Windows PC
-  static const String baseUrl = 'http://10.0.2.2:8080';
+  static const String baseUrl = ApiConfig.httpBaseUrl;
 
   final http.Client _client;
 
@@ -558,7 +558,7 @@ class AvatarService {
   // Android emulator reaches Windows host through:
   //     10.0.2.2
 
-  static const String _minioDevHost = '10.0.2.2';
+  static const String _minioDevHost = ApiConfig.storageBridgeHost;
 
   // ============================================================
   // DISPOSE
