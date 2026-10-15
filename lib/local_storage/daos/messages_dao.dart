@@ -311,6 +311,17 @@ class MessagesDao {
     );
   }
 
+  /// Updates the attempt timestamp (updated_at) for a retried local message.
+  Future<void> updateMessageAttempt(String localId, DateTime attemptAt) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      'messages',
+      {'updated_at': attemptAt.toIso8601String()},
+      where: 'local_id = ?',
+      whereArgs: [localId],
+    );
+  }
+
   /// Updates the asset_id (and optional text) on an existing message row
   /// after local file upload finishes and a server asset_id is assigned.
   Future<void> updateMessageAssetId(

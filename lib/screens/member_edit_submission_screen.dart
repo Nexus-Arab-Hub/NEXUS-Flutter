@@ -104,8 +104,14 @@ class _MemberEditSubmissionScreenState
       if (!mounted) return;
       final task = results[0] as WorkspaceTask;
       final submission = results[1] as TaskSubmission?;
+      final preservedDeadline = task.deadline ??
+          widget.task.deadline ??
+          WorkspaceTask.getCachedDeadline(widget.task.id);
+      if (preservedDeadline != null) {
+        WorkspaceTask.cacheDeadline(widget.task.id, preservedDeadline);
+      }
       setState(() {
-        _task = task;
+        _task = task.copyWith(deadline: preservedDeadline);
         _mySubmission = submission;
         _attachments = [
           for (final a in submission?.attachments ?? const <SubmissionAttachment>[])

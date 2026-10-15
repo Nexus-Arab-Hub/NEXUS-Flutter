@@ -459,6 +459,22 @@ List<WorkspaceTaskMaterial> _parseTaskMaterials(dynamic raw) {
 /// One item from GET /api/v1/workspaces/{id}/tasks
 /// Response shape: { "tasks": [ WorkspaceTask, ... ], "has_more": false }
 class WorkspaceTask {
+  /// Session cache to ensure task deadlines are never lost when an endpoint
+  /// omits deadline values or during classroom reload.
+  static final Map<String, DateTime> _deadlineCache = {};
+
+  static DateTime? getCachedDeadline(String taskId) => _deadlineCache[taskId];
+
+  static void cacheDeadline(String taskId, DateTime? deadline) {
+    if (taskId.isNotEmpty && deadline != null) {
+      _deadlineCache[taskId] = deadline;
+    }
+  }
+
+  static void clearDeadlineCache() {
+    _deadlineCache.clear();
+  }
+
   final String id;
   final String workspaceId;
   final String title;
@@ -549,18 +565,74 @@ class WorkspaceTask {
     }
 
     DateTime? deadline;
-    final rawDeadline = json['deadline'];
-    if (rawDeadline != null && rawDeadline.toString().isNotEmpty) {
-      deadline = DateTime.tryParse(rawDeadline.toString())?.toLocal();
+    final taskMap = json['task'] is Map ? Map<String, dynamic>.from(json['task']) : null;
+    final rawDeadline = json['deadline'] ??
+        json['due_date'] ??
+        json['dueDate'] ??
+        json['due'] ??
+        json['task_deadline'] ??
+        json['taskDeadline'] ??
+        taskMap?['deadline'] ??
+        taskMap?['due_date'] ??
+        taskMap?['dueDate'] ??
+        taskMap?['due'] ??
+        taskMap?['task_deadline'] ??
+        taskMap?['taskDeadline'];
+
+    if (rawDeadline != null) {
+      if (rawDeadline is DateTime) {
+        deadline = rawDeadline.isUtc ? rawDeadline.toLocal() : rawDeadline;
+      } else if (rawDeadline is int || rawDeadline is num) {
+        final numVal = rawDeadline.toInt();
+        if (numVal > 0) {
+          if (numVal > 100000000000) {
+            deadline = DateTime.fromMillisecondsSinceEpoch(numVal).toLocal();
+          } else {
+            deadline = DateTime.fromMillisecondsSinceEpoch(numVal * 1000).toLocal();
+          }
+        }
+      } else if (rawDeadline is Map) {
+        final sec = rawDeadline['seconds'] ?? rawDeadline['_seconds'];
+        if (sec != null) {
+          final s = _asInt(sec);
+          final n = _asInt(rawDeadline['nanos'] ?? rawDeadline['_nanos']);
+          if (s > 0) {
+            deadline = DateTime.fromMillisecondsSinceEpoch(
+              s * 1000 + (n ~/ 1000000),
+            ).toLocal();
+          }
+        }
+      } else {
+        final str = rawDeadline.toString().trim();
+        if (str.isNotEmpty && str.toLowerCase() != 'null' && str != '0') {
+          final numParsed = int.tryParse(str);
+          if (numParsed != null && numParsed > 0) {
+            if (numParsed > 100000000000) {
+              deadline = DateTime.fromMillisecondsSinceEpoch(numParsed).toLocal();
+            } else {
+              deadline = DateTime.fromMillisecondsSinceEpoch(numParsed * 1000).toLocal();
+            }
+          } else {
+            deadline = DateTime.tryParse(str)?.toLocal();
+          }
+        }
+      }
+    }
+
+    final taskId = (json['id'] ?? '').toString();
+    final effectiveDeadline =
+        deadline ?? (taskId.isNotEmpty ? getCachedDeadline(taskId) : null);
+    if (taskId.isNotEmpty && effectiveDeadline != null) {
+      cacheDeadline(taskId, effectiveDeadline);
     }
 
     return WorkspaceTask(
-      id: (json['id'] ?? '').toString(),
+      id: taskId,
       workspaceId: (json['workspace_id'] ?? json['workspaceId'] ?? '').toString(),
       title: (json['title'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
       createdBy: (json['created_by'] ?? json['createdBy'] ?? '').toString(),
-      deadline: deadline,
+      deadline: effectiveDeadline,
       points: _asInt(json['points']),
       visibility: (json['visibility'] ?? 'PUBLIC').toString(),
       // omitempty: missing is_delivered means false (draft)

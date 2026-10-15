@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../local_storage/daos/asset_cache_dao.dart';
 import '../local_storage/daos/conversation_members_dao.dart';
@@ -53,7 +54,7 @@ class ChatServiceException implements Exception {
 /// socket to) the backend, so the server confirmed NOTHING. Distinct from
 /// a definitive server rejection (SEND_ACK FAILED): callers must keep the
 /// message PENDING and let the reconnect outbox re-send it with the same
-/// local_id, which the backend dedupes (message_processed:<local_id>).
+/// local_id, which the backend dedupes (`message_processed:<local_id>`).
 class ChatTransportException extends ChatServiceException {
   ChatTransportException(super.message);
 }
@@ -240,6 +241,37 @@ class ChatService {
   /// never sent twice concurrently as SEND_BATCH + SEND_MESSAGE sharing
   /// one local_id.
   final Set<String> _inFlightSends = {};
+
+  /// Local IDs of failed/unsent messages explicitly deleted by the user.
+  /// Prevents delayed server ACKs or reconnect syncs from restoring them.
+  static final Set<String> _deletedUnsentLocalIds = {};
+  static bool _deletedUnsentIdsLoaded = false;
+  static const String _prefDeletedUnsentLocalIds = 'chat_deleted_unsent_local_ids';
+
+  static Future<void> _ensureDeletedUnsentIdsLoaded() async {
+    if (_deletedUnsentIdsLoaded) return;
+    _deletedUnsentIdsLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_prefDeletedUnsentLocalIds);
+      if (list != null) {
+        _deletedUnsentLocalIds.addAll(list);
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> _persistDeletedUnsentIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final toSave = _deletedUnsentLocalIds.length > 500
+          ? _deletedUnsentLocalIds.toList().sublist(_deletedUnsentLocalIds.length - 500)
+          : _deletedUnsentLocalIds.toList();
+      await prefs.setStringList(_prefDeletedUnsentLocalIds, toSave);
+    } catch (_) {}
+  }
+
+  static bool isUnsentMessageDeleted(String localId) =>
+      _deletedUnsentLocalIds.contains(localId.trim());
 
   /// Single outbox flush at a time.
   Future<void>? _outboxFlushInFlight;
@@ -2208,7 +2240,7 @@ class ChatService {
 
   /// Reconnect outbox (contract §6.1 / §14.5–14.6): rows still PENDING are
   /// unconfirmed sends. Re-sending them with the SAME local_ids is safe —
-  /// the backend dedupes on message_processed:<local_id> for 24h and
+  /// the backend dedupes on `message_processed:<local_id>` for 24h and
   /// returns the same seq_id. Per-item SEND_ACKs then advance each row to
   /// SENT/FAILED.
   ///
@@ -2245,13 +2277,16 @@ class ChatService {
 
     final List<MessageRow> pending;
     try {
+      await _ensureDeletedUnsentIdsLoaded();
       pending = [
         for (final row
             in await _messagesDao.getAllPendingMessages(senderId: currentUserId))
           // Rows currently being sent via an individual SEND_MESSAGE:
           // putting them into a SEND_BATCH now would duplicate the
           // local_id on the wire concurrently.
-          if (!_inFlightSends.contains(row.localId)) row,
+          if (!_inFlightSends.contains(row.localId) &&
+              !_deletedUnsentLocalIds.contains(row.localId))
+            row,
       ];
     } catch (e) {
       debugPrint('CHAT_DIAG: outbox read error: $e');
@@ -2421,6 +2456,13 @@ class ChatService {
                 '')
             .toString();
 
+        if (localId.isNotEmpty && _deletedUnsentLocalIds.contains(localId)) {
+          debugPrint(
+            'CHAT_DIAG: SEND_ACK ignored for locally deleted unsent message local_id=$localId',
+          );
+          return;
+        }
+
         final status = (frame['status'] ??
                 frame['error_code'] ??
                 payload['status'] ??
@@ -2506,6 +2548,13 @@ class ChatService {
         }
 
         final msg = messageFromWs(frame, currentUserId: currentUserId);
+
+        if (msg.localId.isNotEmpty && _deletedUnsentLocalIds.contains(msg.localId)) {
+          debugPrint(
+            'CHAT_DIAG: PUSH_MESSAGE ignored for locally deleted unsent message local_id=${msg.localId}',
+          );
+          return;
+        }
 
         if (msg.localId.isNotEmpty) {
           if (msg.isMe) {
@@ -3161,12 +3210,19 @@ class ChatService {
   }
 
   Future<List<ChatMessage>> loadCachedMessages(String conversationId) async {
+    await _ensureDeletedUnsentIdsLoaded();
     final currentUserId = await getCurrentUserId() ?? '';
     final rows = await _messagesDao.getMessagesForConversation(conversationId);
 
     if (rows.isEmpty) return const [];
 
-    final senderIds = rows
+    final activeRows = rows
+        .where((r) => !_deletedUnsentLocalIds.contains(r.localId))
+        .toList();
+
+    if (activeRows.isEmpty) return const [];
+
+    final senderIds = activeRows
         .map((r) => r.senderId)
         .where((id) => id.isNotEmpty)
         .toSet()
@@ -3183,7 +3239,7 @@ class ChatService {
       }
     }
 
-    final messages = rows.map((r) {
+    final messages = activeRows.map((r) {
       return ChatMessage.fromRow(
         r,
         currentUserId: currentUserId,
@@ -3373,6 +3429,11 @@ class ChatService {
             Map<String, dynamic>.from(item),
             currentUserId: currentUserId,
           );
+
+          if (incoming.localId.isNotEmpty &&
+              _deletedUnsentLocalIds.contains(incoming.localId)) {
+            continue;
+          }
 
           pageItems.add(incoming);
 
@@ -3724,6 +3785,29 @@ class ChatService {
       'conversation_id': conversationId.trim(),
       'seq_id': seqId,
     });
+  }
+
+  /// Safely deletes a local unsent or failed message by [localId].
+  ///
+  /// Prevents the message from being sent or retried by removing it from the
+  /// in-flight sends set, local outbox, and SQLite database. Any delayed
+  /// or late server frames (SEND_ACK / PUSH_MESSAGE) for this [localId] are
+  /// dropped to avoid reviving the deleted draft.
+  Future<void> deleteUnsentMessage(String localId) async {
+    final trimmedId = localId.trim();
+    if (trimmedId.isEmpty) return;
+
+    await _ensureDeletedUnsentIdsLoaded();
+    _deletedUnsentLocalIds.add(trimmedId);
+    unawaited(_persistDeletedUnsentIds());
+
+    _inFlightSends.remove(trimmedId);
+
+    try {
+      await _messagesDao.deleteMessage(trimmedId);
+    } catch (e) {
+      debugPrint('CHAT_DIAG: deleteUnsentMessage error for $trimmedId: $e');
+    }
   }
 
   void ackDelete({

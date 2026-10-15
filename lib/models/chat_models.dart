@@ -860,6 +860,7 @@ class ChatMessage {
   final ChatMessageStatus status;
   final int? seqId;
   final DateTime createdAt;
+  final DateTime? lastAttemptAt;
   final bool hasAuthoritativeCreatedAt;
   final bool isDeleted;
 
@@ -879,9 +880,43 @@ class ChatMessage {
     required this.status,
     this.seqId,
     required this.createdAt,
+    this.lastAttemptAt,
     this.hasAuthoritativeCreatedAt = false,
     this.isDeleted = false,
   });
+
+  DateTime get effectiveLastAttemptAt => lastAttemptAt ?? createdAt;
+
+  static const Duration retryDelayThreshold = Duration(seconds: 30);
+
+  /// A message is eligible for retry if it is the current user's own message,
+  /// has not yet been acknowledged by the server (seqId == null), is pending or failed,
+  /// and at least 30 seconds have elapsed since the initial or last send attempt.
+  bool isEligibleForRetry({
+    DateTime? now,
+    Duration threshold = retryDelayThreshold,
+  }) {
+    if (!isMe || isDeleted || kind == ChatMessageKind.deleted || seqId != null) {
+      return false;
+    }
+    if (status != ChatMessageStatus.failed &&
+        status != ChatMessageStatus.pending) {
+      return false;
+    }
+    final currentTime = now ?? DateTime.now();
+    return currentTime.difference(effectiveLastAttemptAt) >= threshold;
+  }
+
+  /// Calculates the remaining wait time before retry becomes eligible.
+  Duration remainingRetryDelay({
+    DateTime? now,
+    Duration threshold = retryDelayThreshold,
+  }) {
+    final currentTime = now ?? DateTime.now();
+    final elapsed = currentTime.difference(effectiveLastAttemptAt);
+    final remaining = threshold - elapsed;
+    return remaining.isNegative ? Duration.zero : remaining;
+  }
 
   bool get hasAttachment => attachment != null;
 
@@ -894,23 +929,25 @@ class ChatMessage {
   /// Whether the client may offer deletion for this message.
   ///
   /// The backend authorizes DELETE_MESSAGE by identity/role only (the
-  /// message sender, or an admin/owner of the conversation) — it has NO
-  /// time-based limit, so the client must not invent one. The only
-  /// client-side prerequisite is a server-assigned seq_id, which the
-  /// DELETE_MESSAGE frame requires.
+  /// message sender, or an admin/owner of the conversation). For sent
+  /// messages, the server seq_id is required. For the user's own unsent
+  /// or failed messages (seqId == null), client-side local deletion is offered.
   bool get canRequestDeletionFromClient {
     if (isDeleted || kind == ChatMessageKind.deleted) return false;
-    if (seqId == null) return false;
-    return true;
+    if (seqId != null) return true;
+    return isMe;
   }
+
+  bool get canDeleteUnsentMessage =>
+      isMe && !isDeleted && kind != ChatMessageKind.deleted && seqId == null;
 
   String get deleteUnavailableReason {
     if (isDeleted || kind == ChatMessageKind.deleted) {
       return 'Message is already deleted';
     }
 
-    if (seqId == null) {
-      return 'Message is not sent yet';
+    if (!isMe && seqId == null) {
+      return 'Cannot delete another user\'s unsent message';
     }
 
     return '';
@@ -990,6 +1027,7 @@ class ChatMessage {
     ChatMessageStatus? status,
     int? seqId,
     DateTime? createdAt,
+    DateTime? lastAttemptAt,
     bool? hasAuthoritativeCreatedAt,
     bool? isDeleted,
   }) {
@@ -1009,6 +1047,7 @@ class ChatMessage {
       status: status ?? this.status,
       seqId: seqId ?? this.seqId,
       createdAt: createdAt ?? this.createdAt,
+      lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
       hasAuthoritativeCreatedAt:
           hasAuthoritativeCreatedAt ?? this.hasAuthoritativeCreatedAt,
       isDeleted: isDeleted ?? this.isDeleted,
@@ -1173,7 +1212,7 @@ class ChatMessage {
       durationMs: attachment?.duration?.inMilliseconds,
       status: isDeleted ? 'DELETED' : status.backendValue,
       createdAt: createdAt.toUtc().toIso8601String(),
-      updatedAt: DateTime.now().toUtc().toIso8601String(),
+      updatedAt: (lastAttemptAt ?? createdAt).toUtc().toIso8601String(),
     );
   }
 
@@ -1238,6 +1277,7 @@ class ChatMessage {
       status: parseChatMessageStatus(row.status),
       seqId: row.seqId,
       createdAt: _asDateTime(row.createdAt),
+      lastAttemptAt: parseServerDateTime(row.updatedAt) ?? _asDateTime(row.createdAt),
       isDeleted: isDeleted,
     );
   }

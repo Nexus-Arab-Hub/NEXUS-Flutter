@@ -17,8 +17,9 @@ import '../services/workspace_service.dart';
 class TaskDetailsResult {
   final bool delivered;
   final String? status;
+  final DateTime? deadline;
 
-  const TaskDetailsResult({this.delivered = false, this.status});
+  const TaskDetailsResult({this.delivered = false, this.status, this.deadline});
 }
 
 class _PendingUpload {
@@ -114,8 +115,14 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         // PRESERVE THE DEADLINE: if a server response ever omits it, keep
         // the deadline we already have so it never disappears from the UI
         // (e.g. after delivering a task).
+        final preservedDeadline = fresh.deadline ??
+            _task.deadline ??
+            WorkspaceTask.getCachedDeadline(widget.task.id);
+        if (preservedDeadline != null) {
+          WorkspaceTask.cacheDeadline(widget.task.id, preservedDeadline);
+        }
         _task = fresh.copyWith(
-          deadline: fresh.deadline ?? _task.deadline,
+          deadline: preservedDeadline,
         );
         _delivered = fresh.isDelivered;
       });
@@ -137,6 +144,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       TaskDetailsResult(
         delivered: _delivered,
         status: _mySubmission?.status,
+        deadline: _task.deadline,
       ),
     );
   }
@@ -489,55 +497,61 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _pop();
+      },
+      child: Scaffold(
         backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: true,
-        titleSpacing: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
-          onPressed: _pop,
+        appBar: AppBar(
+          backgroundColor: const Color(0xFFFAF9FC),
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          centerTitle: true,
+          titleSpacing: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
+            onPressed: _pop,
+          ),
+          title: Stack(
+            alignment: Alignment.center,
+            children: [
+              const Text(
+                'Task Details',
+                style: TextStyle(
+                  color: Color(0xFF1A1C1E),
+                  fontWeight: FontWeight.w600,
+                  fontSize: 16,
+                ),
+              ),
+            ],
+          ),
+          actions: const [],
         ),
-        title: Stack(
-          alignment: Alignment.center,
+        body: ListView(
+          padding: EdgeInsets.zero,
           children: [
-            const Text(
-              'Task Details',
-              style: TextStyle(
-                color: Color(0xFF1A1C1E),
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
+            _header(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _detailsCard(),
+                  const SizedBox(height: 20),
+                  _attachmentsSection(),
+                  if (!_isStaff) ...[
+                    const SizedBox(height: 20),
+                    _myWorkSection(),
+                  ],
+                  const SizedBox(height: 24),
+                  _primaryAction(),
+                ],
               ),
             ),
           ],
         ),
-        actions: const [],
-      ),
-      body: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          _header(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _detailsCard(),
-                const SizedBox(height: 20),
-                _attachmentsSection(),
-                if (!_isStaff) ...[
-                  const SizedBox(height: 20),
-                  _myWorkSection(),
-                ],
-                const SizedBox(height: 24),
-                _primaryAction(),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }

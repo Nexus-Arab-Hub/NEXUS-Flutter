@@ -112,13 +112,30 @@ class _TasksScreenState extends State<TasksScreen> {
         page: 1,
       );
       if (!mounted) return;
+      final existingDeadlines = <String, DateTime>{
+        for (final t in _tasks)
+          if (t.deadline != null) t.id: t.deadline!,
+      };
+      final mergedTasks = data.tasks.map((task) {
+        if (task.deadline != null) {
+          WorkspaceTask.cacheDeadline(task.id, task.deadline);
+          return task;
+        }
+        final cached = existingDeadlines[task.id] ??
+            WorkspaceTask.getCachedDeadline(task.id);
+        if (cached != null) {
+          return task.copyWith(deadline: cached);
+        }
+        return task;
+      }).toList();
+
       setState(() {
-        _tasks = data.tasks;
+        _tasks = mergedTasks;
         _hasMore = data.hasMore;
         _page = 1;
         _isLoading = false;
         _errorMessage = null;
-        for (final task in data.tasks) {
+        for (final task in mergedTasks) {
           if (task.commentsCount > 0) {
             _commentCounts[task.id] = task.commentsCount;
           }
@@ -127,9 +144,9 @@ class _TasksScreenState extends State<TasksScreen> {
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
       }
-      _hydrateCommentCounts(data.tasks);
-      _hydrateSubmissionStates(data.tasks);
-      _hydrateDeadlines(data.tasks);
+      _hydrateCommentCounts(mergedTasks);
+      _hydrateSubmissionStates(mergedTasks);
+      _hydrateDeadlines(mergedTasks);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -160,11 +177,25 @@ class _TasksScreenState extends State<TasksScreen> {
         _hasMore = data.hasMore;
         _isLoadingMore = false;
         final existing = _tasks.map((t) => t.id).toSet();
+        final newTasks = data.tasks
+            .where((t) => !existing.contains(t.id))
+            .map((task) {
+              if (task.deadline != null) {
+                WorkspaceTask.cacheDeadline(task.id, task.deadline);
+                return task;
+              }
+              final cached = WorkspaceTask.getCachedDeadline(task.id);
+              if (cached != null) {
+                return task.copyWith(deadline: cached);
+              }
+              return task;
+            })
+            .toList();
         _tasks = [
           ..._tasks,
-          ...data.tasks.where((t) => !existing.contains(t.id)),
+          ...newTasks,
         ];
-        for (final task in data.tasks) {
+        for (final task in newTasks) {
           if (task.commentsCount > 0) {
             _commentCounts[task.id] = task.commentsCount;
           }
@@ -172,6 +203,7 @@ class _TasksScreenState extends State<TasksScreen> {
       });
       _hydrateCommentCounts(data.tasks);
       _hydrateSubmissionStates(data.tasks);
+      _hydrateDeadlines(data.tasks);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _isLoadingMore = false);
@@ -210,18 +242,21 @@ class _TasksScreenState extends State<TasksScreen> {
     }));
   }
 
-  /// DEADLINE TRUTH (staff): the tasks list endpoint may omit each task's
-  /// `deadline`, so an undelivered task whose deadline has passed would never
-  /// show "Missed". After every load we backfill the deadline for any
-  /// undelivered card that came back without one (GET /tasks/{id}, best-effort).
+  /// DEADLINE TRUTH: the tasks list endpoint may omit each task's `deadline`,
+  /// so after every load we backfill the deadline for any card that came back
+  /// without one (GET /tasks/{id}, best-effort). Both staff and members need
+  /// deadlines, and delivered tasks must retain their deadlines.
   Future<void> _hydrateDeadlines(List<WorkspaceTask> tasks) async {
-    if (!_isStaff) return;
     await Future.wait(tasks.map((task) async {
-      if (task.id.isEmpty || task.isDelivered) return;
-      if (task.deadline != null) return;
+      if (task.id.isEmpty) return;
+      if (task.deadline != null) {
+        WorkspaceTask.cacheDeadline(task.id, task.deadline);
+        return;
+      }
       try {
         final fresh = await _service.getTask(task.id);
         if (!mounted || fresh.deadline == null) return;
+        WorkspaceTask.cacheDeadline(task.id, fresh.deadline);
         setState(() {
           final index = _tasks.indexWhere((t) => t.id == task.id);
           if (index == -1) return;
@@ -560,7 +595,11 @@ class _TasksScreenState extends State<TasksScreen> {
     // (SUBMITTED / GRADED / RETURNED / DRAFT) — not only what the pop
     // result carried. Falls back to the pop result if the fetch fails.
     // ---------------------------------------------------------------------
-    await _refreshTaskState(task.id, fallbackStatus: result?.status);
+    await _refreshTaskState(
+      task.id,
+      fallbackStatus: result?.status,
+      fallbackDeadline: result?.deadline,
+    );
     if (!mounted) return;
 
     if (result != null && result.delivered) {
@@ -576,6 +615,7 @@ class _TasksScreenState extends State<TasksScreen> {
   Future<void> _refreshTaskState(
     String taskId, {
     String? fallbackStatus,
+    DateTime? fallbackDeadline,
   }) async {
     String? resolvedStatus =
         (fallbackStatus ?? '').trim().isEmpty ? null : fallbackStatus!.trim();
@@ -616,11 +656,18 @@ class _TasksScreenState extends State<TasksScreen> {
             status == 'SUBMITTED' ||
             status == 'GRADED' ||
             status == 'RETURNED';
+        final resolvedDeadline = fresh.deadline ??
+            fallbackDeadline ??
+            _tasks[index].deadline ??
+            WorkspaceTask.getCachedDeadline(taskId);
+        if (resolvedDeadline != null) {
+          WorkspaceTask.cacheDeadline(taskId, resolvedDeadline);
+        }
         _tasks[index] = _tasks[index].copyWith(
           isDelivered: fresh.isDelivered,
           submitted: submittedNow,
           submissionStatus: resolvedStatus ?? '',
-          deadline: fresh.deadline ?? _tasks[index].deadline,
+          deadline: resolvedDeadline,
           points: fresh.points != 0 ? fresh.points : _tasks[index].points,
           visibility: fresh.visibility.isEmpty
               ? _tasks[index].visibility
@@ -643,11 +690,18 @@ class _TasksScreenState extends State<TasksScreen> {
       setState(() {
         final index = _tasks.indexWhere((t) => t.id == taskId);
         if (index == -1) return;
+        final resolvedDeadline = fallbackDeadline ??
+            _tasks[index].deadline ??
+            WorkspaceTask.getCachedDeadline(taskId);
+        if (resolvedDeadline != null) {
+          WorkspaceTask.cacheDeadline(taskId, resolvedDeadline);
+        }
         _tasks[index] = _tasks[index].copyWith(
           submitted: status == 'SUBMITTED' ||
               status == 'GRADED' ||
               status == 'RETURNED',
           submissionStatus: resolvedStatus!,
+          deadline: resolvedDeadline,
         );
       });
     }

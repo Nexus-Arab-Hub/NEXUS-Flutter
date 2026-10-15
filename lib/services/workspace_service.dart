@@ -1475,7 +1475,7 @@ class WorkspaceService {
       _debugResponse('CREATE TASK', response);
       _ensureSuccess(response);
 
-      return _parseTask(
+      final created = _parseTask(
         response,
         fallback: WorkspaceTask(
           id: '',
@@ -1488,6 +1488,31 @@ class WorkspaceService {
           visibility: vis,
           isDelivered: false,
         ),
+      );
+
+      if (created.id.isNotEmpty && deadline != null && created.deadline == null) {
+        try {
+          return await updateTask(
+            taskId: created.id,
+            title: title.trim(),
+            description: description.trim(),
+            deadline: deadline,
+            points: points,
+            visibility: vis,
+            materials: materials,
+          );
+        } catch (e) {
+          debugPrint('CREATE TASK: secondary deadline sync error: $e');
+        }
+      }
+
+      final finalDeadline = created.deadline ?? deadline;
+      if (created.id.isNotEmpty && finalDeadline != null) {
+        WorkspaceTask.cacheDeadline(created.id, finalDeadline);
+      }
+
+      return created.copyWith(
+        deadline: finalDeadline,
       );
     } on WorkspaceServiceException {
       rethrow;
@@ -1536,7 +1561,7 @@ class WorkspaceService {
       _debugResponse('UPDATE TASK', response);
       _ensureSuccess(response);
 
-      return _parseTask(
+      final updated = _parseTask(
         response,
         fallback: WorkspaceTask(
           id: taskId,
@@ -1550,6 +1575,13 @@ class WorkspaceService {
           isDelivered: false,
         ),
       );
+
+      final finalDeadline = updated.deadline ?? deadline;
+      if (finalDeadline != null) {
+        WorkspaceTask.cacheDeadline(taskId, finalDeadline);
+      }
+
+      return updated.copyWith(deadline: finalDeadline);
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
@@ -1576,12 +1608,14 @@ class WorkspaceService {
       _ensureSuccess(response);
 
       if (response.body.isEmpty) {
+        final cachedDeadline = WorkspaceTask.getCachedDeadline(taskId);
         return WorkspaceTask(
           id: taskId,
           workspaceId: '',
           title: '',
           description: '',
           createdBy: '',
+          deadline: cachedDeadline,
           points: 0,
           visibility: 'PUBLIC',
           isDelivered: true,
@@ -1589,7 +1623,13 @@ class WorkspaceService {
         );
       }
 
-      return _parseTask(response);
+      final published = _parseTask(response);
+      final deadline =
+          published.deadline ?? WorkspaceTask.getCachedDeadline(taskId);
+      if (deadline != null) {
+        WorkspaceTask.cacheDeadline(taskId, deadline);
+      }
+      return published.copyWith(deadline: deadline);
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
@@ -2697,14 +2737,28 @@ class WorkspaceService {
   }) {
     final decoded = _decodeMap(response);
     final nested = decoded['task'];
+    WorkspaceTask task;
     if (nested is Map) {
-      return WorkspaceTask.fromJson(Map<String, dynamic>.from(nested));
+      task = WorkspaceTask.fromJson(Map<String, dynamic>.from(nested));
+    } else if (decoded.containsKey('id') || decoded.containsKey('title')) {
+      task = WorkspaceTask.fromJson(decoded);
+    } else if (fallback != null) {
+      task = fallback;
+    } else {
+      task = WorkspaceTask.fromJson(decoded);
     }
-    if (decoded.containsKey('id') || decoded.containsKey('title')) {
-      return WorkspaceTask.fromJson(decoded);
+
+    if (task.id.isNotEmpty) {
+      if (task.deadline != null) {
+        WorkspaceTask.cacheDeadline(task.id, task.deadline);
+      } else {
+        final cached = WorkspaceTask.getCachedDeadline(task.id);
+        if (cached != null) {
+          task = task.copyWith(deadline: cached);
+        }
+      }
     }
-    if (fallback != null) return fallback;
-    return WorkspaceTask.fromJson(decoded);
+    return task;
   }
 
   // ============================================================

@@ -100,7 +100,8 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
     _titleController = TextEditingController(text: widget.task.title);
     _descriptionController =
         TextEditingController(text: widget.task.description);
-    _deadline = widget.task.deadline;
+    _deadline = widget.task.deadline ??
+        WorkspaceTask.getCachedDeadline(widget.task.id);
     _points = widget.task.points;
     _visibility = widget.task.visibility.toUpperCase() == 'PRIVATE'
         ? 'PRIVATE'
@@ -127,6 +128,9 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
       if (!mounted) return;
       setState(() {
         _materials = List<WorkspaceTaskMaterial>.from(fresh.materials);
+        if (_deadline == null && fresh.deadline != null) {
+          _deadline = fresh.deadline;
+        }
         _loadingMaterials = false;
       });
     } catch (_) {

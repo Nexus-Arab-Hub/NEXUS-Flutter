@@ -35,7 +35,8 @@ class ChatDetailScreen extends StatefulWidget {
   State<ChatDetailScreen> createState() => _ChatDetailScreenState();
 }
 
-class _ChatDetailScreenState extends State<ChatDetailScreen> {
+class _ChatDetailScreenState extends State<ChatDetailScreen>
+    with WidgetsBindingObserver {
   final ChatService _service = ChatService.shared;
 
   final TextEditingController _messageController = TextEditingController();
@@ -54,6 +55,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   StreamSubscription<Map<String, dynamic>>? _frameSubscription;
   Timer? _recordingTimer;
   Timer? _replyJumpHighlightTimer;
+  Timer? _retryEligibilityTimer;
+  bool _isOpeningManagement = false;
 
   List<ChatMessage> _messages = [];
   late ChatConversation _chat;
@@ -101,6 +104,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     _chat = widget.chat;
     ActiveConversationTracker.instance.pushConversation(_chat.id);
@@ -134,7 +138,51 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _rescheduleRetryTimer();
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _rescheduleRetryTimer() {
+    _retryEligibilityTimer?.cancel();
+    _retryEligibilityTimer = null;
+
+    if (!mounted) return;
+
+    final now = DateTime.now();
+    Duration? shortestDelay;
+
+    for (final message in _messages) {
+      if (message.isMe &&
+          message.seqId == null &&
+          (message.status == ChatMessageStatus.pending ||
+              message.status == ChatMessageStatus.failed)) {
+        final remaining = message.remainingRetryDelay(now: now);
+        if (remaining > Duration.zero) {
+          if (shortestDelay == null || remaining < shortestDelay) {
+            shortestDelay = remaining;
+          }
+        }
+      }
+    }
+
+    if (shortestDelay != null) {
+      final waitDuration = shortestDelay + const Duration(milliseconds: 100);
+      _retryEligibilityTimer = Timer(waitDuration, () {
+        if (!mounted) return;
+        setState(() {});
+        _rescheduleRetryTimer();
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _retryEligibilityTimer?.cancel();
+    _retryEligibilityTimer = null;
     PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
     _messageController.dispose();
     _searchController.dispose();
@@ -221,6 +269,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         _loadSenderPhotos(hydratedCached);
         _preloadInlineImages(hydratedCached, allowDownload: false);
         _preloadVoiceAttachments(hydratedCached, allowDownload: false);
+        _rescheduleRetryTimer();
         _scrollToBottom();
       }
 
@@ -253,6 +302,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       _preloadInlineImages(hydratedMessages, allowDownload: true);
       _preloadVoiceAttachments(hydratedMessages, allowDownload: true);
       _ackLatestRead();
+      _rescheduleRetryTimer();
       _scrollToBottom();
     } catch (e) {
       if (!mounted) return;
@@ -1090,8 +1140,10 @@ final assetId = attachment.assetId.trim();
       updatedMessages[index] = current.copyWith(
         status: resolvedStatus,
         seqId: seqId ?? current.seqId,
+        lastAttemptAt: failed ? DateTime.now() : current.lastAttemptAt,
       );
       _messages = _prepareMessages(updatedMessages);
+      _rescheduleRetryTimer();
     });
 
     if (failed && resolvedStatus == ChatMessageStatus.failed) {
@@ -1432,8 +1484,13 @@ final assetId = attachment.assetId.trim();
   }
 
   int get _pendingOfflineCount {
+    final now = DateTime.now();
     return _messages.where((message) {
-      return message.status == ChatMessageStatus.pending;
+      return (message.status == ChatMessageStatus.pending ||
+              message.status == ChatMessageStatus.failed) &&
+          message.isMe &&
+          message.seqId == null &&
+          message.isEligibleForRetry(now: now);
     }).length;
   }
 
@@ -1648,6 +1705,7 @@ final assetId = attachment.assetId.trim();
       _messageController.clear();
       _replyingTo = null;
     });
+    _rescheduleRetryTimer();
 
     _scrollToBottom();
 
@@ -1684,8 +1742,10 @@ final assetId = attachment.assetId.trim();
         final updatedMessages = List<ChatMessage>.from(_messages);
         updatedMessages[index] = updatedMessages[index].copyWith(
           status: ChatMessageStatus.failed,
+          lastAttemptAt: DateTime.now(),
         );
         _messages = _prepareMessages(updatedMessages);
+        _rescheduleRetryTimer();
       });
 
       _showSnackBar(
@@ -1858,6 +1918,7 @@ final assetId = attachment.assetId.trim();
       _messages = _prepareMessages([..._messages, pending]);
       _replyingTo = null;
     });
+    _rescheduleRetryTimer();
 
     _scrollToBottom();
 
@@ -1958,12 +2019,14 @@ final assetId = attachment.assetId.trim();
 
         updatedMessages[failIndex] = current.copyWith(
           status: ChatMessageStatus.failed,
+          lastAttemptAt: DateTime.now(),
           attachment: current.attachment?.copyWith(
             uploadState: ChatUploadState.failed,
           ),
         );
 
         _messages = _prepareMessages(updatedMessages);
+        _rescheduleRetryTimer();
       });
 
       _showSnackBar(
@@ -2480,6 +2543,7 @@ final assetId = attachment.assetId.trim();
       }
     }
 
+    final now = DateTime.now();
     setState(() {
       final updatedMessages = List<ChatMessage>.from(_messages);
       final curIdx =
@@ -2487,10 +2551,14 @@ final assetId = attachment.assetId.trim();
       if (curIdx != -1) {
         updatedMessages[curIdx] = message.copyWith(
           status: ChatMessageStatus.pending,
+          lastAttemptAt: now,
         );
         _messages = _prepareMessages(updatedMessages);
+        _rescheduleRetryTimer();
       }
     });
+
+    unawaited(_service.messagesDao.updateMessageAttempt(message.localId, now));
 
     debugPrint(
       '[CHAT_DIAG] Retrying SEND_MESSAGE: local_id=${message.localId}, conv_id=${_chat.id}',
@@ -2523,6 +2591,7 @@ final assetId = attachment.assetId.trim();
               status: ChatMessageStatus.pending,
             );
             _messages = _prepareMessages(updatedMessages);
+            _rescheduleRetryTimer();
           }
         });
         _showSnackBar(e.message);
@@ -2536,8 +2605,10 @@ final assetId = attachment.assetId.trim();
         if (curIdx != -1) {
           updatedMessages[curIdx] = updatedMessages[curIdx].copyWith(
             status: ChatMessageStatus.failed,
+            lastAttemptAt: now,
           );
           _messages = _prepareMessages(updatedMessages);
+          _rescheduleRetryTimer();
         }
       });
     }
@@ -2549,6 +2620,7 @@ final assetId = attachment.assetId.trim();
           (message) =>
               message.isMe &&
               message.seqId == null &&
+              message.isEligibleForRetry() &&
               (message.status == ChatMessageStatus.pending ||
                   message.status == ChatMessageStatus.failed),
         )
@@ -2556,6 +2628,7 @@ final assetId = attachment.assetId.trim();
 
     if (pendingOrFailed.isEmpty) return;
 
+    final now = DateTime.now();
     setState(() {
       _messages = _prepareMessages(
         _messages.map((message) {
@@ -2563,12 +2636,17 @@ final assetId = attachment.assetId.trim();
             return message;
           }
 
-          return message.copyWith(status: ChatMessageStatus.pending);
+          return message.copyWith(
+            status: ChatMessageStatus.pending,
+            lastAttemptAt: now,
+          );
         }).toList(),
       );
+      _rescheduleRetryTimer();
     });
 
     for (final message in pendingOrFailed) {
+      unawaited(_service.messagesDao.updateMessageAttempt(message.localId, now));
       final assetId = message.attachment?.assetId.trim() ?? '';
       if (message.kind != ChatMessageKind.text &&
           (assetId.isEmpty || assetId.startsWith('local_file:'))) {
@@ -2606,8 +2684,10 @@ final assetId = attachment.assetId.trim();
             if (idx != -1) {
               updatedMessages[idx] = updatedMessages[idx].copyWith(
                 status: ChatMessageStatus.failed,
+                lastAttemptAt: now,
               );
               _messages = _prepareMessages(updatedMessages);
+              _rescheduleRetryTimer();
             }
           });
         }
@@ -2615,34 +2695,60 @@ final assetId = attachment.assetId.trim();
     }
   }
 
-  Future<void> _openConversationManagement() async {
-    final deleted = await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => ConversationManagementScreen(
-          chat: _chat,
-          currentUserRole: _myRole(),
-        ),
-      ),
-    );
+  Future<void> _deleteUnsentMessage(ChatMessage message) async {
+    if (!message.isMe || message.seqId != null) return;
 
-    if (!mounted) return;
-
-    if (deleted == true) {
-      Navigator.maybePop(context);
-      return;
-    }
+    final localId = message.localId;
+    setState(() {
+      final updated = _messages.where((m) => m.localId != localId).toList();
+      _messages = _prepareMessages(updated);
+      _rescheduleRetryTimer();
+    });
 
     try {
-      final updated = await _service.getConversation(_chat.id);
+      await _service.deleteUnsentMessage(localId);
+    } catch (e) {
+      debugPrint('[CHAT_DIAG] deleteUnsentMessage failed for $localId: $e');
+    }
+  }
+
+  Future<void> _openConversationManagement() async {
+    if (_isOpeningManagement) return;
+    _isOpeningManagement = true;
+
+    try {
+      final deleted = await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ConversationManagementScreen(
+            chat: _chat,
+            currentUserRole: _myRole(),
+          ),
+        ),
+      );
 
       if (!mounted) return;
 
-      setState(() => _chat = updated);
+      if (deleted == true) {
+        Navigator.maybePop(context);
+        return;
+      }
 
-      _resolveHeaderName();
-      _loadHeaderPhoto();
-    } catch (_) {}
+      try {
+        final updated = await _service.getConversation(_chat.id);
+
+        if (!mounted) return;
+
+        setState(() => _chat = updated);
+
+        _resolveHeaderName();
+        _loadHeaderPhoto();
+      } catch (_) {}
+    } finally {
+      if (mounted) {
+        _isOpeningManagement = false;
+      }
+    }
   }
 
   ConversationRole _myRole() {
@@ -2854,6 +2960,7 @@ return Container(
     searchQuery: _searchText,
     onDoubleTap: () => _startReply(message),
     onRetry: () => _retryMessage(message),
+    onDeleteUnsent: () => _deleteUnsentMessage(message),
     onDeleteMessage: _deleteMessage,
     onReplyPreviewTap: _jumpToRepliedMessage,
     onDownloadAttachment: () => _downloadAttachment(message),
@@ -2882,40 +2989,47 @@ return Container(
     final subtitle =
         _chat.type == ChatType.group ? 'Group chat' : 'Direct chat';
 
-    return Row(
-      children: [
-        _HeaderAvatar(photo: _headerPhoto),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _chat.name.isEmpty ? 'Conversation' : _chat.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF1A1C1E),
-                  fontWeight: FontWeight.w700,
-                  fontSize: 16,
-                ),
+    return InkWell(
+      onTap: _openConversationManagement,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        child: Row(
+          children: [
+            _HeaderAvatar(photo: _headerPhoto),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _chat.name.isEmpty ? 'Conversation' : _chat.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF1A1C1E),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF556066),
+                      fontWeight: FontWeight.w500,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 1),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF556066),
-                  fontWeight: FontWeight.w500,
-                  fontSize: 11,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

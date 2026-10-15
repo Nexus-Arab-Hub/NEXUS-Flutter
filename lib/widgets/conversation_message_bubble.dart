@@ -12,6 +12,7 @@ class ConversationMessageBubble extends StatelessWidget {
   final String searchQuery;
   final VoidCallback onDoubleTap;
   final VoidCallback onRetry;
+  final VoidCallback? onDeleteUnsent;
   final ValueChanged<ChatMessage>? onDeleteMessage;
   final VoidCallback? onDownloadAttachment;
   final ValueChanged<ChatMessage>? onPlayVoice;
@@ -38,6 +39,7 @@ class ConversationMessageBubble extends StatelessWidget {
     required this.searchQuery,
     required this.onDoubleTap,
     required this.onRetry,
+    this.onDeleteUnsent,
     this.onDeleteMessage,
     this.onDownloadAttachment,
     this.onPlayVoice,
@@ -122,6 +124,7 @@ class ConversationMessageBubble extends StatelessWidget {
                     _FailureActionLine(
                       message: message,
                       onRetry: onRetry,
+                      onDelete: onDeleteUnsent,
                     ),
                   ],
                 ],
@@ -145,9 +148,15 @@ class ConversationMessageBubble extends StatelessWidget {
   /// or admin/owner) with no time limit — deletion availability here is
   /// governed solely by having a server seq_id; an unauthorized attempt is
   /// answered by the backend's ERROR frame.
+  /// For local unsent/failed messages, client-side deletion is available
+  /// for the sender via onDeleteUnsent.
   bool get _canDeleteMessage {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       return false;
+    }
+
+    if (message.canDeleteUnsentMessage && onDeleteUnsent != null) {
+      return true;
     }
 
     if (message.seqId == null) {
@@ -162,6 +171,14 @@ class ConversationMessageBubble extends StatelessWidget {
   }
 
   String? get _deleteDisabledReason {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return 'This message was already deleted.';
+    }
+
+    if (message.canDeleteUnsentMessage) {
+      return onDeleteUnsent == null ? 'Delete unavailable' : null;
+    }
+
     if (message.seqId == null) {
       return 'Message is not sent yet';
     }
@@ -213,6 +230,7 @@ class ConversationMessageBubble extends StatelessWidget {
                 ),
                 if (message.isMe &&
                     message.seqId == null &&
+                    message.isEligibleForRetry() &&
                     (message.status == ChatMessageStatus.pending ||
                         message.status == ChatMessageStatus.failed))
                   ListTile(
@@ -264,7 +282,11 @@ class ConversationMessageBubble extends StatelessWidget {
                   onTap: canDelete
                       ? () {
                           Navigator.pop(sheetContext);
-                          onDeleteMessage!.call(message);
+                          if (message.canDeleteUnsentMessage && onDeleteUnsent != null) {
+                            onDeleteUnsent!.call();
+                          } else {
+                            onDeleteMessage?.call(message);
+                          }
                         }
                       : null,
                 ),
@@ -674,10 +696,12 @@ class _MessageStatusIndicator extends StatelessWidget {
 class _FailureActionLine extends StatelessWidget {
   final ChatMessage message;
   final VoidCallback onRetry;
+  final VoidCallback? onDelete;
 
   const _FailureActionLine({
     required this.message,
     required this.onRetry,
+    this.onDelete,
   });
 
   @override
@@ -690,6 +714,8 @@ class _FailureActionLine extends StatelessWidget {
     final failureText = message.attachment?.uploadState == ChatUploadState.failed
         ? 'Upload failed'
         : 'Not sent';
+    final canRetry = message.isEligibleForRetry();
+    final canDelete = message.canDeleteUnsentMessage && onDelete != null;
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -702,26 +728,50 @@ class _FailureActionLine extends StatelessWidget {
             fontWeight: FontWeight.w800,
           ),
         ),
-        const SizedBox(width: 7),
-        InkWell(
-          onTap: onRetry,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF7DDE2),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Text(
-              'Retry',
-              style: TextStyle(
-                color: kChatAccentColor,
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
+        if (canRetry) ...[
+          const SizedBox(width: 7),
+          InkWell(
+            onTap: onRetry,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF7DDE2),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'Retry',
+                style: TextStyle(
+                  color: kChatAccentColor,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
           ),
-        ),
+        ],
+        if (canDelete) ...[
+          const SizedBox(width: 7),
+          InkWell(
+            onTap: onDelete,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF7DDE2),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'Delete',
+                style: TextStyle(
+                  color: kChatAccentColor,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
