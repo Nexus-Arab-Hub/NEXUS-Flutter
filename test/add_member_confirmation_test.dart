@@ -1,0 +1,176 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:nexus/models/workspace_model.dart';
+import 'package:nexus/screens/members_screen.dart';
+import 'package:nexus/services/workspace_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late List<String> addedUserIds;
+
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({'access_token': 'token'});
+    addedUserIds = [];
+  });
+
+  WorkspaceService serviceWithMatches(List<Map<String, dynamic>> users) {
+    return WorkspaceService(
+      client: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/users/search')) {
+          return http.Response(jsonEncode({'users': users}), 200);
+        }
+        if (path.endsWith('/members') && request.method == 'POST') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          addedUserIds.add(body['user_id'] as String);
+          return http.Response(
+            jsonEncode({
+              'member': {
+                'id': 'm1',
+                'workspace_id': 'ws1',
+                'user_id': body['user_id'],
+                'role': 'MEMBER',
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+  }
+
+  /// The add dialog keeps a spinner animating while the picker is open, so
+  /// pumpAndSettle would never settle — pump bounded frames instead.
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  Future<void> pumpDialog(WidgetTester tester, WorkspaceService service) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) =>
+                  AddMemberDialog(workspaceId: 'ws1', service: service),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await settle(tester);
+  }
+
+  Future<void> searchFor(WidgetTester tester, String email) async {
+    await tester.enterText(find.byType(TextField), email);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Add'));
+    await settle(tester);
+  }
+
+  Finder pickerAdd() => find.descendant(
+        of: find.byType(MemberCandidatePicker),
+        matching: find.widgetWithText(FilledButton, 'Add'),
+      );
+
+  const ali = {'id': 'u-ali', 'username': 'ali', 'display_name': 'Ali Hassan'};
+  const bali = {'id': 'u-bali', 'username': 'bali', 'display_name': 'Bali M'};
+
+  group('Add member by email requires explicit confirmation (F-5)', () {
+    testWidgets('multiple fuzzy matches: nothing is added before a choice',
+        (tester) async {
+      await pumpDialog(tester, serviceWithMatches([bali, ali]));
+      await searchFor(tester, 'ali@uni.edu');
+
+      expect(find.byType(MemberCandidatePicker), findsOneWidget);
+      expect(find.text('Bali M'), findsOneWidget);
+      expect(find.text('Ali Hassan'), findsOneWidget);
+      expect(addedUserIds, isEmpty);
+      // No candidate preselected when several match.
+      expect(tester.widget<FilledButton>(pickerAdd()).onPressed, isNull);
+
+      await tester.tap(find.byKey(const ValueKey('candidate-u-ali')));
+      await tester.pump();
+      await tester.tap(pickerAdd());
+      await settle(tester);
+
+      // The chosen user — not the first search result — is added.
+      expect(addedUserIds, ['u-ali']);
+    });
+
+    testWidgets('cancelling the confirmation adds nobody', (tester) async {
+      await pumpDialog(tester, serviceWithMatches([bali, ali]));
+      await searchFor(tester, 'ali@uni.edu');
+
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await settle(tester);
+
+      expect(find.byType(MemberCandidatePicker), findsNothing);
+      expect(addedUserIds, isEmpty);
+      // The add dialog is usable again.
+      expect(
+        tester
+            .widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Add'))
+            .onPressed,
+        isNotNull,
+      );
+    });
+
+    testWidgets('a single match is preselected but still needs confirming',
+        (tester) async {
+      await pumpDialog(tester, serviceWithMatches([ali]));
+      await searchFor(tester, 'ali@uni.edu');
+
+      expect(find.byType(MemberCandidatePicker), findsOneWidget);
+      expect(addedUserIds, isEmpty);
+      expect(tester.widget<FilledButton>(pickerAdd()).onPressed, isNotNull);
+
+      await tester.tap(pickerAdd());
+      await settle(tester);
+      expect(addedUserIds, ['u-ali']);
+    });
+
+    testWidgets('no match shows an error and adds nobody', (tester) async {
+      await pumpDialog(tester, serviceWithMatches(const []));
+      await searchFor(tester, 'nobody@uni.edu');
+
+      expect(find.byType(MemberCandidatePicker), findsNothing);
+      expect(find.text('No user found with that email address.'),
+          findsOneWidget);
+      expect(addedUserIds, isEmpty);
+    });
+  });
+
+  group('findUserCandidatesByEmail', () {
+    test('returns every match, deduplicated, without picking one', () async {
+      final service = serviceWithMatches([bali, ali, bali, {'username': 'x'}]);
+      final candidates = await service.findUserCandidatesByEmail('ali@uni.edu');
+      expect(candidates.map((c) => c.id), ['u-bali', 'u-ali']);
+    });
+
+    test('a non-email query is not searched', () async {
+      final service = serviceWithMatches([ali]);
+      expect(await service.findUserCandidatesByEmail('ali'), isEmpty);
+    });
+  });
+
+  test('UserSearchCandidate labels', () {
+    final full = UserSearchCandidate.fromJson(Map<String, dynamic>.from(ali))!;
+    expect(full.title, 'Ali Hassan');
+    expect(full.subtitle, '@ali');
+    const bare = UserSearchCandidate(id: 'u1', username: 'ali');
+    expect(bare.title, '@ali');
+    expect(bare.subtitle, '');
+  });
+}

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import '../config/api_config.dart';
+import 'auth_session.dart';
 import 'token_storage.dart';
 
 // ============================================================
@@ -111,7 +112,7 @@ class AvatarService {
 
   AvatarService({
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  }) : _client = client ?? AuthenticatedClient();
 
   // ============================================================
   // CREATE MINIO CLIENT
@@ -504,9 +505,12 @@ class AvatarService {
       '$operation STATUS: ${response.statusCode}',
     );
 
-    debugPrint(
-      '$operation BODY: ${_printableBody(response)}',
-    );
+    // Bodies carry presigned URLs and personal data: debug builds only.
+    if (kDebugMode) {
+      debugPrint(
+        '$operation BODY: ${_printableBody(response)}',
+      );
+    }
   }
 
   String _printableBody(http.Response response) {

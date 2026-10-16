@@ -11,6 +11,60 @@ class MessagesDao {
 
   String _now() => DateTime.now().toUtc().toIso8601String();
 
+  /// SQL predicate (for queries on `messages`) that excludes messages the
+  /// user removed with "Delete for me". Apply it to every query that feeds
+  /// visible history, previews, unread counts or media lists.
+  static const String notLocallyDeleted =
+      'NOT EXISTS (SELECT 1 FROM locally_deleted_messages d '
+      'WHERE d.conversation_id = messages.conversation_id '
+      'AND d.seq_id = messages.seq_id)';
+
+  /// "Delete for me": hides a server-sequenced message from THIS account's
+  /// local history only.
+  ///
+  /// Writes a record in `locally_deleted_messages`; the canonical `messages`
+  /// row, its attachment reference, receipts and reply links are untouched,
+  /// and no network traffic is involved. Returns false when the message is
+  /// not stored locally (nothing to hide). Idempotent.
+  Future<bool> hideMessageForMe(String conversationId, int seqId) async {
+    if (conversationId.trim().isEmpty || seqId <= 0) return false;
+
+    final db = await AppDatabase.instance.database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'messages',
+        columns: ['local_id'],
+        where: 'conversation_id = ? AND seq_id = ?',
+        whereArgs: [conversationId.trim(), seqId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return false;
+
+      await txn.insert(
+        'locally_deleted_messages',
+        {
+          'conversation_id': conversationId.trim(),
+          'seq_id': seqId,
+          'deleted_at': _now(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      return true;
+    });
+  }
+
+  /// seq_ids of [conversationId] hidden with "Delete for me".
+  Future<Set<int>> getLocallyDeletedSeqIds(String conversationId) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'locally_deleted_messages',
+      columns: ['seq_id'],
+      where: 'conversation_id = ?',
+      whereArgs: [conversationId.trim()],
+    );
+    return rows.map((row) => row['seq_id'] as int).toSet();
+  }
+
   /// Always stored as status = PENDING and seq_id = NULL, regardless of
   /// what the passed-in row contains, since a message that hasn't been
   /// acknowledged by the server cannot have a real seq_id yet.
@@ -645,13 +699,20 @@ class MessagesDao {
 
   /// Server-acknowledged messages first, ordered by seq_id ascending, then
   /// pending messages ordered by created_at.
+  ///
+  /// Messages removed with "Delete for me" are excluded unless
+  /// [includeLocallyDeleted] is set (used only to keep reply quotes of
+  /// still-visible messages intact).
   Future<List<MessageRow>> getMessagesForConversation(
-    String conversationId,
-  ) async {
+    String conversationId, {
+    bool includeLocallyDeleted = false,
+  }) async {
     final db = await AppDatabase.instance.database;
     final rows = await db.query(
       'messages',
-      where: 'conversation_id = ?',
+      where: includeLocallyDeleted
+          ? 'conversation_id = ?'
+          : 'conversation_id = ? AND $notLocallyDeleted',
       whereArgs: [conversationId],
       orderBy:
           'CASE WHEN seq_id IS NULL THEN 1 ELSE 0 END ASC, seq_id ASC, created_at ASC',
@@ -699,9 +760,11 @@ class MessagesDao {
     final db = await AppDatabase.instance.database;
     final placeholders = List.filled(conversationIds.length, '?').join(', ');
 
+    // Hidden ("Delete for me") messages must not be a conversation's
+    // preview: the preview falls back to the newest still-visible one.
     final rows = await db.query(
       'messages',
-      where: 'conversation_id IN ($placeholders)',
+      where: 'conversation_id IN ($placeholders) AND $notLocallyDeleted',
       whereArgs: conversationIds,
       orderBy: 'conversation_id ASC, '
           'CASE WHEN seq_id IS NULL THEN 1 ELSE 0 END ASC, '
@@ -873,7 +936,8 @@ class MessagesDao {
       final rows = await db.rawQuery(
         'SELECT COUNT(*) as cnt FROM messages '
         'WHERE conversation_id = ? AND sender_id != ? '
-        'AND seq_id IS NOT NULL AND seq_id > ? AND status != ?',
+        'AND seq_id IS NOT NULL AND seq_id > ? AND status != ? '
+        'AND $notLocallyDeleted',
         [entry.key, currentUserId, entry.value, 'DELETED'],
       );
       result[entry.key] = Sqflite.firstIntValue(rows) ?? 0;

@@ -127,6 +127,30 @@ CREATE TABLE privacy_settings (
 )
 ''';
 
+  /// "Delete for me": messages the signed-in user removed from THEIR OWN
+  /// history only.
+  ///
+  /// This is deliberately NOT the DELETED status on `messages` (that status
+  /// is the server-authoritative "deleted for everyone" tombstone, which
+  /// clears content and is applied from MESSAGE_DELETED / deleted_seq_ids).
+  /// A local hide is a separate fact: the canonical message row is kept
+  /// untouched, so sync de-duplication, receipts, reply quotes and attachment
+  /// references keep working, and a re-delivered copy of the message can
+  /// never resurface — every visible-history query excludes these keys.
+  ///
+  /// Keyed by the server identity (conversation_id, seq_id). The database
+  /// file itself is per account (`nexus_chat_$userId.db`), so hidden messages
+  /// are inherently isolated between accounts.
+  static const String locallyDeletedMessages = '''
+CREATE TABLE locally_deleted_messages (
+  conversation_id TEXT NOT NULL,
+  seq_id INTEGER NOT NULL,
+  deleted_at TEXT NOT NULL,
+  PRIMARY KEY (conversation_id, seq_id),
+  FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+)
+''';
+
   static const List<String> createStatements = [
     users,
     conversations,
@@ -138,5 +162,6 @@ CREATE TABLE privacy_settings (
     indexWorkspaceAssetsExpiry,
     messageReceipts,
     privacySettings,
+    locallyDeletedMessages,
   ];
 }

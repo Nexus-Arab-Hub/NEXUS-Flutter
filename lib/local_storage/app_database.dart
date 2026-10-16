@@ -98,39 +98,68 @@ class AppDatabase {
 
     return openDatabase(
       targetPath,
-      version: 4,
-      onConfigure: (db) async {
-        await db.execute('PRAGMA foreign_keys = ON');
-      },
-      onCreate: (db, version) async {
-        for (final statement in Tables.createStatements) {
-          await db.execute(statement);
-        }
-      },
-      onUpgrade: (db, oldVersion, newVersion) async {
-        // v1 → v2: messages.duration_ms — client-owned voice duration
-        // (the backend contract has no duration field). Non-destructive:
-        // existing rows keep everything; old messages simply have a NULL
-        // duration until it is recomputed from locally cached audio.
-        if (oldVersion < 2) {
-          await db.execute(
-            'ALTER TABLE messages ADD COLUMN duration_ms INTEGER',
-          );
-        }
-        // v2 → v3: message_receipts — per-member delivery/read receipts
-        // (backend MESSAGE_DELIVERED/MESSAGE_READ frames carry the acking
-        // member in sender_id). Pure additive table: all existing
-        // conversations/messages/members are preserved untouched.
-        if (oldVersion < 3) {
-          await db.execute(Tables.messageReceipts);
-        }
-        // v3 → v4: privacy_settings — local offline cache of user privacy choices.
-        // Pure additive table: existing conversations/messages are untouched.
-        if (oldVersion < 4) {
-          await db.execute(Tables.privacySettings);
-        }
-      },
+      version: schemaVersion,
+      onConfigure: configureConnection,
+      onCreate: (db, version) => createSchema(db),
+      onUpgrade: (db, oldVersion, newVersion) =>
+          upgradeSchema(db, oldVersion),
     );
+  }
+
+  /// Current schema version. Bump together with [upgradeSchema].
+  static const int schemaVersion = 5;
+
+  static Future<void> configureConnection(Database db) async {
+    await db.execute('PRAGMA foreign_keys = ON');
+  }
+
+  /// Fresh install: the full current schema.
+  static Future<void> createSchema(Database db) async {
+    for (final statement in Tables.createStatements) {
+      await db.execute(statement);
+    }
+  }
+
+  /// Non-destructive, additive upgrades from [oldVersion] to the current
+  /// schema. Exposed statically so the exact migration code can be tested
+  /// against a real SQLite database.
+  static Future<void> upgradeSchema(Database db, int oldVersion) async {
+    // v1 → v2: messages.duration_ms — client-owned voice duration
+    // (the backend contract has no duration field). Non-destructive:
+    // existing rows keep everything; old messages simply have a NULL
+    // duration until it is recomputed from locally cached audio.
+    if (oldVersion < 2) {
+      await db.execute(
+        'ALTER TABLE messages ADD COLUMN duration_ms INTEGER',
+      );
+    }
+    // v2 → v3: message_receipts — per-member delivery/read receipts
+    // (backend MESSAGE_DELIVERED/MESSAGE_READ frames carry the acking
+    // member in sender_id). Pure additive table: all existing
+    // conversations/messages/members are preserved untouched.
+    if (oldVersion < 3) {
+      await db.execute(Tables.messageReceipts);
+    }
+    // v3 → v4: privacy_settings — local offline cache of user privacy choices.
+    // Pure additive table: existing conversations/messages are untouched.
+    if (oldVersion < 4) {
+      await db.execute(Tables.privacySettings);
+    }
+    // v4 → v5: locally_deleted_messages — "Delete for me". Pure additive
+    // table: no message row is modified, so every existing message stays
+    // visible until the user hides it.
+    if (oldVersion < 5) {
+      await db.execute(Tables.locallyDeletedMessages);
+    }
+  }
+
+  /// Test seam: uses an already-open database (e.g. in-memory SQLite) as
+  /// this account's database, bypassing path_provider and the token lookup.
+  /// [userId] must match what TokenStorage reports for the test session.
+  @visibleForTesting
+  void attachDatabaseForTesting(Database db, String userId) {
+    _db = db;
+    _currentUserId = userId;
   }
 
   Future<void> _migrateLegacyDatabaseIfOwned(
@@ -235,6 +264,7 @@ class AppDatabase {
     final db = await database;
     await db.transaction((txn) async {
       await txn.delete('message_receipts');
+      await txn.delete('locally_deleted_messages');
       await txn.delete('messages');
       await txn.delete('conversation_members');
       await txn.delete('conversations');

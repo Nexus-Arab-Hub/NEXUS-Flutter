@@ -5,15 +5,30 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'swipe_to_reply.dart';
 
 class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
   final bool isHighlighted;
   final String searchQuery;
-  final VoidCallback onDoubleTap;
+
+  /// Legacy double-tap hook. Reply no longer uses it (swipe-to-reply via
+  /// [onReply] replaced it); kept optional for existing callers.
+  final VoidCallback? onDoubleTap;
+
+  /// Starts a reply to this message — triggered by swiping the bubble.
+  /// Null disables swipe-to-reply.
+  final VoidCallback? onReply;
   final VoidCallback onRetry;
   final VoidCallback? onDeleteUnsent;
+
+  /// Delete FOR EVERYONE: sends the existing DELETE_MESSAGE request; the
+  /// server decides whether the caller is allowed.
   final ValueChanged<ChatMessage>? onDeleteMessage;
+
+  /// Delete FOR ME: hides the message from this account's local history
+  /// only. Never touches the server or other participants.
+  final ValueChanged<ChatMessage>? onDeleteForMe;
   final VoidCallback? onDownloadAttachment;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final ValueChanged<ChatReplyPreview>? onReplyPreviewTap;
@@ -37,10 +52,12 @@ class ConversationMessageBubble extends StatelessWidget {
     required this.message,
     required this.isHighlighted,
     required this.searchQuery,
-    required this.onDoubleTap,
+    this.onDoubleTap,
+    this.onReply,
     required this.onRetry,
     this.onDeleteUnsent,
     this.onDeleteMessage,
+    this.onDeleteForMe,
     this.onDownloadAttachment,
     this.onPlayVoice,
     this.onReplyPreviewTap,
@@ -64,7 +81,10 @@ class ConversationMessageBubble extends StatelessWidget {
         ? (isMe ? 560.0 : screenWidth * 0.78)
         : screenWidth * 0.70;
 
-    return Padding(
+    return SwipeToReply(
+      enabled: !(message.isDeleted || message.kind == ChatMessageKind.deleted),
+      onReply: onReply,
+      child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -141,8 +161,17 @@ class ConversationMessageBubble extends StatelessWidget {
           ],
         ],
       ),
+      ),
     );
   }
+
+  /// "Delete for me" needs the server identity (conversation_id, seq_id) to
+  /// key the local record, so unsent messages (no seq_id) use the existing
+  /// unsent-delete path instead.
+  bool get _canDeleteForMe =>
+      !(message.isDeleted || message.kind == ChatMessageKind.deleted) &&
+      message.seqId != null &&
+      onDeleteForMe != null;
 
   /// The backend authorizes DELETE_MESSAGE by identity/role only (sender,
   /// or admin/owner) with no time limit — deletion availability here is
@@ -195,8 +224,11 @@ class ConversationMessageBubble extends StatelessWidget {
       return;
     }
 
-    final canDelete = _canDeleteMessage;
-    final disabledReason = _deleteDisabledReason;
+    // The entry stays usable when only "Delete for me" is possible (e.g.
+    // delete-for-everyone callback missing); the choice sheet then shows
+    // just the available option.
+    final canDelete = _canDeleteMessage || _canDeleteForMe;
+    final disabledReason = canDelete ? null : _deleteDisabledReason;
 
     showModalBottomSheet<void>(
       context: context,
@@ -217,7 +249,11 @@ class ConversationMessageBubble extends StatelessWidget {
                 ),
               ],
             ),
-            child: Column(
+            // ListTile paints on the nearest Material; without one below the
+            // decorated Container, Flutter flags the tiles as invisible-splash.
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
@@ -283,14 +319,126 @@ class ConversationMessageBubble extends StatelessWidget {
                       ? () {
                           Navigator.pop(sheetContext);
                           if (message.canDeleteUnsentMessage && onDeleteUnsent != null) {
+                            // Unsent drafts only exist locally: unchanged.
                             onDeleteUnsent!.call();
-                          } else {
-                            onDeleteMessage?.call(message);
+                          } else if (context.mounted) {
+                            _showDeleteChoice(context);
                           }
                         }
                       : null,
                 ),
               ],
+            ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Second step of deleting: the user picks the scope. Nothing is deleted
+  /// until one of the two options is tapped.
+  void _showDeleteChoice(BuildContext context) {
+    final everyoneAvailable = _canDeleteMessage;
+    final everyoneReason = _deleteDisabledReason;
+    final forMeAvailable = _canDeleteForMe;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 6, 20, 8),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      'Delete message?',
+                      style: TextStyle(
+                        color: Color(0xFF1A1C1E),
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+                ListTile(
+                  key: const ValueKey('delete-for-everyone'),
+                  enabled: everyoneAvailable,
+                  leading: Icon(
+                    Icons.delete_forever_outlined,
+                    color: everyoneAvailable
+                        ? kChatAccentColor
+                        : const Color(0xFF9AA0A6),
+                  ),
+                  title: const Text(
+                    'Delete for everyone',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    everyoneAvailable
+                        ? 'Removes this message for all participants, '
+                            'subject to your permissions in this chat.'
+                        : (everyoneReason ?? 'Delete unavailable'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  onTap: everyoneAvailable
+                      ? () {
+                          Navigator.pop(sheetContext);
+                          onDeleteMessage?.call(message);
+                        }
+                      : null,
+                ),
+                ListTile(
+                  key: const ValueKey('delete-for-me'),
+                  enabled: forMeAvailable,
+                  leading: Icon(
+                    Icons.visibility_off_outlined,
+                    color: forMeAvailable
+                        ? kChatAccentColor
+                        : const Color(0xFF9AA0A6),
+                  ),
+                  title: const Text(
+                    'Delete for me',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Removes it from your chat history on this device only. '
+                    'Other participants still see it.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  onTap: forMeAvailable
+                      ? () {
+                          Navigator.pop(sheetContext);
+                          onDeleteForMe?.call(message);
+                        }
+                      : null,
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(sheetContext),
+                  child: const Text('Cancel'),
+                ),
+              ],
+            ),
             ),
           ),
         );

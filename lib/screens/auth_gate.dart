@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../local_storage/daos/workspace_asset_cache_dao.dart';
-import '../services/auth_service.dart';
+import '../services/auth_session.dart';
 import '../services/token_storage.dart';
 import 'login_screen.dart';
 import 'main_layout.dart';
@@ -11,9 +11,26 @@ import 'main_layout.dart';
 /// - No tokens at all → LoginScreen
 /// - Valid (non-expired) access token → MainLayout directly
 /// - Expired access token but a refresh token exists → try to
-///   silently refresh; success → MainLayout, failure → LoginScreen
+///   silently refresh:
+///   - success → MainLayout
+///   - transient failure (offline, timeout, 5xx) → MainLayout anyway; the
+///     tokens are kept and the next API call refreshes once reachable, so
+///     the offline-first chat cache stays usable
+///   - session definitively over (refresh token rejected) → LoginScreen
 class AuthGate extends StatefulWidget {
-  const AuthGate({super.key});
+  const AuthGate({
+    super.key,
+    this.authSession,
+    this.appBuilder,
+    this.loginBuilder,
+  });
+
+  /// Defaults to [AuthSession.instance].
+  final AuthSession? authSession;
+
+  /// Destination overrides (used by tests to avoid booting the full app).
+  final WidgetBuilder? appBuilder;
+  final WidgetBuilder? loginBuilder;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -21,18 +38,13 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> {
   final TokenStorage _tokenStorage = TokenStorage();
-  final AuthService _authService = AuthService();
+
+  AuthSession get _authSession => widget.authSession ?? AuthSession.instance;
 
   @override
   void initState() {
     super.initState();
     _resolveSession();
-  }
-
-  @override
-  void dispose() {
-    _authService.dispose();
-    super.dispose();
   }
 
   Future<void> _resolveSession() async {
@@ -62,18 +74,20 @@ class _AuthGateState extends State<AuthGate> {
     // 3. Access token expired -> try to refresh silently.
     // --------------------------------------------------------
 
-    try {
-      await _authService.refreshToken();
+    final result = await _authSession.refresh();
+    if (!mounted) return;
 
-      if (!mounted) return;
-
-      _goToApp();
-    } on AuthServiceException catch (_) {
-      // Refresh token missing/invalid/expired -> user must log in
-      // again. Tokens were already cleared inside refreshToken().
-      _goToLogin();
-    } catch (_) {
-      _goToLogin();
+    switch (result) {
+      case RefreshResult.refreshed:
+        _goToApp();
+      case RefreshResult.temporaryFailure:
+        // Offline or the auth service is briefly down: the session is still
+        // valid, so enter the app instead of forcing a re-login.
+        _goToApp();
+      case RefreshResult.sessionExpired:
+        // Refresh token missing/invalid/expired -> user must log in
+        // again. Tokens were already cleared inside refreshToken().
+        _goToLogin();
     }
   }
 
@@ -83,7 +97,9 @@ class _AuthGateState extends State<AuthGate> {
     _runPeriodicCleanup();
 
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (context) => const MainLayout()),
+      MaterialPageRoute(
+        builder: widget.appBuilder ?? (context) => const MainLayout(),
+      ),
     );
   }
 
@@ -106,7 +122,9 @@ class _AuthGateState extends State<AuthGate> {
     if (!mounted) return;
 
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (context) => const LoginScreen()),
+      MaterialPageRoute(
+        builder: widget.loginBuilder ?? (context) => const LoginScreen(),
+      ),
     );
   }
 

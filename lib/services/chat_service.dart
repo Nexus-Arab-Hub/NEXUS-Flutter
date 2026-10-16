@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:jwt_decoder/jwt_decoder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../local_storage/daos/asset_cache_dao.dart';
@@ -24,6 +25,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../config/api_config.dart';
 import 'auth_service.dart';
+import 'auth_session.dart';
+import 'chat_connection_manager.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
 import 'workspace_service.dart';
@@ -59,6 +62,18 @@ class ChatTransportException extends ChatServiceException {
   ChatTransportException(super.message);
 }
 
+/// The chat connection can't be (re)established without a new login.
+class ChatAuthException extends ChatServiceException
+    implements ChatAuthRequiredException {
+  ChatAuthException(super.message);
+}
+
+/// Opens the chat WebSocket. Injectable so tests can simulate handshakes.
+typedef WebSocketConnector = Future<WebSocket> Function(
+  String url,
+  Map<String, dynamic> headers,
+);
+
 /// REST: /api/v1/conversations
 /// WS:   ws://10.0.2.2:8081/ws  (messages, sync, receipts)
 /// DB:   nexus_sqlite_local_storage (local SQLite database cache)
@@ -91,9 +106,9 @@ class ChatService {
 
     instance._disposed = true;
 
-    instance._reconnectTimer?.cancel();
-    instance._reconnectTimer = null;
-    instance._reconnectAttempts = 0;
+    // Stop lifecycle/connectivity monitoring and any scheduled retry before
+    // the socket closes, so nothing reconnects the old account.
+    instance._connectionManager.dispose();
 
     final sync = instance._pendingSync;
     if (sync != null && !sync.isCompleted) {
@@ -189,6 +204,7 @@ class ChatService {
   final AssetCacheDao _assetCacheDao;
   final MessageReceiptsDao _receiptsDao;
 
+  final WebSocketConnector _connectWebSocket;
   WebSocket? _socket;
   StreamSubscription? _socketSub;
 
@@ -197,23 +213,31 @@ class ChatService {
   /// racing to open parallel sockets.
   Future<void>? _connectInFlight;
 
-  /// Auto-reconnect state. The socket's onDone/onError schedule a bounded
-  /// exponential backoff retry; a successful connect resets the counter.
-  Timer? _reconnectTimer;
-  int _reconnectAttempts = 0;
+  /// Owns WHEN to (re)connect: app lifecycle, network changes, jittered
+  /// backoff after drops/failures, and stopping on auth failure. This
+  /// service stays the only code that opens sockets (connect() above).
+  late final ChatConnectionManager _connectionManager = ChatConnectionManager(
+    connect: connect,
+    isConnected: () => isConnected,
+    onResumedWhileConnected: syncActiveConversations,
+    connectivityFactory: _connectivityFactory,
+  );
+  final ConnectivitySource Function()? _connectivityFactory;
   bool _disposed = false;
+
+  /// Client heartbeat: dart:io pings the gateway (gorilla answers pongs) and
+  /// closes the socket when a pong doesn't arrive in time — detecting dead
+  /// connections (Wi-Fi ↔ mobile handover, NAT timeouts) that would
+  /// otherwise look "connected" until the next write.
+  static const Duration socketPingInterval = Duration(seconds: 20);
 
   /// Guards the one-per-conversation repair sync scheduled after a
   /// FAILED SEND_ACK (see _repairSyncAfterFailedAck).
   final Set<String> _failedAckRepairSyncs = {};
 
-  /// Single-flight access-token refresh. The backend's refresh token is
-  /// single-use — `RefreshToken` sets `revoked_at` on it before issuing a
-  /// new pair — so two concurrent 401 handlers must share ONE refresh
-  /// attempt: the loser of a race would fail with the just-rotated token,
-  /// and AuthService.refreshToken() clears the stored tokens on failure
-  /// (forced logout).
-  Future<bool>? _tokenRefreshInFlight;
+  /// App-wide single-flight access-token refresh. The backend's refresh
+  /// token is single-use, so every 401 handler shares one attempt.
+  final AuthSession _authSession;
 
   final StreamController<Map<String, dynamic>> _frames =
       StreamController<Map<String, dynamic>>.broadcast();
@@ -331,7 +355,12 @@ class ChatService {
     UsersDao? usersDao,
     AssetCacheDao? assetCacheDao,
     MessageReceiptsDao? receiptsDao,
-  })  : _client = client ?? http.Client(),
+    WebSocketConnector? webSocketConnector,
+    AuthSession? authSession,
+    this._connectivityFactory,
+  })  : _connectWebSocket = webSocketConnector ?? _defaultWebSocketConnector,
+        _authSession = authSession ?? AuthSession.instance,
+        _client = client ?? http.Client(),
         _workspace = workspace ?? WorkspaceService(),
         _conversationsDao = conversationsDao ?? const ConversationsDao(),
         _membersDao = membersDao ?? const ConversationMembersDao(),
@@ -2102,31 +2131,52 @@ class ChatService {
 
     final attempt = _openSocket();
     _connectInFlight = attempt;
+    // The derived future only clears the slot; callers observe the error
+    // through `attempt` itself, so this one must not surface as unhandled.
     attempt.whenComplete(() {
       if (identical(_connectInFlight, attempt)) _connectInFlight = null;
-    });
+    }).ignore();
     return attempt;
   }
 
-  Future<void> _openSocket() async {
+  /// [retriedAfterRefresh] is true on the single handshake retry that follows
+  /// a successful token refresh, so a second 401 fails instead of looping.
+  Future<void> _openSocket({bool retriedAfterRefresh = false}) async {
     if (isConnected) return;
 
-    final token = await _tokenStorage.getAccessToken();
+    var token = await _tokenStorage.getAccessToken();
     if (token == null || token.isEmpty) {
-      throw ChatServiceException(
+      throw ChatAuthException(
         'Authentication token was not found. Please login again.',
       );
     }
 
+    // A known-expired token would only earn a 401; refresh first (through
+    // the app-wide single-flight coordinator) so reconnects after a long
+    // pause don't burn a handshake.
+    if (!retriedAfterRefresh && _isExpiredJwt(token)) {
+      final result = await _refreshAccessTokenOnce();
+      if (result == RefreshResult.sessionExpired) {
+        throw ChatAuthException('Session expired. Please log in again.');
+      }
+      if (result == RefreshResult.temporaryFailure) {
+        throw ChatServiceException('Could not refresh the session.');
+      }
+      token = await _tokenStorage.getAccessToken();
+      if (token == null || token.isEmpty) {
+        throw ChatAuthException('Session expired. Please log in again.');
+      }
+    }
+
     try {
       debugPrint('CHAT_DIAG: CONNECT START');
-      debugPrint('CHAT_DIAG: AUTH TOKEN AVAILABLE = ${token.isNotEmpty}');
       debugPrint('CHAT_DIAG: WS URL = $wsUrl');
 
-      _socket = await WebSocket.connect(
+      _socket = await _connectWebSocket(
         wsUrl,
-        headers: {'Authorization': 'Bearer $token'},
+        {'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 15));
+      _socket!.pingInterval = socketPingInterval;
 
       debugPrint('CHAT_DIAG: WS CONNECTED');
     } on SocketException {
@@ -2137,35 +2187,43 @@ class ChatService {
       throw ChatServiceException('Chat connection timed out.');
     } catch (e, stack) {
       debugPrint('CHAT WS CONNECT ERROR: $e');
-      debugPrint('CHAT_DIAG: ORIGINAL EXCEPTION = $e');
       debugPrint('CHAT_DIAG: ORIGINAL STACK TRACE = $stack');
 
-      final errStr = e.toString();
-
-      if (errStr.contains('401') || errStr.contains('UNAUTHENTICATED')) {
+      if (_isUnauthorizedHandshake(e)) {
+        if (retriedAfterRefresh) {
+          // A 401 even with a freshly issued token: retrying can't help.
+          throw ChatAuthException('The chat server rejected the session.');
+        }
         // Single-flight refresh: the backend rotates (single-use) refresh
         // tokens, so this must never race a REST-triggered refresh — the
         // loser's failure clears the stored tokens (forced logout).
-        if (await _refreshAccessTokenOnce()) {
-          await connect();
-          return;
+        final result = await _refreshAccessTokenOnce();
+        if (result == RefreshResult.refreshed) {
+          // Retry the handshake directly. Calling connect() here would hand
+          // back THIS in-flight attempt (_connectInFlight) and await itself
+          // forever, wedging every later connect() and the reconnect loop.
+          return _openSocket(retriedAfterRefresh: true);
+        }
+        if (result == RefreshResult.sessionExpired) {
+          throw ChatAuthException('Session expired. Please log in again.');
         }
       }
 
       throw ChatServiceException('Could not open the chat connection.');
     }
 
-    _socketSub = _socket!.listen(
+    final socket = _socket!;
+    _socketSub = socket.listen(
       _onSocketData,
       onError: (error) {
         debugPrint('CHAT WS ERROR: $error');
-        _scheduleReconnect();
+        _onSocketLost(socket, 'socket error');
       },
       onDone: () {
         debugPrint(
-          'CHAT WS CLOSED: ${_socket?.closeCode} ${_socket?.closeReason}',
+          'CHAT WS CLOSED: ${socket.closeCode} ${socket.closeReason}',
         );
-        _scheduleReconnect();
+        _onSocketLost(socket, 'socket closed (${socket.closeCode})');
       },
       cancelOnError: false,
     );
@@ -2181,39 +2239,69 @@ class ChatService {
     unawaited(syncActiveConversations());
   }
 
-  /// Bounded exponential backoff for an unplanned socket loss: 2s, 4s, 8s,
-  /// 16s, then 30s. Cancelled by disconnect()/dispose() so an intentional
-  /// close never resurrects the socket.
-  void _scheduleReconnect() {
-    if (_disposed) return;
-
-    _reconnectTimer?.cancel();
-    _reconnectAttempts++;
-
-    final backoffSeconds =
-        math.min(30, math.pow(2, _reconnectAttempts).toInt());
-
-    debugPrint(
-      'CHAT_DIAG: RECONNECT scheduled in ${backoffSeconds}s '
-      '(attempt=$_reconnectAttempts)',
-    );
-
-    _reconnectTimer = Timer(Duration(seconds: backoffSeconds), () {
-      unawaited(_reconnect());
-    });
+  /// An existing one-to-one conversation with [peerUserId], if one is
+  /// cached. The backend does not deduplicate direct chats, so the client
+  /// reuses an existing thread instead of creating a duplicate.
+  static ChatConversation? findDirectConversationWith(
+    Iterable<ChatConversation> conversations,
+    String peerUserId,
+  ) {
+    final peer = peerUserId.trim();
+    if (peer.isEmpty) return null;
+    for (final conversation in conversations) {
+      if (conversation.type != ChatType.direct) continue;
+      if (conversation.members.length > 2) continue;
+      if (conversation.members.any((m) => m.userId.trim() == peer)) {
+        return conversation;
+      }
+    }
+    return null;
   }
 
-  Future<void> _reconnect() async {
-    if (_disposed) return;
+  static bool _isUnauthorizedHandshake(Object error) {
+    if (error is WebSocketException && error.httpStatusCode == 401) {
+      return true;
+    }
+    final errStr = error.toString();
+    return errStr.contains('401') || errStr.contains('UNAUTHENTICATED');
+  }
 
+  static Future<WebSocket> _defaultWebSocketConnector(
+    String url,
+    Map<String, dynamic> headers,
+  ) =>
+      WebSocket.connect(url, headers: headers);
+
+  static bool _isExpiredJwt(String token) {
     try {
-      await connect();
-      _reconnectAttempts = 0;
-    } catch (e) {
-      debugPrint('CHAT_DIAG: RECONNECT failed: $e');
-      _scheduleReconnect();
+      return JwtDecoder.isExpired(token);
+    } catch (_) {
+      return false; // not a decodable JWT: let the handshake decide
     }
   }
+
+  /// An unplanned socket loss. Ignored for a socket that was already
+  /// replaced or intentionally closed; otherwise the connection manager
+  /// schedules a jittered backoff reconnect.
+  void _onSocketLost(WebSocket socket, String reason) {
+    if (_disposed || !identical(_socket, socket)) return;
+    _connectionManager.handleConnectionLost(reason);
+  }
+
+  /// Observable connection state (connecting / connected / reconnecting /
+  /// offline / authRequired).
+  ValueListenable<ChatConnectionState> get connectionState =>
+      _connectionManager.state;
+
+  /// Starts automatic connection management for this session: connects now
+  /// and reconnects on network return, app resume and after drops.
+  /// Idempotent; called by the app shell once the user is signed in.
+  Future<void> startConnectionManagement() => _connectionManager.start();
+
+  /// Connects if not connected. Never throws — a failure schedules a
+  /// backoff retry instead. Prefer this over [connect] in UI code.
+  Future<void> ensureConnected() =>
+      _connectionManager.ensureConnected('requested');
 
   /// Catches up all locally cached conversations sequentially on the
   /// serialized sync queue (_syncTail). Called upon socket connection
@@ -3209,10 +3297,70 @@ class ChatService {
     });
   }
 
+  /// "Delete for me": removes [seqId] from THIS account's local history only.
+  ///
+  /// Purely local — no REST call, no WebSocket frame, nothing reaches the
+  /// server or other participants. The canonical row stays in SQLite (hidden
+  /// by a separate record), so a later sync or re-delivery cannot bring the
+  /// message back. Contrast with [deleteMessage] (delete for everyone).
+  /// Returns false when the message isn't stored locally.
+  Future<bool> deleteMessageForMe({
+    required String conversationId,
+    required int seqId,
+  }) =>
+      _messagesDao.hideMessageForMe(conversationId, seqId);
+
+  /// seq_ids hidden with "Delete for me" in [conversationId].
+  Future<Set<int>> getLocallyDeletedSeqIds(String conversationId) =>
+      _messagesDao.getLocallyDeletedSeqIds(conversationId);
+
+  /// Drops messages hidden with "Delete for me". Messages without a seq_id
+  /// (unsent) can't be hidden this way and always pass through.
+  static List<ChatMessage> excludeLocallyDeleted(
+    List<ChatMessage> messages,
+    Set<int> hiddenSeqIds,
+  ) {
+    if (hiddenSeqIds.isEmpty) return messages;
+    return messages
+        .where((m) => m.seqId == null || !hiddenSeqIds.contains(m.seqId))
+        .toList();
+  }
+
+  /// Highest seq_id the user has RECEIVED, hidden messages included — the
+  /// read cursor must cover a message even after it was deleted for me.
+  static int highestReceivedSeqId(
+    Iterable<ChatMessage> visible,
+    Set<int> hiddenSeqIds,
+  ) {
+    var max = 0;
+    for (final message in visible) {
+      final seq = message.seqId;
+      if (seq != null && seq > max) max = seq;
+    }
+    for (final seq in hiddenSeqIds) {
+      if (seq > max) max = seq;
+    }
+    return max;
+  }
+
   Future<List<ChatMessage>> loadCachedMessages(String conversationId) async {
     await _ensureDeletedUnsentIdsLoaded();
     final currentUserId = await getCurrentUserId() ?? '';
-    final rows = await _messagesDao.getMessagesForConversation(conversationId);
+    // Load hidden rows too: they are not shown, but a visible reply that
+    // quotes one must keep its quote ("Delete for me" removes the message
+    // from view, it doesn't rewrite other messages).
+    final allRows = await _messagesDao.getMessagesForConversation(
+      conversationId,
+      includeLocallyDeleted: true,
+    );
+    final hiddenSeqIds = await _messagesDao.getLocallyDeletedSeqIds(
+      conversationId,
+    );
+    final rows = hiddenSeqIds.isEmpty
+        ? allRows
+        : allRows
+            .where((r) => r.seqId == null || !hiddenSeqIds.contains(r.seqId))
+            .toList();
 
     if (rows.isEmpty) return const [];
 
@@ -3239,7 +3387,7 @@ class ChatService {
       }
     }
 
-    final messages = activeRows.map((r) {
+    var messages = activeRows.map((r) {
       return ChatMessage.fromRow(
         r,
         currentUserId: currentUserId,
@@ -3247,7 +3395,42 @@ class ChatService {
       );
     }).toList();
 
+    if (hiddenSeqIds.isNotEmpty) {
+      messages = _keepQuotesOfLocallyDeleted(
+        messages,
+        [
+          for (final r in allRows)
+            if (r.seqId != null && hiddenSeqIds.contains(r.seqId))
+              ChatMessage.fromRow(
+                r,
+                currentUserId: currentUserId,
+                names: names,
+              ),
+        ],
+      );
+    }
+
     return hydrateMessagesWithAttachmentMetadata(messages);
+  }
+
+  /// A visible reply to a message the user deleted "for me" keeps showing
+  /// that message's quote. The screen resolves quotes from the visible list
+  /// only, so the quote is resolved here against the hidden originals.
+  static List<ChatMessage> _keepQuotesOfLocallyDeleted(
+    List<ChatMessage> visible,
+    List<ChatMessage> hidden,
+  ) {
+    final hiddenBySeq = <int, ChatMessage>{
+      for (final message in hidden)
+        if (message.seqId != null) message.seqId!: message,
+    };
+
+    return visible.map((message) {
+      final quotedSeq = message.replyTo?.seqId;
+      final original = quotedSeq == null ? null : hiddenBySeq[quotedSeq];
+      if (original == null) return message;
+      return message.copyWith(replyTo: ChatReplyPreview.fromMessage(original));
+    }).toList();
   }
 
   Future<List<ChatMessage>> fetchConversationMessages(
@@ -3843,18 +4026,19 @@ class ChatService {
   Future<void> disconnect() async {
     // Cancel any pending auto-reconnect first so a scheduled retry cannot
     // fire after an intentional close.
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
-    _reconnectAttempts = 0;
+    _connectionManager.cancelPendingRetry();
+
+    // Detach before closing: an intentional close must not be reported as
+    // a connection loss (which would schedule a reconnect).
+    final socket = _socket;
+    _socket = null;
 
     await _socketSub?.cancel();
     _socketSub = null;
 
     try {
-      await _socket?.close();
+      await socket?.close();
     } catch (_) {}
-
-    _socket = null;
   }
 
   /// Runs a REST call and, on HTTP 401, refreshes the access token once
@@ -3878,7 +4062,8 @@ class ChatService {
       'CHAT_DIAG: REST 401 — refreshing the access token and retrying once',
     );
 
-    final refreshed = await _refreshAccessTokenOnce();
+    final refreshed =
+        await _refreshAccessTokenOnce() == RefreshResult.refreshed;
     if (!refreshed) {
       // Surface the original 401 to the caller's normal error handling.
       return response;
@@ -3887,34 +4072,13 @@ class ChatService {
     return run();
   }
 
-  /// One shared refresh attempt for concurrent callers (single-flight).
-  Future<bool> _refreshAccessTokenOnce() {
-    final inFlight = _tokenRefreshInFlight;
-    if (inFlight != null) return inFlight;
-
-    final future = _performTokenRefresh();
-    _tokenRefreshInFlight = future;
-    unawaited(future.whenComplete(() => _tokenRefreshInFlight = null));
-    return future;
-  }
-
-  Future<bool> _performTokenRefresh() async {
-    try {
-      final authService = AuthService();
-      try {
-        // Saves the rotated pair itself on success; on failure it clears
-        // the stored tokens (the user must re-login) — which is exactly
-        // why this must never race a second refresh.
-        await authService.refreshToken();
-      } finally {
-        authService.dispose();
-      }
-      debugPrint('CHAT_DIAG: access token refreshed');
-      return true;
-    } catch (e) {
-      debugPrint('CHAT_DIAG: access token refresh failed: $e');
-      return false;
-    }
+  /// One shared refresh attempt, coordinated app-wide by [AuthSession] so the
+  /// chat socket never races a REST-triggered refresh of the single-use
+  /// refresh token.
+  Future<RefreshResult> _refreshAccessTokenOnce() async {
+    final result = await _authSession.refresh();
+    debugPrint('CHAT_DIAG: access token refresh result: ${result.name}');
+    return result;
   }
 
   Future<Map<String, String>> _authHeaders() async {
@@ -3975,7 +4139,11 @@ class ChatService {
 
   void _debugResponse(String operation, http.Response response) {
     debugPrint('$operation STATUS: ${response.statusCode}');
-    debugPrint('$operation BODY: ${_printableBody(response)}');
+    // Bodies carry message content, personal data and presigned URLs:
+    // debug builds only.
+    if (kDebugMode) {
+      debugPrint('$operation BODY: ${_printableBody(response)}');
+    }
   }
 
   String _printableBody(http.Response response) {
@@ -4008,6 +4176,7 @@ class ChatService {
 
   Future<void> dispose() async {
     _disposed = true;
+    _connectionManager.dispose();
     await disconnect();
 
     if (!_frames.isClosed) {

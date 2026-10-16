@@ -8,6 +8,7 @@ import '../local_storage/daos/privacy_settings_dao.dart';
 import '../local_storage/daos/users_dao.dart';
 import '../local_storage/models/privacy_settings_row.dart';
 import '../local_storage/models/user_row.dart';
+import 'auth_session.dart';
 import 'token_storage.dart';
 
 // ============================================================
@@ -323,7 +324,7 @@ class UserService {
   UserService({
     http.Client? client,
     UsersDao? usersDao,
-  })  : _client = client ?? http.Client(),
+  })  : _client = client ?? AuthenticatedClient(),
         _usersDao = usersDao ?? const UsersDao();
 
   Future<String?> getCurrentUserId() => _tokenStorage.getUserId();
@@ -460,6 +461,7 @@ class UserService {
       // 3. Call API Gateway
       // --------------------------------------------------------
 
+      final fetchSeq = CurrentUserProfileStore.beginFetch();
       final response = await _client
           .get(
             Uri.parse(
@@ -507,6 +509,9 @@ class UserService {
       final profile = UserProfile.fromJson(
         decoded,
       );
+
+      // Share the fresh profile (e.g. the Home greeting updates at once).
+      CurrentUserProfileStore.publish(profile, fetchSeq);
 
       try {
         await _usersDao.upsertUser(profile.toRow());
@@ -868,13 +873,17 @@ class UserService {
     String operation,
     http.Response response,
   ) {
-    print(
+    debugPrint(
       '$operation STATUS: ${response.statusCode}',
     );
 
-    print(
-      '$operation BODY: ${response.body}',
-    );
+    // Bodies carry personal data (emails, phones) and presigned URLs: never
+    // write them to device logs outside debug builds.
+    if (kDebugMode) {
+      debugPrint(
+        '$operation BODY: ${response.body}',
+      );
+    }
   }
 
   // ==========================================================
@@ -1071,6 +1080,48 @@ class PrivacySettings {
 // Shared in-memory store and notifier connecting user privacy choices
 // directly to Chat, Profile, and other parts of the application.
 // ============================================================
+
+/// Latest profile of the signed-in user, shared by every screen (e.g. the
+/// Home greeting) so a profile edit shows up everywhere without a refetch.
+///
+/// Fetches are ordered by when their request STARTED: a slow response from
+/// an older request can never overwrite a profile fetched after a later
+/// update (e.g. the read-back inside [UserService.updateCurrentUser]).
+class CurrentUserProfileStore {
+  CurrentUserProfileStore._();
+
+  static final ValueNotifier<UserProfile?> profile = ValueNotifier(null);
+
+  static int _requestSeq = 0;
+  static int _publishedSeq = 0;
+
+  /// Call right before sending a profile request; pass the result to
+  /// [publish] when it succeeds.
+  static int beginFetch() => ++_requestSeq;
+
+  static void publish(UserProfile value, int seq) {
+    if (seq < _publishedSeq) return; // stale response
+    _publishedSeq = seq;
+    profile.value = value;
+  }
+
+  /// Greeting name: display name, else username, else null.
+  static String? get displayName {
+    final current = profile.value;
+    if (current == null) return null;
+    if (current.displayName.trim().isNotEmpty) {
+      return current.displayName.trim();
+    }
+    if (current.username.trim().isNotEmpty) return current.username.trim();
+    return null;
+  }
+
+  /// Logout / account switch: the next account must not see this profile.
+  static void clear() {
+    _publishedSeq = ++_requestSeq;
+    profile.value = null;
+  }
+}
 
 class PrivacySettingsStore {
   static PrivacySettings? _current;

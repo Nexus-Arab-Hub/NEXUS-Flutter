@@ -195,6 +195,10 @@ class WorkspaceModel {
   /// The signed-in user's role in this workspace.
   final WorkspaceRole myRole;
 
+  /// `Workspace.owner_id` — the only user the backend lets delete the
+  /// workspace (other ADMINs get 403). Empty when unknown.
+  final String ownerId;
+
   WorkspaceModel({
     required this.id,
     required this.code,
@@ -219,7 +223,15 @@ class WorkspaceModel {
     required this.announcements,
     this.tasks = const [],
     this.myRole = WorkspaceRole.member,
+    this.ownerId = '',
   });
+
+  /// True only for the workspace owner; unknown ownership is treated as
+  /// "not the owner" (the backend would reject the delete anyway).
+  bool isOwnedBy(String? userId) {
+    final uid = userId?.trim() ?? '';
+    return uid.isNotEmpty && ownerId.isNotEmpty && ownerId == uid;
+  }
 
   /// Color for this workspace's status, computed on the frontend only.
   Color get statusColor => getTaskStatusColor(status);
@@ -310,6 +322,7 @@ class WorkspaceModel {
       announcements: announcements,
       tasks: tasks ?? this.tasks,
       myRole: myRole ?? this.myRole,
+      ownerId: ownerId,
     );
   }
 
@@ -397,6 +410,7 @@ class WorkspaceModel {
           asList(json['announcements'], WorkspaceAnnouncement.fromJson),
       tasks: asList(json['tasks'], WorkspaceTask.fromJson),
       myRole: parseWorkspaceRole(_roleRaw(json)?.toString()),
+      ownerId: (json['owner_id'] ?? json['ownerId'] ?? '').toString().trim(),
     );
   }
 }
@@ -816,6 +830,45 @@ class UserPublicInfo {
   final String? email;
 
   const UserPublicInfo({this.name, this.email});
+}
+
+/// One user returned by `POST /api/v1/users/search`. The search is a fuzzy
+/// substring match (username / display name / email), so a caller must let
+/// the user confirm which candidate is meant instead of taking the first.
+class UserSearchCandidate {
+  final String id;
+  final String username;
+  final String displayName;
+
+  const UserSearchCandidate({
+    required this.id,
+    this.username = '',
+    this.displayName = '',
+  });
+
+  /// Returns null when the entry carries no usable id.
+  static UserSearchCandidate? fromJson(Map<String, dynamic> json) {
+    final id =
+        (json['id'] ?? json['user_id'] ?? json['userId'] ?? '').toString().trim();
+    if (id.isEmpty) return null;
+    return UserSearchCandidate(
+      id: id,
+      username: (json['username'] ?? '').toString().trim(),
+      displayName:
+          (json['display_name'] ?? json['displayName'] ?? '').toString().trim(),
+    );
+  }
+
+  /// Primary line shown to the admin.
+  String get title {
+    if (displayName.isNotEmpty) return displayName;
+    if (username.isNotEmpty) return '@$username';
+    return id;
+  }
+
+  /// Secondary line (username when the title is the display name).
+  String get subtitle =>
+      displayName.isNotEmpty && username.isNotEmpty ? '@$username' : '';
 }
 
 class TaskListResponse {

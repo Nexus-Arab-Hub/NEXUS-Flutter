@@ -29,8 +29,8 @@ class WorkspaceOverviewResult {
 ///   MODERATOR  — admin promoted them
 ///   MEMBER     — joined with the 8-character code
 ///
-/// Long-press the "Workspace Overview" title to preview the other roles
-/// until GET /workspaces/{id}/role is wired.
+/// Role comes from GET /workspaces/{id}/role (no more preview needed —
+/// the long-press role preview stays as a dev aid).
 class WorkspaceOverviewScreen extends StatefulWidget {
   final WorkspaceModel workspace;
 
@@ -50,13 +50,24 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   _ExploreItem? _selectedExplore;
   bool _isRefreshing = true;
   int _staffCount = 0;
+  String? _currentUserId;
+
+  /// Only the owner may delete (backend checks owner_id, not the role).
+  bool get _isOwner => _workspace.isOwnedBy(_currentUserId);
 
   @override
   void initState() {
     super.initState();
     _workspace = widget.workspace;
     _service = WorkspaceService();
+    _loadCurrentUserId();
     _loadFromApi();
+  }
+
+  Future<void> _loadCurrentUserId() async {
+    final id = await _service.getCurrentUserId();
+    if (!mounted) return;
+    setState(() => _currentUserId = id);
   }
 
   @override
@@ -74,6 +85,14 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         tasks = await _service.listTasks(_workspace.id);
       } catch (_) {
         // Tasks are optional for the overview header.
+      }
+
+      // MEMBER: the tasks list endpoint may omit each task's submission
+      // state (my_submission), so hydrate every delivered task with
+      // GET /tasks/{id}/submissions/me — this is what makes the
+      // "TO DO" / "COMPLETED" counters reflect the REAL submission state.
+      if (role == WorkspaceRole.member && tasks.isNotEmpty) {
+        tasks = await _hydrateSubmissionStates(tasks);
       }
 
       var memberTotal = detailed.studentsCount;
@@ -105,6 +124,31 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       if (!mounted) return;
       setState(() => _isRefreshing = false);
     }
+  }
+
+  /// Parallel, best-effort hydration of each task's submission state.
+  /// Only delivered tasks are queried (drafts are staff-only anyway) and
+  /// tasks that already carry a submission status are skipped.
+  Future<List<WorkspaceTask>> _hydrateSubmissionStates(
+    List<WorkspaceTask> tasks,
+  ) async {
+    final results = await Future.wait(tasks.map((task) async {
+      if (task.id.isEmpty || !task.isDelivered) return task;
+      if (task.submissionStatus.trim().isNotEmpty || task.submitted) {
+        return task; // list already told us — skip the extra call
+      }
+      try {
+        final mine = await _service.getMySubmission(task.id);
+        if (!mounted || mine == null) return task;
+        return task.copyWith(
+          submitted: mine.isSubmitted || mine.isGraded || mine.isReturned,
+          submissionStatus: mine.status,
+        );
+      } catch (_) {
+        return task; // best effort — the counter just stays at "to do"
+      }
+    }));
+    return results;
   }
 
   void _showMessage(String message) {
@@ -225,6 +269,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 
   Future<void> _confirmDelete() async {
+    if (!_isOwner) return;
     final ok = await _confirm(
       title: 'Delete Workspace',
       body:
@@ -328,6 +373,10 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
             builder: (context) => TasksScreen(workspace: _workspace),
           ),
         );
+        // Coming back from Tasks — re-fetch so the TO DO / COMPLETED
+        // counters (and staff DRAFT/DELIVERED counters) reflect the
+        // submission / delivery state that just changed in there.
+        if (mounted) _loadFromApi();
       case _ExploreItem.announcements:
         await Navigator.push(
           context,
@@ -629,6 +678,9 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                 ),
               ),
             );
+          }
+
+          if (_isOwner) {
             items.add(
               const PopupMenuItem(
                 value: _OverviewMenu.delete,

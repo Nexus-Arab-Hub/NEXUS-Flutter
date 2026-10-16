@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
+import '../services/auth_service.dart';
+import '../services/auth_session.dart';
 import '../services/chat_service.dart';
 import '../services/notification_service.dart';
 import 'home_screen.dart';
+import 'login_screen.dart';
 import 'workspace_screen.dart';
 import 'chat_screen.dart';
 
@@ -27,9 +30,15 @@ class _MainLayoutState extends State<MainLayout> {
   final ChatService _chatIndicatorService = ChatService.shared;
   StreamSubscription<Map<String, dynamic>>? _chatIndicatorSubscription;
   VoidCallback? _unreadDotListener;
+  StreamSubscription<void>? _sessionExpiredSubscription;
+  bool _handlingSessionExpiry = false;
 
-  final List<Widget> _screens = [
-    const _KeepAlive(child: HomeScreen()),
+  /// Bumped whenever the Home tab is shown again, so the keep-alive Home
+  /// can refresh stale data (it is never re-created).
+  final ValueNotifier<int> _homeShown = ValueNotifier<int>(0);
+
+  late final List<Widget> _screens = [
+    _KeepAlive(child: HomeScreen(shownSignal: _homeShown)),
     const _KeepAlive(child: WorkspaceScreen()),
     const _KeepAlive(child: ChatScreen()),
   ];
@@ -38,6 +47,10 @@ class _MainLayoutState extends State<MainLayout> {
   void initState() {
     super.initState();
     _pageController = PageController(initialPage: _currentIndex);
+    _sessionExpiredSubscription =
+        AuthSession.instance.onSessionExpired.listen((_) {
+      unawaited(_onSessionExpired());
+    });
     unawaited(_bootstrapChatUnreadIndicator());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final pending = NotificationService.pendingLaunchConversationId;
@@ -56,11 +69,41 @@ class _MainLayoutState extends State<MainLayout> {
           .removeListener(listener);
     }
     _chatIndicatorSubscription?.cancel();
+    _sessionExpiredSubscription?.cancel();
     // Never dispose() the shared service: other screens still use it. The
     // socket belongs to the app session, not to this widget (logout calls
     // ChatService.disconnectShared()).
     _pageController.dispose();
+    _homeShown.dispose();
     super.dispose();
+  }
+
+  /// The refresh token was rejected (tokens already cleared): tear the
+  /// session down like a logout and return to the login screen instead of
+  /// leaving every screen failing with "token not found".
+  Future<void> _onSessionExpired() async {
+    if (_handlingSessionExpiry || !mounted) return;
+    _handlingSessionExpiry = true;
+
+    final authService = AuthService();
+    try {
+      await authService.logout();
+    } catch (e) {
+      debugPrint('SESSION EXPIRED TEARDOWN ERROR: $e');
+    } finally {
+      authService.dispose();
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('Your session has expired. Please log in again.'),
+      ),
+    );
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (context) => const LoginScreen()),
+      (route) => false,
+    );
   }
 
   Future<void> _bootstrapChatUnreadIndicator() async {
@@ -100,7 +143,10 @@ class _MainLayoutState extends State<MainLayout> {
 
   Future<void> _connectChatUnreadIndicator() async {
     try {
-      await _chatIndicatorService.connect();
+      // Listen BEFORE connecting: frames are delivered through the
+      // service's long-lived stream, so the subscription survives every
+      // reconnect — previously a failed first connect left the shell
+      // without a listener for the rest of the session.
       await _chatIndicatorSubscription?.cancel();
 
       _chatIndicatorSubscription =
@@ -121,6 +167,11 @@ class _MainLayoutState extends State<MainLayout> {
             break;
         }
       });
+
+      // The shell owns the session's connection: connect now, and let the
+      // connection manager reconnect on network return / app resume /
+      // drops. Never throws; failures are retried with backoff.
+      await _chatIndicatorService.startConnectionManagement();
     } catch (e) {
       debugPrint('CHAT_DIAG: bottom-nav unread socket failed: $e');
     }
@@ -148,6 +199,10 @@ class _MainLayoutState extends State<MainLayout> {
         physics: const NeverScrollableScrollPhysics(),
         onPageChanged: (index) {
           setState(() => _currentIndex = index);
+
+          // Home is kept alive: tell it it is visible again (it re-fetches
+          // only when its data is stale).
+          if (index == 0) _homeShown.value++;
 
           if (index == 2) {
             unawaited(_refreshChatUnreadIndicator());

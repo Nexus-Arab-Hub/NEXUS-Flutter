@@ -102,11 +102,17 @@ class ApiHomeService implements HomeService {
             final tasks = await _workspaceService.listTasks(ws.id, pageSize: 10);
             for (final t in tasks) {
               if (t.deadline != null) {
+                // The task list has no workspace name; take it from the
+                // workspace this list belongs to (no extra request).
                 deadlines.add(
                   DeadlineItem(
                     id: t.id,
                     title: t.title.trim().isEmpty ? 'Untitled Task' : t.title,
                     dueDate: t.deadline!,
+                    workspaceId: ws.id,
+                    workspaceName: ws.title.trim(),
+                    workspace: ws,
+                    task: t,
                   ),
                 );
               }

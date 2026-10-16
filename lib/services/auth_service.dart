@@ -19,6 +19,19 @@ class AuthServiceException implements Exception {
   String toString() => message;
 }
 
+/// The refresh token is definitively unusable (missing, expired, revoked or
+/// unknown to the server). Stored tokens have been cleared; the user must
+/// log in again.
+class SessionExpiredException extends AuthServiceException {
+  SessionExpiredException(super.message);
+}
+
+/// The refresh could not complete for a transient reason (network failure,
+/// timeout, 5xx). Stored tokens are kept so a later attempt can succeed.
+class AuthTemporaryException extends AuthServiceException {
+  AuthTemporaryException(super.message);
+}
+
 // ============================================================
 // AUTH TOKENS
 // ============================================================
@@ -263,7 +276,7 @@ class AuthService {
       final storedRefreshToken = await _tokenStorage.getRefreshToken();
 
       if (storedRefreshToken == null || storedRefreshToken.isEmpty) {
-        throw AuthServiceException('No refresh token available.');
+        throw SessionExpiredException('No refresh token available.');
       }
 
       final response = await _client
@@ -280,13 +293,17 @@ class AuthService {
       // Response body not logged: it contains live access/refresh
       // tokens (credential-leak fix).
 
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        // Refresh token itself is invalid/expired — the user must
+      if (isSessionEndingRefreshStatus(response.statusCode)) {
+        // Refresh token itself is invalid/expired/unknown — the user must
         // log in again. Clear whatever tokens remain.
-        await _tokenStorage.clearTokens();
-        ChatService.clearAllCachedIdentities();
-        PrivacySettingsStore.clear();
-        throw AuthServiceException(_extractError(response));
+        await _clearSessionState();
+        throw SessionExpiredException(_extractError(response));
+      }
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        // 5xx / gateway errors are transient: keep the stored tokens so the
+        // next attempt can still succeed instead of forcing a logout.
+        throw AuthTemporaryException(_extractError(response));
       }
 
       final Map<String, dynamic> data =
@@ -296,10 +313,10 @@ class AuthService {
       final newRefreshToken = data['refresh_token'] as String?;
 
       if (newAccessToken == null || newRefreshToken == null) {
-        await _tokenStorage.clearTokens();
-        ChatService.clearAllCachedIdentities();
-        PrivacySettingsStore.clear();
-        throw AuthServiceException(
+        // The server already rotated (revoked) the old refresh token, so
+        // the stored pair can no longer be used.
+        await _clearSessionState();
+        throw SessionExpiredException(
           'Server did not return refreshed authentication tokens.',
         );
       }
@@ -313,10 +330,8 @@ class AuthService {
       final userId = decodedToken['sub'] as String?;
 
       if (userId == null || userId.isEmpty) {
-        await _tokenStorage.clearTokens();
-        ChatService.clearAllCachedIdentities();
-        PrivacySettingsStore.clear();
-        throw AuthServiceException(
+        await _clearSessionState();
+        throw SessionExpiredException(
           'User ID was not found in the refreshed access token.',
         );
       }
@@ -333,8 +348,20 @@ class AuthService {
         rethrow;
       }
 
-      throw AuthServiceException('Could not connect to the server.');
+      // Network failure / timeout: transient, tokens are kept.
+      throw AuthTemporaryException('Could not connect to the server.');
     }
+  }
+
+  /// Refresh responses that mean the session is over (backend contract:
+  /// 400 empty token, 401 expired/revoked, 404 unknown token).
+  static bool isSessionEndingRefreshStatus(int statusCode) =>
+      statusCode == 400 || statusCode == 401 || statusCode == 404;
+
+  Future<void> _clearSessionState() async {
+    await _tokenStorage.clearTokens();
+    ChatService.clearAllCachedIdentities();
+    PrivacySettingsStore.clear();
   }
   // ============================================================
   // DELETE ACCOUNT
@@ -507,13 +534,12 @@ class AuthService {
         );
       }
 
-      await _tokenStorage.clearTokens();
-      ChatService.clearAllCachedIdentities();
-      PrivacySettingsStore.clear();
-      await ChatService.disconnectShared();
+      // Same local teardown as logout: the deleted account's socket,
+      // notifications, database handle and caches must not survive.
+      await _tearDownLocalSession();
 
       print(
-        'ACCOUNT DELETED — TOKENS CLEARED',
+        'ACCOUNT DELETED — LOCAL SESSION TORN DOWN',
       );
     } catch (e) {
       if (e is AuthServiceException) {
@@ -766,18 +792,24 @@ class AuthService {
   // ============================================================
 
   Future<void> logout() async {
+    await _tearDownLocalSession();
+    print('LOGGED OUT — SERVICE RESET, DB CLOSED, TOKENS CLEARED');
+  }
+
+  /// Local session teardown shared by logout and account deletion.
+  Future<void> _tearDownLocalSession() async {
     // 1. Explicit teardown barrier for the shared ChatService & socket
     await ChatService.resetShared();
     // 2. Clear all local notifications and in-memory notification state
     await NotificationService.instance.reset();
     // 3. Close local database connection without wiping persistent chat state
     await AppDatabase.instance.close();
-    // 3. Clear stored authentication tokens
+    // 4. Clear stored authentication tokens
     await _tokenStorage.clearTokens();
-    // 4. Clear in-memory identity & privacy caches
+    // 5. Clear in-memory identity, profile & privacy caches
     ChatService.clearAllCachedIdentities();
     PrivacySettingsStore.clear();
-    print('LOGGED OUT — SERVICE RESET, DB CLOSED, TOKENS CLEARED');
+    CurrentUserProfileStore.clear();
   }
 
   // ============================================================

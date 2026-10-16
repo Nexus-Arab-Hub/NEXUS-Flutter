@@ -46,13 +46,12 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _connectForLiveUpdates() async {
-    try {
-      await _service.connect();
-      await _frameSubscription?.cancel();
-      _frameSubscription = _service.frames.listen(_onFrame);
-    } catch (e) {
-      debugPrint('CHAT_DIAG: ChatScreen live connect failed: $e');
-    }
+    // Subscribe first: the frames stream outlives reconnects, so the list
+    // keeps receiving live updates even if this first connect fails and the
+    // connection manager recovers later.
+    await _frameSubscription?.cancel();
+    _frameSubscription = _service.frames.listen(_onFrame);
+    await _service.ensureConnected();
   }
 
   Future<ChatData> _loadChats() async {

@@ -24,6 +24,28 @@ class _AnnouncementCacheEntry {
 
 final Map<String, _AnnouncementCacheEntry> _announcementCache = {};
 
+/// Announcement actions, mirroring the backend rules in the workspace
+/// service (announcement_ops.go): update/delete are allowed for the
+/// announcement's creator or a workspace ADMIN; pin is ADMIN-only. There is
+/// no unpin endpoint — `POST /announcements/{id}/pin` always pins (and
+/// clears any other pin), so the UI never offers an "Unpin" action.
+class AnnouncementPermissions {
+  const AnnouncementPermissions._();
+
+  static bool canEdit({required WorkspaceRole role, required bool isCreator}) =>
+      isCreator || role.isAdmin;
+
+  static bool canDelete({
+    required WorkspaceRole role,
+    required bool isCreator,
+  }) =>
+      isCreator || role.isAdmin;
+
+  /// Pinning an already pinned announcement is a no-op on the server.
+  static bool canPin({required WorkspaceRole role, required bool isPinned}) =>
+      role.isAdmin && !isPinned;
+}
+
 class AnnouncementsScreen extends StatefulWidget {
   final String workspaceId;
   final WorkspaceRole role;
@@ -58,6 +80,22 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     if (id == null || id.isEmpty || item.createdBy.isEmpty) return false;
     return item.createdBy == id;
   }
+
+  bool _canEdit(AnnouncementModel item) => AnnouncementPermissions.canEdit(
+        role: widget.role,
+        isCreator: _isCreator(item),
+      );
+
+  bool _canDelete(AnnouncementModel item) =>
+      AnnouncementPermissions.canDelete(
+        role: widget.role,
+        isCreator: _isCreator(item),
+      );
+
+  bool _canPin(AnnouncementModel item) => AnnouncementPermissions.canPin(
+        role: widget.role,
+        isPinned: item.isPinned,
+      );
 
   AnnouncementModel? get _pinned {
     for (final item in _announcements) {
@@ -358,6 +396,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   }
 
   Future<void> _openEdit(AnnouncementModel item) async {
+    if (!_canEdit(item)) return;
     final result = await showCreateAnnouncementSheet(
       context,
       workspaceId: widget.workspaceId,
@@ -405,7 +444,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   }
 
   Future<void> _pin(AnnouncementModel item) async {
-    if (!_isCreator(item)) return;
+    if (!_canPin(item)) return;
 
     try {
       await _service.pinAnnouncement(item.id);
@@ -425,24 +464,8 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     }
   }
 
-  Future<void> _unpin(AnnouncementModel item) async {
-    if (!_isCreator(item)) return;
-
-    setState(() {
-      _announcements = _announcements
-          .map((a) => a.id == item.id ? a.copyWith(isPinned: false) : a)
-          .toList();
-    });
-    _persistCache();
-
-    try {
-      await _service.unpinAnnouncement(item.id);
-    } catch (_) {
-      // Backend has Pin only. Keep the card in Recent anyway.
-    }
-  }
-
   Future<void> _delete(AnnouncementModel item) async {
+    if (!_canDelete(item)) return;
     final ok = await _showDeleteConfirmDialog(
       context,
       title: 'Delete Announcement?',
@@ -604,14 +627,15 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         ),
         const SizedBox(height: 12),
         if (pinned != null)
-          _AnnouncementCard(
+          AnnouncementCard(
             announcement: pinned,
             pinnedStyle: true,
-            canManage: _canManage,
-            canPin: _isCreator(pinned),
+            canEdit: _canEdit(pinned),
+            canDelete: _canDelete(pinned),
+            canPin: _canPin(pinned),
             authorName: _authorName(pinned),
             onEdit: () => _openEdit(pinned),
-            onPin: () => _unpin(pinned),
+            onPin: () => _pin(pinned),
             onDelete: () => _delete(pinned),
             onComments: () => _openComments(pinned),
             onOpenAttachment: _openAsset,
@@ -647,11 +671,12 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         else
           ...[
             for (final item in recent) ...[
-              _AnnouncementCard(
+              AnnouncementCard(
                 announcement: item,
                 pinnedStyle: false,
-                canManage: _canManage,
-                canPin: _isCreator(item),
+                canEdit: _canEdit(item),
+                canDelete: _canDelete(item),
+                canPin: _canPin(item),
                 authorName: _authorName(item),
                 onEdit: () => _openEdit(item),
                 onPin: () => _pin(item),
@@ -799,10 +824,11 @@ Future<bool?> _showDeleteConfirmDialog(
   );
 }
 
-class _AnnouncementCard extends StatelessWidget {
+class AnnouncementCard extends StatelessWidget {
   final AnnouncementModel announcement;
   final bool pinnedStyle;
-  final bool canManage;
+  final bool canEdit;
+  final bool canDelete;
   final bool canPin;
   final String authorName;
   final VoidCallback onEdit;
@@ -811,10 +837,12 @@ class _AnnouncementCard extends StatelessWidget {
   final VoidCallback onComments;
   final void Function(AnnouncementMaterial material) onOpenAttachment;
 
-  const _AnnouncementCard({
+  const AnnouncementCard({
+    super.key,
     required this.announcement,
     required this.pinnedStyle,
-    required this.canManage,
+    required this.canEdit,
+    required this.canDelete,
     required this.canPin,
     required this.authorName,
     required this.onEdit,
@@ -881,7 +909,7 @@ class _AnnouncementCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (canManage)
+              if (canEdit || canDelete || canPin)
                 PopupMenuButton<_AnnouncementMenu>(
                   tooltip: 'More',
                   padding: EdgeInsets.zero,
@@ -905,49 +933,47 @@ class _AnnouncementCard extends StatelessWidget {
                     }
                   },
                   itemBuilder: (context) => [
-                    const PopupMenuItem(
-                      value: _AnnouncementMenu.edit,
-                      child: Row(
-                        children: [
-                          Icon(Icons.edit_outlined, size: 20),
-                          SizedBox(width: 12),
-                          Text('Edit'),
-                        ],
-                      ),
-                    ),
-                    if (canPin)
-                      PopupMenuItem(
-                        value: _AnnouncementMenu.pin,
+                    if (canEdit)
+                      const PopupMenuItem(
+                        value: _AnnouncementMenu.edit,
                         child: Row(
                           children: [
-                            Icon(
-                              onMaroon
-                                  ? Icons.unpublished
-                                  : Icons.push_pin_outlined,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 12),
-                            Text(onMaroon ? 'Unpin' : 'Pin'),
+                            Icon(Icons.edit_outlined, size: 20),
+                            SizedBox(width: 12),
+                            Text('Edit'),
                           ],
                         ),
                       ),
-                    const PopupMenuItem(
-                      value: _AnnouncementMenu.delete,
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.delete_outline,
-                            size: 20,
-                            color: Color(0xFFB42335),
-                          ),
-                          SizedBox(width: 12),
-                          Text(
-                            'Delete',
-                            style: TextStyle(color: Color(0xFFB42335)),
-                          ),
-                        ],
+                    // No Unpin: the backend has no unpin endpoint.
+                    if (canPin)
+                      const PopupMenuItem(
+                        value: _AnnouncementMenu.pin,
+                        child: Row(
+                          children: [
+                            Icon(Icons.push_pin_outlined, size: 20),
+                            SizedBox(width: 12),
+                            Text('Pin'),
+                          ],
+                        ),
                       ),
-                    ),
+                    if (canDelete)
+                      const PopupMenuItem(
+                        value: _AnnouncementMenu.delete,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.delete_outline,
+                              size: 20,
+                              color: Color(0xFFB42335),
+                            ),
+                            SizedBox(width: 12),
+                            Text(
+                              'Delete',
+                              style: TextStyle(color: Color(0xFFB42335)),
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
             ],

@@ -1,0 +1,103 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/screens/auth_gate.dart';
+import 'package:nexus/services/auth_service.dart';
+import 'package:nexus/services/auth_session.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+String jwtExpiringAt(DateTime expiry) {
+  String part(Map<String, dynamic> json) =>
+      base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
+  return '${part({'alg': 'none'})}.${part({
+        'sub': 'user-1',
+        'exp': expiry.millisecondsSinceEpoch ~/ 1000,
+      })}.sig';
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  final expired = jwtExpiringAt(DateTime(2020));
+  final valid = jwtExpiringAt(DateTime.now().add(const Duration(hours: 1)));
+
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  Future<void> pumpGate(
+    WidgetTester tester, {
+    required Map<String, String> stored,
+    required AuthSession session,
+  }) async {
+    FlutterSecureStorage.setMockInitialValues(stored);
+    await tester.pumpWidget(MaterialApp(
+      home: AuthGate(
+        authSession: session,
+        appBuilder: (_) => const Text('APP'),
+        loginBuilder: (_) => const Text('LOGIN'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+  }
+
+  group('AuthGate launch routing (F-4)', () {
+    testWidgets('no access token goes to login', (tester) async {
+      var refreshes = 0;
+      await pumpGate(
+        tester,
+        stored: const {},
+        session: AuthSession(() async => refreshes++),
+      );
+      expect(find.text('LOGIN'), findsOneWidget);
+      expect(refreshes, 0);
+    });
+
+    testWidgets('valid access token goes straight to the app', (tester) async {
+      var refreshes = 0;
+      await pumpGate(
+        tester,
+        stored: {'access_token': valid, 'refresh_token': 'r'},
+        session: AuthSession(() async => refreshes++),
+      );
+      expect(find.text('APP'), findsOneWidget);
+      expect(refreshes, 0);
+    });
+
+    testWidgets('expired token + successful refresh goes to the app',
+        (tester) async {
+      await pumpGate(
+        tester,
+        stored: {'access_token': expired, 'refresh_token': 'r'},
+        session: AuthSession(() async {}),
+      );
+      expect(find.text('APP'), findsOneWidget);
+    });
+
+    testWidgets('expired token + offline refresh still enters the app',
+        (tester) async {
+      await pumpGate(
+        tester,
+        stored: {'access_token': expired, 'refresh_token': 'r'},
+        session: AuthSession(() async {
+          throw AuthTemporaryException('Could not connect to the server.');
+        }),
+      );
+      expect(find.text('APP'), findsOneWidget);
+      expect(find.text('LOGIN'), findsNothing);
+    });
+
+    testWidgets('expired token + rejected refresh token goes to login',
+        (tester) async {
+      await pumpGate(
+        tester,
+        stored: {'access_token': expired, 'refresh_token': 'r'},
+        session: AuthSession(() async {
+          throw SessionExpiredException('refresh token revoked');
+        }),
+      );
+      expect(find.text('LOGIN'), findsOneWidget);
+      expect(find.text('APP'), findsNothing);
+    });
+  });
+}

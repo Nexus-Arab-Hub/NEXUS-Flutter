@@ -88,6 +88,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   ChatReplyPreview? _replyingTo;
 
+  /// seq_ids hidden with "Delete for me". The database queries already
+  /// exclude them; this set additionally guards LIVE frames (a pushed or
+  /// re-delivered copy must not reappear while the screen is open).
+  Set<int> _locallyDeletedSeqIds = {};
+
   bool _isRecording = false;
   Duration _recordingDuration = Duration.zero;
   String? _recordingPath;
@@ -251,6 +256,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         }
       }
 
+      try {
+        _locallyDeletedSeqIds =
+            await _service.getLocallyDeletedSeqIds(widget.chat.id);
+      } catch (e) {
+        debugPrint('CHAT_DIAG: loading locally deleted ids failed: $e');
+      }
+
       // Fast initial render from SQLite cache.
       final initialCached = await _service.loadCachedMessages(widget.chat.id);
       if (initialCached.isNotEmpty && mounted) {
@@ -317,7 +329,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   List<ChatMessage> _prepareMessages(List<ChatMessage> messages) {
-    final sorted = List<ChatMessage>.from(messages)..sort(_compareMessages);
+    // Every list update funnels through here, so hidden ("Delete for me")
+    // messages are dropped for live frames and sync results alike.
+    final visible =
+        ChatService.excludeLocallyDeleted(messages, _locallyDeletedSeqIds);
+    final sorted = List<ChatMessage>.from(visible)..sort(_compareMessages);
     final prepared = _withResolvedReplyPreviews(sorted);
     _syncMessageKeys(prepared);
     return prepared;
@@ -1313,6 +1329,42 @@ final assetId = attachment.assetId.trim();
     });
   }
 
+  /// "Delete for me": hides [message] from THIS account's local history only.
+  ///
+  /// No server request is made. The UI changes only after the SQLite write
+  /// succeeded, so there is nothing to roll back on failure.
+  Future<void> _deleteMessageForMe(ChatMessage message) async {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) return;
+
+    final seqId = message.seqId;
+    if (seqId == null) {
+      _showSnackBar('Only sent messages can be deleted for you.');
+      return;
+    }
+
+    try {
+      final hidden = await _service.deleteMessageForMe(
+        conversationId: _chat.id,
+        seqId: seqId,
+      );
+      if (!hidden) {
+        if (mounted) _showSnackBar('Could not delete the message.');
+        return;
+      }
+    } catch (e) {
+      debugPrint('CHAT_DIAG: delete for me failed: $e');
+      if (mounted) _showSnackBar('Could not delete the message.');
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _locallyDeletedSeqIds = {..._locallyDeletedSeqIds, seqId};
+      _messages = _prepareMessages(_messages);
+      if (_replyingTo?.seqId == seqId) _replyingTo = null;
+    });
+  }
+
   /// Sends the documented WebSocket DELETE_MESSAGE frame.
   ///
   /// No REST endpoint is used and no client-side time window is enforced:
@@ -1444,12 +1496,10 @@ final assetId = attachment.assetId.trim();
   }
 
   void _ackLatestRead() {
-    var maxSeq = 0;
-
-    for (final message in _messages) {
-      final seq = message.seqId;
-      if (seq != null && seq > maxSeq) maxSeq = seq;
-    }
+    // Hidden messages were still received: the read cursor must cover them,
+    // or the sender would never see them as read.
+    final maxSeq =
+        ChatService.highestReceivedSeqId(_messages, _locallyDeletedSeqIds);
 
     if (maxSeq == 0) return;
 
@@ -2958,10 +3008,11 @@ return Container(
     isHighlighted:
         highlightedLocalId == message.localId || isReplyJumpHighlighted,
     searchQuery: _searchText,
-    onDoubleTap: () => _startReply(message),
+    onReply: () => _startReply(message),
     onRetry: () => _retryMessage(message),
     onDeleteUnsent: () => _deleteUnsentMessage(message),
     onDeleteMessage: _deleteMessage,
+    onDeleteForMe: _deleteMessageForMe,
     onReplyPreviewTap: _jumpToRepliedMessage,
     onDownloadAttachment: () => _downloadAttachment(message),
     onPlayVoice: _toggleVoicePlayback,

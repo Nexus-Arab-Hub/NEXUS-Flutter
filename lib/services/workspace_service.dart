@@ -14,6 +14,8 @@ import '../local_storage/models/user_row.dart';
 import '../local_storage/models/workspace_asset_cache_row.dart';
 import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
+import 'app_data_events.dart';
+import 'auth_session.dart';
 import 'token_storage.dart';
 
 class WorkspaceServiceException implements Exception {
@@ -212,7 +214,7 @@ class WorkspaceService {
     UsersDao? usersDao,
     AssetCacheDao? assetCacheDao,
     WorkspaceAssetCacheDao? workspaceAssetCacheDao,
-  })  : _client = client ?? http.Client(),
+  })  : _client = ChangeNotifyingClient(client ?? AuthenticatedClient()),
         _usersDao = usersDao ?? const UsersDao(),
         _assetCacheDao = assetCacheDao ?? const AssetCacheDao(),
         _workspaceAssetCacheDao =
@@ -645,15 +647,13 @@ class WorkspaceService {
     }
   }
 
+  /// Pins [id] and clears any other pin in the workspace (ADMIN only).
+  ///
+  /// The backend has NO unpin RPC: PinAnnouncementRequest carries no flag
+  /// and PinAnnouncement always pins, so calling this on the pinned
+  /// announcement does NOT toggle it off. Unpinning needs a backend change.
   Future<void> pinAnnouncement(String id) async {
     await _postEmpty('/api/v1/announcements/$id/pin', 'PIN ANNOUNCEMENT');
-  }
-
-  /// The backend has NO dedicated unpin RPC — PinAnnouncementRequest carries
-  /// no boolean, so POST /announcements/{id}/pin toggles pinned state.
-  /// (Unpin = pin again.)
-  Future<void> unpinAnnouncement(String id) async {
-    await _postEmpty('/api/v1/announcements/$id/pin', 'UNPIN ANNOUNCEMENT (toggle)');
   }
 
   Future<void> deleteAnnouncement(String id) async {
@@ -1004,7 +1004,8 @@ class WorkspaceService {
       }
       final response = batchResponse!;
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        debugPrint('GET USERS SUMMARIES ERROR: ${response.body}');
+        debugPrint('GET USERS SUMMARIES ERROR: ${response.statusCode}');
+        if (kDebugMode) debugPrint('GET USERS SUMMARIES BODY: ${response.body}');
         return result;
       }
 
@@ -1115,15 +1116,18 @@ class WorkspaceService {
     }
   }
 
-  /// Finds a user id by email through POST /api/v1/users/search
+  /// Finds the users matching an email through POST /api/v1/users/search
   /// (the backend has no GET /users?email= — that 404s).
   ///
-  /// UserSummary does NOT include an email field, so we take the first
-  /// result the search returns. Make sure the users service search
-  /// matches email addresses (it matches contacts by design).
-  Future<String?> findUserIdByEmail(String email) async {
+  /// The search is a fuzzy substring match over username, display name and
+  /// email, and UserSummary carries no email field, so the result can't be
+  /// verified here. Every match is returned for the admin to confirm —
+  /// taking the first one could add the wrong person.
+  Future<List<UserSearchCandidate>> findUserCandidatesByEmail(
+    String email,
+  ) async {
     final query = email.trim().toLowerCase();
-    if (query.isEmpty || !query.contains('@')) return null;
+    if (query.isEmpty || !query.contains('@')) return const [];
 
     try {
       final headers = await _authHeaders();
@@ -1147,15 +1151,18 @@ class WorkspaceService {
       if (raw is Map) {
         raw = raw['users'] ?? raw['data'];
       }
+      final candidates = <UserSearchCandidate>[];
+      final seen = <String>{};
       if (raw is List) {
         for (final item in raw.whereType<Map>()) {
-          final id = item['id'] ?? item['user_id'] ?? item['userId'];
-          if (id == null) continue;
-          final text = id.toString().trim();
-          if (text.isNotEmpty) return text;
+          final candidate =
+              UserSearchCandidate.fromJson(Map<String, dynamic>.from(item));
+          if (candidate != null && seen.add(candidate.id)) {
+            candidates.add(candidate);
+          }
         }
       }
-      return null;
+      return candidates;
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
@@ -1226,7 +1233,7 @@ class WorkspaceService {
         '$baseUrl/api/v1/workspaces/$workspaceId/members/$pathId',
       );
       debugPrint('UPDATE MEMBER ROLE URL: $uri');
-      debugPrint('UPDATE MEMBER ROLE REQUEST: $body');
+      if (kDebugMode) debugPrint('UPDATE MEMBER ROLE REQUEST: $body');
       final response = await _client
           .put(uri, headers: headers, body: body)
           .timeout(const Duration(seconds: 15));
@@ -1948,7 +1955,7 @@ class WorkspaceService {
         'size_bytes': sizeBytes,
       });
       debugPrint('$label URL REQUEST: $uri  (file key: $key)');
-      debugPrint('$label URL REQUEST BODY: $body');
+      if (kDebugMode) debugPrint('$label URL REQUEST BODY: $body');
 
       response = method == 'PUT'
           ? await _client
@@ -2041,7 +2048,7 @@ class WorkspaceService {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       // MinIO's XML body names the exact cause
       // (SignatureDoesNotMatch / AccessDenied / NoSuchBucket / ...).
-      debugPrint('UPLOAD ASSET PUT BODY: ${response.body}');
+      if (kDebugMode) debugPrint('UPLOAD ASSET PUT BODY: ${response.body}');
       throw WorkspaceServiceException(
           'Could not upload the file (HTTP ${response.statusCode}). See the MinIO error above.');
     }
@@ -2616,7 +2623,7 @@ class WorkspaceService {
       final body = jsonEncode({
         'content': content.trim(),
       });
-      debugPrint('ADD TASK COMMENT REQUEST: $body');
+      if (kDebugMode) debugPrint('ADD TASK COMMENT REQUEST: $body');
 
       final response = await _client
           .post(
@@ -2898,7 +2905,10 @@ class WorkspaceService {
 
   void _debugResponse(String operation, http.Response response) {
     debugPrint('$operation STATUS: ${response.statusCode}');
-    debugPrint('$operation BODY: ${_printableBody(response)}');
+    // Bodies carry personal data and presigned URLs: debug builds only.
+    if (kDebugMode) {
+      debugPrint('$operation BODY: ${_printableBody(response)}');
+    }
   }
 
   bool _looksBinary(List<int> bytes) {

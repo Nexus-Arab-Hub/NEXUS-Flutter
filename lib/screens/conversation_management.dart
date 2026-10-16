@@ -8,6 +8,30 @@ import '../services/user_service.dart';
 import '../widgets/current_user_avatar.dart';
 import 'conversation_media_screen.dart';
 
+/// Role-change rules mirroring the messaging service's UpdateMemberRole:
+/// only group conversations, only an admin/owner may change roles, never
+/// their own, an admin cannot change another admin, and only the owner may
+/// change the owner's role. Offering anything else only produces a 403.
+class ConversationRolePermissions {
+  const ConversationRolePermissions._();
+
+  static bool canChangeRole({
+    required bool isGroup,
+    required ConversationRole actor,
+    required ChatMember target,
+  }) {
+    if (!isGroup || target.isMe || !actor.isAdminLike) return false;
+    if (target.role == ConversationRole.owner) {
+      return actor == ConversationRole.owner;
+    }
+    if (target.role == ConversationRole.admin &&
+        actor == ConversationRole.admin) {
+      return false;
+    }
+    return true;
+  }
+}
+
 class ConversationManagementScreen extends StatefulWidget {
   final ChatConversation chat;
   final ConversationRole currentUserRole;
@@ -406,7 +430,13 @@ class _ConversationManagementScreenState
 
   Future<void> _changeRole(ChatMember member, ConversationRole newRole) async {
     if (!_canUpdateRoles) return;
-    if (member.isMe) return;
+    if (!ConversationRolePermissions.canChangeRole(
+      isGroup: _isGroup,
+      actor: _currentUserRole,
+      target: member,
+    )) {
+      return;
+    }
 
     final index = _members.indexWhere(
       (existingMember) => existingMember.userId == member.userId,
@@ -1346,7 +1376,12 @@ class _MembersSection extends StatelessWidget {
                     child: _MemberTile(
                       member: member,
                       photo: photos[member.userId],
-                      canUpdateRole: canUpdateRoles && !member.isMe,
+                      canUpdateRole: canUpdateRoles &&
+                          ConversationRolePermissions.canChangeRole(
+                            isGroup: isGroup,
+                            actor: currentUserRole,
+                            target: member,
+                          ),
                       canRemove: canRemoveMember(member),
                       onRemove: () => onRemoveMember(member),
                       onChangeRole: (role) => onChangeRole(member, role),

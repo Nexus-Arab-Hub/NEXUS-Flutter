@@ -232,6 +232,21 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     setState(() => _isCreating = true);
 
     try {
+      // Reuse an existing one-to-one chat with this person instead of
+      // creating a duplicate thread.
+      if (isDirect && _selectedMembers.length == 1) {
+        final existing = ChatService.findDirectConversationWith(
+          await _service.getCachedConversations(),
+          _selectedMembers.single.id,
+        );
+        if (existing != null) {
+          if (!mounted) return;
+          setState(() => _isCreating = false);
+          Navigator.pop(context, existing);
+          return;
+        }
+      }
+
       final id = await _service.createConversation(
         type: _conversationType,
         title: title,

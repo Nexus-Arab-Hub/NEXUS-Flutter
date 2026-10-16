@@ -1,4 +1,5 @@
 import '../utils/date_formatting.dart';
+import 'workspace_model.dart';
 
 /// Aggregate payload for the whole Home screen.
 /// Matches a single `GET /home` response so the screen can load
@@ -19,8 +20,16 @@ class HomeData {
     
     required this.upcomingDeadlines,
     required this.announcements,
-    
+
   });
+
+  HomeData copyWith({String? userName}) => HomeData(
+        userName: userName ?? this.userName,
+        avatarUrl: avatarUrl,
+        hasUnreadNotifications: hasUnreadNotifications,
+        upcomingDeadlines: upcomingDeadlines,
+        announcements: announcements,
+      );
 
   factory HomeData.fromJson(Map<String, dynamic> json) {
     final nested = json['data'] ?? json['home'];
@@ -96,11 +105,29 @@ class DeadlineItem {
   final String title;
   final DateTime dueDate;
 
+  /// The workspace the task belongs to. The task list endpoint
+  /// (GET /workspaces/{id}/tasks) carries no workspace name, so Home fills
+  /// these from the workspace whose list the task came from.
+  final String workspaceId;
+  final String workspaceName;
+
+  /// Source objects, kept so tapping the deadline can open the task.
+  final WorkspaceModel? workspace;
+  final WorkspaceTask? task;
+
   DeadlineItem({
     required this.id,
     required this.title,
     required this.dueDate,
+    this.workspaceId = '',
+    this.workspaceName = '',
+    this.workspace,
+    this.task,
   });
+
+  /// Whether enough identifiers are present to open the task.
+  bool get canOpen =>
+      id.trim().isNotEmpty && workspaceId.trim().isNotEmpty && workspace != null;
 
   bool get isUrgent => isDeadlineUrgent(dueDate);
   String get timeRemainingLabel => formatDeadlineRemaining(dueDate);

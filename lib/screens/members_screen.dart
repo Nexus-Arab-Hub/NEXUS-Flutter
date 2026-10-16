@@ -14,9 +14,10 @@ import '../widgets/current_user_avatar.dart';
 ///   DELETE /api/v1/workspaces/{id}/members/{userId}   ADMIN
 ///   POST   /api/v1/workspaces/{id}/leave
 ///
-/// Invite types an email; Flutter resolves User ID via
-/// WorkspaceService.findUserIdByEmail (POST /api/v1/users/search)
-/// then sends add-member with that user's id.
+/// Invite types an email; Flutter lists the matching users via
+/// WorkspaceService.findUserCandidatesByEmail (POST /api/v1/users/search),
+/// the admin confirms which one is meant, then add-member is sent with
+/// that user's id. Nothing is added without that confirmation.
 /// List payload has no name/email. Names come from GET /api/v1/users/{id}.
 class MembersScreen extends StatefulWidget {
   final WorkspaceModel workspace;
@@ -169,7 +170,7 @@ class _MembersScreenState extends State<MembersScreen> {
     final created = await showDialog<WorkspaceMember>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.35),
-      builder: (context) => _AddMemberDialog(
+      builder: (context) => AddMemberDialog(
         workspaceId: widget.workspace.id,
         service: _service,
       ),
@@ -735,20 +736,21 @@ class _MemberCard extends StatelessWidget {
   }
 }
 
-class _AddMemberDialog extends StatefulWidget {
+class AddMemberDialog extends StatefulWidget {
   final String workspaceId;
   final WorkspaceService service;
 
-  const _AddMemberDialog({
+  const AddMemberDialog({
+    super.key,
     required this.workspaceId,
     required this.service,
   });
 
   @override
-  State<_AddMemberDialog> createState() => _AddMemberDialogState();
+  State<AddMemberDialog> createState() => _AddMemberDialogState();
 }
 
-class _AddMemberDialogState extends State<_AddMemberDialog> {
+class _AddMemberDialogState extends State<AddMemberDialog> {
   final _controller = TextEditingController();
   WorkspaceRole _role = WorkspaceRole.member;
   bool _isLoading = false;
@@ -784,10 +786,11 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
     });
 
     try {
-      // Resolve email to User ID using backend user search
-      final userId = await widget.service.findUserIdByEmail(email);
+      // The search is fuzzy, so every match is shown for confirmation.
+      final candidates =
+          await widget.service.findUserCandidatesByEmail(email);
 
-      if (userId == null || userId.isEmpty) {
+      if (candidates.isEmpty) {
         if (!mounted) return;
         setState(() {
           _isLoading = false;
@@ -796,10 +799,24 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
         return;
       }
 
-      // Add member using the resolved User ID
+      if (!mounted) return;
+      final picked = await showDialog<UserSearchCandidate>(
+        context: context,
+        builder: (context) => MemberCandidatePicker(
+          email: email,
+          candidates: candidates,
+        ),
+      );
+
+      if (picked == null) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        return;
+      }
+
       final member = await widget.service.addMember(
         workspaceId: widget.workspaceId,
-        userId: userId,
+        userId: picked.id,
         role: _role,
       );
 
@@ -1064,6 +1081,96 @@ class _WorkspaceCodeDialog extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Lets the admin confirm which user an email search actually meant. The
+/// search is fuzzy, so nothing is added until a candidate is explicitly
+/// selected and confirmed; a single match is preselected but still needs
+/// the confirmation tap.
+class MemberCandidatePicker extends StatefulWidget {
+  final String email;
+  final List<UserSearchCandidate> candidates;
+
+  const MemberCandidatePicker({
+    super.key,
+    required this.email,
+    required this.candidates,
+  });
+
+  @override
+  State<MemberCandidatePicker> createState() => _MemberCandidatePickerState();
+}
+
+class _MemberCandidatePickerState extends State<MemberCandidatePicker> {
+  late UserSearchCandidate? _selected =
+      widget.candidates.length == 1 ? widget.candidates.first : null;
+
+  @override
+  Widget build(BuildContext context) {
+    final multiple = widget.candidates.length > 1;
+
+    return AlertDialog(
+      backgroundColor: const Color(0xFFFAF9FC),
+      title: const Text('Confirm member'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              multiple
+                  ? '${widget.candidates.length} users match '
+                      '"${widget.email}". Select the person to add:'
+                  : 'Is this the person you want to add for '
+                      '"${widget.email}"?',
+              style: const TextStyle(fontSize: 13, color: Color(0xFF44474E)),
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final candidate in widget.candidates)
+                    ListTile(
+                      key: ValueKey('candidate-${candidate.id}'),
+                      contentPadding: EdgeInsets.zero,
+                      selected: identical(candidate, _selected),
+                      selectedColor: const Color(0xFF7D0418),
+                      leading: Icon(
+                        identical(candidate, _selected)
+                            ? Icons.check_circle
+                            : Icons.radio_button_unchecked,
+                      ),
+                      title: Text(candidate.title),
+                      subtitle: candidate.subtitle.isEmpty
+                          ? null
+                          : Text(candidate.subtitle),
+                      onTap: () => setState(() => _selected = candidate),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF7D0418),
+          ),
+          onPressed: _selected == null
+              ? null
+              : () => Navigator.pop(context, _selected),
+          child: const Text('Add'),
+        ),
+      ],
     );
   }
 }

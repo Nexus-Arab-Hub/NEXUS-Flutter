@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
+import '../navigation/task_navigation.dart';
 import '../services/workspace_service.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/edit_task_sheet.dart';
@@ -559,7 +560,11 @@ class _TasksScreenState extends State<TasksScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _openTask(WorkspaceTask task) async {
-    if (_isStaff && task.isDelivered) {
+    final destination = taskDestinationFor(
+      role: _role,
+      isDelivered: task.isDelivered,
+    );
+    if (destination == TaskDestination.submissionManagement) {
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
