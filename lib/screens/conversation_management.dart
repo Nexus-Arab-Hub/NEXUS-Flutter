@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/user_service.dart';
+import '../widgets/add_conversation_member_sheet.dart';
 import '../widgets/current_user_avatar.dart';
 import 'conversation_media_screen.dart';
 
@@ -83,15 +84,12 @@ class _ConversationManagementScreenState
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
 
-  final TextEditingController _addMemberController = TextEditingController();
-
   late ChatConversation _chat;
   late ConversationRole _currentUserRole;
   late List<ChatMember> _members;
   final Map<String, Uint8List> _photos = {};
 
   bool _isSavingInfo = false;
-  bool _isAddingMember = false;
   bool _isDeleting = false;
   bool _isLoading = true;
   int _mediaCount = 0;
@@ -214,11 +212,12 @@ class _ConversationManagementScreenState
     PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
     _titleController.dispose();
     _descriptionController.dispose();
-    _addMemberController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadConversation() async {
+  /// Reloads the conversation from the server. Returns true when the member
+  /// list now reflects the server's state, false when the reload failed.
+  Future<bool> _loadConversation() async {
     setState(() => _isLoading = true);
 
     try {
@@ -232,7 +231,7 @@ class _ConversationManagementScreenState
         }
       }
 
-      if (!mounted) return;
+      if (!mounted) return false;
 
       setState(() {
         _chat = conversation;
@@ -245,14 +244,16 @@ class _ConversationManagementScreenState
 
       _loadPhotos();
       _loadMediaCount();
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _isLoading = false);
       _showSnackBar(
         e is ChatServiceException
             ? e.message
             : 'Could not load conversation details.',
       );
+      return false;
     }
   }
 
@@ -327,46 +328,59 @@ class _ConversationManagementScreenState
     }
   }
 
+  /// Opens the search-and-select sheet and adds ONE person to the group.
+  ///
+  /// The id sent to the server is the `id` of the chosen search result;
+  /// nothing is typed or constructed. Admin/owner-only (see [_canAddMembers]),
+  /// enforced again by the server.
   Future<void> _addMember() async {
     if (!_canAddMembers) return;
 
-    final userId = _addMemberController.text.trim();
-
-    if (userId.isEmpty) {
-      _showSnackBar('Enter a user ID first.');
-      return;
+    String? myUserId;
+    for (final member in _members) {
+      if (member.isMe) {
+        myUserId = member.userId;
+        break;
+      }
     }
 
-    final alreadyExists = _members.any(
-      (member) => member.userId.toLowerCase() == userId.toLowerCase(),
+    final added = await showModalBottomSheet<ChatUserSummary>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => AddConversationMemberSheet(
+        search: _service.searchUsers,
+        existingMemberIds: _members.map((member) => member.userId).toSet(),
+        currentUserId: myUserId,
+        onAdd: (user) => _service.addUsers(
+          conversationId: _conversationId,
+          userIds: [user.id],
+        ),
+      ),
     );
 
-    if (alreadyExists) {
-      _showSnackBar('This user is already a member.');
+    // Dismissed, or the add failed (the sheet showed the error and stayed
+    // open until the user closed it): membership is unchanged.
+    if (added == null || !mounted) return;
+
+    final refreshed = await _loadConversation();
+    if (!mounted || !refreshed) {
+      // The add itself succeeded; only the list refresh failed (and has
+      // already shown its own error).
       return;
     }
 
-    setState(() => _isAddingMember = true);
-
-    try {
-      await _service.addUsers(
-        conversationId: _conversationId,
-        userIds: [userId],
-      );
-
-      if (!mounted) return;
-
-      _addMemberController.clear();
-      setState(() => _isAddingMember = false);
-      await _loadConversation();
-      _showSnackBar('Member added.');
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isAddingMember = false);
-      _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not add the member.',
-      );
-    }
+    // The backend answers success even for an id it treats as already a
+    // member, so confirm the person is really in the refreshed list.
+    final name = added.displayName.trim().isNotEmpty
+        ? added.displayName
+        : added.username;
+    final isMember = _members.any(
+      (member) => member.userId.toLowerCase() == added.id.toLowerCase(),
+    );
+    _showSnackBar(
+      isMember ? '$name added.' : 'The server did not add $name.',
+    );
   }
 
   Future<void> _removeMember(ChatMember member) async {
@@ -649,10 +663,8 @@ class _ConversationManagementScreenState
             currentUserRole: _currentUserRole,
             members: _members,
             photos: _photos,
-            addMemberController: _addMemberController,
             canAddMembers: _canAddMembers,
             canUpdateRoles: _canUpdateRoles,
-            isAddingMember: _isAddingMember,
             canRemoveMember: _canRemoveMember,
             onAddMember: _addMember,
             onRemoveMember: _removeMember,
@@ -1279,10 +1291,8 @@ class _MembersSection extends StatelessWidget {
   final ConversationRole currentUserRole;
   final List<ChatMember> members;
   final Map<String, Uint8List> photos;
-  final TextEditingController addMemberController;
   final bool canAddMembers;
   final bool canUpdateRoles;
-  final bool isAddingMember;
   final bool Function(ChatMember member) canRemoveMember;
   final VoidCallback onAddMember;
   final ValueChanged<ChatMember> onRemoveMember;
@@ -1293,10 +1303,8 @@ class _MembersSection extends StatelessWidget {
     required this.currentUserRole,
     required this.members,
     required this.photos,
-    required this.addMemberController,
     required this.canAddMembers,
     required this.canUpdateRoles,
-    required this.isAddingMember,
     required this.canRemoveMember,
     required this.onAddMember,
     required this.onRemoveMember,
@@ -1361,11 +1369,7 @@ class _MembersSection extends StatelessWidget {
           ],
           if (canAddMembers) ...[
             const SizedBox(height: 15),
-            _AddMemberRow(
-              controller: addMemberController,
-              isLoading: isAddingMember,
-              onAdd: onAddMember,
-            ),
+            _AddMemberButton(onAdd: onAddMember),
           ],
           const SizedBox(height: 14),
           Column(
@@ -1396,99 +1400,37 @@ class _MembersSection extends StatelessWidget {
   }
 }
 
-class _AddMemberRow extends StatelessWidget {
-  final TextEditingController controller;
-  final bool isLoading;
+/// Opens the search-and-select sheet. There is no free-text user id any
+/// more: people are found by username or email and chosen from the results.
+class _AddMemberButton extends StatelessWidget {
   final VoidCallback onAdd;
 
-  const _AddMemberRow({
-    required this.controller,
-    required this.isLoading,
-    required this.onAdd,
-  });
+  const _AddMemberButton({required this.onAdd});
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Container(
-            height: 38,
-            padding: const EdgeInsets.symmetric(horizontal: 11),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.badge_outlined,
-                  color: Color(0xFF5D656B),
-                  size: 16,
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: TextField(
-                    controller: controller,
-                    cursorColor: kChatAccentColor,
-                    style: const TextStyle(
-                      color: Color(0xFF171A1C),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: 'e.g., usr_academic_912',
-                      hintStyle: TextStyle(
-                        color: Color(0xFF8C9297),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      border: InputBorder.none,
-                      isDense: true,
-                    ),
-                    onSubmitted: (_) => onAdd(),
-                  ),
-                ),
-              ],
-            ),
+    return SizedBox(
+      height: 38,
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        key: const ValueKey('open-add-member'),
+        onPressed: onAdd,
+        icon: const Icon(Icons.group_add_outlined, size: 15),
+        label: const Text('Add Member'),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFFD8EAF2),
+          foregroundColor: const Color(0xFF263238),
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 13),
+          textStyle: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(7),
           ),
         ),
-        const SizedBox(width: 8),
-        SizedBox(
-          height: 38,
-          child: ElevatedButton.icon(
-            onPressed: isLoading ? null : onAdd,
-            icon: isLoading
-                ? const SizedBox(
-                    width: 13,
-                    height: 13,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Color(0xFF334047),
-                    ),
-                  )
-                : const Icon(
-                    Icons.group_add_outlined,
-                    size: 15,
-                  ),
-            label: Text(isLoading ? 'Adding...' : 'Add Member'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFD8EAF2),
-              disabledBackgroundColor: const Color(0xFFD8EAF2),
-              foregroundColor: const Color(0xFF263238),
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 13),
-              textStyle: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(7),
-              ),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
