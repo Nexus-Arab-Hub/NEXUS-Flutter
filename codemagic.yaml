@@ -1,0 +1,29 @@
+workflows:
+  ios-unsigned:
+    name: iOS unsigned (for Sideloadly)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get packages
+        script: flutter pub get
+      - name: Generate iOS config and Podfile
+        script: flutter build ios --config-only --release --no-codesign
+      - name: Enable permission_handler permissions
+        script: |
+          cd ios
+          perl -0pi -e 's/flutter_additional_ios_build_settings\(target\)/flutter_additional_ios_build_settings(target)\n    target.build_configurations.each do |config|\n      config.build_settings["GCC_PREPROCESSOR_DEFINITIONS"] ||= ["\$(inherited)"]\n      config.build_settings["GCC_PREPROCESSOR_DEFINITIONS"] += ["PERMISSION_MICROPHONE=1", "PERMISSION_CAMERA=1", "PERMISSION_PHOTOS=1", "PERMISSION_NOTIFICATIONS=1"]\n    end/' Podfile
+          grep -q PERMISSION_MICROPHONE Podfile
+          pod install
+      - name: Build app
+        script: flutter build ios --release --no-codesign
+      - name: Package IPA
+        script: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -qr Nexus.ipa Payload
+    artifacts:
+      - Nexus.ipa

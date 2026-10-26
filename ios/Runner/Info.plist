@@ -26,6 +26,19 @@
 		<string>$(FLUTTER_BUILD_NUMBER)</string>
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
+		<key>NSMicrophoneUsageDescription</key>
+		<string>Nexus needs the microphone to record voice messages.</string>
+		<key>NSCameraUsageDescription</key>
+		<string>Nexus needs the camera to take a profile photo or share pictures.</string>
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>Nexus needs access to your photos to choose a profile picture or share images.</string>
+		<key>NSLocalNetworkUsageDescription</key>
+		<string>Nexus connects to the Nexus server on your local network.</string>
+		<key>NSAppTransportSecurity</key>
+		<dict>
+			<key>NSAllowsArbitraryLoads</key>
+			<true/>
+		</dict>
 		<key>UIApplicationSceneManifest</key>
 		<dict>
 			<key>UIApplicationSupportsMultipleScenes</key>
