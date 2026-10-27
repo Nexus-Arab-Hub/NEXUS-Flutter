@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Edit profile</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./nexus.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#7A1426}a:hover{color:#4A0D18}
+</style>
+</helmet>
+<div class="phone {{motion}}" style="height: 1140px">
+<div class="blobs" aria-hidden="true"><div class="blob bl1"></div><div class="blob bl2"></div><div class="blob bl3"></div><div class="blob bl4"></div><div class="blob bl5"></div></div>
+<div class="page" style="padding-bottom: 40px">
+<div class="row rise">
+<a class="ib" href="Profile.dc.html" aria-label="Back to profile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></a>
+<span class="t grow">Edit profile</span>
+<button class="btn btn-primary btn-sm" onClick="{{onSave}}">Save</button>
+</div>
+<sc-if value="{{hasMsg}}" hint-placeholder-val="{{ false }}"><div class="status pop" style="background: {{msgBg}}; color: {{msgFg}}">{{msg}}</div></sc-if>
+
+<div class="col center rise d2" style="gap: 10px">
+<button onClick="{{onPhoto}}" aria-label="Change profile photo" style="position: relative; width: 112px; height: 112px; border: none; background: none; padding: 0; cursor: pointer">
+<span class="ringwrap" style="position: absolute; inset: 0"><span class="ring" aria-hidden="true"></span><span class="av c-maroon" style="font-size: 34px">MG</span></span>
+<sc-if value="{{uploading}}" hint-placeholder-val="{{ false }}"><span class="skel" style="position: absolute; inset: 6px; border-radius: 50%; opacity: .85"></span></sc-if>
+<span class="tile" style="position: absolute; right: 0; bottom: 4px; width: 36px; height: 36px; border-radius: 12px; background: #7A1426; color: #FFFFFF; border: 3px solid #EEF0F5"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></span>
+</button>
+<span class="small">{{photoText}}</span>
+</div>
+
+<div class="glass col rise d3" style="border-radius: 26px; padding: 18px; gap: 16px">
+<div class="field"><label class="over" for="dn">Display name</label><div class="{{nameCls}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"></path></svg><input id="dn" value="{{name}}" onChange="{{onName}}"></div></div>
+<div class="field"><label class="over" for="un">Username</label><div class="input"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"></path></svg><input id="un" value="monay.g"></div></div>
+<div class="field"><label class="over" for="bio">Bio</label><textarea id="bio" class="area" style="min-height: 92px" value="{{bio}}" onChange="{{onBio}}"></textarea><div class="row between"><span class="cap">Shown on your profile</span><span class="{{countCls}}">{{count}} / 150</span></div></div>
+<div class="field"><label class="over" for="dob">Date of birth</label><div class="input"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M8 3v4M16 3v4M3 10h18"></path></svg><input id="dob" placeholder="Select date" value="03/14/2004"></div></div>
+</div>
+
+<div class="col gap10 rise d4">
+<span class="over">Account actions</span>
+<a class="actrow" href="Deactivate.dc.html" style="text-decoration: none"><span class="tile c-amber"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="m5.6 5.6 12.8 12.8"></path></svg></span><span class="col grow"><span class="ts">Deactivate account</span><span class="cap">This will deactivate your account. You can restore it by logging in again.</span></span></a>
+<a class="actrow danger" href="DeleteAccountOtp.dc.html" style="text-decoration: none"><span class="tile c-danger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14"></path></svg></span><span class="col grow"><span class="ts" style="color: #B3261E">Delete account</span><span class="cap">Permanent. We’ll confirm with a code first.</span></span></a>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"motion":{"editor":"boolean","default":true},"dark":{"editor":"boolean","default":false},"$preview":{"width":390,"height":1140}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { name: 'Monay Gad', bio: 'Data science student. Building agents, sketching interfaces, collecting good coffee.', msg: '', ok: true, uploading: false }; }
+  componentWillUnmount() { clearTimeout(this.t); }
+  renderVals() {
+    const len = this.state.bio.length;
+    return {
+      motion: ((this.props.motion ?? true) ? '' : 'still') + (this.props.dark || (() => { try { return localStorage.getItem('nexus-theme') === 'dark'; } catch (e) { return false; } })() ? ' dark' : ''),
+      name: this.state.name,
+      nameCls: this.state.name.trim() ? 'input' : 'input err',
+      bio: this.state.bio,
+      count: len,
+      countCls: len > 150 ? 'err-t' : 'cap',
+      uploading: this.state.uploading,
+      photoText: this.state.uploading ? 'Uploading photo...' : 'Tap the photo to change it',
+      hasMsg: !!this.state.msg,
+      msg: this.state.msg,
+      msgBg: this.state.ok ? '#E3F1EA' : '#FBE1E7',
+      msgFg: this.state.ok ? '#2F6B4F' : '#B3261E',
+      onName: (e) => this.setState({ name: e.target.value, msg: '' }),
+      onBio: (e) => this.setState({ bio: e.target.value, msg: '' }),
+      onPhoto: () => { this.setState({ uploading: true }); this.t = setTimeout(() => this.setState({ uploading: false, ok: true, msg: 'Profile photo updated.' }), 1500); },
+      onSave: () => {
+        if (!this.state.name.trim()) return this.setState({ ok: false, msg: 'Display name cannot be empty.' });
+        if (len > 150) return this.setState({ ok: false, msg: 'Bio cannot be longer than 150 characters.' });
+        this.setState({ ok: true, msg: 'Profile saved successfully.' });
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>
