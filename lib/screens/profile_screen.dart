@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../services/avatar_service.dart';
 import '../services/user_service.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 import 'edit_profile_screen.dart';
 import 'login_screen.dart';
 import 'privacy_settings_screen.dart';
@@ -189,25 +190,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _onLogout() async {
     if (_isLoggingOut) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Log Out'),
-        content: const Text('Are you sure you want to log out?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text(
-              'Log Out',
-              style: TextStyle(color: Color(0xFF7D0418)),
-            ),
-          ),
-        ],
-      ),
+    final confirmed = await showNexusConfirmDialog(
+      context,
+      title: 'Log out',
+      message: 'Are you sure you want to log out?',
+      confirmLabel: 'Log out',
+      icon: Icons.logout_rounded,
+      danger: true,
     );
 
     if (confirmed != true || !mounted) return;
@@ -222,7 +211,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (!mounted) return;
 
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (context) => const LoginScreen()),
+        nexusEnterAppRoute((context) => const LoginScreen()),
         (route) => false,
       );
     } finally {
@@ -235,46 +224,70 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   // ============================================================
+  // EDIT PROFILE / PRIVACY (same navigation and reload as before)
+  // ============================================================
+
+  Future<void> _openEditProfile() async {
+    final updated = await Navigator.push<bool>(
+      context,
+      nexusPushRoute((context) => const EditProfileScreen()),
+    );
+
+    if (!mounted) return;
+
+    if (updated == true) {
+      await _loadProfile();
+    }
+  }
+
+  Future<void> _openPrivacy() async {
+    await Navigator.push(
+      context,
+      nexusPushRoute((context) => const PrivacySettingsScreen()),
+    );
+
+    if (!mounted) return;
+
+    await _loadProfile();
+  }
+
+  // ============================================================
   // PROFILE IMAGE
   // ============================================================
 
-  Widget _buildProfileImage() {
+  Widget _buildProfileImage(NexusPalette p) {
+    final placeholder = ColoredBox(
+      color: p.soft,
+      child: Center(
+        child: Icon(Icons.person_rounded, size: 52, color: p.softInk),
+      ),
+    );
+
     if (_avatarBytes != null) {
-      return ClipOval(
-        child: Image.memory(
-          _avatarBytes!,
-          width: 110,
-          height: 110,
-          fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) {
-            return const Icon(
-              Icons.person_rounded,
-              size: 58,
-              color: Color(0xFF838786),
-            );
-          },
-        ),
+      return Image.memory(
+        _avatarBytes!,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => placeholder,
       );
     }
 
     if (_isResolvingAvatar) {
-      return const Center(
-        child: SizedBox(
-          width: 26,
-          height: 26,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: Color(0xFF7D0418),
+      return ColoredBox(
+        color: p.soft,
+        child: Center(
+          child: SizedBox(
+            width: 26,
+            height: 26,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: p.primary,
+            ),
           ),
         ),
       );
     }
 
-    return const Icon(
-      Icons.person_rounded,
-      size: 58,
-      color: Color(0xFF838786),
-    );
+    return placeholder;
   }
 
   // ============================================================
@@ -284,29 +297,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        leading: IconButton(
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          child: Builder(builder: (context) {
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                  child: _buildTopBar(context),
+                ),
+                Expanded(child: _buildBody(context)),
+              ],
+            );
+          }),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Row(
+      children: [
+        NexusBackButton(
           onPressed: () {
             Navigator.pop(context);
           },
-          icon: const Icon(
-            Icons.arrow_back_rounded,
-            color: Color(0xFF1A1C1E),
-          ),
         ),
-        title: const Text(
-          'Profile',
-          style: TextStyle(
-            color: Color(0xFF1A1C1E),
-            fontWeight: FontWeight.w600,
-            fontSize: 18,
-          ),
-        ),
-      ),
-      body: _buildBody(),
+        const SizedBox(width: 12),
+        Expanded(child: Text('Profile', style: NexusText.title(p))),
+        const NexusThemeToggle(),
+      ],
     );
   }
 
@@ -314,12 +336,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // BODY
   // ============================================================
 
-  Widget _buildBody() {
+  Widget _buildBody(BuildContext context) {
+    final p = NexusScope.of(context);
+
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(
-          color: Color(0xFF7D0418),
-        ),
+      return Center(
+        child: CircularProgressIndicator(color: p.primary),
       );
     }
 
@@ -327,75 +349,83 @@ class _ProfileScreenState extends State<ProfileScreen> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(
-                Icons.error_outline_rounded,
-                size: 52,
-                color: Color(0xFF7D0418),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Could not load your profile',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF1A1C1E),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: Color(0xFF556066),
-                ),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: _loadProfile,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF7D0418),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 13,
+          child: RiseIn(
+            child: GlassSurface(
+              sheen: true,
+              padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  NexusIconTile(
+                    icon: Icons.error_outline_rounded,
+                    background: p.soft,
+                    foreground: p.softInk,
+                    size: 56,
+                    radius: 18,
+                    iconSize: 26,
                   ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Could not load your profile',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: p.ink,
+                    ),
                   ),
-                ),
-                child: const Text(
-                  'Retry',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: NexusText.body(p).copyWith(fontSize: 13),
+                  ),
+                  const SizedBox(height: 18),
+                  NexusButton(
+                    label: 'Retry',
+                    leadingIcon: Icons.refresh_rounded,
+                    compact: true,
+                    onPressed: _loadProfile,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       );
     }
 
     return RefreshIndicator(
-      color: const Color(0xFF7D0418),
+      color: p.primary,
       onRefresh: _loadProfile,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
-        child: Column(
-          children: [
-            _buildProfileHeader(),
-            const SizedBox(height: 18),
-            _buildStats(),
-            const SizedBox(height: 18),
-            _buildSettings(),
-            const SizedBox(height: 18),
-            _buildLogoutButton(),
-          ],
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                RiseIn(child: _buildProfileHeader(p)),
+                const SizedBox(height: 22),
+                RiseIn(
+                  delay: const Duration(milliseconds: 100),
+                  child: _buildStats(p),
+                ),
+                const SizedBox(height: 18),
+                RiseIn(
+                  delay: const Duration(milliseconds: 160),
+                  child: _buildSettings(),
+                ),
+                const SizedBox(height: 10),
+                RiseIn(
+                  delay: const Duration(milliseconds: 220),
+                  child: _buildLogoutButton(),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -405,7 +435,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // PROFILE HEADER
   // ============================================================
 
-  Widget _buildProfileHeader() {
+  Widget _buildProfileHeader(NexusPalette p) {
     final username = _user?.username.trim() ?? '';
 
     final displayUsername = username.isEmpty
@@ -417,94 +447,58 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final displayName = _user?.displayName.trim() ?? '';
     final bio = _user?.bio.trim() ?? '';
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE5E7EB),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Column(
-        children: [
-          Container(
-            width: 110,
-            height: 110,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFFE2E0E4),
-              border: Border.all(
-                color: Colors.white,
-                width: 4,
-              ),
-            ),
-            child: _buildProfileImage(),
+    return Column(
+      children: [
+        NexusAvatarRing(
+          size: 116,
+          ringWidth: 4,
+          child: _buildProfileImage(p),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          displayName.isEmpty ? 'New User' : displayName,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.56,
+            height: 1.15,
+            color: p.ink,
           ),
-          const SizedBox(height: 20),
-          Text(
-            displayName.isEmpty ? 'New User' : displayName,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 21,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF1A1C1E),
-            ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            color: p.soft,
+            borderRadius: BorderRadius.circular(999),
           ),
-          const SizedBox(height: 5),
-          Text(
+          child: Text(
             displayUsername,
-            style: const TextStyle(
-              fontSize: 15,
-              color: Color(0xFF7D0418),
-              fontWeight: FontWeight.w500,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: p.softInk,
             ),
           ),
-          const SizedBox(height: 14),
-          Text(
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(
             bio.isEmpty ? 'No bio yet.' : bio,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 15,
-              height: 1.5,
-              color: Color(0xFF556066),
-            ),
+            style: NexusText.body(p),
           ),
-          const SizedBox(height: 22),
-          SizedBox(
-            width: 165,
-            child: OutlinedButton(
-              onPressed: () async {
-                final updated = await Navigator.push<bool>(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const EditProfileScreen(),
-                  ),
-                );
-
-                if (!mounted) return;
-
-                if (updated == true) {
-                  await _loadProfile();
-                }
-              },
-              style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFF7D0418),
-                side: const BorderSide(color: Color(0xFF7D0418)),
-                padding: const EdgeInsets.symmetric(vertical: 13),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-              ),
-              child: const Text(
-                'Edit Profile',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 18),
+        NexusButton(
+          label: 'Edit profile',
+          leadingIcon: Icons.edit_outlined,
+          compact: true,
+          onPressed: _openEditProfile,
+        ),
+      ],
     );
   }
 
@@ -512,68 +506,52 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // STATS
   // ============================================================
 
-  Widget _buildStats() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE5E7EB),
-        borderRadius: BorderRadius.circular(20),
-      ),
+  Widget _buildStats(NexusPalette p) {
+    return GlassSurface(
+      radius: 24,
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 6),
+      sheen: true,
+      sheenDelay: const Duration(milliseconds: 1200),
+      interactive: true,
       child: Row(
         children: [
-          _buildStat(
-            value: _formatNumber(_user?.friendsCount ?? 0),
-            label: 'Friends',
-          ),
-          _buildStat(
-            value: _formatNumber(_user?.followersCount ?? 0),
-            label: 'Followers',
-          ),
-          _buildStat(
-            value: _formatNumber(_user?.followingCount ?? 0),
-            label: 'Following',
-          ),
-          _buildStat(
-            value: _formatNumber(_user?.postsCount ?? 0),
-            label: 'Posts',
-          ),
+          _buildStat(p, value: _user?.friendsCount ?? 0, label: 'Friends'),
+          _statDivider(p),
+          _buildStat(p, value: _user?.followersCount ?? 0, label: 'Followers'),
+          _statDivider(p),
+          _buildStat(p, value: _user?.followingCount ?? 0, label: 'Following'),
+          _statDivider(p),
+          _buildStat(p, value: _user?.postsCount ?? 0, label: 'Posts'),
         ],
       ),
     );
   }
+
+  Widget _statDivider(NexusPalette p) => Container(
+        width: 1,
+        height: 30,
+        color: p.isDark
+            ? Colors.white.withValues(alpha: .1)
+            : const Color(0xFF1B1D22).withValues(alpha: .08),
+      );
 
   // ============================================================
   // SETTINGS
   // ============================================================
 
   Widget _buildSettings() {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: const Color(0xFFE5E7EB),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        children: [
-          _buildProfileOption(
-            icon: Icons.shield_outlined,
-            title: 'Privacy & Visibility',
-            onTap: () async {
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const PrivacySettingsScreen(),
-                ),
-              );
-
-              if (!mounted) return;
-
-              await _loadProfile();
-            },
-          ),
-        ],
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const NexusDarkModeRow(),
+        const SizedBox(height: 10),
+        NexusActionRow(
+          icon: Icons.shield_outlined,
+          title: 'Privacy & Visibility',
+          subtitle: 'Who sees your avatar, phone and email',
+          onTap: _openPrivacy,
+        ),
+      ],
     );
   }
 
@@ -582,43 +560,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ============================================================
 
   Widget _buildLogoutButton() {
-    return SizedBox(
-      width: double.infinity,
-      child: ElevatedButton(
-        onPressed: _isLoggingOut ? null : _onLogout,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFFB42335),
-          foregroundColor: Colors.white,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-        child: _isLoggingOut
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-            : const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.logout_rounded, size: 18),
-                  SizedBox(width: 8),
-                  Text(
-                    'Log Out',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-      ),
+    return NexusActionRow(
+      icon: Icons.logout_rounded,
+      title: 'Log Out',
+      subtitle: 'You can sign back in any time',
+      danger: true,
+      loading: _isLoggingOut,
+      onTap: _isLoggingOut ? null : _onLogout,
+      trailing: const SizedBox.shrink(),
     );
   }
 
@@ -648,81 +597,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // STAT WIDGET
   // ============================================================
 
-  Widget _buildStat({
-    required String value,
+  Widget _buildStat(
+    NexusPalette p, {
+    required int value,
     required String label,
   }) {
     return Expanded(
       child: Column(
         children: [
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF1A1C1E),
+          CountUpText(
+            value: value,
+            format: _formatNumber,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              color: p.ink,
             ),
           ),
-          const SizedBox(height: 5),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 13,
-              color: Color(0xFF556066),
-            ),
-          ),
+          const SizedBox(height: 4),
+          Text(label, style: NexusText.cap(p)),
         ],
-      ),
-    );
-  }
-
-  // ============================================================
-  // PROFILE OPTION
-  // ============================================================
-
-  Widget _buildProfileOption({
-    required IconData icon,
-    required String title,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-        child: Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: Color(0xFFDCE8EF),
-              ),
-              child: Icon(
-                icon,
-                color: const Color(0xFF556B7A),
-                size: 22,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF1A1C1E),
-                ),
-              ),
-            ),
-            const Icon(
-              Icons.chevron_right_rounded,
-              color: Color(0xFF556066),
-              size: 23,
-            ),
-          ],
-        ),
       ),
     );
   }

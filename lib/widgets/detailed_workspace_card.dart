@@ -3,136 +3,118 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
+import 'classroom_theme.dart';
+import 'nexus_ui/nexus_ui.dart';
 
 class DetailedWorkspaceCard extends StatelessWidget {
   final WorkspaceModel workspace;
   final VoidCallback? onTap;
 
+  /// Search-result style: subtitle shows "instructor · department".
+  final bool compact;
+
   const DetailedWorkspaceCard({
     super.key,
     required this.workspace,
     this.onTap,
+    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final accent = workspaceAccentFor(workspace);
+    final p = NexusScope.of(context);
+    final accent = classroomThemeFor(workspace).main;
+    final members = workspace.studentsCount;
+    final department = workspace.department.trim();
+    final badge = workspace.badge.text.trim();
+    final instructor = workspace.instructor.name.trim();
+    final archived = workspace.status == TaskStatus.archived;
+
+    final subtitle = compact
+        ? [instructor, department].where((s) => s.isNotEmpty).join(' · ')
+        : department;
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFFE5E7EB),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-            color: const Color(0xFFE5E7EB),
-            width: 1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            child: Stack(
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.only(bottom: 12),
+      child: PressScale(
+        enabled: onTap != null,
+        pressedScale: .97,
+        child: GlassSurface(
+          radius: 24,
+          padding: EdgeInsets.zero,
+          interactive: true,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(24),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
                   children: [
-                    SizedBox(
-                      height: 148,
-                      width: double.infinity,
-                      child: IgnorePointer(child: _buildCover(accent)),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 32, 16, 16),
+                    _buildTile(accent),
+                    const SizedBox(width: 14),
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             workspace.title,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF1A1C1E),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
                               height: 1.25,
+                              color: p.ink,
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFBE7E9),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Row(
+                          if (subtitle.isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              subtitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: NexusText.cap(p),
+                            ),
+                          ],
+                          if (!compact) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (badge.isNotEmpty)
+                                  NexusChip(label: badge, accent: accent),
+                                if (archived)
+                                  NexusChip(
+                                    label: 'Archived',
+                                    accent: const Color(0xFF4F6D8F),
+                                  ),
+                                Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(
-                                      Icons.groups_rounded,
-                                      size: 14,
-                                      color: Color(0xFF7D0418),
-                                    ),
-                                    const SizedBox(width: 5),
+                                    Icon(Icons.person_outline_rounded,
+                                        size: 14, color: p.ink3),
+                                    const SizedBox(width: 4),
                                     Text(
-                                      '${workspace.studentsCount} '
-                                      '${workspace.studentsCount == 1 ? 'Member' : 'Members'}',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: Color(0xFF7D0418),
-                                      ),
+                                      '$members ${members == 1 ? 'member' : 'members'}',
+                                      style: NexusText.cap(p),
                                     ),
                                   ],
                                 ),
-                              ),
-                            ],
-                          ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    Icon(Icons.chevron_right_rounded, color: p.ink3, size: 22),
                   ],
                 ),
-                Positioned(
-                  left: 16,
-                  top: 126,
-                  child: IgnorePointer(
-                    child: Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: accent.badge,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Colors.white, width: 2.5),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF1D262E).withValues(alpha: 0.12),
-                            blurRadius: 10,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        accent.icon,
-                        size: 22,
-                        color: accent.iconColor,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -140,61 +122,34 @@ class DetailedWorkspaceCard extends StatelessWidget {
     );
   }
 
-  Widget _buildCover(WorkspaceAccent accent) {
+  /// Initials on the accent colour; the workspace's own cover image is used
+  /// instead when it has one.
+  Widget _buildTile(Color accent) {
+    final size = compact ? 52.0 : 60.0;
     final url = workspace.imageUrl.trim();
+    // Each classroom keeps its own colour + doodles (see classroom_theme).
+    final initials = ClassroomTile(
+      workspace: workspace,
+      size: size,
+      radius: compact ? 18 : 20,
+    );
+    final looksLikeUuid = RegExp(r'^[0-9a-fA-F-]{32,36}$').hasMatch(url);
+    if (url.isEmpty || looksLikeUuid) return initials;
 
-    Widget fallback() {
-      return Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              accent.badge,
-              accent.badge.withValues(alpha: 0.55),
-            ],
-          ),
-        ),
-        child: Center(
-          child: Icon(
-            accent.icon,
-            size: 52,
-            color: accent.iconColor.withValues(alpha: 0.28),
-          ),
-        ),
-      );
-    }
-
-    if (url.isEmpty) {
-      return fallback();
-    }
-
+    Widget image;
     if (url.startsWith('http://') || url.startsWith('https://')) {
-      return Image.network(
-        url,
-        fit: BoxFit.cover,
-        width: double.infinity,
-        height: 148,
-        errorBuilder: (_, _, _) => fallback(),
-      );
+      image = Image.network(url,
+          fit: BoxFit.cover, errorBuilder: (_, _, _) => initials);
+    } else if (url.startsWith('assets/')) {
+      image = Image.asset(url,
+          fit: BoxFit.cover, errorBuilder: (_, _, _) => initials);
+    } else {
+      image = Image.file(File(url),
+          fit: BoxFit.cover, errorBuilder: (_, _, _) => initials);
     }
-
-    if (url.startsWith('assets/')) {
-      return Image.asset(
-        url,
-        fit: BoxFit.cover,
-        width: double.infinity,
-        height: 148,
-        errorBuilder: (_, _, _) => fallback(),
-      );
-    }
-
-    return Image.file(
-      File(url),
-      fit: BoxFit.cover,
-      width: double.infinity,
-      height: 148,
-      errorBuilder: (_, _, _) => fallback(),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(compact ? 18 : 20),
+      child: SizedBox(width: size, height: size, child: image),
     );
   }
 }

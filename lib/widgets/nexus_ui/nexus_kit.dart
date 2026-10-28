@@ -1,0 +1,2733 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import 'nexus_backdrop.dart';
+import 'nexus_controls.dart';
+import 'nexus_glass.dart';
+import 'nexus_palette.dart';
+import 'nexus_widgets.dart';
+
+// =============================================================================
+// Shared pieces for the workspace pages (tasks, submissions, announcements,
+// members). Visual only: they take values and callbacks, never call an API.
+// =============================================================================
+
+/// Named chip tones from the design (`.c-maroon`, `.c-pink`, …).
+enum NexusTone {
+  maroon,
+  pink,
+  coral,
+  amber,
+  blue,
+  mint,
+  slate,
+  neutral,
+  danger,
+  solid,
+  hero,
+}
+
+/// Background / ink pair for a tone, light and dark (`nexus.css`).
+({Color bg, Color fg}) nexusToneColors(NexusTone tone, NexusPalette p) {
+  final d = p.isDark;
+  switch (tone) {
+    case NexusTone.maroon:
+      return d
+          ? (bg: const Color(0x2EE0466A), fg: const Color(0xFFF7B6C4))
+          : (bg: const Color(0xFFF6DCDF), fg: const Color(0xFF5C0F1D));
+    case NexusTone.pink:
+      return d
+          ? (bg: const Color(0x33E0466A), fg: const Color(0xFFFFB3C4))
+          : (bg: const Color(0xFFFBE1E7), fg: const Color(0xFF8A1E3A));
+    case NexusTone.coral:
+      return d
+          ? (bg: const Color(0x2EFF7A59), fg: const Color(0xFFFFC2B0))
+          : (bg: const Color(0xFFFFE4DA), fg: const Color(0xFF5A1F0E));
+    case NexusTone.amber:
+      return d
+          ? (bg: const Color(0x2EF2A93B), fg: const Color(0xFFF7D49B))
+          : (bg: const Color(0xFFFCEFD6), fg: const Color(0xFF4A2E05));
+    case NexusTone.blue:
+      return d
+          ? (bg: const Color(0x2E6E96FF), fg: const Color(0xFFBCD0FF))
+          : (bg: const Color(0xFFDCE6F2), fg: const Color(0xFF24384F));
+    case NexusTone.mint:
+      return d
+          ? (bg: const Color(0x332F9E6B), fg: const Color(0xFF9EE0C0))
+          : (bg: const Color(0xFFE3F1EA), fg: const Color(0xFF2F6B4F));
+    case NexusTone.slate:
+      return d
+          ? (bg: const Color(0x404F6D8F), fg: const Color(0xFFC3D2E3))
+          : (bg: const Color(0xFFDDE4EC), fg: const Color(0xFF2E4256));
+    case NexusTone.neutral:
+      return d
+          ? (bg: const Color(0x1AFFFFFF), fg: const Color(0xFFE5DEE7))
+          : (bg: const Color(0xCCFFFFFF), fg: p.ink2);
+    case NexusTone.danger:
+      return d
+          ? (bg: const Color(0x33E5484D), fg: const Color(0xFFFFB4AB))
+          : (bg: const Color(0xFFFBE1E7), fg: const Color(0xFFB3261E));
+    case NexusTone.solid:
+      return (
+        bg: d ? const Color(0xFFB8304A) : p.primary,
+        fg: Colors.white,
+      );
+    case NexusTone.hero:
+      return (bg: const Color(0x2EFFFFFF), fg: Colors.white);
+  }
+}
+
+/// Saturated tile colour for a tone (`.bg-pink`, `.bg-blue`, …) and its ink.
+({Color bg, Color fg}) nexusToneSolid(NexusTone tone, NexusPalette p) {
+  switch (tone) {
+    case NexusTone.pink:
+      return (bg: const Color(0xFFE0466A), fg: Colors.white);
+    case NexusTone.coral:
+      return (bg: const Color(0xFFFF7A59), fg: const Color(0xFF3A0D05));
+    case NexusTone.amber:
+      return (bg: const Color(0xFFF2A93B), fg: const Color(0xFF3D2603));
+    case NexusTone.blue:
+      return (bg: const Color(0xFF5B8DEF), fg: Colors.white);
+    case NexusTone.mint:
+      return (bg: const Color(0xFF2F9E6B), fg: Colors.white);
+    case NexusTone.slate:
+      return (bg: const Color(0xFF4F6D8F), fg: Colors.white);
+    case NexusTone.danger:
+      return (bg: const Color(0xFFB3261E), fg: Colors.white);
+    case NexusTone.maroon:
+    case NexusTone.solid:
+    case NexusTone.hero:
+    case NexusTone.neutral:
+      return (bg: p.isDark ? const Color(0xFFB8304A) : p.primary, fg: Colors.white);
+  }
+}
+
+/// Tones used to colour people / files stably from a key.
+const List<NexusTone> nexusPersonTones = [
+  NexusTone.maroon,
+  NexusTone.coral,
+  NexusTone.blue,
+  NexusTone.amber,
+  NexusTone.mint,
+  NexusTone.pink,
+];
+
+NexusTone nexusToneFor(String key, [List<NexusTone> tones = nexusPersonTones]) {
+  if (key.isEmpty) return tones.first;
+  var h = 0;
+  for (final c in key.codeUnits) {
+    h = (h * 31 + c) & 0x7fffffff;
+  }
+  return tones[h % tones.length];
+}
+
+/// Tile tone + icon for a file name (pdf pink, images blue, sheets mint …).
+({NexusTone tone, IconData icon}) nexusFileStyle(String name) {
+  final lower = name.toLowerCase();
+  final dot = lower.lastIndexOf('.');
+  final ext = dot < 0 ? '' : lower.substring(dot + 1);
+  switch (ext) {
+    case 'pdf':
+      return (tone: NexusTone.pink, icon: Icons.picture_as_pdf_outlined);
+    case 'png':
+    case 'jpg':
+    case 'jpeg':
+    case 'gif':
+    case 'webp':
+    case 'heic':
+      return (tone: NexusTone.blue, icon: Icons.image_outlined);
+    case 'xls':
+    case 'xlsx':
+    case 'csv':
+      return (tone: NexusTone.mint, icon: Icons.table_chart_outlined);
+    case 'ppt':
+    case 'pptx':
+    case 'key':
+      return (tone: NexusTone.coral, icon: Icons.slideshow_outlined);
+    case 'doc':
+    case 'docx':
+    case 'txt':
+    case 'md':
+    case 'rtf':
+      return (tone: NexusTone.slate, icon: Icons.description_outlined);
+    case 'zip':
+    case 'rar':
+    case '7z':
+      return (tone: NexusTone.amber, icon: Icons.folder_zip_outlined);
+    case 'mp4':
+    case 'mov':
+    case 'mp3':
+    case 'wav':
+    case 'm4a':
+      return (tone: NexusTone.maroon, icon: Icons.play_circle_outline);
+    default:
+      return (tone: NexusTone.amber, icon: Icons.insert_drive_file_outlined);
+  }
+}
+
+/// Human file size ("1.2 MB"), empty when unknown.
+String nexusFileSize(int bytes) {
+  if (bytes <= 0) return '';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+// -----------------------------------------------------------------------------
+// Chips, avatars, small labels
+// -----------------------------------------------------------------------------
+
+/// `.chip` with a named tone.
+class NexusToneChip extends StatelessWidget {
+  const NexusToneChip({
+    super.key,
+    required this.label,
+    required this.tone,
+    this.icon,
+    this.small = false,
+  });
+
+  final String label;
+  final NexusTone tone;
+  final IconData? icon;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final c = nexusToneColors(tone, p);
+    return Container(
+      height: small ? 20 : 26,
+      padding: EdgeInsets.symmetric(horizontal: small ? 7 : 10),
+      decoration: BoxDecoration(
+        color: c.bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: small ? 11 : 13, color: c.fg),
+            const SizedBox(width: 5),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: small ? 10 : 12,
+                fontWeight: FontWeight.w700,
+                color: c.fg,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.pts` — star + points on a soft maroon pill.
+class NexusPointsChip extends StatelessWidget {
+  const NexusPointsChip({super.key, required this.label, this.onHero = false});
+
+  final String label;
+
+  /// Amber pill used on top of the maroon hero.
+  final bool onHero;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final bg = onHero
+        ? const Color(0xFFF2A93B)
+        : (p.isDark ? const Color(0x2EE0466A) : const Color(0xFFF6DCDF));
+    final fg = onHero
+        ? const Color(0xFF3D2603)
+        : (p.isDark ? const Color(0xFFF7B6C4) : p.primary);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(onHero ? 999 : 10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.star_border_rounded, size: 15, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.av` — round initials avatar with a ground-coloured ring.
+class NexusPersonAvatar extends StatelessWidget {
+  const NexusPersonAvatar({
+    super.key,
+    required this.initials,
+    required this.tone,
+    this.size = 40,
+    this.image,
+  });
+
+  final String initials;
+  final NexusTone tone;
+  final double size;
+
+  /// Optional picture shown instead of the initials.
+  final Widget? image;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final c = nexusToneColors(tone, p);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: c.bg,
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: p.isDark ? const Color(0xFF120A10) : Colors.white,
+          width: 2,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      child: image ??
+          Text(
+            initials,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: size <= 30 ? 10 : 13,
+              fontWeight: FontWeight.w800,
+              color: c.fg,
+            ),
+          ),
+    );
+  }
+}
+
+/// `.stack` — overlapping small avatars.
+class NexusAvatarStack extends StatelessWidget {
+  const NexusAvatarStack({super.key, required this.people, this.size = 28});
+
+  /// (initials, tone) pairs.
+  final List<({String initials, NexusTone tone})> people;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    if (people.isEmpty) return const SizedBox.shrink();
+    final step = size - 8;
+    return SizedBox(
+      width: step * (people.length - 1) + size,
+      height: size,
+      child: Stack(
+        children: [
+          for (var i = 0; i < people.length; i++)
+            Positioned(
+              left: step * i,
+              child: NexusPersonAvatar(
+                initials: people[i].initials,
+                tone: people[i].tone,
+                size: size,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.status` — tinted single-line state strip with an icon.
+class NexusStatusStrip extends StatelessWidget {
+  const NexusStatusStrip({
+    super.key,
+    required this.text,
+    required this.tone,
+    this.icon = Icons.schedule_rounded,
+    this.center = false,
+  });
+
+  final String text;
+  final NexusTone tone;
+  final IconData icon;
+  final bool center;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final c = nexusToneColors(tone, p);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: c.bg,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisAlignment:
+            center ? MainAxisAlignment.center : MainAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: c.fg),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: c.fg,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Larger banner (icon + title + caption) — e.g. "Graded / read-only".
+class NexusInfoBanner extends StatelessWidget {
+  const NexusInfoBanner({
+    super.key,
+    required this.title,
+    required this.text,
+    required this.tone,
+    required this.icon,
+  });
+
+  final String title;
+  final String text;
+  final NexusTone tone;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final c = nexusToneColors(tone, p);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.bg,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: c.fg),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: c.fg,
+                  ),
+                ),
+                if (text.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    text,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: c.fg,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.over` uppercase label.
+class NexusOverLabel extends StatelessWidget {
+  const NexusOverLabel(this.text, {super.key, this.color});
+
+  final String text;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Text(
+      text.toUpperCase(),
+      style: NexusText.over(p).copyWith(color: color),
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Page chrome
+// -----------------------------------------------------------------------------
+
+/// Page shell: backdrop + safe area + a top row (back, title, trailing).
+class NexusPage extends StatelessWidget {
+  const NexusPage({
+    super.key,
+    required this.title,
+    required this.body,
+    this.subtitle,
+    this.onBack,
+    this.trailing = const [],
+    this.bottom,
+  });
+
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onBack;
+  final List<Widget> trailing;
+  final Widget body;
+
+  /// Pinned under the scrolling body (e.g. a comment composer).
+  final Widget? bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+                child: RiseIn(
+                  offsetY: 8,
+                  child: NexusTopRow(
+                    title: title,
+                    subtitle: subtitle,
+                    onBack: onBack ?? () => Navigator.maybePop(context),
+                    trailing: trailing,
+                  ),
+                ),
+              ),
+              Expanded(child: body),
+              if (bottom != null) bottom!,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// `.row` at the top of a page: back button, title + caption, actions.
+class NexusTopRow extends StatelessWidget {
+  const NexusTopRow({
+    super.key,
+    required this.title,
+    required this.onBack,
+    this.subtitle,
+    this.trailing = const [],
+  });
+
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onBack;
+  final List<Widget> trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Row(
+      children: [
+        NexusBackButton(onPressed: onBack),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: NexusText.title(p),
+              ),
+              if (subtitle != null && subtitle!.isNotEmpty)
+                Text(
+                  subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: NexusText.cap(p),
+                ),
+            ],
+          ),
+        ),
+        for (final w in trailing) ...[const SizedBox(width: 10), w],
+      ],
+    );
+  }
+}
+
+/// Big page heading ("Tasks") with subtitle and an optional action.
+class NexusDisplayHeader extends StatelessWidget {
+  const NexusDisplayHeader({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.action,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -.56,
+                  height: 1.15,
+                  color: p.ink,
+                ),
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 4),
+                Text(subtitle!, style: NexusText.small(p)),
+              ],
+            ],
+          ),
+        ),
+        if (action != null) ...[const SizedBox(width: 12), action!],
+      ],
+    );
+  }
+}
+
+/// Maroon `.ib-brand` icon button (create / send).
+class NexusBrandIconButton extends StatelessWidget {
+  const NexusBrandIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.loading = false,
+    this.size = 46,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool loading;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final enabled = onPressed != null && !loading;
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        child: PressScale(
+          enabled: enabled,
+          pressedScale: .9,
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 200),
+            opacity: enabled || loading ? 1 : .5,
+            child: GestureDetector(
+              onTap: enabled ? onPressed : null,
+              child: Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(size * .35),
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [p.primaryTop, p.primary, p.primaryBottom],
+                    stops: const [0, .6, 1],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: p.primary.withValues(alpha: .35),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                alignment: Alignment.center,
+                child: loading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Icon(icon, size: 20, color: Colors.white),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small 38 px icon button: soft maroon (`.ib-soft`), danger or ghost.
+class NexusSmallIconButton extends StatelessWidget {
+  const NexusSmallIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.danger = false,
+    this.ghost = false,
+    this.loading = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool danger;
+  final bool ghost;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final c = danger
+        ? nexusToneColors(NexusTone.danger, p)
+        : ghost
+            ? (bg: Colors.transparent, fg: p.ink2)
+            : (
+                bg: p.isDark ? const Color(0x2EE0466A) : const Color(0xFFF6DCDF),
+                fg: p.isDark ? const Color(0xFFF7B6C4) : p.primary,
+              );
+    final enabled = onPressed != null && !loading;
+    return Tooltip(
+      message: tooltip,
+      child: PressScale(
+        enabled: enabled,
+        pressedScale: .88,
+        child: Material(
+          color: c.bg,
+          borderRadius: BorderRadius.circular(13),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(13),
+            onTap: enabled ? onPressed : null,
+            child: SizedBox(
+              width: ghost ? 32 : 38,
+              height: 38,
+              child: Center(
+                child: loading
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: c.fg,
+                        ),
+                      )
+                    : Icon(icon, size: 19, color: c.fg),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-width glass button (`.btn-glass .btn-block`), e.g. "Load more".
+class NexusGlassButton extends StatelessWidget {
+  const NexusGlassButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.loading = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final enabled = onPressed != null && !loading;
+    return PressScale(
+      enabled: enabled,
+      child: GlassSurface(
+        radius: 18,
+        padding: EdgeInsets.zero,
+        blurSigma: 12,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: enabled ? onPressed : null,
+            child: SizedBox(
+              height: 52,
+              child: Center(
+                child: loading
+                    ? SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: p.primary,
+                        ),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (icon != null) ...[
+                            Icon(icon, size: 20, color: p.ink),
+                            const SizedBox(width: 8),
+                          ],
+                          Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: p.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// White button on the maroon hero (`.btn-white`).
+class NexusWhiteButton extends StatelessWidget {
+  const NexusWhiteButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.loading = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final enabled = onPressed != null && !loading;
+    return PressScale(
+      enabled: enabled,
+      child: Material(
+        color: Colors.white.withValues(alpha: enabled || loading ? 1 : .6),
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: enabled ? onPressed : null,
+          child: SizedBox(
+            height: 52,
+            child: Center(
+              child: loading
+                  ? SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: p.primary,
+                      ),
+                    )
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (icon != null) ...[
+                          Icon(icon, size: 20, color: const Color(0xFF7A1426)),
+                          const SizedBox(width: 8),
+                        ],
+                        Text(
+                          label,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF7A1426),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tiny tinted pill button (`.mini`): Download / Replace / Remove.
+class NexusMiniButton extends StatelessWidget {
+  const NexusMiniButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.tone,
+    required this.onPressed,
+    this.loading = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final NexusTone tone;
+  final VoidCallback? onPressed;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final c = nexusToneColors(tone, p);
+    final enabled = onPressed != null && !loading;
+    return PressScale(
+      enabled: enabled,
+      child: Opacity(
+        opacity: enabled || loading ? 1 : .55,
+        child: Material(
+          color: c.bg,
+          borderRadius: BorderRadius.circular(11),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(11),
+            onTap: enabled ? onPressed : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  loading
+                      ? SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.8,
+                            color: c.fg,
+                          ),
+                        )
+                      : Icon(icon, size: 15, color: c.fg),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: c.fg,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Cards
+// -----------------------------------------------------------------------------
+
+/// Glass card with a 6 px coloured rail on the left (`.rail`).
+class NexusRailCard extends StatelessWidget {
+  const NexusRailCard({
+    super.key,
+    required this.rail,
+    required this.child,
+    this.highlighted = false,
+  });
+
+  final Color rail;
+  final Widget child;
+
+  /// Thin accent border (used for a task that was just changed).
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassSurface(
+      radius: 26,
+      padding: EdgeInsets.zero,
+      interactive: true,
+      borderColor: highlighted ? rail.withValues(alpha: .7) : null,
+      child: Stack(
+        children: [
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 6,
+            child: ColoredBox(color: rail),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 16, 16),
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Maroon glass hero (`.hero`).
+class NexusHeroCard extends StatelessWidget {
+  const NexusHeroCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(20),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: p.isDark
+              ? const [Color(0xCCB8304A), Color(0x99801F33)]
+              : const [Color(0xF0922039), Color(0xE07A1426), Color(0xF05C0F1D)],
+        ),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: p.isDark ? .14 : .25),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: p.isDark
+                ? Colors.black.withValues(alpha: .35)
+                : const Color(0xFF7A1426).withValues(alpha: .28),
+            blurRadius: 44,
+            offset: const Offset(0, 20),
+          ),
+        ],
+      ),
+      child: DefaultTextStyle.merge(
+        style: const TextStyle(color: Color(0xFFFCEDEF)),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Text colour for captions on the hero (`.on-hero`).
+const Color nexusOnHero = Color(0xFFF6DCDF);
+
+/// Glass empty / info card with a tile, title and text.
+class NexusEmptyCard extends StatelessWidget {
+  const NexusEmptyCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.text,
+    this.tone = NexusTone.mint,
+    this.action,
+  });
+
+  final IconData icon;
+  final String title;
+  final String text;
+  final NexusTone tone;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final c = nexusToneSolid(tone, p);
+    return GlassSurface(
+      radius: 28,
+      padding: const EdgeInsets.all(28),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          NexusIconTile(
+            icon: icon,
+            background: c.bg,
+            foreground: c.fg,
+            size: 64,
+            radius: 22,
+            iconSize: 28,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: p.ink,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(text, textAlign: TextAlign.center, style: NexusText.small(p)),
+          if (action != null) ...[const SizedBox(height: 16), action!],
+        ],
+      ),
+    );
+  }
+}
+
+/// Error card with Retry.
+class NexusErrorCard extends StatelessWidget {
+  const NexusErrorCard({
+    super.key,
+    required this.message,
+    required this.onRetry,
+    this.title = 'Something went wrong',
+  });
+
+  final String title;
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return GlassSurface(
+      radius: 28,
+      padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          NexusIconTile(
+            icon: Icons.error_outline_rounded,
+            background: p.dangerSoft,
+            foreground: p.danger,
+            size: 56,
+            radius: 18,
+            iconSize: 26,
+          ),
+          const SizedBox(height: 14),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: p.ink,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: NexusText.body(p).copyWith(fontSize: 13),
+          ),
+          const SizedBox(height: 18),
+          NexusButton(
+            label: 'Retry',
+            leadingIcon: Icons.refresh_rounded,
+            compact: true,
+            onPressed: onRetry,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Centered maroon spinner.
+class NexusLoader extends StatelessWidget {
+  const NexusLoader({super.key, this.size = 28});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Center(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CircularProgressIndicator(strokeWidth: 2.6, color: p.primary),
+      ),
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Files
+// -----------------------------------------------------------------------------
+
+/// `.file` row: coloured tile, name, caption, trailing action.
+class NexusFileTile extends StatelessWidget {
+  const NexusFileTile({
+    super.key,
+    required this.name,
+    this.caption = '',
+    this.trailing,
+    this.onTap,
+    this.tone,
+    this.icon,
+  });
+
+  final String name;
+  final String caption;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final NexusTone? tone;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final style = nexusFileStyle(name);
+    final c = nexusToneSolid(tone ?? style.tone, p);
+    return GlassSurface(
+      radius: 18,
+      padding: EdgeInsets.zero,
+      blurSigma: 12,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                NexusIconTile(
+                  icon: icon ?? style.icon,
+                  background: c.bg,
+                  foreground: c.fg,
+                  size: 40,
+                  radius: 12,
+                  iconSize: 19,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: NexusText.strong(p),
+                      ),
+                      if (caption.isNotEmpty)
+                        Text(
+                          caption,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.cap(p),
+                        ),
+                    ],
+                  ),
+                ),
+                if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// `.dash` upload box. [centered] stacks the content (task "My work").
+class NexusUploadBox extends StatelessWidget {
+  const NexusUploadBox({
+    super.key,
+    required this.title,
+    required this.onTap,
+    this.caption,
+    this.loading = false,
+    this.centered = false,
+    this.compact = false,
+    this.icon = Icons.file_upload_outlined,
+  });
+
+  final String title;
+  final String? caption;
+  final VoidCallback? onTap;
+  final bool loading;
+  final bool centered;
+  final bool compact;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final ink = p.isDark ? const Color(0xFFF7B6C4) : p.primary;
+    final tile = loading
+        ? SizedBox(
+            width: compact ? 34 : 42,
+            height: compact ? 34 : 42,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: CircularProgressIndicator(strokeWidth: 2, color: ink),
+            ),
+          )
+        : NexusIconTile(
+            icon: icon,
+            background:
+                p.isDark ? const Color(0x2EE0466A) : const Color(0xFFF6DCDF),
+            foreground: ink,
+            size: compact ? 34 : 42,
+            radius: compact ? 11 : 14,
+            iconSize: compact ? 17 : 20,
+          );
+    final texts = <Widget>[
+      Text(
+        title,
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: ink),
+      ),
+      if (caption != null && caption!.isNotEmpty)
+        Text(
+          caption!,
+          textAlign: centered ? TextAlign.center : TextAlign.start,
+          style: NexusText.cap(p),
+        ),
+    ];
+    return PressScale(
+      enabled: onTap != null && !loading,
+      pressedScale: .97,
+      child: CustomPaint(
+        painter: _DashedBorderPainter(
+          color: p.isDark
+              ? const Color(0x73F08AA0)
+              : const Color(0x737A1426),
+          radius: 20,
+        ),
+        child: Material(
+          color: p.isDark
+              ? Colors.white.withValues(alpha: .04)
+              : Colors.white.withValues(alpha: .5),
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: loading ? null : onTap,
+            child: Padding(
+              padding: EdgeInsets.all(centered ? 18 : (compact ? 12 : 14)),
+              child: centered
+                  ? Column(
+                      children: [
+                        tile,
+                        const SizedBox(height: 8),
+                        ...texts,
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        tile,
+                        SizedBox(width: compact ? 10 : 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: texts,
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedBorderPainter extends CustomPainter {
+  _DashedBorderPainter({required this.color, required this.radius});
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final rrect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(.75, .75, size.width - 1.5, size.height - 1.5),
+      Radius.circular(radius),
+    );
+    final path = Path()..addRRect(rrect);
+    for (final metric in path.computeMetrics()) {
+      var d = 0.0;
+      while (d < metric.length) {
+        final next = math.min(d + 6, metric.length);
+        canvas.drawPath(metric.extractPath(d, next), paint);
+        d = next + 4;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedBorderPainter old) =>
+      old.color != color || old.radius != radius;
+}
+
+// -----------------------------------------------------------------------------
+// Form controls
+// -----------------------------------------------------------------------------
+
+/// `.field` — uppercase label, the control, optional helper / error line.
+class NexusField extends StatelessWidget {
+  const NexusField({
+    super.key,
+    required this.label,
+    required this.child,
+    this.helper,
+    this.error,
+  });
+
+  final String label;
+  final Widget child;
+  final String? helper;
+  final String? error;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        NexusOverLabel(label),
+        const SizedBox(height: 8),
+        child,
+        if (error != null && error!.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            error!,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: p.danger,
+            ),
+          ),
+        ] else if (helper != null && helper!.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(helper!, style: NexusText.cap(p)),
+        ],
+      ],
+    );
+  }
+}
+
+/// `.input` single-line field (icon optional) with focus / error ring.
+class NexusInput extends StatefulWidget {
+  const NexusInput({
+    super.key,
+    required this.controller,
+    this.hintText,
+    this.icon,
+    this.enabled = true,
+    this.error = false,
+    this.keyboardType,
+    this.textInputAction,
+    this.onChanged,
+    this.onSubmitted,
+    this.suffix,
+    this.autofocus = false,
+    this.big = false,
+    this.focusNode,
+  });
+
+  final TextEditingController controller;
+  final String? hintText;
+  final IconData? icon;
+  final bool enabled;
+  final bool error;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final Widget? suffix;
+  final bool autofocus;
+
+  /// 22 px bold text (score entry).
+  final bool big;
+  final FocusNode? focusNode;
+
+  @override
+  State<NexusInput> createState() => _NexusInputState();
+}
+
+class _NexusInputState extends State<NexusInput> {
+  FocusNode? _own;
+  FocusNode get _focus => widget.focusNode ?? (_own ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocus);
+  }
+
+  @override
+  void didUpdateWidget(covariant NexusInput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _own)?.removeListener(_onFocus);
+      _focus.addListener(_onFocus);
+    }
+  }
+
+  void _onFocus() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocus);
+    _own?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final focused = _focus.hasFocus;
+    final border = widget.error
+        ? p.danger
+        : focused
+            ? p.focusBorder
+            : p.inputBorder;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      height: 54,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: focused ? p.inputFocusFill : p.inputFill,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: border,
+          width: focused || widget.error ? 2 : 1,
+        ),
+      ),
+      child: Row(
+        children: [
+          if (widget.icon != null) ...[
+            Icon(
+              widget.icon,
+              size: 20,
+              color: widget.error
+                  ? p.danger
+                  : focused
+                      ? p.accent
+                      : p.ink3,
+            ),
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+            child: TextField(
+              controller: widget.controller,
+              focusNode: _focus,
+              enabled: widget.enabled,
+              autofocus: widget.autofocus,
+              keyboardType: widget.keyboardType,
+              textInputAction: widget.textInputAction,
+              onChanged: widget.onChanged,
+              onSubmitted: widget.onSubmitted,
+              cursorColor: p.focusBorder,
+              style: TextStyle(
+                fontSize: widget.big ? 22 : 15,
+                fontWeight: widget.big ? FontWeight.w800 : FontWeight.w500,
+                color: p.ink,
+              ),
+              decoration: InputDecoration(
+                hintText: widget.hintText,
+                hintStyle: TextStyle(
+                  fontSize: widget.big ? 18 : 15,
+                  fontWeight: FontWeight.w500,
+                  color: p.ink3.withValues(alpha: .8),
+                ),
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          ),
+          if (widget.suffix != null) widget.suffix!,
+        ],
+      ),
+    );
+  }
+}
+
+/// `.area` multi-line field with focus ring (supports [enabled]).
+class NexusArea extends StatefulWidget {
+  const NexusArea({
+    super.key,
+    required this.controller,
+    this.hintText,
+    this.minLines = 3,
+    this.maxLines = 6,
+    this.enabled = true,
+    this.onChanged,
+  });
+
+  final TextEditingController controller;
+  final String? hintText;
+  final int minLines;
+  final int maxLines;
+  final bool enabled;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  State<NexusArea> createState() => _NexusAreaState();
+}
+
+class _NexusAreaState extends State<NexusArea> {
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocus);
+  }
+
+  void _onFocus() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocus);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final focused = _focus.hasFocus;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: focused ? p.inputFocusFill : p.inputFill,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: focused ? p.focusBorder : p.inputBorder,
+          width: focused ? 2 : 1,
+        ),
+      ),
+      child: TextField(
+        controller: widget.controller,
+        focusNode: _focus,
+        enabled: widget.enabled,
+        minLines: widget.minLines,
+        maxLines: widget.maxLines,
+        onChanged: widget.onChanged,
+        cursorColor: p.focusBorder,
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+          height: 1.4,
+          color: p.ink,
+        ),
+        decoration: InputDecoration(
+          hintText: widget.hintText,
+          hintStyle: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            color: p.ink3.withValues(alpha: .8),
+          ),
+          border: InputBorder.none,
+          isDense: true,
+          contentPadding: EdgeInsets.zero,
+        ),
+      ),
+    );
+  }
+}
+
+/// Tappable `.input` look-alike (date / time pickers).
+class NexusPickerField extends StatelessWidget {
+  const NexusPickerField({
+    super.key,
+    required this.text,
+    required this.onTap,
+    this.icon = Icons.calendar_today_outlined,
+    this.placeholder = false,
+    this.error = false,
+  });
+
+  final String text;
+  final VoidCallback? onTap;
+  final IconData icon;
+  final bool placeholder;
+  final bool error;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Material(
+      color: p.inputFill,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Container(
+          height: 54,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: error ? p.danger : p.inputBorder,
+              width: error ? 2 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: error ? p.danger : p.ink3),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    color: placeholder ? p.ink3.withValues(alpha: .8) : p.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Points stepper (− value +). The centre stays editable via [controller].
+class NexusStepper extends StatelessWidget {
+  const NexusStepper({
+    super.key,
+    required this.controller,
+    required this.onChanged,
+    this.step = 10,
+    this.enabled = true,
+  });
+
+  final TextEditingController controller;
+
+  /// Receives the new integer value (never negative).
+  final ValueChanged<int> onChanged;
+  final int step;
+  final bool enabled;
+
+  int get _value => int.tryParse(controller.text.trim()) ?? 0;
+
+  void _set(int v) {
+    final next = math.max(0, v);
+    controller.text = '$next';
+    controller.selection =
+        TextSelection.collapsed(offset: controller.text.length);
+    onChanged(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Container(
+      height: 54,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: p.inputFill,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.inputBorder),
+      ),
+      child: Row(
+        children: [
+          NexusSmallIconButton(
+            icon: Icons.remove_rounded,
+            tooltip: 'Fewer points',
+            onPressed: enabled ? () => _set(_value - step) : null,
+          ),
+          Expanded(
+            child: TextField(
+              controller: controller,
+              enabled: enabled,
+              textAlign: TextAlign.center,
+              keyboardType: TextInputType.number,
+              cursorColor: p.focusBorder,
+              onChanged: (v) => onChanged(int.tryParse(v.trim()) ?? 0),
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: p.ink,
+              ),
+              decoration: const InputDecoration(
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          ),
+          NexusSmallIconButton(
+            icon: Icons.add_rounded,
+            tooltip: 'More points',
+            onPressed: enabled ? () => _set(_value + step) : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Thin progress bar (`.bar`). [onHero] uses the translucent white track.
+class NexusBar extends StatelessWidget {
+  const NexusBar({super.key, required this.value, this.onHero = false});
+
+  final double value;
+  final bool onHero;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final v = value.clamp(0.0, 1.0).toDouble();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: SizedBox(
+        height: 8,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(
+              color: onHero
+                  ? Colors.white.withValues(alpha: .2)
+                  : (p.isDark
+                      ? Colors.white.withValues(alpha: .1)
+                      : const Color(0xFF1B1D22).withValues(alpha: .08)),
+            ),
+            TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0.0, end: v),
+              duration: const Duration(milliseconds: 900),
+              curve: Curves.easeOutCubic,
+              builder: (context, t, _) => FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: t,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    gradient: onHero
+                        ? const LinearGradient(
+                            colors: [Color(0xFFFFFFFF), Color(0xFFF6DCDF)],
+                          )
+                        : const LinearGradient(
+                            colors: [Color(0xFFE0466A), Color(0xFF7A1426)],
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Circular progress ring used on the heroes (white on maroon).
+class NexusProgressRing extends StatelessWidget {
+  const NexusProgressRing({
+    super.key,
+    required this.value,
+    required this.center,
+    this.size = 84,
+  });
+
+  final double value;
+  final Widget center;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0.0, end: value.clamp(0.0, 1.0).toDouble()),
+        duration: const Duration(milliseconds: 1100),
+        curve: Curves.easeOutCubic,
+        builder: (context, t, child) => CustomPaint(
+          painter: _RingPainter(t),
+          child: child,
+        ),
+        child: Center(child: center),
+      ),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  _RingPainter(this.t);
+
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 8.0;
+    final rect = Offset.zero & size;
+    final r = rect.deflate(stroke / 2);
+    canvas.drawArc(
+      r,
+      0,
+      math.pi * 2,
+      false,
+      Paint()
+        ..color = Colors.white.withValues(alpha: .2)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke,
+    );
+    if (t <= 0) return;
+    canvas.drawArc(
+      r,
+      -math.pi / 2,
+      math.pi * 2 * t,
+      false,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RingPainter old) => old.t != t;
+}
+
+// -----------------------------------------------------------------------------
+// Sheets
+// -----------------------------------------------------------------------------
+
+/// Title row of a sheet: h1 title (+ subtitle / extra) and a glass close.
+class NexusSheetHeader extends StatelessWidget {
+  const NexusSheetHeader({
+    super.key,
+    required this.title,
+    required this.onClose,
+    this.subtitle,
+    this.badge,
+    this.below,
+  });
+
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onClose;
+
+  /// Shown right after the title (e.g. the comment count chip).
+  final Widget? badge;
+
+  /// Shown under the title (e.g. "Admin/Moderator access only").
+  final Widget? below;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -.44,
+                        height: 1.2,
+                        color: p.ink,
+                      ),
+                    ),
+                  ),
+                  if (badge != null) ...[const SizedBox(width: 8), badge!],
+                ],
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 2),
+                Text(subtitle!, style: NexusText.small(p)),
+              ],
+              if (below != null) ...[const SizedBox(height: 6), below!],
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        GlassIconButton(
+          icon: const Icon(Icons.close_rounded),
+          tooltip: 'Close',
+          onPressed: onClose,
+        ),
+      ],
+    );
+  }
+}
+
+/// One row of an action sheet.
+class NexusSheetAction<T> {
+  const NexusSheetAction({
+    required this.value,
+    required this.icon,
+    required this.label,
+    this.caption,
+    this.tone = NexusTone.blue,
+    this.danger = false,
+  });
+
+  final T value;
+  final IconData icon;
+  final String label;
+  final String? caption;
+  final NexusTone tone;
+  final bool danger;
+}
+
+/// `.actrow` — glass action row with a tinted tile.
+class NexusActRow extends StatelessWidget {
+  const NexusActRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.caption,
+    this.tone = NexusTone.blue,
+    this.danger = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? caption;
+  final NexusTone tone;
+  final bool danger;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final c = nexusToneColors(danger ? NexusTone.danger : tone, p);
+    final content = Padding(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          NexusIconTile(icon: icon, background: c.bg, foreground: c.fg),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: NexusText.strong(p).copyWith(
+                    color: danger
+                        ? (p.isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E))
+                        : p.ink,
+                  ),
+                ),
+                if (caption != null && caption!.isNotEmpty)
+                  Text(caption!, style: NexusText.cap(p)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    return PressScale(
+      enabled: onTap != null,
+      pressedScale: .96,
+      child: danger
+          ? Material(
+              color: p.isDark
+                  ? Colors.white.withValues(alpha: .06)
+                  : Colors.white.withValues(alpha: .72),
+              borderRadius: BorderRadius.circular(20),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: onTap,
+                child: content,
+              ),
+            )
+          : GlassSurface(
+              radius: 20,
+              padding: EdgeInsets.zero,
+              blurSigma: 12,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: onTap,
+                  child: content,
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+/// Glass action sheet (TaskActions board). Pops with the chosen value.
+Future<T?> showNexusActionSheet<T>(
+  BuildContext context, {
+  required String title,
+  required List<NexusSheetAction<T>> actions,
+  String? subtitle,
+  Widget? banner,
+}) {
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(
+      alpha: NexusScope.of(context).isDark ? .5 : .22,
+    ),
+    builder: (sheetContext) => NexusSheetFrame(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          NexusSheetHeader(
+            title: title,
+            subtitle: subtitle,
+            onClose: () => Navigator.pop(sheetContext),
+          ),
+          if (banner != null) ...[const SizedBox(height: 14), banner],
+          const SizedBox(height: 16),
+          for (var i = 0; i < actions.length; i++) ...[
+            if (i > 0) const SizedBox(height: 8),
+            RiseIn(
+              delay: Duration(milliseconds: 40 * i),
+              offsetY: 10,
+              child: NexusActRow(
+                icon: actions[i].icon,
+                title: actions[i].label,
+                caption: actions[i].caption,
+                tone: actions[i].tone,
+                danger: actions[i].danger,
+                onTap: () => Navigator.pop(sheetContext, actions[i].value),
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+/// Floating glass popup menu anchored to a widget (`.menu`).
+/// Uses Material's PopupMenuButton for positioning; only the look changes.
+class NexusMenuButton<T> extends StatelessWidget {
+  const NexusMenuButton({
+    super.key,
+    required this.items,
+    required this.onSelected,
+    this.tooltip = 'More actions',
+    this.enabled = true,
+    this.icon = Icons.more_vert_rounded,
+    this.iconColor,
+  });
+
+  final Color? iconColor;
+  final List<NexusMenuItem<T>> items;
+  final ValueChanged<T> onSelected;
+  final String tooltip;
+  final bool enabled;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return PopupMenuButton<T>(
+      tooltip: tooltip,
+      enabled: enabled,
+      onSelected: onSelected,
+      padding: EdgeInsets.zero,
+      position: PopupMenuPosition.under,
+      color: p.isDark ? const Color(0xF21C1018) : Colors.white.withValues(alpha: .97),
+      surfaceTintColor: Colors.transparent,
+      elevation: 12,
+      shadowColor: Colors.black.withValues(alpha: .25),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: p.isDark ? Colors.white.withValues(alpha: .1) : Colors.white,
+        ),
+      ),
+      icon: Icon(icon, size: 20, color: iconColor ?? p.ink2),
+      itemBuilder: (context) => [
+        for (final item in items)
+          PopupMenuItem<T>(
+            value: item.value,
+            height: 44,
+            child: Row(
+              children: [
+                Icon(
+                  item.icon,
+                  size: 19,
+                  color: item.danger
+                      ? (p.isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E))
+                      : p.ink2,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  item.label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: item.danger
+                        ? (p.isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E))
+                        : p.ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class NexusMenuItem<T> {
+  const NexusMenuItem({
+    required this.value,
+    required this.icon,
+    required this.label,
+    this.danger = false,
+  });
+
+  final T value;
+  final IconData icon;
+  final String label;
+  final bool danger;
+}
+
+// -----------------------------------------------------------------------------
+// Comments
+// -----------------------------------------------------------------------------
+
+/// One comment: avatar + glass bubble (own comment in soft pink).
+class NexusCommentBubble extends StatelessWidget {
+  const NexusCommentBubble({
+    super.key,
+    required this.initials,
+    required this.tone,
+    required this.name,
+    required this.time,
+    required this.child,
+    this.role,
+    this.roleSolid = false,
+    this.mine = false,
+    this.onEdit,
+    this.onDelete,
+    this.avatar,
+    this.highlighted = false,
+  });
+
+  final String initials;
+  final NexusTone tone;
+  final String name;
+  final String time;
+
+  /// The comment text, or an inline editor while editing.
+  final Widget child;
+  final String? role;
+  final bool roleSolid;
+  final bool mine;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+  final Widget? avatar;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final bubble = mine
+        ? (p.isDark ? const Color(0x33E0466A) : const Color(0xFFF6DCDF))
+        : (p.isDark
+            ? Colors.white.withValues(alpha: .08)
+            : Colors.white.withValues(alpha: .75));
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        avatar ?? NexusPersonAvatar(initials: initials, tone: tone),
+        const SizedBox(width: 10),
+        Expanded(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 260),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              color: bubble,
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(6),
+                topRight: Radius.circular(20),
+                bottomLeft: Radius.circular(20),
+                bottomRight: Radius.circular(20),
+              ),
+              border: Border.all(
+                color: highlighted
+                    ? p.focusBorder
+                    : (p.isDark
+                        ? Colors.white.withValues(alpha: .12)
+                        : Colors.white.withValues(alpha: .9)),
+                width: highlighted ? 1.5 : 1,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: NexusText.strong(p),
+                      ),
+                    ),
+                    if (role != null && role!.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      NexusToneChip(
+                        label: role!,
+                        tone: roleSolid ? NexusTone.solid : NexusTone.neutral,
+                        small: true,
+                      ),
+                    ],
+                    const Spacer(),
+                    const SizedBox(width: 6),
+                    Text(time, style: NexusText.cap(p)),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                DefaultTextStyle.merge(
+                  style: NexusText.body(p).copyWith(fontSize: 13),
+                  child: child,
+                ),
+                if (onEdit != null || onDelete != null) ...[
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      if (onEdit != null)
+                        _LinkButton(
+                          label: 'Edit',
+                          color: p.isDark ? const Color(0xFFF08AA0) : p.primary,
+                          onTap: onEdit!,
+                        ),
+                      if (onEdit != null && onDelete != null)
+                        const SizedBox(width: 14),
+                      if (onDelete != null)
+                        _LinkButton(
+                          label: 'Delete',
+                          color: p.isDark
+                              ? const Color(0xFFFFB4AB)
+                              : const Color(0xFFB3261E),
+                          onTap: onDelete!,
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LinkButton extends StatelessWidget {
+  const _LinkButton({
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Comment composer pill with a maroon send button.
+class NexusComposer extends StatelessWidget {
+  const NexusComposer({
+    super.key,
+    required this.controller,
+    required this.onSend,
+    this.hintText = 'Write a comment...',
+    this.sending = false,
+    this.enabled = true,
+    this.focusNode,
+    this.onChanged,
+    this.onSubmitted,
+    this.floating = false,
+  });
+
+  final TextEditingController controller;
+  final VoidCallback? onSend;
+
+  /// When set, the keyboard shows "send" and Enter submits.
+  final ValueChanged<String>? onSubmitted;
+  final String hintText;
+  final bool sending;
+  final bool enabled;
+  final FocusNode? focusNode;
+  final ValueChanged<String>? onChanged;
+
+  /// Translucent floating style (announcement comments page).
+  final bool floating;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final field = Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: controller,
+            focusNode: focusNode,
+            enabled: enabled && !sending,
+            minLines: 1,
+            maxLines: 4,
+            onChanged: onChanged,
+            onSubmitted: onSubmitted,
+            textInputAction: onSubmitted != null
+                ? TextInputAction.send
+                : TextInputAction.newline,
+            cursorColor: p.focusBorder,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+              color: p.ink,
+            ),
+            decoration: InputDecoration(
+              hintText: hintText,
+              hintStyle: TextStyle(
+                fontSize: 15,
+                color: p.ink3.withValues(alpha: .85),
+              ),
+              border: InputBorder.none,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        NexusBrandIconButton(
+          icon: Icons.send_rounded,
+          tooltip: 'Send comment',
+          loading: sending,
+          onPressed: enabled ? onSend : null,
+        ),
+      ],
+    );
+    if (floating) {
+      return GlassSurface(
+        radius: 26,
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        blurSigma: 24,
+        child: field,
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: p.isDark
+            ? Colors.white.withValues(alpha: .08)
+            : Colors.white.withValues(alpha: .95),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: p.isDark
+              ? Colors.white.withValues(alpha: .14)
+              : const Color(0xFFD6DEE6),
+        ),
+      ),
+      child: field,
+    );
+  }
+}
+
+/// Selectable candidate row with a radio (`.pick`).
+class NexusPickRow extends StatelessWidget {
+  const NexusPickRow({
+    super.key,
+    required this.selected,
+    required this.title,
+    required this.onTap,
+    this.caption,
+    this.leading,
+  });
+
+  final bool selected;
+  final String title;
+  final String? caption;
+  final Widget? leading;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return PressScale(
+      enabled: onTap != null,
+      pressedScale: .97,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        decoration: BoxDecoration(
+          color: selected
+              ? (p.isDark ? const Color(0x2EE0466A) : const Color(0xFFF6DCDF))
+              : (p.isDark
+                  ? Colors.white.withValues(alpha: .06)
+                  : Colors.white.withValues(alpha: .72)),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: selected
+                ? p.focusBorder
+                : (p.isDark
+                    ? Colors.white.withValues(alpha: .12)
+                    : Colors.white.withValues(alpha: .9)),
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: selected ? p.focusBorder : p.ink3,
+                        width: selected ? 6 : 2,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  if (leading != null) ...[leading!, const SizedBox(width: 12)],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.strong(p),
+                        ),
+                        if (caption != null && caption!.isNotEmpty)
+                          Text(
+                            caption!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: NexusText.cap(p),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Floating snack bar styled like the design's toasts.
+void showNexusSnack(BuildContext context, String message, {bool error = false}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  final p = NexusScope.of(context);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        elevation: 0,
+        backgroundColor: error
+            ? (p.isDark ? const Color(0xFF5A1A1F) : const Color(0xFFB3261E))
+            : (p.isDark ? const Color(0xFF2A1A24) : const Color(0xFF1B1D22)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        content: Text(
+          message,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
+}
+
+/// Bottom-sheet panel with a bounded height whose child may contain a
+/// scrolling list (comments). Same look as [NexusSheetFrame].
+class NexusSheetPanel extends StatelessWidget {
+  const NexusSheetPanel({
+    super.key,
+    required this.child,
+    this.heightFactor = .8,
+  });
+
+  final Widget child;
+  final double heightFactor;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final maxHeight = MediaQuery.sizeOf(context).height * heightFactor;
+    return NexusThemeScope(
+      builder: (context, p) => Padding(
+        padding: EdgeInsets.only(bottom: bottomInset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: p.isDark
+                        ? const [Color(0xF21C1018), Color(0xF2140B12)]
+                        : [
+                            Colors.white.withValues(alpha: .94),
+                            Colors.white.withValues(alpha: .88),
+                          ],
+                  ),
+                  border: Border(
+                    top: BorderSide(
+                      color: p.isDark
+                          ? Colors.white.withValues(alpha: .12)
+                          : Colors.white,
+                    ),
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 40,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: p.ink3.withValues(alpha: .3),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Flexible(child: child),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Confirm dialog for destructive actions (red tile, Cancel / Delete).
+Future<bool?> showNexusDeleteDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmLabel = 'Delete',
+}) {
+  return showNexusConfirmDialog(
+    context,
+    title: title,
+    message: message,
+    confirmLabel: confirmLabel,
+    icon: Icons.delete_outline_rounded,
+    danger: true,
+  );
+}

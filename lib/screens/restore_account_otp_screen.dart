@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 import 'main_layout.dart';
 
 class RestoreAccountOtpScreen extends StatefulWidget {
@@ -31,6 +32,12 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
   int _remainingSeconds = 60;
 
   bool _isLoading = false;
+
+  // UI feedback state (presentation only).
+  String? _validationError;
+  String? _apiError;
+  OtpVisualState _otpState = OtpVisualState.normal;
+  int _shake = 0;
 
   @override
   void initState() {
@@ -62,6 +69,16 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
 
     if (value.isEmpty && index > 0) {
       _focusNodes[index - 1].requestFocus();
+    }
+
+    if (_validationError != null ||
+        _apiError != null ||
+        _otpState != OtpVisualState.normal) {
+      setState(() {
+        _validationError = null;
+        _apiError = null;
+        _otpState = OtpVisualState.normal;
+      });
     }
   }
 
@@ -104,16 +121,18 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
     final otp = _otp;
 
     if (otp.length != 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter the 6-digit verification code.'),
-        ),
-      );
+      setState(() {
+        _validationError = 'Please enter the 6-digit verification code.';
+        _otpState = OtpVisualState.error;
+        _shake++;
+      });
       return;
     }
 
     setState(() {
       _isLoading = true;
+      _validationError = null;
+      _apiError = null;
     });
 
     try {
@@ -124,21 +143,28 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
 
       if (!mounted) return;
 
+      setState(() => _otpState = OtpVisualState.success);
+
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Account restored successfully.')),
       );
 
+      await Future<void>.delayed(const Duration(milliseconds: 380));
+      if (!mounted) return;
+
       Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (context) => const MainLayout()),
+        nexusEnterAppRoute((context) => const MainLayout()),
         (route) => false,
       );
     } on AuthServiceException catch (e) {
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
-      );
+      setState(() {
+        _apiError = e.message;
+        _otpState = OtpVisualState.error;
+        _shake++;
+      });
     } finally {
       if (mounted) {
         setState(() {
@@ -158,279 +184,27 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFFFBE7E9),
-              Color(0xFFFAF9FC),
-            ],
-          ),
-        ),
-        child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-            child: Column(
-              children: [
-                const SizedBox(height: 12),
-
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: IconButton(
-                    onPressed: _isLoading
-                        ? null
-                        : () {
-                            Navigator.pop(context);
-                          },
-                    icon: const Icon(
-                      Icons.arrow_back_rounded,
-                      color: Color(0xFF1A1C1E),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 12),
-
-                Container(
-                  width: 84,
-                  height: 84,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.06),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  padding: const EdgeInsets.all(14),
-                  child: Image.asset(
-                    'assets/images/logo.jpeg',
-                    fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) {
-                      return const Icon(
-                        Icons.shield_outlined,
-                        color: Color(0xFF7D0418),
-                        size: 40,
-                      );
-                    },
-                  ),
-                ),
-
-                const SizedBox(height: 28),
-
-                const Text(
-                  'Confirm Account Restore',
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF1A1C1E),
-                  ),
-                ),
-
-                const SizedBox(height: 8),
-
-                const Text(
-                  'Enter the 6-digit verification code',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Color(0xFF556066),
-                  ),
-                ),
-
-                const SizedBox(height: 6),
-
-                const Text(
-                  'we sent to',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Color(0xFF556066),
-                  ),
-                ),
-
-                const SizedBox(height: 6),
-
-                Text(
-                  widget.email,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF7D0418),
-                  ),
-                ),
-
-                const SizedBox(height: 32),
-
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.05),
-                        blurRadius: 20,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'VERIFICATION CODE',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF556066),
-                          letterSpacing: 0.6,
-                        ),
-                      ),
-
-                      const SizedBox(height: 14),
-
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: List.generate(
-                          6,
-                          (index) => SizedBox(
-                            width: 42,
-                            height: 54,
-                            child: TextField(
-                              controller: _controllers[index],
-                              focusNode: _focusNodes[index],
-                              keyboardType: TextInputType.number,
-                              textAlign: TextAlign.center,
-                              maxLength: 1,
-                              enabled: !_isLoading,
-                              style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF1A1C1E),
-                              ),
-                              decoration: InputDecoration(
-                                counterText: '',
-                                filled: true,
-                                fillColor: const Color(0xFFF4F3F6),
-                                contentPadding: EdgeInsets.zero,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                  borderSide: BorderSide.none,
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                  borderSide: const BorderSide(
-                                    color: Color(0xFF7D0418),
-                                    width: 1.5,
-                                  ),
-                                ),
-                              ),
-                              onChanged: (value) {
-                                _onOtpChanged(value, index);
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
-
-                      const SizedBox(height: 24),
-
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          onPressed: _isLoading ? null : _onVerify,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF7D0418),
-                            foregroundColor: Colors.white,
-                            disabledBackgroundColor: const Color(0xFFB88A92),
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            elevation: 0,
-                          ),
-                          child: _isLoading
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      'Confirm Restore',
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    SizedBox(width: 8),
-                                    Icon(Icons.arrow_forward_rounded, size: 18),
-                                  ],
-                                ),
-                        ),
-                      ),
-
-                      const SizedBox(height: 24),
-
-                      Center(
-                        child: Column(
-                          children: [
-                            const Text(
-                              "Didn't receive the code?",
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: Color(0xFF556066),
-                              ),
-                            ),
-
-                            const SizedBox(height: 8),
-
-                            if (_remainingSeconds > 0)
-                              Text(
-                                'Resend code in $_formattedTime',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF9AA1A6),
-                                ),
-                              )
-                            else
-                              TextButton(
-                                onPressed: _isLoading ? null : _onResend,
-                                child: const Text(
-                                  'Resend Code',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF7D0418),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return NexusOtpPage(
+      titleFirst: 'Confirm account',
+      titleSecond: 'restore.',
+      destination: widget.email,
+      controllers: _controllers,
+      focusNodes: _focusNodes,
+      onOtpChanged: _onOtpChanged,
+      isLoading: _isLoading,
+      onBack: () => Navigator.pop(context),
+      actionLabel: 'Confirm restore',
+      actionIcon: Icons.restore_rounded,
+      onAction: _onVerify,
+      remainingSeconds: _remainingSeconds,
+      formattedTime: _formattedTime,
+      onResend: _onResend,
+      validationError: _validationError,
+      apiError: _apiError,
+      otpState: _otpState,
+      shakeTrigger: _shake,
+      // The original restore-code screen had no footer.
+      showFooter: false,
     );
   }
 }

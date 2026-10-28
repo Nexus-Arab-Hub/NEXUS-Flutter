@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../models/chat_models.dart';
+import 'nexus_ui/nexus_ui.dart';
 
 class ConversationSearchBar extends StatelessWidget {
   final TextEditingController controller;
@@ -33,9 +33,42 @@ class ConversationSearchBar extends StatelessWidget {
             ? '${currentMatchIndex + 1} of $matchCount matches'
             : 'No matching messages';
 
-    return Container(
-      color: const Color(0xFFFAF9FC),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+    final p = NexusScope.of(context);
+
+    Widget arrow(IconData icon, String tip, VoidCallback? onTap) {
+      return Tooltip(
+        message: tip,
+        child: SizedBox(
+          width: 38,
+          height: 38,
+          child: GlassSurface(
+            radius: 13,
+            padding: EdgeInsets.zero,
+            blurSigma: 10,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(13),
+                onTap: onTap,
+                child: SizedBox.expand(
+                  child: Center(
+                    child: Icon(
+                      icon,
+                      size: 20,
+                      color:
+                          onTap == null ? p.ink3.withValues(alpha: .5) : p.ink,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 10, 14, 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -43,47 +76,47 @@ class ConversationSearchBar extends StatelessWidget {
             children: [
               IconButton(
                 onPressed: onClose,
-                icon: const Icon(
-                  Icons.arrow_back_rounded,
-                  color: Color(0xFF1A1C1E),
-                  size: 22,
-                ),
+                icon: Icon(Icons.chevron_left_rounded, color: p.ink, size: 28),
                 tooltip: 'Close search',
               ),
               Expanded(
                 child: Container(
-                  height: 48,
+                  height: 46,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFDDEBF2),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: kChatAccentColor,
-                      width: 1.6,
-                    ),
+                    color: p.inputFocusFill,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: p.focusBorder, width: 2),
                   ),
-                  alignment: Alignment.center,
-                  child: TextField(
-                    controller: controller,
-                    focusNode: focusNode,
-                    onChanged: onChanged,
-                    cursorColor: kChatAccentColor,
-                    style: const TextStyle(
-                      color: Color(0xFF1A1C1E),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w400,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: 'Search in this conversation',
-                      hintStyle: TextStyle(
-                        color: Color(0xFF556066),
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
+                  child: Row(
+                    children: [
+                      Icon(Icons.search_rounded, size: 19, color: p.accent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: controller,
+                          focusNode: focusNode,
+                          onChanged: onChanged,
+                          cursorColor: p.focusBorder,
+                          style: TextStyle(
+                            color: p.ink,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'Search in this conversation',
+                            hintStyle: TextStyle(
+                              color: p.ink3,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
                       ),
-                      border: InputBorder.none,
-                      isDense: true,
-                      contentPadding: EdgeInsets.zero,
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -91,42 +124,22 @@ class ConversationSearchBar extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Padding(
-            padding: const EdgeInsets.only(left: 14, right: 18),
+            padding: const EdgeInsets.only(left: 14),
             child: Row(
               children: [
-                Text(
-                  helperText,
-                  style: const TextStyle(
-                    color: Color(0xFF556066),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
+                Expanded(
+                  child: Text(
+                    helperText,
+                    style: NexusText.small(p).copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-                const Spacer(),
-                IconButton(
-                  onPressed: hasMatches ? onPrevious : null,
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    Icons.keyboard_arrow_up_rounded,
-                    size: 20,
-                    color: hasMatches
-                        ? const Color(0xFF838786)
-                        : const Color(0xFFC4C7C5),
-                  ),
-                  tooltip: 'Previous match',
-                ),
-                IconButton(
-                  onPressed: hasMatches ? onNext : null,
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 20,
-                    color: hasMatches
-                        ? const Color(0xFF838786)
-                        : const Color(0xFFC4C7C5),
-                  ),
-                  tooltip: 'Next match',
-                ),
+                arrow(Icons.keyboard_arrow_up_rounded, 'Previous match',
+                    hasMatches ? onPrevious : null),
+                const SizedBox(width: 8),
+                arrow(Icons.keyboard_arrow_down_rounded, 'Next match',
+                    hasMatches ? onNext : null),
               ],
             ),
           ),

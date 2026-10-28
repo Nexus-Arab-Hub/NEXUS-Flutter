@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
+import 'nexus_ui/nexus_ui.dart';
 
 class ConversationComposer extends StatefulWidget {
   final TextEditingController controller;
@@ -99,12 +103,13 @@ class _ConversationComposerState extends State<ConversationComposer> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      color: const Color(0xFFFAF9FC),
-      child: SafeArea(
-        top: false,
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (widget.pendingOfflineCount > 0)
               _PendingOfflineBanner(
@@ -125,7 +130,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                       onCancel: widget.onCancelVoiceRecording,
                       onSend: widget.onSendVoiceRecording,
                     )
-                  : _buildNormalComposer(),
+                  : _buildNormalComposer(context),
             ),
           ],
         ),
@@ -133,113 +138,94 @@ class _ConversationComposerState extends State<ConversationComposer> {
     );
   }
 
-  Widget _buildNormalComposer() {
+  Widget _buildNormalComposer(BuildContext context) {
+    final p = NexusScope.of(context);
     final actionIcon = _hasText ? Icons.send_rounded : Icons.mic_rounded;
     final tooltip = _hasText ? 'Send message' : 'Record voice message';
+    final attachColors = nexusToneColors(NexusTone.blue, p);
 
-    return Container(
+    return GlassSurface(
       key: const ValueKey('normal-composer'),
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-      decoration: const BoxDecoration(
-        color: Color(0xFFFAF9FC),
-        border: Border(
-          top: BorderSide(
-            color: Color(0xFFE2E2E5),
-            width: 1,
-          ),
-        ),
-      ),
+      radius: 26,
+      padding: const EdgeInsets.all(8),
+      blurSigma: 24,
+      borderColor: _focusNode.hasFocus ? p.focusBorder : null,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          SizedBox(
-            width: 38,
-            height: 38,
-            child: IconButton(
-              onPressed: widget.onAttachmentPressed,
-              padding: EdgeInsets.zero,
-              style: IconButton.styleFrom(
-                backgroundColor: kChatAccentColor,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+          Tooltip(
+            message: 'Attach file',
+            child: PressScale(
+              enabled: widget.onAttachmentPressed != null,
+              pressedScale: .9,
+              child: Material(
+                color: attachColors.bg,
+                borderRadius: BorderRadius.circular(15),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(15),
+                  onTap: widget.onAttachmentPressed,
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Icon(
+                      Icons.attach_file_rounded,
+                      color: attachColors.fg,
+                      size: 21,
+                    ),
+                  ),
                 ),
               ),
-              icon: const Icon(
-                Icons.attach_file_rounded,
-                color: Colors.white,
-                size: 20,
-              ),
-              tooltip: 'Attach file',
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              constraints: const BoxConstraints(minHeight: 38),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE3E3E6),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: _focusNode.hasFocus
-                      ? kChatAccentColor
-                      : Colors.transparent,
-                  width: _focusNode.hasFocus ? 1.4 : 0,
-                ),
-              ),
-              child: TextField(
-                controller: widget.controller,
-                focusNode: _focusNode,
-                minLines: 1,
-                maxLines: 5,
-                cursorColor: kChatAccentColor,
-                textInputAction: TextInputAction.newline,
-                style: const TextStyle(
-                  color: Color(0xFF1A1C1E),
-                  fontSize: 14,
-                  height: 1.35,
-                  fontWeight: FontWeight.w400,
-                ),
-                decoration: const InputDecoration(
-                  hintText: 'Write a message...',
-                  hintStyle: TextStyle(
-                    color: Color(0xFF73777A),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w400,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Center(
+                child: TextField(
+                  controller: widget.controller,
+                  focusNode: _focusNode,
+                  minLines: 1,
+                  maxLines: 5,
+                  cursorColor: p.focusBorder,
+                  textInputAction: TextInputAction.newline,
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: 15,
+                    height: 1.35,
+                    fontWeight: FontWeight.w500,
                   ),
-                  border: InputBorder.none,
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(vertical: 10),
+                  decoration: InputDecoration(
+                    hintText: 'Write a message...',
+                    hintStyle: TextStyle(
+                      color: p.ink3,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onSubmitted: (_) {
+                    if (_hasText) {
+                      widget.onSendText();
+                    }
+                  },
                 ),
-                onSubmitted: (_) {
-                  if (_hasText) {
-                    widget.onSendText();
-                  }
-                },
               ),
             ),
           ),
           const SizedBox(width: 8),
-          SizedBox(
-            width: 38,
-            height: 38,
-            child: IconButton(
-              onPressed: _mainAction,
-              padding: EdgeInsets.zero,
-              style: IconButton.styleFrom(
-                backgroundColor: kChatAccentColor,
-                disabledBackgroundColor: kChatAccentColor.withValues(alpha: 0.55),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              icon: Icon(
-                actionIcon,
-                color: Colors.white,
-                size: 19,
-              ),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            transitionBuilder: (child, a) =>
+                ScaleTransition(scale: a, child: child),
+            child: NexusBrandIconButton(
+              key: ValueKey(actionIcon),
+              icon: actionIcon,
               tooltip: tooltip,
+              size: 48,
+              onPressed: _mainAction,
             ),
           ),
         ],
@@ -268,125 +254,148 @@ class _RecordingControlsBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-      decoration: const BoxDecoration(
-        color: Color(0xFFFAF9FC),
-        border: Border(
-          top: BorderSide(
-            color: Color(0xFFE2E2E5),
-            width: 1,
-          ),
-        ),
-      ),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 46),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF1EDEF),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: kChatAccentColor.withValues(alpha: 0.22),
-            width: 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 36,
-              height: 36,
-              child: IconButton(
-                onPressed: onCancel == null
-                    ? null
-                    : () {
-                        onCancel!.call();
-                      },
-                padding: EdgeInsets.zero,
-                style: IconButton.styleFrom(
-                  backgroundColor: const Color(0xFFFFE7EA),
-                  disabledBackgroundColor: const Color(0xFFFFE7EA),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+    final p = NexusScope.of(context);
+    final danger = nexusToneColors(NexusTone.danger, p);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GlassSurface(
+          radius: 26,
+          padding: const EdgeInsets.all(8),
+          blurSigma: 24,
+          child: Row(
+            children: [
+              Tooltip(
+                message: 'Cancel recording',
+                child: Material(
+                  color: danger.bg,
+                  borderRadius: BorderRadius.circular(15),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(15),
+                    onTap: onCancel == null
+                        ? null
+                        : () {
+                            onCancel!.call();
+                          },
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Icon(
+                        Icons.delete_outline_rounded,
+                        color: danger.fg,
+                        size: 21,
+                      ),
+                    ),
                   ),
                 ),
-                icon: const Icon(
-                  Icons.delete_outline_rounded,
-                  color: kChatAccentColor,
-                  size: 20,
-                ),
-                tooltip: 'Cancel recording',
               ),
-            ),
-            const SizedBox(width: 10),
-            Container(
-              width: 9,
-              height: 9,
-              decoration: const BoxDecoration(
-                color: Colors.red,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 8),
-            const Icon(
-              Icons.mic_rounded,
-              color: kChatAccentColor,
-              size: 18,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              _durationLabel,
-              style: const TextStyle(
-                color: Color(0xFF1A1C1E),
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Expanded(
-              child: Text(
-                'Recording voice message...',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              const SizedBox(width: 12),
+              const _PulseDot(),
+              const SizedBox(width: 8),
+              Text(
+                _durationLabel,
                 style: TextStyle(
-                  color: Color(0xFF687078),
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
+                  color: p.ink,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            SizedBox(
-              height: 36,
-              child: ElevatedButton.icon(
+              const SizedBox(width: 10),
+              const Expanded(child: _LiveWave()),
+              const SizedBox(width: 10),
+              NexusBrandIconButton(
+                icon: Icons.send_rounded,
+                tooltip: 'Send voice message',
+                size: 48,
                 onPressed: onSend == null
                     ? null
                     : () {
                         onSend!.call();
                       },
-                icon: const Icon(
-                  Icons.send_rounded,
-                  size: 16,
-                ),
-                label: const Text('Send'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: kChatAccentColor,
-                  disabledBackgroundColor: kChatAccentColor.withValues(alpha: 0.55),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
-                  textStyle: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text('Recording voice message...', style: NexusText.cap(p)),
+      ],
+    );
+  }
+}
+
+/// Red recording dot with a soft ping.
+class _PulseDot extends StatelessWidget {
+  const _PulseDot({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 14,
+      height: 14,
+      child: LoopAnimation(
+        duration: const Duration(milliseconds: 1400),
+        builder: (context, t, _) => Stack(
+          alignment: Alignment.center,
+          children: [
+            Container(
+              width: 6 + 8 * t,
+              height: 6 + 8 * t,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFFE5484D).withValues(alpha: .35 * (1 - t)),
+              ),
+            ),
+            Container(
+              width: 8,
+              height: 8,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(0xFFE5484D),
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Small moving waveform while recording.
+class _LiveWave extends StatelessWidget {
+  const _LiveWave();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final color = p.isDark ? const Color(0xFFF7B6C4) : p.primary;
+    return SizedBox(
+      height: 28,
+      child: LayoutBuilder(builder: (context, constraints) {
+        final count = (constraints.maxWidth / 6).floor().clamp(4, 28);
+        return LoopAnimation(
+          duration: const Duration(milliseconds: 1200),
+          builder: (context, t, _) => Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (var i = 0; i < count; i++)
+                Container(
+                  width: 3,
+                  height: 6 +
+                      16 *
+                          (0.5 +
+                                  0.5 *
+                                      math.sin((t * 2 * math.pi) + i * .7))
+                              .abs(),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: .8),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+            ],
+          ),
+        );
+      }),
     );
   }
 }
@@ -402,45 +411,36 @@ class _PendingOfflineBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final c = nexusToneColors(NexusTone.amber, p);
     return Container(
-      height: 44,
-      margin: const EdgeInsets.fromLTRB(14, 6, 14, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
       decoration: BoxDecoration(
-        color: const Color(0xFFD8EAF2),
-        borderRadius: BorderRadius.circular(4),
+        color: c.bg,
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
         children: [
-          const Icon(
-            Icons.cloud_off_outlined,
-            color: kChatAccentColor,
-            size: 18,
-          ),
-          const SizedBox(width: 8),
+          Icon(Icons.cloud_off_outlined, color: c.fg, size: 18),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               '$pendingCount pending offline messages',
-              style: const TextStyle(
-                color: Color(0xFF3D464B),
+              style: TextStyle(
+                color: c.fg,
                 fontSize: 13,
-                fontWeight: FontWeight.w500,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
           TextButton(
             onPressed: onRetryAll,
             style: TextButton.styleFrom(
-              backgroundColor: kChatAccentColor,
-              foregroundColor: Colors.white,
-              minimumSize: const Size(74, 28),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
+              foregroundColor: p.isDark ? const Color(0xFFF08AA0) : p.primary,
               textStyle: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
               ),
             ),
             child: const Text('Retry all'),
@@ -462,66 +462,50 @@ class _ComposerReplyPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(14, 6, 14, 2),
-      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEAF3F7),
-        borderRadius: BorderRadius.circular(12),
-        border: const Border(
-          left: BorderSide(
-            color: kChatAccentColor,
-            width: 4,
-          ),
+    final p = NexusScope.of(context);
+    final ink = p.isDark ? const Color(0xFFF7B6C4) : p.primary;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: GlassSurface(
+        radius: 18,
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        blurSigma: 20,
+        child: Row(
+          children: [
+            Icon(Icons.reply_rounded, color: ink, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Replying to ${reply.senderName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    reply.previewText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: NexusText.cap(p),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              onPressed: onCancel,
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
+              tooltip: 'Cancel reply',
+            ),
+          ],
         ),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.reply_rounded,
-            color: kChatAccentColor,
-            size: 18,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  reply.senderName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: kChatAccentColor,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  reply.previewText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFF556066),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w400,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: onCancel,
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(
-              Icons.close_rounded,
-              size: 18,
-              color: Color(0xFF556066),
-            ),
-            tooltip: 'Cancel reply',
-          ),
-        ],
       ),
     );
   }

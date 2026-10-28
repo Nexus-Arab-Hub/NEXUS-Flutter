@@ -9,6 +9,7 @@ import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/create_announcement_sheet.dart';
 import '../widgets/current_user_avatar.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 
 class _AnnouncementCacheEntry {
   final List<AnnouncementModel> announcements;
@@ -50,10 +51,14 @@ class AnnouncementsScreen extends StatefulWidget {
   final String workspaceId;
   final WorkspaceRole role;
 
+  /// Shown under the page title (optional — display only).
+  final String workspaceTitle;
+
   const AnnouncementsScreen({
     super.key,
     required this.workspaceId,
     required this.role,
+    this.workspaceTitle = '',
   });
 
   @override
@@ -300,9 +305,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showNexusSnack(context, message);
   }
 
   Future<void> _openAsset(AnnouncementMaterial material) async {
@@ -489,145 +492,117 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   }
 
   Future<void> _openComments(AnnouncementModel item) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => _CommentsSheet(
+    await Navigator.push<void>(
+      context,
+      nexusPushRoute((context) => _CommentsSheet(
         service: _service,
         announcement: item,
         currentUserId: _currentUserId,
         canManage: _canManage,
+        authorName: _authorName(item),
         onCount: (count) {
           if (!mounted) return;
           _setCommentCount(item.id, count);
         },
-      ),
+      )),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: true,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
-          onPressed: () => Navigator.pop(context),
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            return Stack(
+              children: [
+                RefreshIndicator(
+                  color: p.primary,
+                  onRefresh: _load,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+                    children: [
+                      RiseIn(
+                        offsetY: 8,
+                        child: NexusTopRow(
+                          title: 'Announcements',
+                          subtitle: widget.workspaceTitle.trim().isEmpty
+                              ? 'Workspace announcements'
+                              : widget.workspaceTitle.trim(),
+                          onBack: () => Navigator.pop(context),
+                          trailing: [
+                            if (_canManage)
+                              NexusBrandIconButton(
+                                icon: Icons.add_rounded,
+                                tooltip: 'Create announcement',
+                                onPressed: _isPosting ? null : _openCreate,
+                              )
+                            else
+                              const CurrentUserAvatar(radius: 20),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      ..._buildBody(p),
+                    ],
+                  ),
+                ),
+                if (_isPosting || _openingAsset)
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: p.ground.withValues(alpha: .45),
+                      child: const NexusLoader(),
+                    ),
+                  ),
+              ],
+            );
+          }),
         ),
-        title: const Text(
-          'Workspace Announcements',
-          style: TextStyle(
-            color: Color(0xFF1A1C1E),
-            fontWeight: FontWeight.w600,
-            fontSize: 16,
-          ),
-        ),
-        actions: [
-          const Padding(
-            padding: EdgeInsets.only(right: 16),
-            child: CurrentUserAvatar(radius: 16),
-          ),
-        ],
       ),
-      body: Stack(
-        children: [
-          _buildBody(),
-          if (_isPosting || _openingAsset)
-            const ColoredBox(
-              color: Color(0x66FFFFFF),
-              child: Center(
-                child: CircularProgressIndicator(color: Color(0xFF7D0418)),
-              ),
-            ),
-        ],
-      ),
-      floatingActionButton: _canManage
-          ? FloatingActionButton(
-              onPressed: _openCreate,
-              backgroundColor: const Color(0xFF7D0418),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Icon(
-                Icons.add_rounded,
-                color: Colors.white,
-                size: 28,
-              ),
-            )
-          : null,
     );
   }
 
-  Widget _buildBody() {
+  List<Widget> _buildBody(NexusPalette p) {
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(color: Color(0xFF7D0418)),
-      );
+      return const [SizedBox(height: 80), NexusLoader()];
     }
 
     if (_errorMessage != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Color(0xFF556066)),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: _load,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF7D0418),
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Retry'),
-              ),
-            ],
+      return [
+        RiseIn(
+          child: NexusErrorCard(
+            title: 'Could not load announcements',
+            message: _errorMessage!,
+            onRetry: _load,
           ),
         ),
-      );
+      ];
     }
 
     final pinned = _pinned;
     final recent = _recent;
+    final pinInk = p.isDark ? const Color(0xFFF7B6C4) : p.primary;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      children: [
-        const Row(
+    return [
+      RiseIn(
+        delay: const Duration(milliseconds: 60),
+        child: Row(
           children: [
-            Expanded(
-              child: Text(
-                'Pinned',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF1A1C1E),
-                ),
-              ),
-            ),
-            Icon(
-              Icons.push_pin_rounded,
-              color: Color(0xFFE0BFBD),
-              size: 20,
-            ),
+            Icon(Icons.push_pin_rounded, size: 16, color: pinInk),
+            const SizedBox(width: 6),
+            NexusOverLabel('Pinned', color: pinInk),
           ],
         ),
-        const SizedBox(height: 12),
-        if (pinned != null)
-          AnnouncementCard(
+      ),
+      const SizedBox(height: 10),
+      if (pinned != null)
+        RiseIn(
+          delay: const Duration(milliseconds: 100),
+          child: AnnouncementCard(
             announcement: pinned,
             pinnedStyle: true,
             canEdit: _canEdit(pinned),
@@ -639,90 +614,66 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             onDelete: () => _delete(pinned),
             onComments: () => _openComments(pinned),
             onOpenAttachment: _openAsset,
-          )
-        else
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: Text(
-              'No pinned announcement',
-              style: TextStyle(color: Color(0xFF838786), fontSize: 13),
-            ),
           ),
-        const SizedBox(height: 22),
-        const Text(
-          'Recent Announcements',
+        )
+      else
+        GlassSurface(
+          radius: 22,
+          padding: const EdgeInsets.all(16),
+          child: Text('No pinned announcement', style: NexusText.small(p)),
+        ),
+      const SizedBox(height: 22),
+      RiseIn(
+        delay: const Duration(milliseconds: 140),
+        child: Text(
+          'Recent announcements',
           style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: Color(0xFF1A1C1E),
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: p.ink,
           ),
         ),
-        const SizedBox(height: 8),
-        if (recent.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(
-              child: Text(
-                'No announcements yet',
-                style: TextStyle(color: Color(0xFF556066)),
-              ),
-            ),
-          )
-        else
-          ...[
-            for (final item in recent) ...[
-              AnnouncementCard(
-                announcement: item,
+      ),
+      const SizedBox(height: 10),
+      if (recent.isEmpty)
+        const NexusEmptyCard(
+          icon: Icons.campaign_outlined,
+          tone: NexusTone.blue,
+          title: 'No announcements yet',
+          text: 'Updates from your instructors will appear here.',
+        )
+      else
+        for (var i = 0; i < recent.length; i++)
+          Padding(
+            key: ValueKey('announcement-${recent[i].id}'),
+            padding: const EdgeInsets.only(bottom: 10),
+            child: RiseIn(
+              delay: Duration(milliseconds: (200 + i * 70).clamp(0, 600)),
+              offsetY: 12,
+              child: AnnouncementCard(
+                announcement: recent[i],
                 pinnedStyle: false,
-                canEdit: _canEdit(item),
-                canDelete: _canDelete(item),
-                canPin: _canPin(item),
-                authorName: _authorName(item),
-                onEdit: () => _openEdit(item),
-                onPin: () => _pin(item),
-                onDelete: () => _delete(item),
-                onComments: () => _openComments(item),
+                canEdit: _canEdit(recent[i]),
+                canDelete: _canDelete(recent[i]),
+                canPin: _canPin(recent[i]),
+                authorName: _authorName(recent[i]),
+                onEdit: () => _openEdit(recent[i]),
+                onPin: () => _pin(recent[i]),
+                onDelete: () => _delete(recent[i]),
+                onComments: () => _openComments(recent[i]),
                 onOpenAttachment: _openAsset,
-              ),
-              const SizedBox(height: 12),
-            ],
-          ],
-        if (_hasMore) ...[
-          const SizedBox(height: 8),
-          Center(
-            child: Material(
-              color: const Color(0xFFD8E4EB),
-              borderRadius: BorderRadius.circular(24),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(24),
-                onTap: _isLoadingMore ? null : _loadMore,
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
-                  child: _isLoadingMore
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Color(0xFF556066),
-                          ),
-                        )
-                      : const Text(
-                          'Load More',
-                          style: TextStyle(
-                            color: Color(0xFF556066),
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13,
-                          ),
-                        ),
-                ),
               ),
             ),
           ),
-        ],
+      if (_hasMore) ...[
+        const SizedBox(height: 4),
+        NexusGlassButton(
+          label: 'Load more',
+          loading: _isLoadingMore,
+          onPressed: _isLoadingMore ? null : _loadMore,
+        ),
       ],
-    );
+    ];
   }
 }
 
@@ -731,97 +682,7 @@ Future<bool?> _showDeleteConfirmDialog(
   required String title,
   required String body,
 }) {
-  return showDialog<bool>(
-    context: context,
-    barrierColor: Colors.black.withValues(alpha: 0.5),
-    builder: (context) {
-      return Dialog(
-        backgroundColor: Colors.white,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 32),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFFDAD6),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.delete_forever_rounded,
-                  color: Color(0xFF93000A),
-                  size: 24,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF1A1C1E),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                body,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF556066),
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF1A1C1E),
-                        side: const BorderSide(color: Color(0xFFDDDCE0)),
-                        shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: const Text(
-                        'Cancel',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFBA1A1A),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: const Text(
-                        'Delete',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
+  return showNexusDeleteDialog(context, title: title, message: body);
 }
 
 class AnnouncementCard extends StatelessWidget {
@@ -852,40 +713,225 @@ class AnnouncementCard extends StatelessWidget {
     required this.onOpenAttachment,
   });
 
+  Widget? _menu(NexusPalette p) {
+    if (!(canEdit || canDelete || canPin)) return null;
+    final menu = NexusMenuButton<_AnnouncementMenu>(
+      tooltip: 'More actions',
+      iconColor: pinnedStyle ? Colors.white : null,
+      items: [
+        if (canEdit)
+          const NexusMenuItem(
+            value: _AnnouncementMenu.edit,
+            icon: Icons.edit_outlined,
+            label: 'Edit',
+          ),
+        // No Unpin: the backend has no unpin endpoint.
+        if (canPin)
+          const NexusMenuItem(
+            value: _AnnouncementMenu.pin,
+            icon: Icons.push_pin_outlined,
+            label: 'Pin',
+          ),
+        if (canDelete)
+          const NexusMenuItem(
+            value: _AnnouncementMenu.delete,
+            icon: Icons.delete_outline_rounded,
+            label: 'Delete',
+            danger: true,
+          ),
+      ],
+      onSelected: (value) {
+        switch (value) {
+          case _AnnouncementMenu.edit:
+            onEdit();
+          case _AnnouncementMenu.pin:
+            onPin();
+          case _AnnouncementMenu.delete:
+            onDelete();
+        }
+      },
+    );
+    return menu;
+  }
+
+  Widget _materials(NexusPalette p) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final material in announcement.materials)
+          GestureDetector(
+            onTap: material.assetId.trim().isEmpty
+                ? null
+                : () => onOpenAttachment(material),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220),
+              child: NexusToneChip(
+                label: material.fileName.trim().isEmpty
+                    ? 'File'
+                    : material.fileName,
+                tone: pinnedStyle ? NexusTone.hero : NexusTone.neutral,
+                icon: Icons.attach_file_rounded,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final onMaroon = pinnedStyle;
-    final titleColor = onMaroon ? Colors.white : const Color(0xFF1A1C1E);
-    final metaColor =
-        onMaroon ? Colors.white.withValues(alpha: 0.85) : const Color(0xFF6B7280);
-    final bodyColor =
-        onMaroon ? Colors.white : const Color(0xFF1A1C1E);
+    final p = NexusScope.of(context);
+    final name = authorName.trim().isEmpty ? 'Staff' : authorName.trim();
+    final count = announcement.commentsCount;
+    final countText = count > 0
+        ? '$count ${count == 1 ? 'comment' : 'comments'}'
+        : 'No comments yet';
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 6, 14),
-      decoration: BoxDecoration(
-        color: onMaroon ? const Color(0xFFB42335) : const Color(0xFFF3F4F6),
-        borderRadius: BorderRadius.circular(20),
-      ),
+    if (pinnedStyle) {
+      return NexusHeroCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF6DCDF),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    nexusInitials(name),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF5C0F1D),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      if (announcement.createdAt != null)
+                        Text(
+                          _formatDateTime(announcement.createdAt!),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: nexusOnHero,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const NexusToneChip(
+                  label: 'Pinned',
+                  tone: NexusTone.hero,
+                  icon: Icons.push_pin_rounded,
+                ),
+                if (_menu(p) != null) _menu(p)!,
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              announcement.title,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              announcement.content,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                height: 1.5,
+                color: nexusOnHero,
+              ),
+            ),
+            if (announcement.materials.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _materials(p),
+            ],
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.only(top: 4),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: Colors.white.withValues(alpha: .18)),
+                ),
+              ),
+              child: InkWell(
+                onTap: onComments,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 16,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        countText,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const Spacer(),
+                      const Text(
+                        'Add comment',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFF6DCDF),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final menu = _menu(p);
+    return GlassSurface(
+      radius: 24,
+      padding: const EdgeInsets.fromLTRB(16, 16, 10, 14),
+      interactive: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircleAvatar(
-                radius: 20,
-                backgroundColor: onMaroon
-                    ? Colors.white.withValues(alpha: 0.22)
-                    : const Color(0xFFD8E4EB),
-                child: Text(
-                  _initials(authorName),
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: onMaroon ? Colors.white : const Color(0xFF1A1C1E),
-                  ),
-                ),
+              NexusPersonAvatar(
+                initials: nexusInitials(name),
+                tone: nexusToneFor(announcement.createdBy.isEmpty
+                    ? name
+                    : announcement.createdBy),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -893,214 +939,74 @@ class AnnouncementCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      announcement.title,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        height: 1.3,
-                        color: titleColor,
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: NexusText.strong(p),
+                    ),
+                    if (announcement.createdAt != null)
+                      Text(
+                        _formatDateTime(announcement.createdAt!),
+                        style: NexusText.cap(p),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _metaLine(announcement),
-                      style: TextStyle(fontSize: 13, color: metaColor),
-                    ),
                   ],
                 ),
               ),
-              if (canEdit || canDelete || canPin)
-                PopupMenuButton<_AnnouncementMenu>(
-                  tooltip: 'More',
-                  padding: EdgeInsets.zero,
-                  offset: const Offset(0, 40),
-                  color: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  icon: Icon(
-                    Icons.more_vert,
-                    color: onMaroon ? Colors.white : const Color(0xFF1A1C1E),
-                  ),
-                  onSelected: (value) {
-                    switch (value) {
-                      case _AnnouncementMenu.edit:
-                        onEdit();
-                      case _AnnouncementMenu.pin:
-                        onPin();
-                      case _AnnouncementMenu.delete:
-                        onDelete();
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    if (canEdit)
-                      const PopupMenuItem(
-                        value: _AnnouncementMenu.edit,
-                        child: Row(
-                          children: [
-                            Icon(Icons.edit_outlined, size: 20),
-                            SizedBox(width: 12),
-                            Text('Edit'),
-                          ],
-                        ),
-                      ),
-                    // No Unpin: the backend has no unpin endpoint.
-                    if (canPin)
-                      const PopupMenuItem(
-                        value: _AnnouncementMenu.pin,
-                        child: Row(
-                          children: [
-                            Icon(Icons.push_pin_outlined, size: 20),
-                            SizedBox(width: 12),
-                            Text('Pin'),
-                          ],
-                        ),
-                      ),
-                    if (canDelete)
-                      const PopupMenuItem(
-                        value: _AnnouncementMenu.delete,
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.delete_outline,
-                              size: 20,
-                              color: Color(0xFFB42335),
-                            ),
-                            SizedBox(width: 12),
-                            Text(
-                              'Delete',
-                              style: TextStyle(color: Color(0xFFB42335)),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
+              if (menu != null) menu,
             ],
           ),
           const SizedBox(height: 10),
           Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: Text(
-              announcement.content,
-              style: TextStyle(
-                fontSize: 16,
-                height: 1.5,
-                fontWeight: FontWeight.w400,
-                color: bodyColor,
-              ),
-            ),
-          ),
-          if (announcement.materials.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final material in announcement.materials)
-                    GestureDetector(
-                      onTap: material.assetId.trim().isEmpty
-                          ? null
-                          : () => onOpenAttachment(material),
-                      child: Container(
-                        constraints: const BoxConstraints(maxWidth: 220),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: onMaroon
-                              ? Colors.white.withValues(alpha: 0.18)
-                              : const Color(0xFFE5E7EB),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.attach_file_rounded,
-                              size: 14,
-                              color: onMaroon
-                                  ? Colors.white
-                                  : const Color(0xFF4B5563),
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                material.fileName.trim().isEmpty
-                                    ? 'File'
-                                    : material.fileName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: onMaroon
-                                      ? Colors.white
-                                      : const Color(0xFF4B5563),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+            padding: const EdgeInsets.only(right: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(announcement.title, style: NexusText.title(p)),
+                const SizedBox(height: 6),
+                Text(
+                  announcement.content,
+                  style: NexusText.body(p).copyWith(fontSize: 13),
+                ),
+                if (announcement.materials.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _materials(p),
                 ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: GestureDetector(
-              onTap: onComments,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.chat_bubble_outline_rounded,
-                    size: 16,
-                    color: onMaroon
-                        ? Colors.white.withValues(alpha: 0.9)
-                        : const Color(0xFF6B7280),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    announcement.commentsCount > 0
-                        ? '${announcement.commentsCount} Comments'
-                        : 'Add Comment',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: onMaroon
-                          ? Colors.white.withValues(alpha: 0.9)
-                          : const Color(0xFF6B7280),
+                const SizedBox(height: 10),
+                InkWell(
+                  onTap: onComments,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          size: 16,
+                          color: p.ink3,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(countText, style: NexusText.cap(p)),
+                        const Spacer(),
+                        Text(
+                          'Add comment',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: p.isDark
+                                ? const Color(0xFFF08AA0)
+                                : p.primary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
-  }
-
-  String _initials(String name) {
-    final text = name.trim();
-    if (text.isEmpty) return 'S';
-    final parts = text.split(RegExp(r'\s+'));
-    if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return text.substring(0, text.length >= 2 ? 2 : 1).toUpperCase();
-  }
-
-  String _metaLine(AnnouncementModel item) {
-    final date = item.createdAt == null ? '' : _formatDateTime(item.createdAt!);
-    final author = authorName.trim().isEmpty ? 'Staff' : authorName.trim();
-    if (date.isEmpty) return author;
-    return '$author • $date';
   }
 
   String _formatDateTime(DateTime date) {
@@ -1134,6 +1040,7 @@ class _CommentsSheet extends StatefulWidget {
   final String? currentUserId;
   final bool canManage;
   final void Function(int count) onCount;
+  final String authorName;
 
   const _CommentsSheet({
     required this.service,
@@ -1141,6 +1048,7 @@ class _CommentsSheet extends StatefulWidget {
     required this.onCount,
     this.currentUserId,
     this.canManage = false,
+    this.authorName = '',
   });
 
   @override
@@ -1286,8 +1194,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+      showNexusSnack(context, e.message, error: true);
     } catch (_) {
       if (!mounted) return;
       setState(() => _sending = false);
@@ -1337,8 +1244,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+      showNexusSnack(context, e.message, error: true);
     } catch (_) {
       if (!mounted) return;
       setState(() => _sending = false);
@@ -1365,8 +1271,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       widget.onCount(_comments.length);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+      showNexusSnack(context, e.message, error: true);
     }
   }
 
@@ -1405,272 +1310,188 @@ class _CommentsSheetState extends State<_CommentsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.of(context).viewInsets.bottom;
     final visible = _visibleComments;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottom),
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.75,
-        child: Column(
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: const Color(0xFFD1D5DB),
-                borderRadius: BorderRadius.circular(4),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Comments (${visible.length})',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF1A1C1E),
-                      ),
-                    ),
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            final a = widget.announcement;
+            final List<Widget> list;
+            if (_loading) {
+              list = const [SizedBox(height: 60), NexusLoader()];
+            } else if (_error != null) {
+              list = [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: NexusText.body(p),
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, color: Color(0xFF1A1C1E)),
+                ),
+              ];
+            } else if (visible.isEmpty) {
+              list = [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Column(
+                    children: [
+                      Text('No comments yet', style: NexusText.title(p)),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Be the first to start the conversation.',
+                        textAlign: TextAlign.center,
+                        style: NexusText.small(p),
+                      ),
+                    ],
+                  ),
+                ),
+              ];
+            } else {
+              list = [
+                for (var i = 0; i < visible.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 14),
+                  RiseIn(
+                    key: ValueKey('comment-${visible[i].id}'),
+                    delay: Duration(milliseconds: (i * 40).clamp(0, 280)),
+                    offsetY: 10,
+                    child: _buildCommentRow(visible[i]),
                   ),
                 ],
-              ),
-            ),
-            const Divider(height: 1, color: Color(0xFFE9E8EB)),
-            Expanded(
-              child: _loading
-                  ? const Center(
-                      child: CircularProgressIndicator(color: Color(0xFF7D0418)),
-                    )
-                  : _error != null
-                      ? Center(child: Text(_error!))
-                      : visible.isEmpty
-                          ? const Center(
-                              child: Text(
-                                'No comments yet',
-                                style: TextStyle(color: Color(0xFF6B7280)),
+              ];
+            }
+
+            final meta = [
+              if (_authorLabel.isNotEmpty) _authorLabel,
+              if (a.createdAt != null) _formatClock(a.createdAt!),
+            ].join(' • ');
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                  child: NexusTopRow(
+                    title: 'Comments (${visible.length})',
+                    onBack: () => Navigator.pop(context),
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                    children: [
+                      GlassSurface(
+                        radius: 22,
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (a.isPinned) ...[
+                              const NexusToneChip(
+                                label: 'Pinned',
+                                tone: NexusTone.maroon,
+                                icon: Icons.push_pin_rounded,
                               ),
-                            )
-                          : ListView.builder(
-                              padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                              itemCount: visible.length,
-                              itemBuilder: (context, index) {
-                                return _buildCommentRow(visible[index]);
-                              },
-                            ),
-            ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: Color(0xFFE9E8EB))),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      minLines: 1,
-                      maxLines: 3,
-                      decoration: InputDecoration(
-                        hintText: 'Add a comment',
-                        filled: true,
-                        fillColor: const Color(0xFFF3F4F6),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
+                              const SizedBox(height: 6),
+                            ],
+                            Text(a.title, style: NexusText.title(p)),
+                            if (meta.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(meta, style: NexusText.cap(p)),
+                            ],
+                          ],
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 14),
+                      ...list,
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    onPressed: _sending ? null : _send,
-                    style: IconButton.styleFrom(
-                      backgroundColor: const Color(0xFF7D0418),
-                      foregroundColor: Colors.white,
-                    ),
-                    icon: const Icon(Icons.send_rounded, size: 20),
+                ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    4,
+                    12,
+                    12,
                   ),
-                ],
-              ),
-            ),
-          ],
+                  child: NexusComposer(
+                    controller: _controller,
+                    hintText: 'Add a comment',
+                    floating: true,
+                    sending: _sending && _editingId == null,
+                    onSend: _sending ? null : _send,
+                    onSubmitted: (_) => _send(),
+                  ),
+                ),
+              ],
+            );
+          }),
         ),
       ),
     );
   }
 
+  /// "Dr. Hany Fawzy" line under the announcement title (best effort).
+  String get _authorLabel => widget.authorName.trim();
+
   Widget _buildCommentRow(AnnouncementComment comment) {
     final editing = _editingId == comment.id;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(
-            radius: 16,
-            backgroundColor: const Color(0xFFD8E4EB),
-            backgroundImage: _photos[comment.userId.trim()] != null
-                ? MemoryImage(_photos[comment.userId.trim()]!)
-                : null,
-            child: _photos[comment.userId.trim()] == null
-                ? const Icon(
-                    Icons.person_rounded,
-                    color: Color(0xFF556066),
-                    size: 16,
-                  )
-                : null,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
-              decoration: const BoxDecoration(
-                color: Color(0xFFF4F3F6),
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(16),
-                  topRight: Radius.circular(16),
-                  bottomRight: Radius.circular(16),
+    final name = _nameFor(comment);
+    final photo = _photos[comment.userId.trim()];
+    final mine = _isMine(comment);
+
+    return NexusCommentBubble(
+      initials: nexusInitials(name),
+      tone: mine ? NexusTone.maroon : nexusToneFor(comment.userId),
+      avatar: photo != null
+          ? NexusPersonAvatar(
+              initials: '',
+              tone: NexusTone.neutral,
+              image: Image.memory(photo, fit: BoxFit.cover),
+            )
+          : null,
+      name: name,
+      time: _commentTime(comment),
+      mine: mine,
+      highlighted: editing,
+      onEdit: !editing && _canEdit(comment) ? () => _startEdit(comment) : null,
+      onDelete: !editing && _canDelete(comment)
+          ? () => _deleteComment(comment)
+          : null,
+      child: editing
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                NexusArea(
+                  controller: _editController,
+                  minLines: 1,
+                  maxLines: 4,
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _nameFor(comment),
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            height: 1.2,
-                            color: Color(0xFF1A1C1E),
-                          ),
-                        ),
-                      ),
-                      Text(
-                        _commentTime(comment),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          height: 1.2,
-                          color: Color(0xFF838786),
-                        ),
-                      ),
-                      if (_canEdit(comment) || _canDelete(comment))
-                        SizedBox(
-                          width: 28,
-                          height: 28,
-                          child: PopupMenuButton<String>(
-                            padding: EdgeInsets.zero,
-                            splashRadius: 16,
-                            constraints: const BoxConstraints(
-                              minWidth: 28,
-                              minHeight: 28,
-                            ),
-                            iconSize: 18,
-                            icon: const Icon(
-                              Icons.more_vert,
-                              size: 18,
-                              color: Color(0xFF556066),
-                            ),
-                            onSelected: (value) {
-                              if (value == 'edit') {
-                                _startEdit(comment);
-                              } else if (value == 'delete') {
-                                _deleteComment(comment);
-                              }
-                            },
-                            itemBuilder: (context) => [
-                              if (_canEdit(comment))
-                                const PopupMenuItem(
-                                  value: 'edit',
-                                  child: Text('Edit'),
-                                ),
-                              if (_canDelete(comment))
-                                const PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text(
-                                    'Delete',
-                                    style: TextStyle(color: Color(0xFFB42335)),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  if (editing)
-                    Column(
-                      children: [
-                        TextField(
-                          controller: _editController,
-                          minLines: 1,
-                          maxLines: 4,
-                          autofocus: true,
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: Colors.white,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                            contentPadding: const EdgeInsets.all(10),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            TextButton(
-                              onPressed: _cancelEdit,
-                              child: const Text('Cancel'),
-                            ),
-                            const SizedBox(width: 8),
-                            ElevatedButton(
-                              onPressed:
-                                  _sending ? null : () => _saveEdit(comment),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF7D0418),
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                              ),
-                              child: const Text('Save'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    )
-                  else
-                    Text(
-                      comment.content,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        color: Color(0xFF1A1C1E),
-                        height: 1.35,
-                      ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    NexusButton(
+                      label: 'Cancel',
+                      tone: NexusButtonTone.soft,
+                      compact: true,
+                      onPressed: _cancelEdit,
                     ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+                    const SizedBox(width: 8),
+                    NexusButton(
+                      label: 'Save',
+                      compact: true,
+                      loading: _sending,
+                      onPressed: _sending ? null : () => _saveEdit(comment),
+                    ),
+                  ],
+                ),
+              ],
+            )
+          : Text(comment.content),
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'nexus_ui/nexus_ui.dart';
 import 'swipe_to_reply.dart';
 
 class ConversationMessageBubble extends StatelessWidget {
@@ -47,6 +48,15 @@ class ConversationMessageBubble extends StatelessWidget {
   /// through the documented conversation download flow/cache.
   final Uint8List? inlineImageBytes;
 
+  /// Chat theme gradient for MY bubbles (light → deep). Null = maroon.
+  final List<Color>? themeColors;
+
+  /// Voice playback speed shown on the playing voice note (1.0, 1.5, 2.0).
+  final double voiceSpeed;
+
+  /// Cycles the playback speed of the playing voice note.
+  final VoidCallback? onVoiceSpeed;
+
   const ConversationMessageBubble({
     super.key,
     required this.message,
@@ -70,16 +80,20 @@ class ConversationMessageBubble extends StatelessWidget {
     this.hideAvatar = false,
     this.isGroup = false,
     this.inlineImageBytes,
+    this.themeColors,
+    this.voiceSpeed = 1.0,
+    this.onVoiceSpeed,
   });
 
   @override
   Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
     final isMe = message.isMe;
     final screenWidth = MediaQuery.of(context).size.width;
 
     final maxBubbleWidth = screenWidth >= 900
         ? (isMe ? 560.0 : screenWidth * 0.78)
-        : screenWidth * 0.70;
+        : screenWidth * 0.74;
 
     return SwipeToReply(
       enabled: !(message.isDeleted || message.kind == ChatMessageKind.deleted),
@@ -92,10 +106,15 @@ class ConversationMessageBubble extends StatelessWidget {
             isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
         children: [
           if (!isMe) ...[
-            _MessageAvatar(
-              path: message.senderAvatar,
-              photo: photo,
-              hidePhoto: hideAvatar,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 18),
+              child: _MessageAvatar(
+                path: message.senderAvatar,
+                photo: photo,
+                hidePhoto: hideAvatar,
+                name: message.senderName,
+                seed: message.senderId,
+              ),
             ),
             const SizedBox(width: 8),
           ],
@@ -107,8 +126,10 @@ class ConversationMessageBubble extends StatelessWidget {
                     isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _SenderMetaLine(message: message),
-                  const SizedBox(height: 4),
+                  if (!isMe) ...[
+                    _SenderMetaLine(message: message),
+                    const SizedBox(height: 4),
+                  ],
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onDoubleTap: message.isDeleted ? null : onDoubleTap,
@@ -116,27 +137,20 @@ class ConversationMessageBubble extends StatelessWidget {
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       padding: EdgeInsets.symmetric(
-                        horizontal: message.isDeleted ? 8 : 12,
-                        vertical: message.isDeleted ? 6 : 8,
+                        horizontal: _isDeletedMessage ? 12 : 14,
+                        vertical: _isDeletedMessage ? 7 : 10,
                       ),
-                      decoration: BoxDecoration(
-                        color: _bubbleColor,
-                        borderRadius: _bubbleRadius,
-                        border: Border.all(
-                          color: isHighlighted
-                              ? kChatAccentColor
-                              : Colors.transparent,
-                          width: isHighlighted ? 1.6 : 0,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.035),
-                            blurRadius: 7,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
+                      decoration: _bubbleDecoration(p),
                       child: _buildBubbleContent(context),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: _BubbleFooter(
+                      message: message,
+                      readReceiptsEnabled: readReceiptsEnabled,
+                      isGroup: isGroup,
                     ),
                   ),
                   if (message.status == ChatMessageStatus.failed) ...[
@@ -151,17 +165,87 @@ class ConversationMessageBubble extends StatelessWidget {
               ),
             ),
           ),
-          if (isMe) ...[
-            const SizedBox(width: 8),
-            _MessageAvatar(
-              path: message.senderAvatar,
-              photo: photo,
-              hidePhoto: hideAvatar,
-            ),
-          ],
         ],
       ),
       ),
+    );
+  }
+
+  bool get _isDeletedMessage =>
+      message.isDeleted || message.kind == ChatMessageKind.deleted;
+
+  /// Glass bubble for others, maroon glass for mine (design `.b-them` /
+  /// `.b-me`), a soft pill for deleted messages.
+  BoxDecoration _bubbleDecoration(NexusPalette p) {
+    final highlightBorder = isHighlighted
+        ? Border.all(color: p.focusBorder, width: 2)
+        : null;
+
+    if (_isDeletedMessage) {
+      return BoxDecoration(
+        color: p.isDark
+            ? Colors.white.withValues(alpha: .06)
+            : Colors.white.withValues(alpha: .55),
+        borderRadius: BorderRadius.circular(999),
+        border: highlightBorder,
+      );
+    }
+
+    if (message.isMe) {
+      final failed = message.isFailed;
+      return BoxDecoration(
+        borderRadius: _bubbleRadius,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: themeColors != null
+              ? [
+                  themeColors![1].withValues(alpha: failed ? .6 : .94),
+                  themeColors!.last.withValues(alpha: failed ? .6 : .94),
+                ]
+              : p.isDark
+              ? [
+                  const Color(0xFFCF4561).withValues(alpha: failed ? .55 : .88),
+                  const Color(0xFFB8304A).withValues(alpha: failed ? .55 : .88),
+                ]
+              : [
+                  const Color(0xFFA3283D).withValues(alpha: failed ? .6 : .92),
+                  const Color(0xFF7A1426).withValues(alpha: failed ? .6 : .92),
+                ],
+        ),
+        border: highlightBorder ??
+            Border.all(color: Colors.white.withValues(alpha: .25)),
+        boxShadow: [
+          BoxShadow(
+            color: (themeColors?.last ?? const Color(0xFF7A1426))
+                .withValues(alpha: .22),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      );
+    }
+
+    return BoxDecoration(
+      borderRadius: _bubbleRadius,
+      color: p.isDark
+          ? Colors.white.withValues(alpha: .08)
+          : Colors.white.withValues(alpha: .72),
+      border: highlightBorder ??
+          Border.all(
+            color: p.isDark
+                ? Colors.white.withValues(alpha: .12)
+                : Colors.white.withValues(alpha: .85),
+          ),
+      boxShadow: [
+        BoxShadow(
+          color: p.isDark
+              ? Colors.black.withValues(alpha: .25)
+              : const Color(0xFF7A1426).withValues(alpha: .06),
+          blurRadius: 18,
+          offset: const Offset(0, 8),
+        ),
+      ],
     );
   }
 
@@ -239,8 +323,15 @@ class ConversationMessageBubble extends StatelessWidget {
             margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
+              color: NexusScope.of(context).isDark
+                  ? const Color(0xF21C1018)
+                  : Colors.white.withValues(alpha: .96),
+              borderRadius: BorderRadius.circular(26),
+              border: Border.all(
+                color: NexusScope.of(context).isDark
+                    ? Colors.white.withValues(alpha: .1)
+                    : Colors.white,
+              ),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.12),
@@ -253,7 +344,10 @@ class ConversationMessageBubble extends StatelessWidget {
             // decorated Container, Flutter flags the tiles as invisible-splash.
             child: Material(
               type: MaterialType.transparency,
-              child: Column(
+              child: ListTileTheme(
+                textColor: NexusScope.of(context).ink,
+                iconColor: NexusScope.of(context).ink2,
+                child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
@@ -329,6 +423,7 @@ class ConversationMessageBubble extends StatelessWidget {
                 ),
               ],
             ),
+              ),
             ),
           ),
         );
@@ -352,8 +447,15 @@ class ConversationMessageBubble extends StatelessWidget {
             margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
+              color: NexusScope.of(context).isDark
+                  ? const Color(0xF21C1018)
+                  : Colors.white.withValues(alpha: .96),
+              borderRadius: BorderRadius.circular(26),
+              border: Border.all(
+                color: NexusScope.of(context).isDark
+                    ? Colors.white.withValues(alpha: .1)
+                    : Colors.white,
+              ),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.12),
@@ -364,7 +466,10 @@ class ConversationMessageBubble extends StatelessWidget {
             ),
             child: Material(
               type: MaterialType.transparency,
-              child: Column(
+              child: ListTileTheme(
+                textColor: NexusScope.of(context).ink,
+                iconColor: NexusScope.of(context).ink2,
+                child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Padding(
@@ -439,6 +544,7 @@ class ConversationMessageBubble extends StatelessWidget {
                 ),
               ],
             ),
+              ),
             ),
           ),
         );
@@ -446,30 +552,14 @@ class ConversationMessageBubble extends StatelessWidget {
     );
   }
 
-  Color get _bubbleColor {
-    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-      return const Color(0xFFE7E7EA);
-    }
-
-    if (message.isFailed) {
-      return const Color(0xFFE6E6E8);
-    }
-
-    if (message.isMe) {
-      return const Color(0xFFD8E8EF);
-    }
-
-    return const Color(0xFFF0F0F2);
-  }
-
   BorderRadius get _bubbleRadius {
     final isMe = message.isMe;
 
     return BorderRadius.only(
-      topLeft: const Radius.circular(16),
-      topRight: const Radius.circular(16),
-      bottomLeft: Radius.circular(isMe ? 16 : 5),
-      bottomRight: Radius.circular(isMe ? 5 : 16),
+      topLeft: const Radius.circular(20),
+      topRight: const Radius.circular(20),
+      bottomLeft: Radius.circular(isMe ? 20 : 6),
+      bottomRight: Radius.circular(isMe ? 6 : 20),
     );
   }
 
@@ -478,14 +568,6 @@ class ConversationMessageBubble extends StatelessWidget {
 
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       children.add(const _DeletedMessageContent());
-      children.add(const SizedBox(height: 5));
-      children.add(
-        _BubbleFooter(
-          message: message,
-          readReceiptsEnabled: readReceiptsEnabled,
-          isGroup: isGroup,
-        ),
-      );
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -519,6 +601,8 @@ class ConversationMessageBubble extends StatelessWidget {
           onTap: onPlayVoice == null ? null : () => onPlayVoice!.call(message),
           positionNotifier: voicePositionNotifier,
           onSeek: onSeekVoice,
+          speed: voiceSpeed,
+          onSpeed: onVoiceSpeed,
         ),
       );
     } else if (attachment != null && _isImageAttachment(attachment)) {
@@ -555,11 +639,11 @@ class ConversationMessageBubble extends StatelessWidget {
           _HighlightedMessageText(
             text: text,
             searchQuery: searchQuery,
-            style: const TextStyle(
-              color: Color(0xFF384047),
-              fontSize: 13.2,
-              height: 1.34,
-              fontWeight: FontWeight.w400,
+            style: TextStyle(
+              color: message.isMe ? Colors.white : NexusScope.of(context).ink,
+              fontSize: 14,
+              height: 1.45,
+              fontWeight: FontWeight.w500,
             ),
           ),
         );
@@ -579,15 +663,6 @@ class ConversationMessageBubble extends StatelessWidget {
       }
     }
 
-    children.add(const SizedBox(height: 5));
-    children.add(
-      _BubbleFooter(
-        message: message,
-        readReceiptsEnabled: readReceiptsEnabled,
-        isGroup: isGroup,
-      ),
-    );
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -600,14 +675,18 @@ class _MessageAvatar extends StatelessWidget {
   final String path;
   final Uint8List? photo;
   final bool hidePhoto;
+  final String name;
+  final String seed;
 
   const _MessageAvatar({
     required this.path,
     this.photo,
     this.hidePhoto = false,
+    this.name = '',
+    this.seed = '',
   });
 
-  static const double _size = 30;
+  static const double _size = 28;
 
   @override
   Widget build(BuildContext context) {
@@ -643,19 +722,10 @@ class _MessageAvatar extends StatelessWidget {
   }
 
   Widget _fallback() {
-    return Container(
-      width: _size,
-      height: _size,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: Color(0xFFD8E4EB),
-        shape: BoxShape.circle,
-      ),
-      child: const Icon(
-        Icons.person_rounded,
-        color: kChatAccentColor,
-        size: 17,
-      ),
+    return NexusPersonAvatar(
+      initials: name.trim().isEmpty ? '?' : nexusInitials(name),
+      tone: nexusToneFor(seed.isEmpty ? name : seed),
+      size: _size,
     );
   }
 }
@@ -701,8 +771,10 @@ class _SenderMetaLine extends StatelessWidget {
         children: [
           TextSpan(
             text: message.senderName,
-            style: const TextStyle(
-              color: Color(0xFF111315),
+            style: TextStyle(
+              color: NexusScope.of(context).isDark
+                  ? const Color(0xFFF7B6C4)
+                  : const Color(0xFF7A1426),
               fontSize: 12,
               fontWeight: FontWeight.w800,
             ),
@@ -710,8 +782,8 @@ class _SenderMetaLine extends StatelessWidget {
           if (message.senderUsername.isNotEmpty)
             TextSpan(
               text: ' ${message.senderUsername}'.trimRight(),
-              style: const TextStyle(
-                color: Color(0xFF6C7378),
+              style: TextStyle(
+                color: NexusScope.of(context).ink3,
                 fontSize: 10.5,
                 fontWeight: FontWeight.w500,
               ),
@@ -720,6 +792,7 @@ class _SenderMetaLine extends StatelessWidget {
       ),
       textAlign: TextAlign.left,
     );
+    // (sender line is shown for other people only)
   }
 }
 
@@ -744,7 +817,8 @@ class _BubbleFooter extends StatelessWidget {
     final metaText = timeLabel;
 
     return Align(
-      alignment: Alignment.bottomRight,
+      alignment:
+          message.isMe ? Alignment.bottomRight : Alignment.bottomLeft,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -753,7 +827,7 @@ class _BubbleFooter extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: _footerTextColor,
+              color: _footerTextColor(NexusScope.of(context)),
               fontSize: 10.2,
               fontWeight: FontWeight.w600,
               height: 1,
@@ -772,12 +846,16 @@ class _BubbleFooter extends StatelessWidget {
     );
   }
 
-  Color get _footerTextColor {
+  Color _footerTextColor(NexusPalette p) {
     if (message.status == ChatMessageStatus.failed) {
       return const Color(0xFF8F2030);
     }
 
-    return const Color(0xFF667178);
+    if (message.isMe) {
+      return p.isDark ? const Color(0xFFF7B6C4) : const Color(0xFF7A1426);
+    }
+
+    return p.ink3;
   }
 }
 
@@ -930,22 +1008,19 @@ class _DeletedMessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Row(
+    final p = NexusScope.of(context);
+    return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          Icons.block_rounded,
-          color: Color(0xFF6E7376),
-          size: 17,
-        ),
-        SizedBox(width: 7),
+        Icon(Icons.block_rounded, color: p.ink3, size: 15),
+        const SizedBox(width: 6),
         Text(
           'This message was deleted',
           style: TextStyle(
-            color: Color(0xFF555B60),
-            fontSize: 13,
+            color: p.ink3,
+            fontSize: 12.5,
             fontStyle: FontStyle.italic,
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ],
@@ -973,12 +1048,12 @@ class _BubbleReplyPreview extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
       decoration: BoxDecoration(
         color: isMe
-            ? Colors.white.withValues(alpha: 0.48)
-            : Colors.white.withValues(alpha: 0.78),
+            ? Colors.white.withValues(alpha: 0.14)
+            : const Color(0xFFF6DCDF).withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(10),
-        border: const Border(
+        border: Border(
           left: BorderSide(
-            color: kChatAccentColor,
+            color: isMe ? const Color(0xFFFF7A59) : kChatAccentColor,
             width: 3,
           ),
         ),
@@ -992,8 +1067,8 @@ class _BubbleReplyPreview extends StatelessWidget {
                 : reply.senderName,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: kChatAccentColor,
+            style: TextStyle(
+              color: isMe ? Colors.white : kChatAccentColor,
               fontSize: 11.5,
               fontWeight: FontWeight.w800,
             ),
@@ -1003,8 +1078,8 @@ class _BubbleReplyPreview extends StatelessWidget {
             reply.previewText,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Color(0xFF4E5960),
+            style: TextStyle(
+              color: isMe ? const Color(0xFFF6DCDF) : const Color(0xFF4E5960),
               fontSize: 11.3,
               height: 1.22,
               fontWeight: FontWeight.w500,
@@ -1150,7 +1225,7 @@ class _ImageAttachmentContent extends StatelessWidget {
             minHeight: 120,
             maxHeight: 300,
           ),
-          color: isMe ? const Color(0xFFD0E0E8) : const Color(0xFFE6E6E9),
+          color: Colors.white.withValues(alpha: isMe ? .92 : .85),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1276,7 +1351,7 @@ class _DocumentAttachmentCard extends StatelessWidget {
         width: 220,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: isMe ? const Color(0xFFD0E0E8) : const Color(0xFFE6E6E9),
+          color: Colors.white.withValues(alpha: isMe ? .92 : .85),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
@@ -1376,8 +1451,8 @@ class _AssetInlineChip extends StatelessWidget {
         height: 30,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: const Color(0xFFE2E3E6),
-          borderRadius: BorderRadius.circular(8),
+          color: Colors.white.withValues(alpha: .85),
+          borderRadius: BorderRadius.circular(999),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1436,7 +1511,7 @@ class _AttachmentCard extends StatelessWidget {
         width: 188,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: isMe ? const Color(0xFFD0E0E8) : const Color(0xFFE6E6E9),
+          color: Colors.white.withValues(alpha: isMe ? .92 : .85),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Column(
@@ -1554,6 +1629,8 @@ class _VoiceMessageContent extends StatefulWidget {
   final VoidCallback? onTap;
   final ValueNotifier<Duration>? positionNotifier;
   final ValueChanged<Duration>? onSeek;
+  final double speed;
+  final VoidCallback? onSpeed;
 
   const _VoiceMessageContent({
     required this.message,
@@ -1562,6 +1639,8 @@ class _VoiceMessageContent extends StatefulWidget {
     required this.onTap,
     this.positionNotifier,
     this.onSeek,
+    this.speed = 1.0,
+    this.onSpeed,
   });
 
   @override
@@ -1584,6 +1663,51 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
     }
   }
 
+  /// While a voice note plays, the played part of the wave turns colourful.
+  static const List<Color> _waveColors = [
+    Color(0xFFE0466A),
+    Color(0xFFFF7A59),
+    Color(0xFFF2A93B),
+    Color(0xFF5B8DEF),
+  ];
+
+  Color _playingBarColor(int i, bool onMaroon) {
+    if (onMaroon) {
+      return i.isEven ? Colors.white : const Color(0xFFFFD6A5);
+    }
+    return _waveColors[(i ~/ 3) % _waveColors.length];
+  }
+
+  String get _speedLabel {
+    final s = widget.speed;
+    return s == s.roundToDouble() ? '${s.toInt()}x' : '${s}x';
+  }
+
+  Widget _speedChip(bool onMaroon) {
+    return GestureDetector(
+      onTap: widget.onSpeed,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        margin: const EdgeInsets.only(left: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: onMaroon
+              ? Colors.white.withValues(alpha: .22)
+              : const Color(0xFFF6DCDF),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          _speedLabel,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            color: onMaroon ? Colors.white : const Color(0xFF7A1426),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildWaveform({
     required BuildContext context,
     required double progressFraction,
@@ -1596,9 +1720,16 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
     const waveformHeight = 26.0;
     const thumbRadius = 4.25; // 8.5px diameter
     final clampedFraction = progressFraction.clamp(0.0, 1.0);
-    final activeColor = canPlay ? kChatAccentColor : const Color(0xFF9AA0A6);
-    const inactiveColor = Color(0xFFCFD8DC);
-    final thumbColor = canPlay ? kChatAccentColor : const Color(0xFF9AA0A6);
+    final onMaroon = widget.message.isMe;
+    final activeColor = canPlay
+        ? (onMaroon ? Colors.white : kChatAccentColor)
+        : const Color(0xFF9AA0A6);
+    final inactiveColor = onMaroon
+        ? Colors.white.withValues(alpha: .35)
+        : const Color(0xFFE7C3CA);
+    final thumbColor = canPlay
+        ? (onMaroon ? Colors.white : kChatAccentColor)
+        : const Color(0xFF9AA0A6);
 
     final thumbX = (clampedFraction * (waveformWidth - thumbRadius * 2)) + thumbRadius;
 
@@ -1621,7 +1752,11 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                       width: 2.5,
                       height: _barHeights[i],
                       decoration: BoxDecoration(
-                        color: isBarActive ? activeColor : inactiveColor,
+                        color: isBarActive
+                            ? (widget.isPlaying && canPlay
+                                ? _playingBarColor(i, widget.message.isMe)
+                                : activeColor)
+                            : inactiveColor,
                         borderRadius: BorderRadius.circular(1.5),
                       ),
                     );
@@ -1657,8 +1792,10 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
               child: Container(
                 width: thumbRadius * 2,
                 height: thumbRadius * 2,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFB0BEC5),
+                decoration: BoxDecoration(
+                  color: onMaroon
+                      ? Colors.white.withValues(alpha: .6)
+                      : const Color(0xFFE7C3CA),
                   shape: BoxShape.circle,
                 ),
               ),
@@ -1738,8 +1875,10 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                 widget.isPlaying
                     ? Icons.pause_circle_filled
                     : Icons.play_circle_fill,
-                color: canPlay ? kChatAccentColor : const Color(0xFF9AA0A6),
-                size: 32,
+                color: canPlay
+                    ? (widget.message.isMe ? Colors.white : kChatAccentColor)
+                    : const Color(0xFF9AA0A6),
+                size: 36,
               ),
             ),
             const SizedBox(width: 4),
@@ -1767,12 +1906,16 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                       const SizedBox(width: 8),
                       Text(
                         totalDurationLabel,
-                        style: const TextStyle(
-                          color: Color(0xFF4E5960),
+                        style: TextStyle(
+                          color: widget.message.isMe
+                              ? Colors.white
+                              : NexusScope.of(context).ink,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
+                      if (widget.onSpeed != null)
+                        _speedChip(widget.message.isMe),
                     ],
                   );
                 },
@@ -1794,7 +1937,9 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                     totalDurationLabel,
                     style: TextStyle(
                       color: canPlay
-                          ? const Color(0xFF4E5960)
+                          ? (widget.message.isMe
+                              ? Colors.white
+                              : NexusScope.of(context).ink)
                           : const Color(0xFF9AA0A6),
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -1954,9 +2099,13 @@ List<InlineSpan> _buildMessageSpans({
       TextSpan(
         text: match.url,
         style: baseStyle.copyWith(
-          color: kChatAccentColor,
+          color: baseStyle.color == Colors.white
+              ? Colors.white
+              : kChatAccentColor,
           decoration: TextDecoration.underline,
-          decorationColor: kChatAccentColor,
+          decorationColor: baseStyle.color == Colors.white
+              ? Colors.white
+              : kChatAccentColor,
           fontWeight: FontWeight.w600,
         ),
         recognizer: recognizer,

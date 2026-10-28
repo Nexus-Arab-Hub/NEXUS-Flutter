@@ -1,13 +1,16 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
+import '../widgets/classroom_theme.dart';
+import '../widgets/detailed_workspace_card.dart';
 import '../widgets/edit_workspace_sheet.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 import 'announcements_screen.dart';
 import 'members_screen.dart';
-import '../widgets/current_user_avatar.dart';
 import 'tasks_screen.dart';
 
 /// Result popped back to the workspace list.
@@ -29,8 +32,8 @@ class WorkspaceOverviewResult {
 ///   MODERATOR  — admin promoted them
 ///   MEMBER     — joined with the 8-character code
 ///
-/// Role comes from GET /workspaces/{id}/role (no more preview needed —
-/// the long-press role preview stays as a dev aid).
+/// Role comes from GET /workspaces/{id}/role — every user sees the page for
+/// their own role (admin / moderator / member); there is no role switcher.
 class WorkspaceOverviewScreen extends StatefulWidget {
   final WorkspaceModel workspace;
 
@@ -51,6 +54,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   bool _isRefreshing = true;
   int _staffCount = 0;
   String? _currentUserId;
+
 
   /// Only the owner may delete (backend checks owner_id, not the role).
   bool get _isOwner => _workspace.isOwnedBy(_currentUserId);
@@ -109,6 +113,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
       setState(() {
         _staffCount = staffCount;
+        // The page always follows the role the backend gives this user.
         _workspace = detailed.copyWith(
           myRole: role,
           tasks: tasks,
@@ -208,9 +213,11 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   Future<void> _openEdit() async {
     if (!_isAdmin) return;
 
-    final result = await showDialog<EditWorkspaceResult>(
+    final result = await showModalBottomSheet<EditWorkspaceResult>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.35),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.25),
       builder: (context) => EditWorkspaceSheet(workspace: _workspace),
     );
 
@@ -245,6 +252,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           ? 'Restore this workspace so members can see it again?'
           : 'Archived workspaces are hidden from the Active list. You can restore them later.',
       confirmLabel: archived ? 'Restore' : 'Archive',
+      icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
     );
     if (ok != true || !mounted) return;
 
@@ -276,6 +284,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           'This permanently deletes the workspace, members, tasks, and announcements. This cannot be undone.',
       confirmLabel: 'Delete',
       destructive: true,
+      icon: Icons.delete_outline_rounded,
     );
     if (ok != true || !mounted) return;
 
@@ -297,6 +306,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           : 'You will lose access until you join again with the invite code.',
       confirmLabel: 'Leave',
       destructive: true,
+      icon: Icons.logout_rounded,
     );
     if (ok != true || !mounted) return;
 
@@ -315,49 +325,16 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     required String body,
     required String confirmLabel,
     bool destructive = false,
+    IconData icon = Icons.warning_amber_rounded,
   }) {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(body),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              confirmLabel,
-              style: TextStyle(
-                color: destructive
-                    ? const Color(0xFFB42335)
-                    : const Color(0xFF7D0418),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
+    return showNexusConfirmDialog(
+      context,
+      title: title,
+      message: body,
+      confirmLabel: confirmLabel,
+      icon: icon,
+      danger: destructive,
     );
-  }
-
-  void _cycleRolePreview() {
-    const order = [
-      WorkspaceRole.admin,
-      WorkspaceRole.moderator,
-      WorkspaceRole.member,
-    ];
-    final next = order[(order.indexOf(_role) + 1) % order.length];
-    setState(() {
-      _workspace = _workspace.copyWith(myRole: next);
-    });
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text('Previewing as ${next.apiValue}')),
-      );
   }
 
   Future<void> _onExploreTap(_ExploreItem item) async {
@@ -369,9 +346,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       case _ExploreItem.tasks:
         await Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (context) => TasksScreen(workspace: _workspace),
-          ),
+          nexusPushRoute((context) => TasksScreen(workspace: _workspace)),
         );
         // Coming back from Tasks — re-fetch so the TO DO / COMPLETED
         // counters (and staff DRAFT/DELIVERED counters) reflect the
@@ -380,19 +355,16 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       case _ExploreItem.announcements:
         await Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (context) => AnnouncementsScreen(
-              workspaceId: _workspace.id,
-              role: _role,
-            ),
-          ),
+          nexusPushRoute((context) => AnnouncementsScreen(
+                workspaceId: _workspace.id,
+                role: _role,
+                workspaceTitle: _workspace.title,
+              )),
         );
       case _ExploreItem.members:
         final left = await Navigator.push<bool>(
           context,
-          MaterialPageRoute(
-            builder: (context) => MembersScreen(workspace: _workspace),
-          ),
+          nexusPushRoute((context) => MembersScreen(workspace: _workspace)),
         );
         if (left == true && mounted) {
           _popWith(left: true);
@@ -402,103 +374,298 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: true,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
-          onPressed: () => _popWith(),
-        ),
-        title: GestureDetector(
-          onLongPress: _cycleRolePreview,
-          child: Row(
+  // ==================== ACTIONS SHEET ====================
+
+  Future<void> _openActions() async {
+    final archived = _workspace.status == TaskStatus.archived;
+    final action = await showModalBottomSheet<_OverviewMenu>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.25),
+      builder: (sheetContext) => NexusSheetFrame(
+        child: Builder(builder: (context) {
+          final p = NexusScope.of(context);
+          return Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'Workspace Overview',
-                style: TextStyle(
-                  color: Color(0xFF1A1C1E),
-                  fontWeight: FontWeight.w600,
-                  fontSize: 16,
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          const Padding(
-            padding: EdgeInsets.only(right: 16),
-            child: CurrentUserAvatar(radius: 16),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_isRefreshing)
-            const LinearProgressIndicator(
-              minHeight: 2,
-              color: Color(0xFF7D0418),
-              backgroundColor: Color(0x00000000),
-            ),
-          Expanded(
-            child: ListView(
-              padding: EdgeInsets.zero,
-              children: [
-                _buildHero(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildAdminRow(),
-                      const SizedBox(height: 16),
-                      _buildStats(),
-                      const SizedBox(height: 22),
-                      const Text(
-                        'Explore',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1A1C1E),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _workspace.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.44,
+                            color: p.ink,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      _exploreTile(
-                        item: _ExploreItem.tasks,
-                        icon: Icons.assignment_outlined,
-                        title: 'Tasks & Assignments',
-                        subtitle: _role.isStaff
-                            ? 'Manage deadlines and deliverables'
-                            : 'View deadlines and submit work',
-                      ),
-                      _exploreTile(
-                        item: _ExploreItem.announcements,
-                        icon: Icons.chat_bubble_outline_rounded,
-                        title: 'Announcements',
-                        subtitle: _role.isStaff
-                            ? 'Post updates for members'
-                            : 'Recent updates from instructors',
-                      ),
-                      _exploreTile(
-                        item: _ExploreItem.members,
-                        icon: Icons.groups_outlined,
-                        title: 'Members',
-                        subtitle: _membersSubtitle(),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text('Workspace actions', style: NexusText.small(p)),
+                      ],
+                    ),
                   ),
+                  NexusCloseButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (_isAdmin) ...[
+                _actionRow(
+                  sheetContext,
+                  value: _OverviewMenu.edit,
+                  icon: Icons.edit_outlined,
+                  accent: const Color(0xFF5B8DEF),
+                  title: 'Edit workspace',
+                  subtitle: 'Name, description and cover',
+                ),
+                const SizedBox(height: 8),
+                _actionRow(
+                  sheetContext,
+                  value: _OverviewMenu.archive,
+                  icon: archived
+                      ? Icons.unarchive_outlined
+                      : Icons.archive_outlined,
+                  accent: const Color(0xFFF2A93B),
+                  title: archived ? 'Restore workspace' : 'Archive workspace',
+                  subtitle: archived
+                      ? 'Show it in the Active list again.'
+                      : 'Hidden from Active. Restore it any time.',
+                ),
+                const SizedBox(height: 8),
+              ],
+              _actionRow(
+                sheetContext,
+                value: _OverviewMenu.leave,
+                icon: Icons.logout_rounded,
+                accent: const Color(0xFF5B8DEF),
+                title: 'Leave workspace',
+                subtitle: 'Rejoin later with the invite code.',
+              ),
+              if (_isOwner && _isAdmin) ...[
+                const SizedBox(height: 8),
+                _actionRow(
+                  sheetContext,
+                  value: _OverviewMenu.delete,
+                  icon: Icons.delete_outline_rounded,
+                  accent: const Color(0xFFB3261E),
+                  title: 'Delete workspace',
+                  subtitle: 'Removes members, tasks and announcements.',
+                  danger: true,
                 ),
               ],
+            ],
+          );
+        }),
+      ),
+    );
+
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _OverviewMenu.edit:
+        await _openEdit();
+      case _OverviewMenu.archive:
+        await _confirmArchive();
+      case _OverviewMenu.delete:
+        await _confirmDelete();
+      case _OverviewMenu.leave:
+        await _confirmLeave();
+    }
+  }
+
+  Widget _actionRow(
+    BuildContext sheetContext, {
+    required _OverviewMenu value,
+    required IconData icon,
+    required Color accent,
+    required String title,
+    required String subtitle,
+    bool danger = false,
+  }) {
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      final tile = nexusChipColors(accent, p);
+      return PressScale(
+        pressedScale: .97,
+        child: Container(
+          decoration: BoxDecoration(
+            color: danger
+                ? p.dangerSoft
+                : (p.isDark
+                    ? Colors.white.withValues(alpha: .07)
+                    : Colors.white.withValues(alpha: .72)),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: danger ? p.danger.withValues(alpha: .25) : p.glassBorder,
             ),
           ),
-        ],
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => Navigator.pop(sheetContext, value),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    NexusIconTile(
+                      icon: icon,
+                      background: tile.bg,
+                      foreground: tile.fg,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: NexusText.strong(p).copyWith(
+                              color: danger ? p.danger : p.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(subtitle, style: NexusText.cap(p)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  // ==================== BUILD ====================
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope<WorkspaceOverviewResult>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _popWith();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: NexusBackdrop(
+          child: SafeArea(
+            bottom: false,
+            child: Builder(builder: (context) {
+              final p = NexusScope.of(context);
+              return Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+                    child: RiseIn(child: _buildTopBar(p)),
+                  ),
+                  AnimatedOpacity(
+                    duration: const Duration(milliseconds: 300),
+                    opacity: _isRefreshing ? 1 : 0,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          minHeight: 3,
+                          color: p.primary,
+                          backgroundColor: p.soft,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 40),
+                      children: [
+                        RiseIn(
+                          delay: const Duration(milliseconds: 60),
+                          child: _buildHero(p),
+                        ),
+                        const SizedBox(height: 16),
+                        RiseIn(
+                          delay: const Duration(milliseconds: 120),
+                          child: _buildStats(p),
+                        ),
+                        const SizedBox(height: 22),
+                        RiseIn(
+                          delay: const Duration(milliseconds: 170),
+                          child: const NexusSectionHeader(title: 'Explore'),
+                        ),
+                        const SizedBox(height: 10),
+                        RiseIn(
+                          delay: const Duration(milliseconds: 210),
+                          child: _exploreTile(
+                            p,
+                            item: _ExploreItem.tasks,
+                            icon: Icons.assignment_turned_in_outlined,
+                            title: 'Tasks & Assignments',
+                            subtitle: _role.isStaff
+                                ? 'Manage deadlines and deliverables'
+                                : 'View deadlines and submit work',
+                            pill: _leftStatCount > 0
+                                ? '$_leftStatCount ${_isStaff ? 'open' : 'due'}'
+                                : null,
+                          ),
+                        ),
+                        RiseIn(
+                          delay: const Duration(milliseconds: 260),
+                          child: _exploreTile(
+                            p,
+                            item: _ExploreItem.announcements,
+                            icon: Icons.volume_up_outlined,
+                            title: 'Announcements',
+                            subtitle: _role.isStaff
+                                ? 'Post updates for members'
+                                : 'Recent updates from instructors',
+                          ),
+                        ),
+                        RiseIn(
+                          delay: const Duration(milliseconds: 310),
+                          child: _exploreTile(
+                            p,
+                            item: _ExploreItem.members,
+                            icon: Icons.group_outlined,
+                            title: 'Members',
+                            subtitle: _membersSubtitle(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            }),
+          ),
+        ),
       ),
+    );
+  }
+
+  Widget _buildTopBar(NexusPalette p) {
+    return Row(
+      children: [
+        NexusBackButton(onPressed: () => _popWith()),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text('Workspace overview', style: NexusText.title(p)),
+        ),
+        GlassIconButton(
+          icon: Icon(_isStaff ? Icons.more_vert_rounded : Icons.logout_rounded),
+          tooltip: _isStaff ? 'More actions' : 'Leave workspace',
+          onPressed: _openActions,
+        ),
+      ],
     );
   }
 
@@ -511,75 +678,228 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     return '$students Students, $instructors Instructors';
   }
 
-  Widget _buildHero() {
-    return SizedBox(
-      height: 196,
-      width: double.infinity,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          _coverImage(),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color(0x66000000),
-                  Color(0x99000000),
+  // ==================== HERO ====================
+
+  Widget _buildHero(NexusPalette p) {
+    // Repaint once this classroom's saved colour is known.
+    return ValueListenableBuilder<int>(
+      valueListenable: ClassroomColors.version,
+      builder: (context, _, _) => _buildHeroContent(p),
+    );
+  }
+
+  Widget _buildHeroContent(NexusPalette p) {
+    final classTheme = classroomThemeFor(_workspace);
+    final accent = classTheme.main;
+    final instructors = _instructorCount;
+    final students = (_workspace.studentsCount - instructors).clamp(0, 9999);
+    final badge = _workspace.badge.text.trim();
+    final subline = [
+      _workspace.department.trim(),
+      _workspace.instructor.name.trim(),
+    ].where((s) => s.isNotEmpty).join(' · ');
+    final code = _workspace.code.trim();
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(28),
+          color: classTheme.deep,
+          border: Border.all(color: Colors.white.withValues(alpha: .22)),
+          boxShadow: [
+            BoxShadow(
+              color: accent.withValues(alpha: .3),
+              blurRadius: 40,
+              offset: const Offset(0, 20),
+            ),
+          ],
+        ),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: ClassroomArt(
+                theme: classTheme,
+                iconSize: 140,
+                shineDelay: const Duration(milliseconds: 500),
+              ),
+            ),
+            if (_hasCoverImage)
+              Positioned.fill(
+                child: Opacity(opacity: .35, child: _coverImage()),
+              ),
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: .22),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Icon(
+                          workspaceAccentFor(_workspace).icon,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (badge.isNotEmpty)
+                        _heroChip(label: badge),
+                      if (_workspace.status == TaskStatus.archived) ...[
+                        const SizedBox(width: 6),
+                        _heroChip(label: 'Archived'),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    _workspace.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.56,
+                      height: 1.15,
+                      color: Colors.white,
+                    ),
+                  ),
+                  if (subline.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      subline,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFFE8EEF8),
+                      ),
+                    ),
+                  ],
+                  if (_workspace.description.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _workspace.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.35,
+                        color: Colors.white.withValues(alpha: .8),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white.withValues(alpha: .22),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: .5),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: const Icon(Icons.groups_rounded,
+                            size: 17, color: Colors.white),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '$students ${students == 1 ? 'student' : 'students'}'
+                          ' · $instructors '
+                          '${instructors == 1 ? 'instructor' : 'instructors'}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      if (_isStaff && code.isNotEmpty)
+                        PressScale(
+                          pressedScale: .93,
+                          child: GestureDetector(
+                            onTap: () {
+                              Clipboard.setData(ClipboardData(text: code));
+                              _showMessage('Join code copied.');
+                            },
+                            child: Container(
+                              height: 30,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: .85),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.key_rounded,
+                                      size: 14, color: Color(0xFF374151)),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    code,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: .6,
+                                      color: Color(0xFF1B1D22),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 28, 18, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Text(
-                  _workspace.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w600,
-                    height: 1.15,
-                  ),
-                ),
-                if (_workspace.description.trim().isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    _workspace.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.85),
-                      fontSize: 13,
-                      height: 1.35,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
+  Widget _heroChip({required String label}) {
+    return Container(
+      height: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: .18),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
+
+  bool get _hasCoverImage {
+    final url = _workspace.imageUrl.trim();
+    if (url.isEmpty) return false;
+    return !RegExp(r'^[0-9a-fA-F-]{32,36}$').hasMatch(url);
+  }
+
   Widget _coverImage() {
     final url = _workspace.imageUrl.trim();
-    const fallback = ColoredBox(color: Color(0xFF4A4A4A));
-
-    if (url.isEmpty) return fallback;
-
-    // API cover_image_id is a UUID, not a file path / URL.
-    final looksLikeUuid = RegExp(
-      r'^[0-9a-fA-F-]{32,36}$',
-    ).hasMatch(url);
-    if (looksLikeUuid) return fallback;
+    const fallback = SizedBox.shrink();
 
     if (url.startsWith('http://') || url.startsWith('https://')) {
       return Image.network(
@@ -602,331 +922,135 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     );
   }
 
-  Widget _buildAdminRow() {
-    return Row(
-      children: [
-        if (_isAdmin) ...[
-          Expanded(
-            child: SizedBox(
-              height: 48,
-              child: ElevatedButton.icon(
-                onPressed: _openEdit,
-                icon: const Icon(Icons.edit, size: 18),
-                label: const Text(
-                  'Edit',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFB42335),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-        ] else
-          const Spacer(),
-        _overflowButton(),
-      ],
-    );
-  }
+  // ==================== STATS ====================
 
-  Widget _overflowButton() {
-    return Material(
-      color: const Color(0xFFE5E7EB),
-      borderRadius: BorderRadius.circular(14),
-      child: PopupMenuButton<_OverviewMenu>(
-        tooltip: 'More',
-        padding: EdgeInsets.zero,
-        offset: const Offset(0, 48),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        color: Colors.white,
-        onSelected: (value) {
-          switch (value) {
-            case _OverviewMenu.archive:
-              _confirmArchive();
-            case _OverviewMenu.delete:
-              _confirmDelete();
-            case _OverviewMenu.leave:
-              _confirmLeave();
-          }
-        },
-        itemBuilder: (context) {
-          final items = <PopupMenuEntry<_OverviewMenu>>[];
-
-          if (_isAdmin) {
-            final archived = _workspace.status == TaskStatus.archived;
-            items.add(
-              PopupMenuItem(
-                value: _OverviewMenu.archive,
-                child: Row(
-                  children: [
-                    Icon(
-                      archived
-                          ? Icons.unarchive_outlined
-                          : Icons.archive_outlined,
-                      size: 20,
-                      color: const Color(0xFF1A1C1E),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(archived ? 'Restore' : 'Archive'),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          if (_isOwner) {
-            items.add(
-              const PopupMenuItem(
-                value: _OverviewMenu.delete,
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.delete_outline,
-                      size: 20,
-                      color: Color(0xFFB42335),
-                    ),
-                    SizedBox(width: 12),
-                    Text(
-                      'Delete',
-                      style: TextStyle(color: Color(0xFFB42335)),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          items.add(
-            const PopupMenuItem(
-              value: _OverviewMenu.leave,
-              child: Row(
-                children: [
-                  Icon(Icons.logout_rounded, size: 20, color: Color(0xFF1A1C1E)),
-                  SizedBox(width: 12),
-                  Text('Leave Workspace'),
-                ],
-              ),
-            ),
-          );
-
-          return items;
-        },
-        child: const SizedBox(
-          width: 48,
-          height: 48,
-          child: Icon(Icons.more_vert, color: Color(0xFF1A1C1E)),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStats() {
+  Widget _buildStats(NexusPalette p) {
+    final List<(IconData, Color, int, String)> stats;
     if (_isStaff) {
       final draftCount = _tasks.where((task) => !task.isDelivered).length;
       final deliveredCount = _tasks.where((task) => task.isDelivered).length;
-
-      return Row(
-        children: [
-          Expanded(
-            child: _statCard(
-              icon: Icons.drafts_outlined,
-              badge: draftCount > 0 ? 'Not published' : 'None',
-              value: '$draftCount',
-              label: 'DRAFT',
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _statCard(
-              icon: Icons.send_outlined,
-              badge: deliveredCount > 0 ? 'Published' : 'None',
-              value: '$deliveredCount',
-              label: 'DELIVERED',
-            ),
-          ),
-        ],
-      );
+      stats = [
+        (Icons.edit_note_rounded, const Color(0xFFF2A93B), draftCount, 'DRAFT'),
+        (Icons.check_circle_outline_rounded, const Color(0xFF2F9E6B),
+            deliveredCount, 'DELIVERED'),
+      ];
+    } else {
+      stats = [
+        (Icons.pending_actions_outlined, const Color(0xFFF2A93B),
+            _leftStatCount, 'TO DO'),
+        (Icons.check_circle_outline_rounded, const Color(0xFF2F9E6B),
+            _rightStatCount, 'COMPLETED'),
+      ];
     }
 
     return Row(
       children: [
-        Expanded(
-          child: _statCard(
-            icon: Icons.pending_actions_outlined,
-            badge: _leftStatCount > 0 ? 'Open' : 'Clear',
-            value: '$_leftStatCount',
-            label: 'TO DO',
+        for (var i = 0; i < stats.length; i++) ...[
+          if (i > 0) const SizedBox(width: 10),
+          Expanded(
+            child: GlassSurface(
+              radius: 22,
+              padding: const EdgeInsets.all(14),
+              sheen: true,
+              sheenDelay: Duration(milliseconds: 1400 + i * 900),
+              interactive: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  NexusIconTile(
+                    icon: stats[i].$1,
+                    background: stats[i].$2,
+                    foreground: Colors.white,
+                    size: 34,
+                    radius: 11,
+                    iconSize: 17,
+                  ),
+                  const SizedBox(height: 10),
+                  CountUpText(
+                    value: stats[i].$3,
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                      color: p.ink,
+                    ),
+                  ),
+                  Text(stats[i].$4, style: NexusText.over(p)),
+                ],
+              ),
+            ),
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _statCard(
-            icon: Icons.check_circle_outline,
-            badge: _rightStatCount > 0 ? 'Done' : '',
-            value: '$_rightStatCount',
-            label: 'COMPLETED',
-          ),
-        ),
+        ],
       ],
     );
   }
 
-  Widget _statCard({
-    required IconData icon,
-    required String badge,
-    required String value,
-    required String label,
-  }) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE5E7EB),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFE9EAEC),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, size: 18, color: const Color(0xFF7D0418)),
-              ),
-              const Spacer(),
-              if (badge.isNotEmpty)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    badge,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF6B7280),
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 32,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF1A1C1E),
-              height: 1,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 11,
-              letterSpacing: 0.6,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF6B7280),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  // ==================== EXPLORE ====================
 
-  Widget _exploreTile({
+  Widget _exploreTile(
+    NexusPalette p, {
     required _ExploreItem item,
     required IconData icon,
     required String title,
     required String subtitle,
+    String? pill,
   }) {
     final selected = _selectedExplore == item;
     final accent = item.accent;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: selected
-            ? accent.withValues(alpha: 0.12)
-            : const Color(0xFFE5E7EB),
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          onTap: () => _onExploreTap(item),
-          borderRadius: BorderRadius.circular(18),
-          splashColor: accent.withValues(alpha: 0.18),
-          highlightColor: accent.withValues(alpha: 0.10),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: selected ? accent : Colors.transparent,
-                width: 1.4,
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? accent.withValues(alpha: 0.22)
-                        : item.iconColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    icon,
-                    color: item.iconColor,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: selected ? accent : const Color(0xFF1A1C1E),
-                        ),
+      child: PressScale(
+        pressedScale: .97,
+        child: GlassSurface(
+          radius: 22,
+          padding: EdgeInsets.zero,
+          interactive: true,
+          borderColor: selected ? accent.withValues(alpha: .6) : null,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: () => _onExploreTap(item),
+              borderRadius: BorderRadius.circular(22),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    NexusIconTile(
+                      icon: icon,
+                      background: accent,
+                      foreground: Colors.white,
+                      size: 48,
+                      radius: 16,
+                      iconSize: 22,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: p.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(subtitle, style: NexusText.cap(p)),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: selected
-                              ? accent.withValues(alpha: 0.8)
-                              : const Color(0xFF6B7280),
-                        ),
-                      ),
+                    ),
+                    if (pill != null) ...[
+                      const SizedBox(width: 8),
+                      NexusChip(label: pill, accent: const Color(0xFFE0466A)),
                     ],
-                  ),
+                    const SizedBox(width: 6),
+                    Icon(Icons.chevron_right_rounded, color: p.ink3, size: 22),
+                  ],
                 ),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: selected ? accent : const Color(0xFF9CA3AF),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -935,7 +1059,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 }
 
-enum _OverviewMenu { archive, delete, leave }
+enum _OverviewMenu { edit, archive, delete, leave }
 
 enum _ExploreItem { tasks, announcements, members }
 
@@ -943,23 +1067,11 @@ extension on _ExploreItem {
   Color get accent {
     switch (this) {
       case _ExploreItem.tasks:
-        return const Color(0xFF7D0418);
+        return const Color(0xFF7A1426);
       case _ExploreItem.announcements:
-        return const Color(0xFF2F6F8F);
+        return const Color(0xFFFF7A59);
       case _ExploreItem.members:
-        return const Color(0xFF777A7A);
-    }
-  }
-
-  Color get iconColor {
-    switch (this) {
-      case _ExploreItem.tasks:
-        return const Color(0xFF7D0418);
-      case _ExploreItem.announcements:
-        return const Color(0xFF2F6F8F);
-      case _ExploreItem.members:
-        return const Color(0xFF777A7A);
+        return const Color(0xFF5B8DEF);
     }
   }
 }
-

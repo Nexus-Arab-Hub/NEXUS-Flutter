@@ -7,6 +7,7 @@ import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../widgets/chat_list_item.dart';
 import '../widgets/current_user_avatar.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 import 'chat_detail_screen.dart';
 import 'new_conversation_screen.dart';
 
@@ -29,6 +30,10 @@ class _ChatScreenState extends State<ChatScreen> {
   final List<String> _filters = ['All', 'Unread', 'Group'];
 
   final TextEditingController _searchController = TextEditingController();
+
+  /// True while the list shown is the saved (cached) copy because the
+  /// server could not be reached.
+  bool _offline = false;
   String _searchText = '';
 
   @override
@@ -67,6 +72,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     try {
       final data = await _service.fetchChats();
+      _offline = false;
       _liveConversations = List<ChatConversation>.from(data.conversations);
       _publishUnreadIndicator();
       _prefetchPhotos(data.conversations);
@@ -74,6 +80,7 @@ class _ChatScreenState extends State<ChatScreen> {
       return data;
     } catch (e) {
       if (cached.isNotEmpty) {
+        _offline = true;
         debugPrint(
           'CHAT_DIAG: chat list refresh failed — keeping cached list: $e',
         );
@@ -326,8 +333,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => ChatDetailScreen(chat: chat),
+      nexusPushRoute((context) => ChatDetailScreen(chat: chat),
       ),
     );
 
@@ -339,8 +345,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _openNewConversation() async {
     final created = await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => const NewConversationScreen(),
+      nexusPushRoute((context) => const NewConversationScreen(),
       ),
     );
 
@@ -378,244 +383,251 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        leading: Padding(
-          padding: const EdgeInsets.only(left: 16.0, top: 12, bottom: 12),
-          child: Image.asset('assets/images/logo.jpeg', fit: BoxFit.contain),
-        ),
-        title: const Text(
-          'Chat',
-          style: TextStyle(
-            color: Color(0xFF1A1C1E),
-            fontWeight: FontWeight.w600,
-            fontSize: 18,
-          ),
-        ),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: const Icon(
-              Icons.notifications_none_rounded,
-              color: Color(0xFF1A1C1E),
-            ),
-            onPressed: () {},
-          ),
-          const Padding(
-            padding: EdgeInsets.only(right: 16.0, left: 4.0),
-            child: CurrentUserAvatar(radius: 18),
-          ),
-        ],
-      ),
-      body: FutureBuilder<ChatData>(
-        future: _chatDataFuture,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting &&
-              _liveConversations == null) {
-            return const Center(
-              child: CircularProgressIndicator(
-                color: Color(0xFF7D0418),
-              ),
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            return FutureBuilder<ChatData>(
+              future: _chatDataFuture,
+              builder: (context, snapshot) {
+                final loading =
+                    snapshot.connectionState == ConnectionState.waiting &&
+                        _liveConversations == null;
+                final failed = snapshot.hasError && _liveConversations == null;
+                final all =
+                    _liveConversations ?? snapshot.data?.conversations ?? [];
+                final filtered =
+                    List<ChatConversation>.from(_applyFilters(all))
+                      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+                final unreadTotal =
+                    all.fold<int>(0, (sum, c) => sum + c.unreadCount);
+
+                return RefreshIndicator(
+                  color: p.primary,
+                  onRefresh: () async {
+                    _retryLoad();
+                    try {
+                      await _chatDataFuture;
+                    } catch (_) {}
+                  },
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 110),
+                    children: [
+                      RiseIn(offsetY: 8, child: _header(p, unreadTotal)),
+                      if (_offline && !failed) ...[
+                        const SizedBox(height: 12),
+                        const NexusStatusStrip(
+                          text: 'You’re offline. Showing saved chats.',
+                          tone: NexusTone.amber,
+                          icon: Icons.wifi_off_rounded,
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      RiseIn(
+                        delay: const Duration(milliseconds: 60),
+                        child: _searchRow(p),
+                      ),
+                      if (_selectedFilter != 0) ...[
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () => setState(() => _selectedFilter = 0),
+                            child: NexusToneChip(
+                              label: '${_filters[_selectedFilter]}  ✕',
+                              tone: NexusTone.maroon,
+                              icon: Icons.filter_list_rounded,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      if (loading)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 60),
+                          child: NexusLoader(),
+                        )
+                      else if (failed)
+                        NexusErrorCard(
+                          title: 'Could not load chats',
+                          message: snapshot.error is ChatServiceException
+                              ? (snapshot.error as ChatServiceException).message
+                              : 'Something went wrong.',
+                          onRetry: _retryLoad,
+                        )
+                      else if (filtered.isEmpty)
+                        GlassSurface(
+                          radius: 24,
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            children: [
+                              Text(
+                                'No conversations found.',
+                                style: NexusText.title(p),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Try another name or start a new chat.',
+                                textAlign: TextAlign.center,
+                                style: NexusText.small(p),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        for (var i = 0; i < filtered.length; i++)
+                          RiseIn(
+                            key: ValueKey('chat-${filtered[i].id}'),
+                            delay: Duration(
+                              milliseconds: (120 + i * 40).clamp(0, 480),
+                            ),
+                            offsetY: 10,
+                            child: ChatListItem(
+                              chat: filtered[i],
+                              photo: _photoFor(filtered[i]),
+                              onTap: () => _openChatDetails(filtered[i]),
+                            ),
+                          ),
+                    ],
+                  ),
+                );
+              },
             );
-          }
-
-          if (snapshot.hasError && _liveConversations == null) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.wifi_off_rounded,
-                      size: 40,
-                      color: Color(0xFF8C706F),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      snapshot.error is ChatServiceException
-                          ? (snapshot.error as ChatServiceException).message
-                          : 'Something went wrong.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: Color(0xFF556066),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: _retryLoad,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF7D0418),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                      ),
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          final all = _liveConversations ?? snapshot.data?.conversations ?? [];
-
-          final filtered = List<ChatConversation>.from(_applyFilters(all))
-            ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-
-          return CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 8),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD8E4EB),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.search_rounded,
-                              size: 20,
-                              color: Color(0xFF556066),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: TextField(
-                                controller: _searchController,
-                                onChanged: (value) {
-                                  setState(() => _searchText = value);
-                                },
-                                decoration: const InputDecoration(
-                                  hintText: 'Search conversations...',
-                                  hintStyle: TextStyle(
-                                    color: Color(0xFF838786),
-                                    fontSize: 13,
-                                  ),
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                  contentPadding:
-                                      EdgeInsets.symmetric(vertical: 12),
-                                ),
-                              ),
-                            ),
-                            const Icon(
-                              Icons.tune_rounded,
-                              size: 18,
-                              color: Color(0xFF556066),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 34,
-                      child: ListView.builder(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        itemCount: _filters.length,
-                        itemBuilder: (context, index) {
-                          final isSelected = _selectedFilter == index;
-
-                          return GestureDetector(
-                            onTap: () {
-                              setState(() => _selectedFilter = index);
-                            },
-                            child: Container(
-                              margin: const EdgeInsets.only(right: 80),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 6,
-                              ),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? const Color(0xFF7D0418)
-                                    : const Color(0xFFD8E4EB),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                _filters[index],
-                                style: TextStyle(
-                                  color: isSelected
-                                      ? Colors.white
-                                      : const Color.fromARGB(255, 81, 83, 82),
-                                  fontWeight: isSelected
-                                      ? FontWeight.bold
-                                      : FontWeight.w500,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-              if (filtered.isEmpty)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: Text(
-                      'No conversations found.',
-                      style: TextStyle(color: Color(0xFF838786)),
-                    ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 8,
-                  ),
-                  sliver: SliverList.builder(
-                    itemCount: filtered.length,
-                    itemBuilder: (context, index) {
-                      final c = filtered[index];
-
-                      return ChatListItem(
-                        chat: c,
-                        photo: _photoFor(c),
-                        onTap: () => _openChatDetails(c),
-                      );
-                    },
-                  ),
-                ),
-            ],
-          );
-        },
+          }),
+        ),
       ),
-      floatingActionButton: Tooltip(
-        message: 'New Conversation',
-        preferBelow: false,
-        child: FloatingActionButton(
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: NexusBrandIconButton(
+          icon: Icons.add_comment_rounded,
+          tooltip: 'New Conversation',
+          size: 60,
           onPressed: _openNewConversation,
-          backgroundColor: const Color(0xFF7D0418),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: const Icon(
-            Icons.add_comment_rounded,
-            color: Colors.white,
-          ),
         ),
       ),
+    );
+  }
+
+  Widget _header(NexusPalette p, int unreadTotal) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Chat',
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -.56,
+                  height: 1.15,
+                  color: p.ink,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                unreadTotal == 1
+                    ? '1 unread message'
+                    : '$unreadTotal unread messages',
+                style: NexusText.small(p),
+              ),
+            ],
+          ),
+        ),
+        NexusBadgeIconButton(
+          icon: Icons.notifications_none_rounded,
+          tooltip: 'Notifications',
+          onPressed: () {},
+        ),
+        const SizedBox(width: 10),
+        const CurrentUserAvatar(radius: 22),
+      ],
+    );
+  }
+
+  Widget _searchRow(NexusPalette p) {
+    return Row(
+      children: [
+        Expanded(
+          child: GlassSurface(
+            radius: 18,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            blurSigma: 12,
+            child: SizedBox(
+              height: 50,
+              child: Row(
+                children: [
+                  Icon(Icons.search_rounded, size: 20, color: p.ink3),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      onChanged: (value) {
+                        setState(() => _searchText = value);
+                      },
+                      cursorColor: p.focusBorder,
+                      style: TextStyle(fontSize: 14, color: p.ink),
+                      decoration: InputDecoration(
+                        hintText: 'Search conversations...',
+                        hintStyle: TextStyle(fontSize: 14, color: p.ink3),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
+                  if (_searchText.isNotEmpty)
+                    GestureDetector(
+                      onTap: () => setState(() {
+                        _searchController.clear();
+                        _searchText = '';
+                      }),
+                      child: Icon(Icons.close_rounded, size: 18, color: p.ink3),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        SizedBox(
+          width: 46,
+          height: 46,
+          child: GlassSurface(
+            radius: 16,
+            padding: EdgeInsets.zero,
+            blurSigma: 10,
+            child: Center(
+              child: NexusMenuButton<int>(
+                tooltip: 'Filter',
+                icon: Icons.tune_rounded,
+                iconColor: _selectedFilter == 0 ? p.ink : p.accent,
+                items: [
+                  for (var i = 0; i < _filters.length; i++)
+                    NexusMenuItem(
+                      value: i,
+                      icon: i == _selectedFilter
+                          ? Icons.check_rounded
+                          : (i == 1
+                              ? Icons.mark_chat_unread_outlined
+                              : i == 2
+                                  ? Icons.groups_outlined
+                                  : Icons.forum_outlined),
+                      label: _filters[i],
+                    ),
+                ],
+                onSelected: (i) => setState(() => _selectedFilter = i),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

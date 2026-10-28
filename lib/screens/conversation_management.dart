@@ -6,7 +6,8 @@ import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/user_service.dart';
 import '../widgets/add_conversation_member_sheet.dart';
-import '../widgets/current_user_avatar.dart';
+import '../widgets/chat_theme.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 import 'conversation_media_screen.dart';
 
 /// Role-change rules mirroring the messaging service's UpdateMemberRole:
@@ -72,12 +73,6 @@ class ConversationManagementScreen extends StatefulWidget {
 
 class _ConversationManagementScreenState
     extends State<ConversationManagementScreen> {
-  static const Color _backgroundColor = Color(0xFFFAF9FC);
-  static const Color _sectionColor = Color(0xFFE5E7EB);
-  static const Color _fieldColor = Color(0xFFEFEFF1);
-  static const Color _textColor = Color(0xFF171A1C);
-  static const Color _mutedTextColor = Color(0xFF5D656B);
-  static const Color _dangerColor = Color(0xFF7D0418);
 
   final ChatService _service = ChatService.shared;
 
@@ -111,10 +106,6 @@ class _ConversationManagementScreenState
   /// archived state). A direct member who is not admin/owner always gets 403,
   /// so the action must stay gated on an admin-like role everywhere.
   bool get _canDeleteConversation => _isAdminLike;
-
-  String get _screenTitle {
-    return _isGroup ? 'Group Conversation' : 'Direct Conversation';
-  }
 
   String get _conversationId => _chat.id;
 
@@ -168,10 +159,6 @@ class _ConversationManagementScreenState
 
   String get _directBio {
     return _directOtherMember?.bio.trim() ?? '';
-  }
-
-  String get _directUserId {
-    return _directOtherMember?.userId.trim() ?? '';
   }
 
   String get _directAvatarUrl {
@@ -348,6 +335,9 @@ class _ConversationManagementScreenState
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(
+        alpha: NexusScope.of(context).isDark ? .5 : .22,
+      ),
       builder: (sheetContext) => AddConversationMemberSheet(
         search: _service.searchUsers,
         existingMemberIds: _members.map((member) => member.userId).toSet(),
@@ -386,36 +376,13 @@ class _ConversationManagementScreenState
   Future<void> _removeMember(ChatMember member) async {
     if (!_canRemoveMember(member)) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: _backgroundColor,
-          title: const Text('Remove member?'),
-          content: Text(
-            'Remove ${member.displayName} from this conversation?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: _mutedTextColor),
-              ),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text(
-                'Remove',
-                style: TextStyle(
-                  color: _dangerColor,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+    final confirmed = await showNexusConfirmDialog(
+      context,
+      title: 'Remove member?',
+      message: 'Remove ${member.displayName} from this conversation?',
+      confirmLabel: 'Remove',
+      icon: Icons.person_remove_outlined,
+      danger: true,
     );
 
     if (confirmed != true) return;
@@ -492,37 +459,15 @@ class _ConversationManagementScreenState
   Future<void> _deleteConversation() async {
     if (!_canDeleteConversation) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: _backgroundColor,
-          title: const Text('Delete conversation?'),
-          // Hard delete for all members — the backend has no archive state.
-          content: const Text(
-            'This will permanently delete this conversation for all members. This action cannot be undone.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: _mutedTextColor),
-              ),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text(
-                'Delete',
-                style: TextStyle(
-                  color: _dangerColor,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+    // Hard delete for all members — the backend has no archive state.
+    final confirmed = await showNexusConfirmDialog(
+      context,
+      title: 'Delete conversation?',
+      message:
+          'This will permanently delete this conversation for all members. This action cannot be undone.',
+      confirmLabel: 'Delete',
+      icon: Icons.delete_outline_rounded,
+      danger: true,
     );
 
     if (confirmed != true) return;
@@ -547,354 +492,261 @@ class _ConversationManagementScreenState
   void _openMediaDocs() {
     Navigator.of(context)
         .push(
-      MaterialPageRoute(
-        builder: (context) => ConversationMediaScreen(chat: _chat),
-      ),
+      nexusPushRoute((context) => ConversationMediaScreen(chat: _chat)),
     )
         .then((_) {
       if (mounted) _loadMediaCount();
     });
   }
 
-  void _showRoleInfo() {
-    _showSnackBar('Current role: ${_currentUserRole.label}');
-  }
-
   void _showSnackBar(String message) {
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: kChatAccentColor,
-      ),
-    );
+    showNexusSnack(context, message);
   }
 
-  PreferredSizeWidget _buildGroupAppBar() {
-    return AppBar(
-      backgroundColor: _backgroundColor,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      toolbarHeight: 52,
-      leading: IconButton(
-        icon: const Icon(
-          Icons.arrow_back_rounded,
-          color: _textColor,
-          size: 22,
-        ),
-        onPressed: () => Navigator.maybePop(context),
-      ),
-      titleSpacing: 0,
-      title: Text(
-        _screenTitle,
-        style: const TextStyle(
-          color: _textColor,
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      actions: [
-        IconButton(
-          onPressed: _showRoleInfo,
-          icon: const Icon(
-            Icons.info_outline_rounded,
-            color: Color(0xFF2D3338),
-            size: 19,
-          ),
-          tooltip: 'Role information',
-        ),
-        const Padding(
-          padding: EdgeInsets.only(right: 14),
-          child: CurrentUserAvatar(radius: 17),
-        ),
-      ],
-    );
-  }
-
-  PreferredSizeWidget _buildDirectAppBar() {
-    return AppBar(
-      backgroundColor: _backgroundColor,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      toolbarHeight: 52,
-      centerTitle: true,
-      leading: IconButton(
-        icon: const Icon(
-          Icons.arrow_back_rounded,
-          color: _textColor,
-          size: 22,
-        ),
-        onPressed: () => Navigator.maybePop(context),
-      ),
-      title: const Text(
-        'Direct Conversation',
-        style: TextStyle(
-          color: _textColor,
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildGroupBody() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(8, 10, 8, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _ConversationInformationSection(
-            titleController: _titleController,
-            descriptionController: _descriptionController,
-            canUpdate: _canUpdateInfo,
-            isSaving: _isSavingInfo,
-            onUpdate: _updateConversationInfo,
-          ),
-          const SizedBox(height: 18),
-          _MediaLinksDocsSection(
-            count: _mediaCount,
-            onTap: _openMediaDocs,
-          ),
-          const SizedBox(height: 18),
-          _MembersSection(
-            isGroup: _isGroup,
-            currentUserRole: _currentUserRole,
-            members: _members,
-            photos: _photos,
-            canAddMembers: _canAddMembers,
-            canUpdateRoles: _canUpdateRoles,
-            canRemoveMember: _canRemoveMember,
-            onAddMember: _addMember,
-            onRemoveMember: _removeMember,
-            onChangeRole: _changeRole,
-          ),
-          if (_canDeleteConversation) ...[
-            const SizedBox(height: 18),
-            _DangerZoneSection(
-              isDeleting: _isDeleting,
-              onDelete: _deleteConversation,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDirectBody() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _DirectContactInfoSection(
-            displayName: _directDisplayName,
-            username: _directUsername,
-            email: _directEmail,
-            phoneNumber: _directPhone,
-            bio: _directBio,
-            userId: _directUserId,
-            avatarUrl: _directAvatarUrl,
-            photo: _directOtherPhoto,
-          ),
-          const SizedBox(height: 18),
-          _DirectSharedMediaSection(
-            count: _mediaCount,
-            onTap: _openMediaDocs,
-          ),
-          const SizedBox(height: 18),
-          _DirectActionsSection(
-            canDeleteConversation: _canDeleteConversation,
-            isDeleting: _isDeleting,
-            onDeleteConversation: _deleteConversation,
-          ),
-        ],
-      ),
-    );
-  }
+  String get _headerName => _isGroup
+      ? (_chat.name.trim().isEmpty ? 'Group' : _chat.name.trim())
+      : _directDisplayName;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _backgroundColor,
-      appBar: _isGroup ? _buildGroupAppBar() : _buildDirectAppBar(),
-      body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: kChatAccentColor),
-            )
-          : _isGroup
-              ? _buildGroupBody()
-              : _buildDirectBody(),
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+              children: [
+                RiseIn(
+                  offsetY: 8,
+                  child: NexusTopRow(
+                    title: 'Conversation info',
+                    onBack: () => Navigator.maybePop(context),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                if (_isLoading)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 80),
+                    child: NexusLoader(),
+                  )
+                else ...[
+                  RiseIn(
+                    delay: const Duration(milliseconds: 60),
+                    child: _profileHeader(p),
+                  ),
+                  const SizedBox(height: 18),
+                  if (_isGroup)
+                    RiseIn(
+                      delay: const Duration(milliseconds: 110),
+                      child: _ConversationInformationSection(
+                        titleController: _titleController,
+                        descriptionController: _descriptionController,
+                        canUpdate: _canUpdateInfo,
+                        isSaving: _isSavingInfo,
+                        onUpdate: _updateConversationInfo,
+                      ),
+                    )
+                  else
+                    RiseIn(
+                      delay: const Duration(milliseconds: 110),
+                      child: _DirectContactInfoSection(
+                        username: _directUsername,
+                        email: _directEmail,
+                        phoneNumber: _directPhone,
+                        bio: _directBio,
+                      ),
+                    ),
+                  const SizedBox(height: 14),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 160),
+                    child: _MediaLinksDocsSection(
+                      count: _mediaCount,
+                      onTap: _openMediaDocs,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 185),
+                    child: ChatThemePicker(conversationId: _chat.id),
+                  ),
+                  if (_isGroup) ...[
+                    const SizedBox(height: 18),
+                    RiseIn(
+                      delay: const Duration(milliseconds: 210),
+                      child: _MembersSection(
+                        isGroup: _isGroup,
+                        currentUserRole: _currentUserRole,
+                        members: _members,
+                        photos: _photos,
+                        canAddMembers: _canAddMembers,
+                        canUpdateRoles: _canUpdateRoles,
+                        canRemoveMember: _canRemoveMember,
+                        onAddMember: _addMember,
+                        onRemoveMember: _removeMember,
+                        onChangeRole: _changeRole,
+                      ),
+                    ),
+                  ],
+                  if (_canDeleteConversation) ...[
+                    const SizedBox(height: 18),
+                    RiseIn(
+                      delay: const Duration(milliseconds: 260),
+                      child: _DangerZoneSection(
+                        isGroup: _isGroup,
+                        isDeleting: _isDeleting,
+                        onDelete: _deleteConversation,
+                      ),
+                    ),
+                  ] else if (!_isGroup) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      'No direct conversation actions are available for your current role.',
+                      textAlign: TextAlign.center,
+                      style: NexusText.small(p),
+                    ),
+                  ],
+                ],
+              ],
+            );
+          }),
+        ),
+      ),
+    );
+  }
+
+  Widget _profileHeader(NexusPalette p) {
+    final name = _headerName;
+    final photo = _isGroup ? null : _directOtherPhoto;
+    final url = _isGroup ? _chat.avatarUrl.trim() : _directAvatarUrl;
+    final colors = nexusToneColors(nexusToneFor(_chat.id), p);
+
+    Widget face() {
+      final fallback = Container(
+        color: colors.bg,
+        alignment: Alignment.center,
+        child: _isGroup
+            ? Icon(Icons.groups_rounded, size: 38, color: colors.fg)
+            : Text(
+                nexusInitials(name),
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  color: colors.fg,
+                ),
+              ),
+      );
+      if (photo != null && photo.isNotEmpty) {
+        return Image.memory(
+          photo,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => fallback,
+        );
+      }
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        return Image.network(
+          url,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => fallback,
+        );
+      }
+      return fallback;
+    }
+
+    return Column(
+      children: [
+        NexusAvatarRing(size: 96, ringWidth: 3, child: face()),
+        const SizedBox(height: 12),
+        Text(
+          name,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -.44,
+            color: p.ink,
+          ),
+        ),
+        if (!_isGroup && _directUsername.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(_directUsername, style: NexusText.small(p)),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            NexusToneChip(
+              label: _isGroup ? 'Group conversation' : 'Direct conversation',
+              tone: NexusTone.neutral,
+            ),
+            NexusToneChip(
+              label: 'Current role: ${_currentUserRole.label}',
+              tone: _isAdminLike ? NexusTone.solid : NexusTone.maroon,
+              icon: Icons.shield_outlined,
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
 
 class _DirectContactInfoSection extends StatelessWidget {
-  final String displayName;
   final String username;
   final String email;
   final String phoneNumber;
   final String bio;
-  final String userId;
-  final String avatarUrl;
-  final Uint8List? photo;
 
   const _DirectContactInfoSection({
-    required this.displayName,
     required this.username,
     required this.email,
     this.phoneNumber = '',
-    required this.bio,
-    required this.userId,
-    required this.avatarUrl,
-    required this.photo,
+    this.bio = '',
   });
-
-  bool get _hasEmail => email.trim().isNotEmpty;
-
-  bool get _hasPhone => phoneNumber.trim().isNotEmpty;
-
-  bool get _hasBio => bio.trim().isNotEmpty;
-
-  bool get _hasUsername => username.trim().isNotEmpty;
 
   @override
   Widget build(BuildContext context) {
-    return _SectionContainer(
-      padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
+    final rows = <Widget>[
+      _DirectInfoRow(
+        icon: Icons.info_outline_rounded,
+        tone: NexusTone.maroon,
+        label: 'Bio',
+        value: bio.trim().isEmpty ? 'No bio yet.' : bio.trim(),
+        maxLines: 3,
+      ),
+      _DirectInfoRow(
+        icon: Icons.mail_outline_rounded,
+        tone: NexusTone.blue,
+        label: 'Email',
+        value: email.trim().isEmpty
+            ? 'Hidden by privacy settings'
+            : email.trim(),
+      ),
+      _DirectInfoRow(
+        icon: Icons.phone_outlined,
+        tone: NexusTone.mint,
+        label: 'Phone',
+        value: phoneNumber.trim().isEmpty
+            ? 'Hidden by privacy settings'
+            : phoneNumber.trim(),
+      ),
+    ];
+    return GlassSurface(
+      radius: 24,
+      padding: const EdgeInsets.all(16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          _DirectAvatar(
-            photo: photo,
-            avatarUrl: avatarUrl,
-            size: 96,
-            fallbackLabel: displayName,
-          ),
-          const SizedBox(height: 14),
-          Text(
-            displayName,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFF171A1C),
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 6),
-          if (_hasUsername)
-            Text(
-              username,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: kChatAccentColor,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-              ),
-            )
-          else if (userId.isNotEmpty)
-            Text(
-              userId,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Color(0xFF5D656B),
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          if (_hasBio || _hasEmail || _hasPhone) const SizedBox(height: 18),
-          if (_hasBio)
-            _DirectInfoRow(
-              icon: Icons.back_hand_outlined,
-              label: 'Bio :',
-              value: bio,
-              maxLines: 4,
-            ),
-          if (_hasBio && (_hasEmail || _hasPhone)) const SizedBox(height: 7),
-          if (_hasEmail)
-            _DirectInfoRow(
-              icon: Icons.email_outlined,
-              label: 'Email :',
-              value: email,
-            ),
-          if (_hasEmail && _hasPhone) const SizedBox(height: 7),
-          if (_hasPhone)
-            _DirectInfoRow(
-              icon: Icons.phone_outlined,
-              label: 'Phone :',
-              value: phoneNumber,
-            ),
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const SizedBox(height: 12),
+            rows[i],
+          ],
         ],
-      ),
-    );
-  }
-}
-
-class _DirectAvatar extends StatelessWidget {
-  final Uint8List? photo;
-  final String avatarUrl;
-  final double size;
-  final String fallbackLabel;
-
-  const _DirectAvatar({
-    required this.photo,
-    required this.avatarUrl,
-    required this.size,
-    required this.fallbackLabel,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (photo != null && photo!.isNotEmpty) {
-      return ClipOval(
-        child: Image.memory(
-          photo!,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _fallback(),
-        ),
-      );
-    }
-
-    final trimmedUrl = avatarUrl.trim();
-
-    if (trimmedUrl.startsWith('http://') || trimmedUrl.startsWith('https://')) {
-      return ClipOval(
-        child: Image.network(
-          trimmedUrl,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _fallback(),
-        ),
-      );
-    }
-
-    return _fallback();
-  }
-
-  Widget _fallback() {
-    final initial = fallbackLabel.trim().isEmpty
-        ? '?'
-        : fallbackLabel.trim()[0].toUpperCase();
-
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: Color(0xFFD8E4EB),
-        shape: BoxShape.circle,
-      ),
-      child: Text(
-        initial,
-        style: TextStyle(
-          color: kChatAccentColor,
-          fontSize: size * 0.36,
-          fontWeight: FontWeight.w800,
-        ),
       ),
     );
   }
@@ -902,12 +754,14 @@ class _DirectAvatar extends StatelessWidget {
 
 class _DirectInfoRow extends StatelessWidget {
   final IconData icon;
+  final NexusTone tone;
   final String label;
   final String value;
   final int maxLines;
 
   const _DirectInfoRow({
     required this.icon,
+    required this.tone,
     required this.label,
     required this.value,
     this.maxLines = 1,
@@ -915,209 +769,34 @@ class _DirectInfoRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 11),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEFEFF1),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            icon,
-            color: const Color(0xFF4D555B),
-            size: 18,
-          ),
-          const SizedBox(width: 8),
-          if (label.trim().isNotEmpty) ...[
-            Text(
-              label,
-              style: const TextStyle(
-                color: Color(0xFF5D656B),
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(width: 9),
-          ],
-          Flexible(
-            child: Text(
-              value,
-              maxLines: maxLines,
-              overflow: TextOverflow.visible,
-              style: const TextStyle(
-                color: Color(0xFF171A1C),
-                fontSize:13,
-                fontWeight: FontWeight.w700,
-                height: 1.2,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DirectSharedMediaSection extends StatelessWidget {
-  final int count;
-  final VoidCallback onTap;
-
-  const _DirectSharedMediaSection({
-    required this.count,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return _SectionContainer(
-      padding: EdgeInsets.zero,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(11),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(11),
-          child: Container(
-            height: 58,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.collections_bookmark_outlined,
-                  color: Color(0xFF334047),
-                  size: 17,
-                ),
-                const SizedBox(width: 5),
-                const Text(
-                  'Media, links and docs',
-                  style: TextStyle(
-                    color: Color(0xFF171A1C),
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  '$count',
-                  style: const TextStyle(
-                    color: Color(0xFF5D656B),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  color: Color(0xFF5D656B),
-                  size: 19,
-                ),
-              ],
-            ),
-          ),
+    final p = NexusScope.of(context);
+    final c = nexusToneColors(tone, p);
+    return Row(
+      children: [
+        NexusIconTile(
+          icon: icon,
+          background: c.bg,
+          foreground: c.fg,
+          size: 34,
+          radius: 11,
+          iconSize: 17,
         ),
-      ),
-    );
-  }
-}
-
-class _DirectActionsSection extends StatelessWidget {
-  final bool canDeleteConversation;
-  final bool isDeleting;
-  final VoidCallback onDeleteConversation;
-
-  const _DirectActionsSection({
-    required this.canDeleteConversation,
-    required this.isDeleting,
-    required this.onDeleteConversation,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return _SectionContainer(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Icons.tune_rounded,
-                color: Color(0xFF334047),
-                size: 18,
-              ),
-              SizedBox(width: 6),
+              Text(label, style: NexusText.cap(p)),
               Text(
-                'Conversation actions',
-                style: TextStyle(
-                  color: Color(0xFF171A1C),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                ),
+                value,
+                maxLines: maxLines,
+                overflow: TextOverflow.ellipsis,
+                style: NexusText.strong(p),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          if (canDeleteConversation) ...[
-            const Text(
-              'Delete this direct conversation.',
-              style: TextStyle(
-                color: Color(0xFF5D656B),
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              height: 38,
-              child: ElevatedButton.icon(
-                onPressed: isDeleting ? null : onDeleteConversation,
-                icon: isDeleting
-                    ? const SizedBox(
-                        width: 13,
-                        height: 13,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : const Icon(
-                        Icons.delete_outline_rounded,
-                        size: 16,
-                      ),
-                label: Text(
-                  isDeleting ? 'Deleting...' : 'Delete Conversation',
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor:
-                      _ConversationManagementScreenState._dangerColor,
-                  disabledBackgroundColor:
-                      _ConversationManagementScreenState._dangerColor
-                          .withValues(alpha: 0.55),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  textStyle: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-            ),
-          ] else
-            const Text(
-              'No direct conversation actions are available for your current role.',
-              style: TextStyle(
-                color: Color(0xFF5D656B),
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -1139,83 +818,46 @@ class _ConversationInformationSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _SectionContainer(
+    final p = NexusScope.of(context);
+    return GlassSurface(
+      radius: 24,
+      padding: const EdgeInsets.all(16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Row(
-            children: [
-              Icon(
-                Icons.forum_outlined,
-                color: kChatAccentColor,
-                size: 18,
-              ),
-              SizedBox(width: 5),
-              Text(
-                'Conversation Information',
-                style: TextStyle(
-                  color: Color(0xFF171A1C),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
+          Text(
+            'Conversation information',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: p.ink,
+            ),
           ),
-          const SizedBox(height: 14),
-          const _FieldLabel('Title'),
-          const SizedBox(height: 5),
-          _ManagementTextField(
-            controller: titleController,
-            readOnly: !canUpdate,
-            maxLines: 1,
+          const SizedBox(height: 12),
+          NexusField(
+            label: 'Title',
+            child: NexusInput(
+              controller: titleController,
+              enabled: canUpdate,
+            ),
           ),
-          const SizedBox(height: 11),
-          const _FieldLabel('Description'),
-          const SizedBox(height: 5),
-          _ManagementTextField(
-            controller: descriptionController,
-            readOnly: !canUpdate,
-            maxLines: 4,
+          const SizedBox(height: 12),
+          NexusField(
+            label: 'Description',
+            child: NexusArea(
+              controller: descriptionController,
+              enabled: canUpdate,
+              minLines: 2,
+              maxLines: 4,
+            ),
           ),
           if (canUpdate) ...[
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerRight,
-              child: SizedBox(
-                height: 36,
-                child: ElevatedButton.icon(
-                  onPressed: isSaving ? null : onUpdate,
-                  icon: isSaving
-                      ? const SizedBox(
-                          width: 13,
-                          height: 13,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : const Icon(
-                          Icons.save_outlined,
-                          size: 15,
-                        ),
-                  label: Text(isSaving ? 'Updating...' : 'Update'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kChatAccentColor,
-                    disabledBackgroundColor:
-                        kChatAccentColor.withValues(alpha: 0.55),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    textStyle: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(7),
-                    ),
-                  ),
-                ),
-              ),
+            const SizedBox(height: 14),
+            NexusButton(
+              label: 'Update',
+              leadingIcon: Icons.save_outlined,
+              loading: isSaving,
+              onPressed: isSaving ? null : onUpdate,
             ),
           ],
         ],
@@ -1228,56 +870,74 @@ class _MediaLinksDocsSection extends StatelessWidget {
   final int count;
   final VoidCallback onTap;
 
-  const _MediaLinksDocsSection({
-    required this.count,
-    required this.onTap,
-  });
+  const _MediaLinksDocsSection({required this.count, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return _SectionContainer(
-      padding: EdgeInsets.zero,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(11),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(11),
-          child: Container(
-            height: 58,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.collections_bookmark_outlined,
-                  color: Color(0xFF334047),
-                  size: 17,
+    final p = NexusScope.of(context);
+    Widget thumb(IconData icon, List<Color> colors) => Expanded(
+          child: AspectRatio(
+            aspectRatio: 1,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: colors,
                 ),
-                const SizedBox(width: 5),
-                const Text(
-                  'Media, links and docs',
-                  style: TextStyle(
-                    color: Color(0xFF171A1C),
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
+              ),
+              child: Icon(icon, color: Colors.white, size: 22),
+            ),
+          ),
+        );
+    return PressScale(
+      pressedScale: .98,
+      child: GlassSurface(
+        radius: 24,
+        padding: EdgeInsets.zero,
+        interactive: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(24),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Media, links and docs',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: p.ink,
+                          ),
+                        ),
+                      ),
+                      NexusToneChip(label: '$count', tone: NexusTone.maroon),
+                      const SizedBox(width: 4),
+                      Icon(Icons.chevron_right_rounded, color: p.ink3),
+                    ],
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  '$count',
-                  style: const TextStyle(
-                    color: Color(0xFF5D656B),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      thumb(Icons.image_outlined,
+                          const [Color(0xFFFF7A59), Color(0xFFF2A93B)]),
+                      const SizedBox(width: 8),
+                      thumb(Icons.link_rounded,
+                          const [Color(0xFF5B8DEF), Color(0xFF4F6D8F)]),
+                      const SizedBox(width: 8),
+                      thumb(Icons.description_outlined,
+                          const [Color(0xFFE0466A), Color(0xFF7A1426)]),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  color: Color(0xFF5D656B),
-                  size: 19,
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1313,124 +973,60 @@ class _MembersSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _SectionContainer(
-      child: Column(
-        children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.group_outlined,
-                color: Color(0xFF334047),
-                size: 18,
-              ),
-              const SizedBox(width: 5),
-              const Text(
-                'Members',
-                style: TextStyle(
-                  color: Color(0xFF171A1C),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 9,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE8E8EB),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '${members.length} participants',
-                  style: const TextStyle(
-                    color: Color(0xFF4D555B),
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (!isGroup) ...[
-            const SizedBox(height: 10),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Direct conversations do not support adding or removing extra members.',
-                style: TextStyle(
-                  color: Color(0xFF5D656B),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-          if (canAddMembers) ...[
-            const SizedBox(height: 15),
-            _AddMemberButton(onAdd: onAddMember),
-          ],
-          const SizedBox(height: 14),
-          Column(
-            children: members
-                .map(
-                  (member) => Padding(
-                    padding: const EdgeInsets.only(bottom: 5),
-                    child: _MemberTile(
-                      member: member,
-                      photo: photos[member.userId],
-                      canUpdateRole: canUpdateRoles &&
-                          ConversationRolePermissions.canChangeRole(
-                            isGroup: isGroup,
-                            actor: currentUserRole,
-                            target: member,
-                          ),
-                      canRemove: canRemoveMember(member),
-                      onRemove: () => onRemoveMember(member),
-                      onChangeRole: (role) => onChangeRole(member, role),
+    final p = NexusScope.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Members',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: p.ink,
                     ),
                   ),
-                )
-                .toList(),
+                  Text(
+                    '${members.length} participants',
+                    style: NexusText.cap(p),
+                  ),
+                ],
+              ),
+            ),
+            if (canAddMembers)
+              NexusButton(
+                key: const ValueKey('open-add-member'),
+                label: 'Add member',
+                leadingIcon: Icons.group_add_outlined,
+                tone: NexusButtonTone.soft,
+                compact: true,
+                onPressed: onAddMember,
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        for (var i = 0; i < members.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
+          _MemberTile(
+            member: members[i],
+            photo: photos[members[i].userId],
+            canUpdateRole: canUpdateRoles &&
+                ConversationRolePermissions.canChangeRole(
+                  isGroup: isGroup,
+                  actor: currentUserRole,
+                  target: members[i],
+                ),
+            canRemove: canRemoveMember(members[i]),
+            onRemove: () => onRemoveMember(members[i]),
+            onChangeRole: (role) => onChangeRole(members[i], role),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Opens the search-and-select sheet. There is no free-text user id any
-/// more: people are found by username or email and chosen from the results.
-class _AddMemberButton extends StatelessWidget {
-  final VoidCallback onAdd;
-
-  const _AddMemberButton({required this.onAdd});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 38,
-      width: double.infinity,
-      child: ElevatedButton.icon(
-        key: const ValueKey('open-add-member'),
-        onPressed: onAdd,
-        icon: const Icon(Icons.group_add_outlined, size: 15),
-        label: const Text('Add Member'),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFFD8EAF2),
-          foregroundColor: const Color(0xFF263238),
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 13),
-          textStyle: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w800,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(7),
-          ),
-        ),
-      ),
+      ],
     );
   }
 }
@@ -1454,420 +1050,175 @@ class _MemberTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 48),
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEDEDEF),
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _MemberIdentity(member: member, photo: photo),
-          ),
-          if (canUpdateRole) ...[
-            _RolePopupButton(
-              currentRole: member.role,
-              onChanged: onChangeRole,
-            ),
-            const SizedBox(width: 8),
-          ],
-          if (canRemove)
-            TextButton.icon(
-              onPressed: onRemove,
-              icon: const Icon(
-                Icons.person_remove_outlined,
-                size: 14,
-              ),
-              label: const Text('Remove'),
-              style: TextButton.styleFrom(
-                foregroundColor: kChatAccentColor,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                textStyle: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
+    final p = NexusScope.of(context);
+    final name = member.displayName.trim().isEmpty
+        ? (member.username.trim().isEmpty ? 'Member' : member.username)
+        : member.displayName;
+    final handle = member.username.trim().isEmpty
+        ? ''
+        : (member.username.startsWith('@')
+            ? member.username
+            : '@${member.username}');
+    final roleTone = switch (member.role) {
+      ConversationRole.owner => NexusTone.solid,
+      ConversationRole.admin => NexusTone.pink,
+      _ => NexusTone.neutral,
+    };
 
-class _MemberIdentity extends StatelessWidget {
-  final ChatMember member;
-  final Uint8List? photo;
-
-  const _MemberIdentity({
-    required this.member,
-    required this.photo,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        _MemberAvatar(member: member, photo: photo),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      member.isMe
-                          ? '${member.displayName} (You)'
-                          : member.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF171A1C),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  _RoleBadge(role: member.role),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                member.username.isEmpty ? member.userId : member.username,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF5D656B),
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
+    final items = <NexusMenuItem<String>>[
+      if (canUpdateRole) ...const [
+        // Backend roles are member|admin|owner only (no moderator).
+        NexusMenuItem(
+          value: 'admin',
+          icon: Icons.shield_outlined,
+          label: 'Make admin',
+        ),
+        NexusMenuItem(
+          value: 'member',
+          icon: Icons.person_outline_rounded,
+          label: 'Make member',
         ),
       ],
-    );
-  }
-}
-
-// AFTER
-class _MemberAvatar extends StatelessWidget {
-  final ChatMember member;
-  final Uint8List? photo;
-
-  const _MemberAvatar({
-    required this.member,
-    required this.photo,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    const size = 30.0;
-
-    if (photo != null && photo!.isNotEmpty) {
-      return ClipOval(
-        child: Image.memory(
-          photo!,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _fallback(size),
+      if (canRemove)
+        const NexusMenuItem(
+          value: 'remove',
+          icon: Icons.person_remove_outlined,
+          label: 'Remove',
+          danger: true,
         ),
-      );
-    }
-    
-    final avatarUrl = member.avatarUrl.trim();
+    ];
 
-    if (avatarUrl.startsWith('http://') || avatarUrl.startsWith('https://')) {
-      return ClipOval(
-        child: Image.network(
-          avatarUrl,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _fallback(size),
-        ),
-      );
-    }
-
-    return _fallback(size);
-  }
-
-  Widget _fallback(double size) {
-    final initial = member.displayName.trim().isEmpty
-        ? '?'
-        : member.displayName.trim()[0].toUpperCase();
-
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: Color(0xFFD8E4EB),
-        shape: BoxShape.circle,
-      ),
-      child: Text(
-        initial,
-        style: const TextStyle(
-          color: kChatAccentColor,
-          fontSize: 12,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-    );
-  }
-}
-
-class _RoleBadge extends StatelessWidget {
-  final ConversationRole role;
-
-  const _RoleBadge({
-    required this.role,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 6,
-        vertical: 2,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE2E2E5),
-        borderRadius: BorderRadius.circular(5),
-      ),
-      child: Text(
-        role.badgeLabel,
-        style: const TextStyle(
-          color: Color(0xFF4E565C),
-          fontSize: 9.5,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-}
-
-class _RolePopupButton extends StatelessWidget {
-  final ConversationRole currentRole;
-  final ValueChanged<ConversationRole> onChanged;
-
-  const _RolePopupButton({
-    required this.currentRole,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return PopupMenuButton<ConversationRole>(
-      tooltip: 'Change role',
-      onSelected: onChanged,
-      itemBuilder: (context) {
-        // Backend roles are member|admin|owner only (Postgres enum is
-        // lowercase; there is no 'moderator' value), so "Make moderator"
-        // can never be persisted and is not offered.
-        return const [
-          PopupMenuItem(
-            value: ConversationRole.admin,
-            child: Text('Make admin'),
+    return GlassSurface(
+      radius: 20,
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+      child: Row(
+        children: [
+          NexusPersonAvatar(
+            initials: nexusInitials(name),
+            tone: member.isMe ? NexusTone.maroon : nexusToneFor(member.userId),
+            image: photo != null && photo!.isNotEmpty
+                ? Image.memory(photo!, fit: BoxFit.cover)
+                : null,
           ),
-          PopupMenuItem(
-            value: ConversationRole.member,
-            child: Text('Make member'),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: NexusText.strong(p),
+                      ),
+                    ),
+                    if (member.isMe) ...[
+                      const SizedBox(width: 6),
+                      const NexusToneChip(
+                        label: 'You',
+                        tone: NexusTone.neutral,
+                        small: true,
+                      ),
+                    ],
+                  ],
+                ),
+                if (handle.isNotEmpty)
+                  Text(
+                    handle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: NexusText.cap(p),
+                  ),
+              ],
+            ),
           ),
-        ];
-      },
-      child: Icon(
-        Icons.admin_panel_settings_outlined,
-        color: currentRole == ConversationRole.admin
-            ? kChatAccentColor
-            : const Color(0xFF5D656B),
-        size: 17,
+          const SizedBox(width: 8),
+          NexusToneChip(label: member.role.label, tone: roleTone),
+          if (items.isNotEmpty)
+            NexusMenuButton<String>(
+              tooltip: 'Change role or remove',
+              items: items,
+              onSelected: (value) {
+                switch (value) {
+                  case 'admin':
+                    onChangeRole(ConversationRole.admin);
+                  case 'member':
+                    onChangeRole(ConversationRole.member);
+                  case 'remove':
+                    onRemove();
+                }
+              },
+            )
+          else
+            const SizedBox(width: 8),
+        ],
       ),
     );
   }
 }
 
 class _DangerZoneSection extends StatelessWidget {
+  final bool isGroup;
   final bool isDeleting;
   final VoidCallback onDelete;
 
   const _DangerZoneSection({
+    required this.isGroup,
     required this.isDeleting,
     required this.onDelete,
   });
 
   @override
   Widget build(BuildContext context) {
-    return _SectionContainer(
+    final p = NexusScope.of(context);
+    final danger = p.isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: p.isDark
+            ? const Color(0x33E5484D)
+            : const Color(0xFFFBE1E7).withValues(alpha: .75),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFB3261E).withValues(alpha: .25)),
+      ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Row(
+          Row(
             children: [
-              Icon(
-                Icons.warning_amber_rounded,
-                color: Color(0xFFC71920),
-                size: 18,
-              ),
-              SizedBox(width: 5),
+              Icon(Icons.warning_amber_rounded, color: danger, size: 20),
+              const SizedBox(width: 8),
               Text(
-                'Danger Zone',
+                'Danger zone',
                 style: TextStyle(
-                  color: Color(0xFFC71920),
-                  fontSize: 14,
+                  fontSize: 17,
                   fontWeight: FontWeight.w800,
+                  color: danger,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          const Text(
-            'Delete this conversation.',
-            style: TextStyle(
-              color: Color(0xFF5D656B),
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
+          const SizedBox(height: 8),
+          Text(
+            isGroup
+                ? 'Deleting removes this conversation and its messages for all members.'
+                : 'Delete this direct conversation for both people.',
+            style: NexusText.small(p).copyWith(
+              color: p.isDark ? const Color(0xFFF4EEF1) : const Color(0xFF4A0D18),
             ),
           ),
           const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            height: 36,
-            child: ElevatedButton.icon(
-              onPressed: isDeleting ? null : onDelete,
-              icon: isDeleting
-                  ? const SizedBox(
-                      width: 13,
-                      height: 13,
-                      child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 2,
-                      ),
-                    )
-                  : const Icon(
-                      Icons.delete_outline_rounded,
-                      size: 15,
-                    ),
-              label: Text(
-                isDeleting ? 'Deleting...' : 'Delete Conversation',
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor:
-                    _ConversationManagementScreenState._dangerColor,
-                disabledBackgroundColor: _ConversationManagementScreenState
-                    ._dangerColor
-                    .withValues(alpha: 0.55),
-                foregroundColor: Colors.white,
-                elevation: 0,
-                textStyle: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-            ),
+          NexusButton(
+            label: isDeleting ? 'Deleting...' : 'Delete conversation',
+            leadingIcon: Icons.delete_outline_rounded,
+            tone: NexusButtonTone.danger,
+            loading: isDeleting,
+            onPressed: isDeleting ? null : onDelete,
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SectionContainer extends StatelessWidget {
-  final Widget child;
-  final EdgeInsetsGeometry padding;
-
-  const _SectionContainer({
-    required this.child,
-    this.padding = const EdgeInsets.fromLTRB(14, 13, 14, 13),
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: padding,
-      decoration: BoxDecoration(
-        color: _ConversationManagementScreenState._sectionColor,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: child,
-    );
-  }
-}
-
-class _FieldLabel extends StatelessWidget {
-  final String label;
-
-  const _FieldLabel(this.label);
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      label,
-      style: const TextStyle(
-        color: Color(0xFF4C545A),
-        fontSize: 11.5,
-        fontWeight: FontWeight.w700,
-      ),
-    );
-  }
-}
-
-class _ManagementTextField extends StatelessWidget {
-  final TextEditingController controller;
-  final bool readOnly;
-  final int maxLines;
-
-  const _ManagementTextField({
-    required this.controller,
-    required this.readOnly,
-    required this.maxLines,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      readOnly: readOnly,
-      maxLines: maxLines,
-      cursorColor: kChatAccentColor,
-      style: const TextStyle(
-        color: Color(0xFF202427),
-        fontSize: 12.5,
-        height: 1.35,
-        fontWeight: FontWeight.w500,
-      ),
-      decoration: InputDecoration(
-        filled: true,
-        fillColor: _ConversationManagementScreenState._fieldColor,
-        contentPadding: EdgeInsets.symmetric(
-          horizontal: 13,
-          vertical: maxLines > 1 ? 12 : 10,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(7),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(7),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(7),
-          borderSide: const BorderSide(
-            color: kChatAccentColor,
-            width: 1.2,
-          ),
-        ),
       ),
     );
   }

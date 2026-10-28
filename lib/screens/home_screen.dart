@@ -1,15 +1,21 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import '../models/home_models.dart';
+import '../models/workspace_model.dart';
 import '../navigation/task_navigation.dart';
 import '../services/app_data_events.dart';
 import '../services/home_service.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../utils/date_formatting.dart';
+import '../widgets/classroom_theme.dart';
 import '../widgets/current_user_avatar.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
+import 'workspace_overview_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   /// Defaults to [ApiHomeService].
@@ -67,6 +73,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   StreamSubscription<AppDataChange>? _changesSub;
   String? _openingDeadlineId;
 
+  /// "Your workspaces" strip (same workspace list API as the Workspaces
+  /// tab). Best effort: the strip simply hides when it cannot load.
+  List<WorkspaceModel> _stripWorkspaces = const [];
+  bool _stripLoading = true;
+
   @override
   void initState() {
     super.initState();
@@ -75,6 +86,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     CurrentUserProfileStore.profile.addListener(_onProfileChanged);
     widget.shownSignal?.addListener(_onShown);
     unawaited(_refresh());
+    unawaited(_loadWorkspaceStrip());
   }
 
   @override
@@ -100,6 +112,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _changeDebounce?.cancel();
     _changeDebounce = Timer(HomeScreen.changeDebounce, () {
       unawaited(_refresh());
+      unawaited(_loadWorkspaceStrip());
     });
   }
 
@@ -194,520 +207,904 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) unawaited(_refresh());
   }
 
+  Future<void> _loadWorkspaceStrip() async {
+    try {
+      final data = await _workspaceService.loadWorkspaces();
+      await ClassroomColors.prepare(data.workspaces);
+      if (!mounted) return;
+      setState(() {
+        _stripWorkspaces = data.workspaces
+            .where((w) => w.status != TaskStatus.archived)
+            .toList();
+        _stripLoading = false;
+      });
+    } catch (_) {
+      // Optional section: keep whatever was shown before.
+      if (mounted) setState(() => _stripLoading = false);
+    }
+  }
+
+  Future<void> _pullToRefresh() async {
+    await Future.wait([_refresh(), _loadWorkspaceStrip()]);
+  }
+
+  Future<void> _openWorkspace(WorkspaceModel workspace) async {
+    await Navigator.push<WorkspaceOverviewResult>(
+      context,
+      nexusPushRoute(
+        (context) => WorkspaceOverviewScreen(workspace: workspace),
+      ),
+    );
+    if (mounted) unawaited(_loadWorkspaceStrip());
+  }
+
+
+  // ==================== BUILD ====================
+
   @override
   Widget build(BuildContext context) {
     final bool isLoading = _initialLoading && _data == null;
     final bool hasError = _data == null && _error != null;
     final HomeData? data = _data;
-        return Scaffold(
-          backgroundColor: const Color(0xFFFAF9FC), // surface background
 
-          // --- AppBar ---
-          appBar: AppBar(
-            backgroundColor: const Color(0xFFFAF9FC),
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            leading: Padding(
-              padding: const EdgeInsets.only(left: 16.0, top: 12, bottom: 12),
-              child:
-                  Image.asset('assets/images/logo.jpeg', fit: BoxFit.contain),
-            ),
-            title: const Text(
-              'Home',
-              style: TextStyle(
-                color: Color(0xFF1A1C1E),
-                fontWeight: FontWeight.w600,
-                fontSize: 18,
-              ),
-            ),
-            centerTitle: true,
-actions: [
-
-              Stack(
-                alignment: Alignment.topRight,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.notifications_none_rounded,
-                        color: Color(0xFF1A1C1E)),
-                    onPressed: () {},
-                  ),
-                  if (data?.hasUnreadNotifications ?? false)
-                    Positioned(
-                      right: 12,
-                      top: 12,
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF9E222C),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.only(right: 16.0, left: 8.0),
-                child: CurrentUserAvatar(radius: 18),
-              ),
-            ],
-          ),
-
-          // --- Body ---
-          body: Stack(
-            children: [
-              if (isLoading)
-                _buildLoadingState()
-              else if (hasError)
-                _buildErrorState(_error)
-              else
-                RefreshIndicator(
-                  color: const Color(0xFF7D0418),
-                  onRefresh: _refresh,
-                  child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.only(
-                      left: 20, right: 20, bottom: 90, top: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // 1. Header (Greeting & Date)
-                      _buildGreetingSection(
-                        userName: data!.userName,
-                        dateText: formatGreetingDate(DateTime.now()),
-                      ),
-
-                      const SizedBox(height: 20),
-              
-
-                      // 4. Upcoming Deadlines
-                      _buildUpcomingDeadlines(data.upcomingDeadlines),
-
-                      const SizedBox(height: 28),
-
-                      // 5. Announcements
-                      _buildAnnouncements(data.announcements),
-
-                      const SizedBox(height: 28),
-
-                    ],
-                  ),
-                ),
-                ),
-
-              // Floating AI Assist Pill
-              Positioned(
-                bottom: 12,
-                left: 0,
-                right: 0,
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Builder(builder: (context) {
+            if (isLoading) return _buildLoadingState(context);
+            if (hasError) return _buildErrorState(context, _error);
+            return RefreshIndicator(
+              color: NexusScope.of(context).primary,
+              onRefresh: _pullToRefresh,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
                 child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1D262E),
-                      borderRadius: BorderRadius.circular(30),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.2),
-                          blurRadius: 16,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Icon(Icons.auto_awesome_rounded,
-                            color: Colors.white, size: 18),
-                        SizedBox(width: 8),
-                        Text(
-                          'Ready to excel today?',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
+                        // 1. Header (avatar, greeting, theme, notifications)
+                        RiseIn(
+                          child: _buildHeader(
+                            userName: data!.userName,
+                            hasUnread: data.hasUnreadNotifications,
                           ),
                         ),
+                        const SizedBox(height: 20),
+
+                        // 2. Hero: this week at a glance
+                        RiseIn(
+                          delay: const Duration(milliseconds: 80),
+                          child: _buildHero(
+                            dateText: formatGreetingDate(DateTime.now()),
+                            deadlines: data.upcomingDeadlines,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // 3. Counters
+                        RiseIn(
+                          delay: const Duration(milliseconds: 140),
+                          child: _buildCounters(data),
+                        ),
+                        const SizedBox(height: 26),
+
+                        // 4. Your workspaces
+                        RiseIn(
+                          delay: const Duration(milliseconds: 170),
+                          child: _buildWorkspaceStrip(),
+                        ),
+                        const SizedBox(height: 22),
+
+                        // 5. Upcoming Deadlines
+                        _buildUpcomingDeadlines(data.upcomingDeadlines),
+
+                        const SizedBox(height: 22),
+
+                        // 6. Announcements
+                        _buildAnnouncements(data.announcements),
                       ],
                     ),
                   ),
                 ),
               ),
-            ],
-          ),
-        );
+            );
+          }),
+        ),
+      ),
+    );
   }
 
   // ==================== LOADING / ERROR STATES ====================
 
-  Widget _buildLoadingState() {
-    return const Center(
+  Widget _buildLoadingState(BuildContext context) {
+    return Center(
       child: CircularProgressIndicator(
-        color: Color(0xFF7D0418),
+        color: NexusScope.of(context).primary,
       ),
     );
   }
 
-  Widget _buildErrorState(Object? error) {
+  Widget _buildErrorState(BuildContext context, Object? error) {
     final message = error is HomeServiceException
         ? error.message
         : 'Something went wrong. Please try again.';
+    final p = NexusScope.of(context);
 
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.wifi_off_rounded,
-                size: 40, color: Color(0xFF8C706F)),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                color: Color(0xFF556066),
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _retryLoad,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF7D0418),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: RiseIn(
+          child: GlassSurface(
+            sheen: true,
+            padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                NexusIconTile(
+                  icon: Icons.wifi_off_rounded,
+                  background: p.soft,
+                  foreground: p.softInk,
+                  size: 56,
+                  radius: 18,
+                  iconSize: 26,
                 ),
-              ),
-              child: const Text('Retry'),
+                const SizedBox(height: 14),
+                Text(
+                  'Something went wrong.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: p.ink,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: NexusText.body(p).copyWith(fontSize: 13),
+                ),
+                const SizedBox(height: 18),
+                NexusButton(
+                  label: 'Retry',
+                  leadingIcon: Icons.refresh_rounded,
+                  compact: true,
+                  onPressed: _retryLoad,
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildEmptyRow(String message) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Text(
-        message,
-        textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 12, color: Color(0xFF838786)),
-      ),
-    );
+  Widget _buildEmptyRow(String message, IconData icon) {
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      return GlassSurface(
+        radius: 20,
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            NexusIconTile(
+              icon: icon,
+              background: p.successSoft,
+              foreground: p.success,
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                message,
+                style: NexusText.strong(p).copyWith(fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
   }
 
   // ==================== WIDGET BUILDERS ====================
 
-// 1. Greeting
-  Widget _buildGreetingSection(
-      {required String userName, required String dateText}) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFFD8E4EB), Color(0xFFD6EAF8)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF7D0418).withValues(alpha: 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  // 1. Header
+  Widget _buildHeader({required String userName, required bool hasUnread}) {
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      return Row(
         children: [
+          const NexusAvatarRing(
+            size: 52,
+            child: CurrentUserAvatar(radius: 23),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Hello, $userName',
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF1A1C1E),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.44,
+                    height: 1.2,
+                    color: p.ink,
                   ),
                 ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                const SizedBox(height: 2),
+                Text('Ready to excel today?', style: NexusText.small(p)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          const NexusThemeToggle(),
+          const SizedBox(width: 8),
+          NexusBadgeIconButton(
+            icon: Icons.notifications_none_rounded,
+            tooltip: 'Notifications',
+            showBadge: hasUnread,
+            onPressed: () {},
+          ),
+        ],
+      );
+    });
+  }
+
+  // 2. Hero card (maroon tinted glass): how far through the week we are
+  Widget _buildHero({
+    required String dateText,
+    required List<DeadlineItem> deadlines,
+  }) {
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      final now = _now();
+      final weekStart = DateTime(now.year, now.month, now.day)
+          .subtract(Duration(days: now.weekday - 1));
+      final weekEnd = weekStart.add(const Duration(days: 7));
+      final progress =
+          (now.difference(weekStart).inMinutes / (7 * 24 * 60)).clamp(0.0, 1.0);
+      final percent = (progress * 100).round();
+      final dueThisWeek =
+          deadlines.where((d) => d.dueDate.isBefore(weekEnd)).length;
+      final workspaceCount = deadlines
+          .map((d) => d.workspaceId.isNotEmpty ? d.workspaceId : d.workspaceName)
+          .where((k) => k.isNotEmpty)
+          .toSet()
+          .length;
+      final deadlineWord = deadlines.length == 1 ? 'deadline' : 'deadlines';
+      final workspaceWord = workspaceCount == 1 ? 'workspace' : 'workspaces';
+      final subline = deadlines.isEmpty
+          ? 'No deadlines right now'
+          : workspaceCount > 0
+              ? '${deadlines.length} $deadlineWord across $workspaceCount $workspaceWord'
+              : '${deadlines.length} $deadlineWord coming up';
+
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              color: p.primary.withValues(alpha: p.isDark ? .5 : .82),
+              border: Border.all(color: Colors.white.withValues(alpha: .25)),
+            ),
+            child: Stack(
+              children: [
+                const Positioned.fill(
+                  child: SheenSweep(
+                    force: true,
+                    opacity: .3,
+                    duration: Duration(milliseconds: 9000),
+                    delay: Duration(milliseconds: 600),
+                  ),
+                ),
+                Positioned(
+                  left: 40,
+                  right: 40,
+                  top: 0,
+                  height: 1.5,
+                  child: ColoredBox(color: Colors.white.withValues(alpha: .35)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Icon(Icons.calendar_month_outlined,
-                              size: 14,
-                              color: Color(0xFF7D0418)),
-                          const SizedBox(width: 6),
+                          Flexible(
+                            child: _heroChip(
+                              icon: Icons.wb_sunny_outlined,
+                              label: dateText,
+                              background: Colors.white.withValues(alpha: .18),
+                              foreground: Colors.white,
+                            ),
+                          ),
+                          if (dueThisWeek > 0) ...[
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: _heroChip(
+                                icon: Icons.local_fire_department_outlined,
+                                label: '$dueThisWeek due this week',
+                                background: const Color(0xFFFF7A59),
+                                foreground: const Color(0xFF3A0D05),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'You’re $percent% through this week',
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.44,
+                          height: 1.2,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        subline,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFFF6DCDF),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      // progress bar fills on open
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: SizedBox(
+                          height: 8,
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: ColoredBox(
+                                  color: Colors.white.withValues(alpha: .2),
+                                ),
+                              ),
+                              TweenAnimationBuilder<double>(
+                                tween: Tween<double>(begin: 0, end: progress),
+                                duration: const Duration(milliseconds: 1400),
+                                curve: const Cubic(.2, .8, .2, 1),
+                                builder: (context, v, _) => FractionallySizedBox(
+                                  widthFactor: v,
+                                  heightFactor: 1,
+                                  child: const DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [
+                                          Color(0xFFFF7A59),
+                                          Color(0xFFF2A93B),
+                                        ],
+                                      ),
+                                      borderRadius: BorderRadius.all(
+                                        Radius.circular(999),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  Widget _heroChip({
+    required IconData icon,
+    required String label,
+    required Color background,
+    required Color foreground,
+  }) {
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: foreground),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              softWrap: false,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: foreground,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 3. Counters
+  Widget _buildCounters(HomeData data) {
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      Widget tile({
+        required int value,
+        required String label,
+        required IconData icon,
+        required Color color,
+        required Duration sheenDelay,
+      }) {
+        return Expanded(
+          child: GlassSurface(
+            radius: 24,
+            padding: const EdgeInsets.all(16),
+            sheen: true,
+            sheenDelay: sheenDelay,
+            interactive: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                NexusIconTile(
+                  icon: icon,
+                  background: color,
+                  foreground: Colors.white,
+                ),
+                const SizedBox(height: 14),
+                CountUpText(
+                  value: value,
+                  style: TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w800,
+                    height: 1,
+                    color: p.ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(label, style: NexusText.cap(p)),
+              ],
+            ),
+          ),
+        );
+      }
+
+      return Row(
+        children: [
+          tile(
+            value: data.upcomingDeadlines.length,
+            label: 'Upcoming deadlines',
+            icon: Icons.calendar_today_outlined,
+            color: const Color(0xFFFF7A59),
+            sheenDelay: const Duration(milliseconds: 1600),
+          ),
+          const SizedBox(width: 12),
+          tile(
+            value: data.announcements.length,
+            label: 'New announcements',
+            icon: Icons.volume_up_outlined,
+            color: const Color(0xFF5B8DEF),
+            sheenDelay: const Duration(milliseconds: 2400),
+          ),
+        ],
+      );
+    });
+  }
+
+  // 4. Your workspaces (horizontal circles)
+  Widget _buildWorkspaceStrip() {
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NexusSectionHeader(
+            title: 'Your workspaces',
+            actionLabel: 'See all',
+            onAction: () {},
+          ),
+          const SizedBox(height: 10),
+          if (_stripLoading)
+            SizedBox(
+              height: 96,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  for (var i = 0; i < 5; i++) ...[
+                    if (i > 0) const SizedBox(width: 14),
+                    Column(
+                      children: [
+                        LoopAnimation(
+                          duration: const Duration(milliseconds: 1200),
+                          builder: (context, t, _) => Container(
+                            width: 58,
+                            height: 58,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: p.ink3.withValues(
+                                alpha: .08 + .08 * math.sin(t * math.pi),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          width: 40,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: p.ink3.withValues(alpha: .1),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            )
+          else if (_stripWorkspaces.isEmpty)
+            _buildEmptyRow(
+              'No workspaces yet. Join one with a code or create your own.',
+              Icons.layers_outlined,
+            )
+          else
+          SizedBox(
+            height: 96,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _stripWorkspaces.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 14),
+              itemBuilder: (context, i) {
+                final w = _stripWorkspaces[i];
+                return PressScale(
+                  pressedScale: .92,
+                  child: GestureDetector(
+                    onTap: () => _openWorkspace(w),
+                    child: SizedBox(
+                      width: 60,
+                      child: Column(
+                        children: [
+                          ClassroomTile(
+                            workspace: w,
+                            size: 58,
+                            circle: true,
+                            shineDelay: Duration(milliseconds: 600 * i),
+                          ),
+                          const SizedBox(height: 6),
                           Text(
-                            dateText,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF7D0418),
+                            w.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
                               fontWeight: FontWeight.w600,
+                              color: p.ink2,
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                );
+              },
             ),
-          ),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.5),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.wb_sunny_rounded,
-                color: Color(0xFF7D0418), size: 22),
           ),
         ],
-      ),
-    );
+      );
+    });
   }
 
   // 4. Upcoming Deadlines
   Widget _buildUpcomingDeadlines(List<DeadlineItem> deadlines) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
-              'Upcoming Deadlines',
-              style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1A1C1E)),
+        RiseIn(
+          delay: const Duration(milliseconds: 180),
+          child: NexusSectionHeader(
+            title: 'Upcoming deadlines',
+            actionLabel: 'View all',
+            onAction: () {},
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (deadlines.isEmpty)
+          RiseIn(
+            delay: const Duration(milliseconds: 220),
+            child: _buildEmptyRow(
+              'No upcoming deadlines. You\'re all caught up!',
+              Icons.check_circle_outline_rounded,
             ),
-            TextButton(
-              onPressed: () {},
-              child: const Text('View All',
-                  style: TextStyle(
-                      color: Color(0xFF7D0418),
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14)),
+          )
+        else
+          for (var i = 0; i < deadlines.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            RiseIn(
+              delay: Duration(milliseconds: 220 + math.min(i, 6) * 60),
+              child: _deadlineItem(deadlines[i], i),
+            ),
+          ],
+      ],
+    );
+  }
+
+  static const List<Color> _dateTileColors = [
+    Color(0xFFF2A93B), // amber
+    Color(0xFF5B8DEF), // blue
+    Color(0xFF2F9E6B), // mint
+  ];
+
+  Widget _deadlineItem(DeadlineItem deadline, int index) {
+    final isUrgent = deadline.isUrgent;
+    final isOpening = _openingDeadlineId == deadline.id;
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      final accent = isUrgent
+          ? const Color(0xFFE0466A)
+          : _dateTileColors[index % _dateTileColors.length];
+      final tileColors = [Color.lerp(accent, Colors.white, .1)!, accent];
+      final chip = nexusChipColors(accent, p);
+      return PressScale(
+        enabled: deadline.canOpen && !isOpening,
+        pressedScale: .97,
+        child: GlassSurface(
+          radius: 22,
+          padding: EdgeInsets.zero,
+          interactive: true,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: ValueKey('deadline-${deadline.workspaceId}-${deadline.id}'),
+              borderRadius: BorderRadius.circular(22),
+              onTap: deadline.canOpen ? () => _openDeadline(deadline) : null,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    // date tile
+                    Container(
+                      width: 54,
+                      height: 58,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: tileColors,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: tileColors.first.withValues(alpha: .3),
+                            blurRadius: 14,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            deadline.dayLabel,
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              height: 1,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            deadline.monthLabel.toUpperCase(),
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: .8,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            deadline.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: NexusText.strong(p),
+                          ),
+                          if (deadline.workspaceName.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              deadline.workspaceName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: NexusText.cap(p),
+                            ),
+                          ],
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: chip.bg,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.schedule_rounded,
+                                    size: 12, color: chip.fg),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    deadline.timeRemainingLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: chip.fg,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: isOpening
+                          ? SizedBox(
+                              key: const ValueKey('opening'),
+                              width: 34,
+                              height: 34,
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: p.primary,
+                                ),
+                              ),
+                            )
+                          : Container(
+                              key: const ValueKey('arrow'),
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: deadline.canOpen
+                                    ? p.soft
+                                    : p.inputBorder.withValues(alpha: .5),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 18,
+                                color: deadline.canOpen ? p.softInk : p.ink3,
+                                semanticLabel: 'Open task',
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  // 6. Announcements
+  Widget _buildAnnouncements(List<Announcement> announcements) {
+    final shown = announcements.take(3).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RiseIn(
+          delay: const Duration(milliseconds: 300),
+          child: NexusSectionHeader(
+            title: 'Announcements',
+            actionLabel: 'Open',
+            onAction: () {},
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (shown.isEmpty)
+          RiseIn(
+            delay: const Duration(milliseconds: 340),
+            child: _buildEmptyRow(
+              'No new announcements right now.',
+              Icons.campaign_outlined,
+            ),
+          )
+        else
+          for (var i = 0; i < shown.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            RiseIn(
+              delay: Duration(milliseconds: 340 + i * 60),
+              child: _announcementCard(shown[i], i),
+            ),
+          ],
+      ],
+    );
+  }
+
+  Widget _announcementCard(Announcement announcement, int index) {
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      return GlassSurface(
+        radius: 24,
+        padding: const EdgeInsets.all(16),
+        sheen: true,
+        sheenDelay: Duration(milliseconds: 3000 + index * 900),
+        interactive: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Flexible(
+                  child: NexusChip(
+                    label: announcement.category,
+                    accent: index.isEven
+                        ? const Color(0xFF5B8DEF)
+                        : const Color(0xFFFF7A59),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Spacer(),
+                Text(announcement.postedAgoLabel, style: NexusText.cap(p)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              announcement.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: NexusText.strong(p).copyWith(fontSize: 15),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              announcement.body,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: NexusText.body(p).copyWith(fontSize: 13),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        if (deadlines.isEmpty)
-          _buildEmptyRow('No upcoming deadlines. You\'re all caught up!')
-        else
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: deadlines.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 10),
-            itemBuilder: (context, index) => _deadlineItem(deadlines[index]),
-          ),
-      ],
-    );
+      );
+    });
   }
-
-  Widget _deadlineItem(DeadlineItem deadline) {
-    final isUrgent = deadline.isUrgent;
-    final isOpening = _openingDeadlineId == deadline.id;
-    return Material(
-      color: const Color(0xFFE5E7EB),
-      borderRadius: BorderRadius.circular(16),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-      key: ValueKey('deadline-${deadline.workspaceId}-${deadline.id}'),
-      onTap: deadline.canOpen ? () => _openDeadline(deadline) : null,
-      child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: isUrgent
-                  ? const Color(0xFFFFDAD6)
-                  : const Color(0xFFEEEDF0),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              children: [
-                Text(deadline.monthLabel,
-                    style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: isUrgent
-                            ? const Color(0xFF93000A)
-                            : const Color(0xFF556066))),
-                Text(deadline.dayLabel,
-                    style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: isUrgent
-                            ? const Color(0xFF93000A)
-                            : const Color(0xFF1A1C1E))),
-              ],
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(deadline.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                        color: Color(0xFF1A1C1E))),
-                if (deadline.workspaceName.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      const Icon(Icons.workspaces_outline,
-                          size: 13, color: Color(0xFF7D0418)),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          deadline.workspaceName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF7D0418)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 2),
-                Text(deadline.timeRemainingLabel,
-                    style: const TextStyle(
-                        fontSize: 13, color: Color.fromARGB(255, 44, 45, 45))),
-              ],
-            ),
-          ),
-          if (isOpening)
-            const Padding(
-              padding: EdgeInsets.all(4),
-              child: SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Color(0xFF7D0418),
-                ),
-              ),
-            )
-          else
-            Icon(
-              Icons.chevron_right_rounded,
-              color: deadline.canOpen
-                  ? const Color(0xFF8C706F)
-                  : const Color(0xFFC9CDD1),
-              semanticLabel: 'Open task',
-            ),
-        ],
-      ),
-      ),
-      ),
-    );
-  }
-
-  // 5. Announcements
-  Widget _buildAnnouncements(List<Announcement> announcements) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Announcements',
-          style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF1A1C1E)),
-        ),
-        const SizedBox(height: 12),
-        if (announcements.isEmpty)
-          _buildEmptyRow('No new announcements right now.')
-        else
-          _announcementCard(announcements.first),
-      ],
-    );
-  }
-
-  Widget _announcementCard(Announcement announcement) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Color(0xFFE5E7EB),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.campaign_outlined,
-                      color: Color(0xFF7D0418), size: 24),
-                  const SizedBox(width: 8),
-                  Text(announcement.category,
-                      style: const TextStyle(
-                          color: Color(0xFF7D0418),
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold)),
-                ],
-              ),
-              Text(announcement.postedAgoLabel,
-                  style: const TextStyle(
-                      fontSize: 14, color: Color(0xFF838786))),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(announcement.title,
-              style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                  color: Color(0xFF1A1C1E))),
-          const SizedBox(height: 4),
-          Text(
-            announcement.body,
-            style: const TextStyle(
-                fontSize: 14, color: Color(0xFF1A1C1E), height: 1.3),
-          ),
-        ],
-      ),
-    );
-  }
-
-  
-
-  
 }

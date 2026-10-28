@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -649,19 +651,53 @@ class NotificationService {
           ? buffer.recentSnippets.last
           : '${buffer.unreadCount} new messages';
 
-      final inboxStyle = InboxStyleInformation(
-        buffer.recentSnippets,
-        contentTitle: title,
-        summaryText: '${buffer.unreadCount} new messages',
-      );
+      // ---- Nexus look: chat-style notification with colourful avatars ----
+      final parsed = <(String, String)>[
+        for (final snippet in buffer.recentSnippets)
+          _splitSnippet(snippet, title),
+      ];
+      final isGroup = parsed.any((m) => m.$1 != title);
+      final now = DateTime.now();
+      final messages = <Message>[];
+      for (var i = 0; i < parsed.length; i++) {
+        final sender = parsed[i].$1;
+        final senderIcon = await _avatarPng(sender);
+        messages.add(
+          Message(
+            parsed[i].$2,
+            now.subtract(Duration(seconds: parsed.length - 1 - i)),
+            Person(
+              name: sender,
+              key: sender,
+              icon:
+                  senderIcon == null ? null : ByteArrayAndroidIcon(senderIcon),
+            ),
+          ),
+        );
+      }
+      final chatAvatar = await _avatarPng(title);
 
-      final androidDetails = AndroidNotificationDetails(
+      final styledAndroid = AndroidNotificationDetails(
         channelId,
         channelName,
         channelDescription: channelDescription,
         importance: Importance.high,
         priority: Priority.high,
-        styleInformation: inboxStyle,
+        styleInformation: MessagingStyleInformation(
+          const Person(name: 'You', key: 'me'),
+          conversationTitle: isGroup ? title : null,
+          groupConversation: isGroup,
+          messages: messages,
+        ),
+        largeIcon:
+            chatAvatar == null ? null : ByteArrayAndroidBitmap(chatAvatar),
+        icon: 'ic_notification',
+        color: const Color(0xFF7A1426),
+        category: AndroidNotificationCategory.message,
+        subText: buffer.unreadCount > 1
+            ? 'Nexus · ${buffer.unreadCount} new'
+            : 'Nexus',
+        ticker: '$title: $body',
         onlyAlertOnce: !alert,
         groupKey: notificationGroupKey,
         visibility: NotificationVisibility.private,
@@ -672,22 +708,147 @@ class NotificationService {
         presentAlert: alert,
         presentSound: alert,
         presentBadge: true,
+        subtitle: buffer.unreadCount > 1
+            ? '${buffer.unreadCount} new messages'
+            : null,
+        threadIdentifier: buffer.conversationId,
       );
 
-      final details = NotificationDetails(
-        android: androidDetails,
-        iOS: darwinDetails,
-      );
-
-      await _plugin.show(
-        notificationId,
-        title,
-        body,
-        details,
-        payload: buffer.conversationId,
-      );
+      try {
+        await _plugin.show(
+          notificationId,
+          title,
+          body,
+          NotificationDetails(android: styledAndroid, iOS: darwinDetails),
+          payload: buffer.conversationId,
+        );
+      } catch (e) {
+        // Fallback to the previous plain style (e.g. icon resource missing).
+        debugPrint('NOTIFICATION_SERVICE: styled show failed, fallback: $e');
+        final inboxStyle = InboxStyleInformation(
+          buffer.recentSnippets,
+          contentTitle: title,
+          summaryText: '${buffer.unreadCount} new messages',
+        );
+        final androidDetails = AndroidNotificationDetails(
+          channelId,
+          channelName,
+          channelDescription: channelDescription,
+          importance: Importance.high,
+          priority: Priority.high,
+          styleInformation: inboxStyle,
+          color: const Color(0xFF7A1426),
+          onlyAlertOnce: !alert,
+          groupKey: notificationGroupKey,
+          visibility: NotificationVisibility.private,
+          autoCancel: true,
+        );
+        await _plugin.show(
+          notificationId,
+          title,
+          body,
+          NotificationDetails(android: androidDetails, iOS: darwinDetails),
+          payload: buffer.conversationId,
+        );
+      }
     } catch (e) {
       debugPrint('NOTIFICATION_SERVICE: show error: $e');
+    }
+  }
+
+  /// "Laila: hello" → (Laila, hello). Snippets without a sender prefix
+  /// belong to [fallbackSender] (direct chats).
+  static (String, String) _splitSnippet(String snippet, String fallbackSender) {
+    final i = snippet.indexOf(': ');
+    if (i > 0 && i <= 40) {
+      return (snippet.substring(0, i).trim(), snippet.substring(i + 2));
+    }
+    return (fallbackSender, snippet);
+  }
+
+  static final Map<String, Uint8List> _avatarCache = {};
+
+  static const List<List<Color>> _avatarGradients = [
+    [Color(0xFFFF7EA0), Color(0xFF8A1E3A)],
+    [Color(0xFF8FB4FF), Color(0xFF2B4C9B)],
+    [Color(0xFFFFB36B), Color(0xFFC2410C)],
+    [Color(0xFF6FD3A4), Color(0xFF1B5E40)],
+    [Color(0xFFB79BFF), Color(0xFF4A2A8F)],
+    [Color(0xFF6FE0DA), Color(0xFF0E6764)],
+    [Color(0xFFD05A74), Color(0xFF5C0F1D)],
+  ];
+
+  /// Round gradient avatar with initials, drawn in-app (PNG bytes).
+  static Future<Uint8List?> _avatarPng(String name) async {
+    final key = name.trim().isEmpty ? '?' : name.trim();
+    final cached = _avatarCache[key];
+    if (cached != null) return cached;
+    try {
+      const size = 128.0;
+      var h = 7;
+      for (final c in key.codeUnits) {
+        h = (h * 31 + c) & 0x7fffffff;
+      }
+      final colors = _avatarGradients[h % _avatarGradients.length];
+      final words =
+          key.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+      final initials = words.isEmpty
+          ? '?'
+          : (words.length == 1
+                  ? words.first.characters.take(2).toString()
+                  : '${words[0].characters.first}${words[1].characters.first}')
+              .toUpperCase();
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      const center = Offset(size / 2, size / 2);
+      canvas.drawCircle(
+        center,
+        size / 2,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset.zero,
+            const Offset(size, size),
+            colors,
+          ),
+      );
+      // playful doodles
+      canvas.drawCircle(
+        const Offset(size * .78, size * .22),
+        size * .1,
+        Paint()..color = Colors.white.withValues(alpha: .22),
+      );
+      canvas.drawCircle(
+        center,
+        size / 2 - 7,
+        Paint()
+          ..color = Colors.white.withValues(alpha: .3)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3,
+      );
+      final tp = TextPainter(
+        text: TextSpan(
+          text: initials,
+          style: const TextStyle(
+            fontSize: 46,
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(
+        canvas,
+        Offset((size - tp.width) / 2, (size - tp.height) / 2),
+      );
+      final image =
+          await recorder.endRecording().toImage(size.toInt(), size.toInt());
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      final bytes = data?.buffer.asUint8List();
+      if (bytes != null) _avatarCache[key] = bytes;
+      return bytes;
+    } catch (_) {
+      return null;
     }
   }
 

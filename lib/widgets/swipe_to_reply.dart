@@ -99,7 +99,7 @@ class _SwipeToReplyState extends State<SwipeToReply>
 
     if (!_hapticFired && next >= widget.threshold) {
       _hapticFired = true;
-      HapticFeedback.lightImpact();
+      HapticFeedback.mediumImpact();
     } else if (_hapticFired && next < widget.threshold) {
       _hapticFired = false;
     }
@@ -128,6 +128,7 @@ class _SwipeToReplyState extends State<SwipeToReply>
 
     final direction = _direction(context);
     final progress = (_offset / widget.threshold).clamp(0.0, 1.0);
+    final reached = progress >= 1;
 
     return Semantics(
       customSemanticsActions: {
@@ -156,22 +157,51 @@ class _SwipeToReplyState extends State<SwipeToReply>
                 child: Center(
                   child: Opacity(
                     opacity: progress,
-                    child: Transform.scale(
-                      scale: 0.6 + 0.4 * progress,
-                      child: Container(
-                        key: const ValueKey('swipe-reply-icon'),
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: progress >= 1
-                              ? const Color(0xFFD8E8EF)
-                              : const Color(0xFFEAEAEE),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.reply_rounded,
-                          size: 18,
-                          color: Color(0xFF556066),
+                    child: Transform.rotate(
+                      angle: (1 - progress) * -0.6,
+                      child: Transform.scale(
+                        scale: 0.5 + 0.5 * progress + (reached ? 0.12 : 0),
+                        child: AnimatedContainer(
+                          key: const ValueKey('swipe-reply-icon'),
+                          duration: const Duration(milliseconds: 180),
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: reached
+                                ? const LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0xFFA3283D),
+                                      Color(0xFF7A1426),
+                                    ],
+                                  )
+                                : null,
+                            color: reached
+                                ? null
+                                : Colors.white.withValues(alpha: .75),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: .85),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: (reached
+                                        ? const Color(0xFF7A1426)
+                                        : Colors.black)
+                                    .withValues(alpha: reached ? .35 : .08),
+                                blurRadius: reached ? 16 : 8,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            Icons.reply_rounded,
+                            size: 18,
+                            color: reached
+                                ? Colors.white
+                                : const Color(0xFF7A1426),
+                          ),
                         ),
                       ),
                     ),

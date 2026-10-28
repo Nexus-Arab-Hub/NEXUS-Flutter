@@ -11,6 +11,7 @@ import 'home_screen.dart';
 import 'login_screen.dart';
 import 'workspace_screen.dart';
 import 'chat_screen.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 
 class MainLayout extends StatefulWidget {
   const MainLayout({super.key});
@@ -193,82 +194,31 @@ class _MainLayoutState extends State<MainLayout> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: PageView(
-        controller: _pageController,
-        physics: const NeverScrollableScrollPhysics(),
-        onPageChanged: (index) {
-          setState(() => _currentIndex = index);
+    return NexusThemeScope(
+      builder: (context, palette) => Scaffold(
+        backgroundColor: palette.ground,
+        body: PageView(
+          controller: _pageController,
+          physics: const NeverScrollableScrollPhysics(),
+          onPageChanged: (index) {
+            setState(() => _currentIndex = index);
 
-          // Home is kept alive: tell it it is visible again (it re-fetches
-          // only when its data is stale).
-          if (index == 0) _homeShown.value++;
+            // Home is kept alive: tell it it is visible again (it re-fetches
+            // only when its data is stale).
+            if (index == 0) _homeShown.value++;
 
-          if (index == 2) {
-            unawaited(_refreshChatUnreadIndicator());
-          }
-        },
-        children: _screens,
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(
-              color: const Color(0xFFE5E7EB),
-              width: 1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.07),
-                blurRadius: 18,
-                spreadRadius: 1,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(27),
-            child: BottomNavigationBar(
+            if (index == 2) {
+              unawaited(_refreshChatUnreadIndicator());
+            }
+          },
+          children: _screens,
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
+            child: _GlassNavBar(
               currentIndex: _currentIndex,
               onTap: _onTabTapped,
-              type: BottomNavigationBarType.fixed,
-              elevation: 0,
-              backgroundColor: const Color(0x00D6EAF8),
-              selectedItemColor: const Color(0xFF7D0418),
-              unselectedItemColor: const Color(0xFF676B6A),
-              selectedFontSize: 12.5,
-              unselectedFontSize: 12.5,
-              selectedLabelStyle: const TextStyle(
-                fontWeight: FontWeight.w700,
-              ),
-              unselectedLabelStyle: const TextStyle(
-                fontWeight: FontWeight.w500,
-              ),
-              items: [
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.home_filled),
-                  label: 'Home',
-                ),
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.workspaces),
-                  label: 'Workspaces',
-                ),
-                BottomNavigationBarItem(
-                  icon: ValueListenableBuilder<bool>(
-                    valueListenable: ChatUnreadIndicator.hasUnreadChats,
-                    builder: (context, hasUnread, _) {
-                      return _NavigationIconWithUnreadDot(
-                        icon: Icons.chat_bubble_outline_rounded,
-                        showDot: hasUnread,
-                      );
-                    },
-                  ),
-                  label: 'Chats',
-                ),
-              ],
             ),
           ),
         ),
@@ -277,43 +227,193 @@ class _MainLayoutState extends State<MainLayout> {
   }
 }
 
-class _NavigationIconWithUnreadDot extends StatelessWidget {
-  final IconData icon;
-  final bool showDot;
+/// Floating liquid-glass pill bar (design `.nav`): 70 px glass pill, the
+/// active tab is a maroon capsule with icon + label, the others are round
+/// icon buttons. A soft shine crosses the bar every few seconds.
+class _GlassNavBar extends StatelessWidget {
+  final int currentIndex;
+  final ValueChanged<int> onTap;
 
-  const _NavigationIconWithUnreadDot({
-    required this.icon,
-    required this.showDot,
-  });
+  const _GlassNavBar({required this.currentIndex, required this.onTap});
+
+  static const _items = [
+    (label: 'Home', icon: Icons.home_outlined, active: Icons.home_rounded),
+    (
+      label: 'Workspaces',
+      icon: Icons.layers_outlined,
+      active: Icons.layers_rounded
+    ),
+    (
+      label: 'Chats',
+      icon: Icons.chat_bubble_outline_rounded,
+      active: Icons.chat_bubble_rounded
+    ),
+  ];
+
+  static const Duration _move = Duration(milliseconds: 420);
+  static const Curve _curve = Cubic(.3, 1.3, .5, 1); // gentle spring
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 28,
-      height: 24,
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.center,
-        children: [
-          Icon(icon),
-          if (showDot)
-            Positioned(
-              top: 0,
-              right: 2,
-              child: Container(
-                width: 8,
-                height: 8,
+    final p = NexusScope.of(context);
+    return Center(
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 350),
+        child: GlassSurface(
+          radius: 999,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          blurSigma: 22,
+          sheen: true,
+          sheenForce: true,
+          sheenDelay: const Duration(milliseconds: 1500),
+          child: SizedBox(
+            height: 70,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                for (var i = 0; i < _items.length; i++) _tab(context, p, i),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tab(BuildContext context, NexusPalette p, int i) {
+    final item = _items[i];
+    final selected = i == currentIndex;
+    final fg = selected ? Colors.white : p.ink3;
+
+    Widget content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          child: Icon(
+            selected ? item.active : item.icon,
+            key: ValueKey(selected),
+            size: 22,
+            color: fg,
+          ),
+        ),
+        AnimatedSize(
+          duration: _move,
+          curve: _curve,
+          child: selected
+              ? Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(
+                    item.label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
+    );
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: item.label,
+      child: PressScale(
+        pressedScale: .94,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onTap(i),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              AnimatedContainer(
+                duration: _move,
+                curve: Curves.easeOutCubic,
+                height: 50,
+                constraints: const BoxConstraints(minWidth: 50),
+                padding: EdgeInsets.symmetric(horizontal: selected ? 18 : 14),
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE53935),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: Colors.white,
-                    width: 1.3,
+                  borderRadius: BorderRadius.circular(999),
+                  gradient: selected
+                      ? LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: p.isDark
+                              ? const [
+                                  Color(0xFFCF4561),
+                                  Color(0xFFB8304A),
+                                  Color(0xFF962239),
+                                ]
+                              : const [
+                                  Color(0xF2A3283D),
+                                  Color(0xF27A1426),
+                                  Color(0xF25C0F1D),
+                                ],
+                          stops: const [0, .6, 1],
+                        )
+                      : null,
+                  boxShadow: selected
+                      ? [
+                          BoxShadow(
+                            color: (p.isDark
+                                    ? const Color(0xFFB8304A)
+                                    : const Color(0xFF7A1426))
+                                .withValues(alpha: .3),
+                            blurRadius: 24,
+                            offset: const Offset(0, 10),
+                          ),
+                        ]
+                      : const [],
+                ),
+                child: content,
+              ),
+              if (selected)
+                // light caught on the capsule's top edge
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  top: 0,
+                  height: 1.5,
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      color: Colors.white.withValues(alpha: .42),
+                    ),
                   ),
                 ),
-              ),
-            ),
-        ],
+              if (i == 2)
+                Positioned(
+                  top: 11,
+                  right: selected ? 10 : 13,
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: ChatUnreadIndicator.hasUnreadChats,
+                    builder: (context, hasUnread, _) => hasUnread
+                        ? Container(
+                            width: 9,
+                            height: 9,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE0466A),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: p.isDark
+                                    ? const Color(0xFF1E121A)
+                                    : Colors.white,
+                                width: 2,
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

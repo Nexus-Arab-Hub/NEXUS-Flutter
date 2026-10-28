@@ -7,6 +7,8 @@ import 'package:open_filex/open_filex.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
+import 'submission_management_screen.dart';
 
 /// Result returned when a task's details page pops.
 ///
@@ -151,9 +153,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showNexusSnack(context, message);
   }
 
   // ---------------------------------------------------------------------------
@@ -429,30 +429,13 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       return;
     }
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Deliver Task'),
-        content: const Text(
+    final ok = await showNexusConfirmDialog(
+      context,
+      title: 'Deliver task',
+      message:
           'Deliver this task to all members? They will be able to submit their work.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              'Deliver',
-              style: TextStyle(
-                color: Color(0xFF7D0418),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
+      confirmLabel: 'Deliver',
+      icon: Icons.send_rounded,
     );
 
     if (ok != true || !mounted) return;
@@ -495,6 +478,29 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   // UI
   // ---------------------------------------------------------------------------
 
+  bool get _isPrivate => _task.visibility.toUpperCase() == 'PRIVATE';
+
+  /// "4h 12m left" / "2d 3h left" / "Deadline passed".
+  String _leftText() {
+    final d = _task.deadline?.toLocal();
+    if (d == null) return 'No deadline';
+    final diff = d.difference(DateTime.now());
+    if (diff.isNegative) return 'Deadline passed';
+    if (diff.inDays >= 1) return '${diff.inDays}d ${diff.inHours % 24}h left';
+    if (diff.inHours >= 1) return '${diff.inHours}h ${diff.inMinutes % 60}m left';
+    return '${diff.inMinutes}m left';
+  }
+
+  /// Share of the delivery → deadline window already used (null = unknown).
+  double? _timeUsed() {
+    final d = _task.deadline?.toLocal();
+    final start = _task.deliveredAt?.toLocal();
+    if (d == null || start == null || !d.isAfter(start)) return null;
+    final total = d.difference(start).inSeconds;
+    final used = DateTime.now().difference(start).inSeconds;
+    return (used / total).clamp(0.0, 1.0).toDouble();
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -503,123 +509,135 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         if (!didPop) _pop();
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFFFAF9FC),
-        appBar: AppBar(
-          backgroundColor: const Color(0xFFFAF9FC),
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          centerTitle: true,
-          titleSpacing: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
-            onPressed: _pop,
-          ),
-          title: Stack(
-            alignment: Alignment.center,
-            children: [
-              const Text(
-                'Task Details',
-                style: TextStyle(
-                  color: Color(0xFF1A1C1E),
-                  fontWeight: FontWeight.w600,
-                  fontSize: 16,
-                ),
-              ),
-            ],
-          ),
-          actions: const [],
-        ),
-        body: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            _header(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        backgroundColor: Colors.transparent,
+        body: NexusBackdrop(
+          child: SafeArea(
+            bottom: false,
+            child: Builder(builder: (context) {
+              final p = NexusScope.of(context);
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
                 children: [
-                  _detailsCard(),
-                  const SizedBox(height: 20),
-                  _attachmentsSection(),
+                  RiseIn(
+                    offsetY: 8,
+                    child: NexusTopRow(title: 'Task details', onBack: _pop),
+                  ),
+                  const SizedBox(height: 18),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 60),
+                    child: _isStaff ? _staffHeader(p) : _memberHero(p),
+                  ),
                   if (!_isStaff) ...[
-                    const SizedBox(height: 20),
-                    _myWorkSection(),
+                    const SizedBox(height: 14),
+                    RiseIn(
+                      delay: const Duration(milliseconds: 120),
+                      child: _descriptionCard(p),
+                    ),
                   ],
-                  const SizedBox(height: 24),
-                  _primaryAction(),
+                  const SizedBox(height: 18),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 180),
+                    child: _attachmentsSection(p),
+                  ),
+                  const SizedBox(height: 18),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 240),
+                    child: _isStaff ? _deliverHero(p) : _myWorkCard(p),
+                  ),
                 ],
-              ),
-            ),
-          ],
+              );
+            }),
+          ),
         ),
       ),
     );
   }
 
-  Widget _header() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x141D262E),
-            blurRadius: 14,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
+  // ---- member hero ----------------------------------------------------------
+
+  Widget _memberHero(NexusPalette p) {
+    final used = _timeUsed();
+    return NexusHeroCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          Row(
             children: [
-              _metaBadge(
-                text: _delivered ? 'Delivered' : 'Draft',
-                background: _delivered
-                    ? const Color(0xFFE9E8EB)
-                    : const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF556066),
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    NexusToneChip(
+                      label: _delivered ? 'Delivered' : 'Draft',
+                      tone: NexusTone.hero,
+                    ),
+                    NexusToneChip(
+                      label: _isPrivate ? 'Private' : 'Public',
+                      tone: NexusTone.hero,
+                      icon: _isPrivate
+                          ? Icons.lock_outline_rounded
+                          : Icons.public_rounded,
+                    ),
+                  ],
+                ),
               ),
-              _metaBadge(
-                text: _dueText(),
-                icon: Icons.schedule_rounded,
-                background: const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF343D46),
-              ),
-              _metaBadge(
-                text: _task.points > 0
-                    ? '${_task.points} Points'
-                    : '0 Points',
-                icon: Icons.star_rounded,
-                background: const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF343D46),
-              ),
-              _metaBadge(
-                text: _task.visibility.toUpperCase() == 'PRIVATE'
-                    ? 'Private'
-                    : 'Public',
-                icon: _task.visibility.toUpperCase() == 'PRIVATE'
-                    ? Icons.lock_outline_rounded
-                    : Icons.public_rounded,
-                background: const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF343D46),
-              ),
+              NexusPointsChip(label: '${_task.points} points', onHero: true),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Text(
             _task.title,
             style: const TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF1A1C1E),
-              height: 1.15,
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -.48,
+              height: 1.2,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: .14),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.schedule_rounded, size: 20, color: Colors.white),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _dueText(),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        _leftText(),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: nexusOnHero,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (used != null) ...[
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 60,
+                    child: NexusBar(value: used, onHero: true),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
@@ -627,539 +645,369 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     );
   }
 
-  Widget _metaBadge({
-    required String text,
-    IconData? icon,
-    required Color background,
-    required Color foreground,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+  // ---- staff header ---------------------------------------------------------
+
+  Widget _staffHeader(NexusPalette p) {
+    final description = _task.description.trim();
+    return GlassSurface(
+      radius: 28,
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (icon != null) ...[
-            Icon(icon, size: 13, color: foreground),
-            const SizedBox(width: 4),
-          ],
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    NexusToneChip(
+                      label: _delivered ? 'Delivered' : 'Draft',
+                      tone: _delivered ? NexusTone.mint : NexusTone.amber,
+                    ),
+                    NexusToneChip(
+                      label: _isPrivate ? 'Private' : 'Public',
+                      tone: NexusTone.neutral,
+                      icon: _isPrivate
+                          ? Icons.lock_outline_rounded
+                          : Icons.public_rounded,
+                    ),
+                  ],
+                ),
+              ),
+              NexusPointsChip(label: '${_task.points} points'),
+            ],
+          ),
+          const SizedBox(height: 12),
           Text(
-            text,
+            _task.title,
             style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: foreground,
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -.48,
+              height: 1.2,
+              color: p.ink,
             ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Icon(Icons.calendar_today_outlined, size: 16, color: p.ink3),
+              const SizedBox(width: 8),
+              Flexible(child: Text(_dueText(), style: NexusText.small(p))),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            description.isEmpty
+                ? 'No description provided for this task.'
+                : description,
+            style: NexusText.body(p),
           ),
         ],
       ),
     );
   }
 
-  Widget _detailsCard() {
-    final description = _task.description.trim().isEmpty
-        ? 'No description provided for this task.'
-        : _task.description;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Text(
-        description,
-        style: const TextStyle(
-          fontSize: 14,
-          height: 1.5,
-          color: Color(0xFF1D262E),
-        ),
+  Widget _deliverHero(NexusPalette p) {
+    return NexusHeroCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _delivered ? 'This task is already delivered.' : 'Ready to share?',
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _delivered
+                ? 'Members can see it and submit their work.'
+                : 'Members can’t see this task until you deliver it.',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: nexusOnHero,
+            ),
+          ),
+          const SizedBox(height: 14),
+          _delivered
+              ? NexusWhiteButton(
+                  label: 'View submissions',
+                  icon: Icons.inbox_outlined,
+                  onPressed: () => Navigator.push<void>(
+                    context,
+                    nexusPushRoute(
+                      (context) => SubmissionManagementScreen(
+                        workspace: widget.workspace,
+                        task: _task,
+                      ),
+                    ),
+                  ),
+                )
+              : NexusWhiteButton(
+                  label: 'Deliver task',
+                  icon: Icons.send_rounded,
+                  loading: _delivering,
+                  onPressed: _delivering ? null : _deliverTask,
+                ),
+        ],
       ),
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Task attachments (downloadable — same URL flow as the user photo)
-  // ---------------------------------------------------------------------------
+  // ---- shared ---------------------------------------------------------------
 
-  Widget _attachmentsSection() {
+  Widget _descriptionCard(NexusPalette p) {
+    final description = _task.description.trim();
+    return GlassSurface(
+      radius: 24,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const NexusOverLabel('Description'),
+          const SizedBox(height: 8),
+          Text(
+            description.isEmpty
+                ? 'No description provided for this task.'
+                : description,
+            style: NexusText.body(p),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _attachmentsSection(NexusPalette p) {
     final materials = _task.materials;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
+        Text(
           'Attachments',
           style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF1A1C1E),
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: p.ink,
           ),
         ),
         const SizedBox(height: 10),
         if (materials.isEmpty)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 22),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF4F3F6),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Text(
-              'No attachments',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
-            ),
+          GlassSurface(
+            radius: 18,
+            padding: const EdgeInsets.all(14),
+            child: Text('No attachments', style: NexusText.small(p)),
           )
         else
-          ...materials.map(
-            (m) => _fileTile(
-              name: m.fileName.isEmpty ? 'File' : m.fileName,
-              subtitle: _sizeLabel(m.sizeBytes),
-              onTap: m.assetId.isEmpty ? null : () => _openAsset(m.assetId),
-            ),
-          ),
+          for (var i = 0; i < materials.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            _materialTile(materials[i]),
+          ],
       ],
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Member: My Work (submission status + files + upload)
-  // ---------------------------------------------------------------------------
-
-  Widget _myWorkSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'My Work',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF1A1C1E),
-          ),
-        ),
-        const SizedBox(height: 10),
-        if (_loadingSubmission)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Color(0xFF7D0418),
-              ),
-            ),
-          )
-        else
-          _submissionCard(),
-      ],
+  Widget _materialTile(WorkspaceTaskMaterial m) {
+    final size = _sizeLabel(m.sizeBytes);
+    final canOpen = m.assetId.isNotEmpty;
+    return NexusFileTile(
+      name: m.fileName.isEmpty ? 'File' : m.fileName,
+      caption: [
+        if (size.isNotEmpty) size,
+        if (canOpen) 'Tap to open',
+      ].join(' · '),
+      onTap: canOpen ? () => _openAsset(m.assetId) : null,
+      trailing: canOpen
+          ? NexusSmallIconButton(
+              icon: Icons.download_rounded,
+              tooltip: 'Download ${m.fileName}',
+              onPressed: () => _openAsset(m.assetId),
+            )
+          : null,
     );
   }
 
-  Widget _submissionCard() {
+  // ---- member: my work --------------------------------------------------------
+
+  ({String label, NexusTone tone}) _statusChip(String status) {
+    return switch (status) {
+      'GRADED' => (label: 'Graded', tone: NexusTone.mint),
+      'SUBMITTED' => (label: 'Submitted', tone: NexusTone.blue),
+      'RETURNED' => (label: 'Returned', tone: NexusTone.amber),
+      'DRAFT' => (label: 'Draft', tone: NexusTone.neutral),
+      _ => (label: 'Not submitted', tone: NexusTone.amber),
+    };
+  }
+
+  Widget _myWorkCard(NexusPalette p) {
     final submission = _mySubmission;
     final status = submission?.status.toUpperCase() ?? '';
+    final chip = _statusChip(status);
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
-        borderRadius: BorderRadius.circular(14),
-      ),
+    return GlassSurface(
+      radius: 28,
+      padding: const EdgeInsets.all(18),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Status chip
           Row(
             children: [
-              _statusChip(status),
-              if (submission?.submittedAt != null) ...[
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    _formatClock(submission!.submittedAt!),
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF838786),
-                    ),
+              Expanded(
+                child: Text(
+                  'My work',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: p.ink,
                   ),
                 ),
-              ],
+              ),
+              if (!_loadingSubmission)
+                NexusToneChip(label: chip.label, tone: chip.tone),
             ],
           ),
-
-          // Files can still be added/removed while the deadline is open and
-          // the submission is not graded — but only from the dedicated
-          // Edit Submission page (⋮ menu on the task list), never here.
-          if (submission != null &&
-              !submission.isGraded &&
-              !_deadlinePassed) ...[
-            const SizedBox(height: 8),
-            const Text(
-              'To update your files, use "Edit Submission" from the '
-              'task menu (⋮).',
-              style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
-            ),
-          ],
-
-          // Grade + feedback
-          if (submission != null && submission.isGraded) ...[
-            const SizedBox(height: 12),
-            _gradeCard(submission),
-          ],
-
-          // Submission attachments (downloadable)
-          if (submission != null && submission.attachments.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            for (final a in submission.attachments)
-              _fileTile(
-                name: a.fileName.isEmpty ? 'File' : a.fileName,
-                subtitle: _sizeLabel(a.fileSize),
-                onTap: a.assetId.isEmpty ? null : () => _openAsset(a.assetId),
-              ),
-          ],
-
-          // Deadline notice — the member may only update the submission
-          // while the deadline is still open.
-          if (_mySubmission != null && _deadlinePassed) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFE7CC),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Row(
-                children: [
-                  Icon(
-                    Icons.lock_clock_outlined,
-                    size: 15,
-                    color: Color(0xFFB45309),
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'The deadline has passed — this submission can no '
-                      'longer be updated.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFFB45309),
-                        height: 1.35,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-
-          // Upload box — hidden when the submission is locked
-          if (!_submissionLocked) ...[
-            const SizedBox(height: 14),
-            _uploadBox(),
-            if (_pending.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              for (final p in _pending)
-                _fileTile(
-                  name: p.name,
-                  subtitle: 'New • ${_sizeLabel(p.size)}',
-                  onTap: null,
-                  onRemove: _submitting
-                      ? null
-                      : () => setState(() => _pending.remove(p)),
-                ),
-            ],
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _statusChip(String status) {
-    final (String text, Color fg, Color bg) = switch (status) {
-      'GRADED' => ('Graded', const Color(0xFF2E7D32), const Color(0xFFDCEDC8)),
-      'SUBMITTED' => (
-          'Submitted',
-          const Color(0xFF556066),
-          const Color(0xFFE3E2E5)
-        ),
-      'RETURNED' => ('Returned', const Color(0xFFB45309), const Color(0xFFFFE7CC)),
-      'DRAFT' => ('Draft', const Color(0xFF556066), const Color(0xFFE3E2E5)),
-      _ => ('Not submitted', const Color(0xFF838786), const Color(0xFFEEEDEF)),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: fg,
-        ),
-      ),
-    );
-  }
-
-  Widget _gradeCard(TaskSubmission submission) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFDCEDC8),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Grade: ${_formatGrade(submission.grade)}',
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF2E7D32),
-            ),
-          ),
-          if (submission.feedback.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              submission.feedback.trim(),
-              style: const TextStyle(fontSize: 13, height: 1.4),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _uploadBox() {
-    return InkWell(
-      onTap: _submitting ? null : _pickFiles,
-      borderRadius: BorderRadius.circular(12),
-      child: CustomPaint(
-        painter: _DashedRRectPainter(
-          color: const Color(0xFFC9CDD1),
-          radius: 12,
-        ),
-        child: const SizedBox(
-          width: double.infinity,
-          height: 92,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.file_upload_outlined,
-                size: 22,
-                color: Color(0xFF9AA0A6),
-              ),
-              SizedBox(height: 6),
-              Text(
-                'Upload files',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF9AA0A6),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _fileTile({
-    required String name,
-    required String subtitle,
-    VoidCallback? onTap,
-    VoidCallback? onRemove,
-  }) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE5E4E8)),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.insert_drive_file_outlined,
-            size: 18,
-            color: Color(0xFF7D0418),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF1A1C1E),
-                  ),
-                ),
-                Text(
-                  subtitle.isEmpty ? (onTap != null ? 'Tap to open' : '') : subtitle,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF838786),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (onRemove != null)
-            IconButton(
-              onPressed: onRemove,
-              tooltip: 'Remove',
-              icon: const Icon(Icons.close, size: 18, color: Color(0xFF556066)),
+          const SizedBox(height: 14),
+          if (_loadingSubmission)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: NexusLoader(size: 24),
             )
-          else if (onTap != null)
-            IconButton(
-              onPressed: onTap,
-              tooltip: 'Open',
-              icon: const Icon(
-                Icons.download_outlined,
-                size: 18,
-                color: Color(0xFF7D0418),
-              ),
-            ),
+          else if (submission == null)
+            ..._openWork(p)
+          else
+            ..._sentWork(p, submission),
         ],
       ),
     );
   }
 
-  Widget _primaryAction() {
-    if (_isStaff) {
-      return SizedBox(
-        width: double.infinity,
-        height: 52,
-        child: ElevatedButton(
-          onPressed: _delivered || _delivering ? null : _deliverTask,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF7D0418),
-            disabledBackgroundColor: const Color(0xFFE3C4C7),
-            foregroundColor: Colors.white,
-            elevation: 0,
-            shape: const StadiumBorder(),
+  /// Before the first submission: upload + Submit task.
+  List<Widget> _openWork(NexusPalette p) {
+    final passed = _deadlinePassed;
+    return [
+      if (!passed)
+        NexusUploadBox(
+          title: 'Upload files',
+          caption: 'Up to 50MB each',
+          centered: true,
+          onTap: _submitting ? null : _pickFiles,
+        ),
+      for (final f in _pending) ...[
+        const SizedBox(height: 10),
+        RiseIn(
+          offsetY: 8,
+          child: NexusFileTile(
+            name: f.name,
+            caption: 'New • ${_sizeLabel(f.size)}',
+            trailing: NexusSmallIconButton(
+              icon: Icons.close_rounded,
+              tooltip: 'Remove file',
+              danger: true,
+              onPressed:
+                  _submitting ? null : () => setState(() => _pending.remove(f)),
+            ),
           ),
-          child: _delivering
-              ? const SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : Text(
-                  _delivered ? 'Delivered' : 'Deliver Task',
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
         ),
-      );
-    }
-
-    // Member — once submitted this page is read-only, so the button is
-    // just a status label. (Updating the attachments while the deadline is
-    // open happens on the dedicated Edit-Submission screen, member ⋮ menu.)
-    final submission = _mySubmission;
-    final String label;
-    if (submission == null) {
-      label = 'Submit Task';
-    } else if (submission.isGraded) {
-      label = 'Submitted — Graded';
-    } else if (_deadlinePassed) {
-      label = 'Deadline Passed';
-    } else {
-      // SUBMITTED / RETURNED / DRAFT, deadline open — still read-only here.
-      label = 'Submitted';
-    }
-
-    return SizedBox(
-      width: double.infinity,
-      height: 52,
-      child: ElevatedButton(
-        onPressed: _submitting || _submissionLocked || _deadlinePassed
-            ? null
-            : _submitTask,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFF7D0418),
-          disabledBackgroundColor: const Color(0xFFE3C4C7),
-          foregroundColor: Colors.white,
-          elevation: 0,
-          shape: const StadiumBorder(),
+      ],
+      if (passed)
+        const NexusInfoBanner(
+          title: 'Deadline passed',
+          text: 'The deadline has passed. You can no longer submit.',
+          tone: NexusTone.danger,
+          icon: Icons.lock_clock_outlined,
         ),
-        child: _submitting
-            ? const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-            : Text(
-                label,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-              ),
+      const SizedBox(height: 14),
+      NexusButton(
+        label: passed ? 'Deadline passed' : 'Submit task',
+        leadingIcon: passed ? Icons.lock_clock_outlined : Icons.send_rounded,
+        loading: _submitting,
+        onPressed: _submitting || _submissionLocked || passed ? null : _submitTask,
       ),
-    );
-  }
-}
-
-class _DashedRRectPainter extends CustomPainter {
-  final Color color;
-  final double radius;
-
-  _DashedRRectPainter({required this.color, required this.radius});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-    final rrect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
-    );
-    const dash = 6.0;
-    const gap = 4.0;
-    final path = Path()..addRRect(rrect);
-    for (final metric in path.computeMetrics()) {
-      var distance = 0.0;
-      while (distance < metric.length) {
-        final next = distance + dash;
-        canvas.drawPath(
-          metric.extractPath(distance, next.clamp(0, metric.length)),
-          paint,
-        );
-        distance = next + gap;
-      }
-    }
+    ];
   }
 
-  @override
-  bool shouldRepaint(covariant _DashedRRectPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.radius != radius;
+  /// After submitting: read-only state on this page.
+  List<Widget> _sentWork(NexusPalette p, TaskSubmission submission) {
+    final strip = submission.isGraded
+        ? (text: 'Graded — ${_formatGrade(submission.grade)} / ${_task.points}', tone: NexusTone.mint, icon: Icons.verified_outlined)
+        : submission.isReturned
+            ? (text: 'Returned by your instructor.', tone: NexusTone.amber, icon: Icons.undo_rounded)
+            : submission.isDraft
+                ? (text: 'Draft saved.', tone: NexusTone.neutral, icon: Icons.edit_note_rounded)
+                : (text: 'Submission sent.', tone: NexusTone.mint, icon: Icons.check_circle_outline_rounded);
+    return [
+      NexusStatusStrip(text: strip.text, tone: strip.tone, icon: strip.icon),
+      if (submission.submittedAt != null) ...[
+        const SizedBox(height: 8),
+        Text(
+          'Submitted ${_formatClock(submission.submittedAt!)}',
+          style: NexusText.cap(p),
+        ),
+      ],
+      if (submission.isGraded && submission.feedback.trim().isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.only(left: 12),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: p.isDark
+                    ? const Color(0x55E0466A)
+                    : const Color(0xFFF6DCDF),
+                width: 3,
+              ),
+            ),
+          ),
+          child: Text(
+            '“${submission.feedback.trim()}”',
+            style: NexusText.body(p).copyWith(
+              fontSize: 13,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ),
+      ],
+      for (final a in submission.attachments) ...[
+        const SizedBox(height: 10),
+        NexusFileTile(
+          name: a.fileName.isEmpty ? 'File' : a.fileName,
+          caption: [
+            if (_sizeLabel(a.fileSize).isNotEmpty) _sizeLabel(a.fileSize),
+            if (a.assetId.isNotEmpty) 'Tap to open',
+          ].join(' · '),
+          onTap: a.assetId.isEmpty ? null : () => _openAsset(a.assetId),
+          trailing: a.assetId.isEmpty
+              ? null
+              : NexusSmallIconButton(
+                  icon: Icons.download_rounded,
+                  tooltip: 'Download ${a.fileName}',
+                  onPressed: () => _openAsset(a.assetId),
+                ),
+        ),
+      ],
+      if (!submission.isGraded && !_deadlinePassed) ...[
+        const SizedBox(height: 12),
+        Text(
+          'To update your files, use “Edit submission” from the task menu (⋮).',
+          style: NexusText.small(p),
+        ),
+      ],
+      if (_deadlinePassed) ...[
+        const SizedBox(height: 12),
+        const NexusInfoBanner(
+          title: 'Locked — Deadline passed',
+          text: 'The deadline has passed — this submission can no longer be updated.',
+          tone: NexusTone.amber,
+          icon: Icons.lock_clock_outlined,
+        ),
+      ],
+    ];
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1169,14 +1017,7 @@ class _DashedRRectPainter extends CustomPainter {
 String _formatGrade(double grade) =>
     grade == grade.roundToDouble() ? grade.toInt().toString() : grade.toString();
 
-String _sizeLabel(int bytes) {
-  if (bytes <= 0) return '';
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) {
-    return '${(bytes / 1024).toStringAsFixed(0)} KB';
-  }
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-}
+String _sizeLabel(int bytes) => nexusFileSize(bytes);
 
 String _formatClock(DateTime date) {
   final local = date.toLocal();

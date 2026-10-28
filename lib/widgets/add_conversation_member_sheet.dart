@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
+import 'nexus_ui/nexus_ui.dart';
 
 /// Searches users by username or email (ChatService.searchUsers).
 typedef UserSearch = Future<List<ChatUserSummary>> Function(String query);
@@ -55,8 +56,6 @@ enum _Phase { idle, loading, results, empty, error }
 
 class _AddConversationMemberSheetState
     extends State<AddConversationMemberSheet> {
-  static const Color _mutedText = Color(0xFF5D656B);
-
   final TextEditingController _controller = TextEditingController();
   Timer? _debounce;
 
@@ -154,34 +153,14 @@ class _AddConversationMemberSheetState
   Future<void> _select(ChatUserSummary user) async {
     if (_adding || _isExisting(user) || _isSelf(user)) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: const Color(0xFFFAF9FC),
-        title: const Text('Add member?'),
-        content: Text(
-          'Add ${_label(user)}'
+    final confirmed = await showNexusConfirmDialog(
+      context,
+      title: 'Add member?',
+      message: 'Add ${_label(user)}'
           '${user.username.isNotEmpty && user.displayName.isNotEmpty ? ' (${user.username})' : ''}'
           ' to this group?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel', style: TextStyle(color: _mutedText)),
-          ),
-          TextButton(
-            key: const ValueKey('confirm-add-member'),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text(
-              'Add',
-              style: TextStyle(
-                color: kChatAccentColor,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
-      ),
+      confirmLabel: 'Add',
+      icon: Icons.person_add_alt_1_rounded,
     );
 
     if (confirmed != true || !mounted || _adding) return;
@@ -206,261 +185,204 @@ class _AddConversationMemberSheetState
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-
     return PopScope(
       // Don't dismiss mid-request: the result of the add must be reported.
       canPop: !_adding,
-      child: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset),
-        child: Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.8,
-          ),
-          decoration: const BoxDecoration(
-            color: Color(0xFFFAF9FC),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          // ListTile paints on the nearest Material; one must sit below the
-          // decorated Container above.
-          child: Material(
+      child: NexusSheetPanel(
+        heightFactor: .8,
+        child: Builder(builder: (context) {
+          final p = NexusScope.of(context);
+          return Material(
             type: MaterialType.transparency,
-            child: SafeArea(
-              top: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SizedBox(height: 10),
-                  Center(
-                    child: Container(
-                      width: 38,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFD4D6DA),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(20, 14, 20, 10),
-                    child: Text(
-                      'Add member',
-                      style: TextStyle(
-                        color: Color(0xFF171A1C),
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  _buildSearchField(),
-                  if (_phase == _Phase.loading)
-                    const LinearProgressIndicator(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                NexusSheetHeader(
+                  title: 'Add member',
+                  onClose: _adding ? null : () => Navigator.maybePop(context),
+                ),
+                const SizedBox(height: 14),
+                _buildSearchField(p),
+                const SizedBox(height: 6),
+                if (_phase == _Phase.loading)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
                       minHeight: 2,
-                      color: kChatAccentColor,
-                      backgroundColor: Color(0xFFE5E7EB),
-                    )
-                  else
-                    const SizedBox(height: 2),
-                  if (_addError != null) _buildBanner(_addError!),
-                  Flexible(child: _buildBody()),
-                  const SizedBox(height: 8),
-                ],
-              ),
+                      color: p.primary,
+                      backgroundColor: Colors.transparent,
+                    ),
+                  )
+                else
+                  const SizedBox(height: 2),
+                if (_addError != null) _buildBanner(_addError!),
+                Flexible(child: _buildBody(p)),
+              ],
             ),
-          ),
-        ),
+          );
+        }),
       ),
     );
   }
 
-  Widget _buildSearchField() {
-    return Padding(
+  Widget _buildSearchField(NexusPalette p) {
+    return Container(
+      height: 54,
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: const Color(0xFFEFEFF1),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.search_rounded, size: 20, color: _mutedText),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                key: const ValueKey('add-member-search'),
-                controller: _controller,
-                enabled: !_adding,
-                autofocus: true,
-                cursorColor: kChatAccentColor,
-                textInputAction: TextInputAction.search,
-                style: const TextStyle(fontSize: 14),
-                decoration: const InputDecoration(
-                  hintText: 'Search by username or email',
-                  hintStyle: TextStyle(color: Color(0xFF8C9297), fontSize: 14),
-                  border: InputBorder.none,
-                  isDense: true,
-                ),
-                onChanged: _onChanged,
-                onSubmitted: (value) {
-                  final query = value.trim();
-                  if (query.length >=
-                      AddConversationMemberSheet.minQueryLength) {
-                    _debounce?.cancel();
-                    _runSearch(query);
-                  }
-                },
+      decoration: BoxDecoration(
+        color: p.inputFocusFill,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.focusBorder, width: 2),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.search_rounded, size: 20, color: p.accent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              key: const ValueKey('add-member-search'),
+              controller: _controller,
+              enabled: !_adding,
+              autofocus: true,
+              cursorColor: p.focusBorder,
+              textInputAction: TextInputAction.search,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                color: p.ink,
               ),
+              decoration: InputDecoration(
+                hintText: 'Search by username or email',
+                hintStyle: TextStyle(color: p.ink3, fontSize: 15),
+                border: InputBorder.none,
+                isDense: true,
+              ),
+              onChanged: _onChanged,
+              onSubmitted: (value) {
+                final query = value.trim();
+                if (query.length >=
+                    AddConversationMemberSheet.minQueryLength) {
+                  _debounce?.cancel();
+                  _runSearch(query);
+                }
+              },
             ),
-            if (_controller.text.isNotEmpty && !_adding)
-              InkWell(
-                key: const ValueKey('add-member-clear'),
-                onTap: () {
-                  _controller.clear();
-                  _onChanged('');
-                },
-                child: const Icon(
-                  Icons.close_rounded,
-                  size: 18,
-                  color: _mutedText,
-                ),
-              ),
-          ],
-        ),
+          ),
+          if (_controller.text.isNotEmpty && !_adding)
+            InkWell(
+              key: const ValueKey('add-member-clear'),
+              onTap: () {
+                _controller.clear();
+                _onChanged('');
+              },
+              child: Icon(Icons.close_rounded, size: 18, color: p.ink3),
+            ),
+        ],
       ),
     );
   }
 
   Widget _buildBanner(String message) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Container(
-        key: const ValueKey('add-member-error'),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFBE9EA),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          children: [
-            const Icon(
-              Icons.error_outline_rounded,
-              size: 18,
-              color: kChatAccentColor,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                message,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: Color(0xFF171A1C),
-                ),
-              ),
-            ),
-          ],
-        ),
+      key: const ValueKey('add-member-error'),
+      padding: const EdgeInsets.only(top: 10),
+      child: NexusStatusStrip(
+        text: message,
+        tone: NexusTone.danger,
+        icon: Icons.error_outline_rounded,
       ),
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(NexusPalette p) {
     switch (_phase) {
       case _Phase.idle:
         return _message(
+          p,
           'Type at least ${AddConversationMemberSheet.minQueryLength} '
           'characters of a username or email.',
         );
       case _Phase.loading:
         return _results.isEmpty
-            ? _message('Searching…')
-            : _buildList(dimmed: true);
+            ? _message(p, 'Searching…')
+            : _buildList(p, dimmed: true);
       case _Phase.empty:
         return _message(
+          p,
           'No users found for "$_lastQuery".\n'
           'They may not have an account yet, or may hide themselves from search.',
         );
       case _Phase.error:
         return Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+          padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 _searchError ?? 'Could not search users.',
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, color: _mutedText),
+                style: NexusText.small(p),
               ),
-              const SizedBox(height: 10),
-              OutlinedButton(
+              const SizedBox(height: 12),
+              NexusButton(
                 key: const ValueKey('add-member-retry'),
+                label: 'Retry',
+                leadingIcon: Icons.refresh_rounded,
+                tone: NexusButtonTone.soft,
+                compact: true,
                 onPressed: () => _runSearch(_lastQuery),
-                child: const Text('Retry'),
               ),
             ],
           ),
         );
       case _Phase.results:
-        return _buildList();
+        return _buildList(p);
     }
   }
 
-  Widget _message(String text) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-    child: Text(
-      text,
-      textAlign: TextAlign.center,
-      style: const TextStyle(fontSize: 13, color: _mutedText, height: 1.4),
-    ),
-  );
+  Widget _message(NexusPalette p, String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 24, 12, 16),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: NexusText.small(p).copyWith(height: 1.4),
+        ),
+      );
 
-  Widget _buildList({bool dimmed = false}) {
+  Widget _buildList(NexusPalette p, {bool dimmed = false}) {
     return Opacity(
       opacity: dimmed ? 0.5 : 1,
-      child: ListView.builder(
+      child: ListView.separated(
         shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+        padding: const EdgeInsets.fromLTRB(0, 12, 0, 4),
         itemCount: _results.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
         itemBuilder: (context, index) {
           final user = _results[index];
           final existing = _isExisting(user);
           final label = _label(user);
+          final enabled = !existing && !_adding;
 
-          return ListTile(
+          return Opacity(
             key: ValueKey('add-member-${user.id}'),
-            enabled: !existing && !_adding,
-            leading: CircleAvatar(
-              backgroundColor: const Color(0xFFD8E4EB),
-              child: Text(
-                label.replaceAll('@', '').trim().isEmpty
+            opacity: existing ? .6 : 1,
+            child: NexusPickRow(
+              selected: false,
+              title: label,
+              caption: existing
+                  ? 'Already a member'
+                  : (user.username.isNotEmpty && user.displayName.isNotEmpty
+                      ? user.username
+                      : null),
+              leading: NexusPersonAvatar(
+                initials: label.replaceAll('@', '').trim().isEmpty
                     ? '?'
-                    : label.replaceAll('@', '').trim()[0].toUpperCase(),
-                style: const TextStyle(
-                  color: Color(0xFF263238),
-                  fontWeight: FontWeight.w700,
-                ),
+                    : nexusInitials(label.replaceAll('@', '')),
+                tone: nexusToneFor(user.id),
               ),
+              onTap: enabled ? () => _select(user) : null,
             ),
-            title: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: user.username.isNotEmpty && user.displayName.isNotEmpty
-                ? Text(user.username)
-                : null,
-            trailing: existing
-                ? const Text(
-                    'Already a member',
-                    style: TextStyle(fontSize: 12, color: _mutedText),
-                  )
-                : (_adding
-                      ? null
-                      : const Icon(Icons.person_add_alt_1_outlined, size: 20)),
-            onTap: existing || _adding ? null : () => _select(user),
           );
         },
       ),

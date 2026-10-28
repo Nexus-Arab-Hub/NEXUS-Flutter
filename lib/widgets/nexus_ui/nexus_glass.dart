@@ -1,0 +1,403 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import 'nexus_motion.dart';
+import 'nexus_palette.dart';
+
+/// Saturation boost applied to whatever is behind the glass, like the
+/// `saturate(190%)` in the design's backdrop filter.
+ColorFilter _saturate(double s) {
+  final r = 0.2126 * (1 - s), g = 0.7152 * (1 - s), b = 0.0722 * (1 - s);
+  return ColorFilter.matrix(<double>[
+    r + s, g, b, 0, 0, //
+    r, g + s, b, 0, 0, //
+    r, g, b + s, 0, 0, //
+    0, 0, 0, 1, 0, //
+  ]);
+}
+
+/// Liquid-glass surface: blurred and saturated backdrop, a 150° translucent
+/// white gradient, hairline border, a bright rim light along the top edge,
+/// a soft inner glow at the bottom and an outer drop shadow.
+class GlassSurface extends StatefulWidget {
+  const GlassSurface({
+    super.key,
+    required this.child,
+    this.radius = 28,
+    this.padding = const EdgeInsets.all(20),
+    this.blurSigma = 14,
+    this.tint,
+    this.borderColor,
+    this.shadow = true,
+    this.sheen = false,
+    this.sheenDelay = Duration.zero,
+    this.sheenForce = false,
+    this.interactive = false,
+  });
+
+  final Widget child;
+  final double radius;
+  final EdgeInsetsGeometry padding;
+  final double blurSigma;
+
+  /// Optional colour laid over the white glass (e.g. the danger banner).
+  final Color? tint;
+  final Color? borderColor;
+  final bool shadow;
+
+  /// A band of light glides across the glass every few seconds.
+  final bool sheen;
+  final Duration sheenDelay;
+
+  /// Keep the shine even though shines are reserved for the bottom bar.
+  final bool sheenForce;
+
+  /// A soft spotlight follows the finger / mouse over the glass.
+  final bool interactive;
+
+  @override
+  State<GlassSurface> createState() => _GlassSurfaceState();
+}
+
+class _GlassSurfaceState extends State<GlassSurface> {
+  Offset? _light;
+  bool _lit = false;
+
+  void _move(Offset local) {
+    if (!widget.interactive) return;
+    setState(() {
+      _light = local;
+      _lit = true;
+    });
+  }
+
+  void _leave() {
+    if (!widget.interactive || !_lit) return;
+    setState(() => _lit = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final radius = widget.radius;
+    final shape = BorderRadius.circular(radius);
+    Widget surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: shape,
+        boxShadow: widget.shadow
+            ? [
+                BoxShadow(
+                  color: p.shadow,
+                  blurRadius: 34,
+                  offset: const Offset(0, 14),
+                  blurStyle: BlurStyle.outer,
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: shape,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.compose(
+            outer: _saturate(1.8),
+            inner: ui.ImageFilter.blur(
+              sigmaX: widget.blurSigma,
+              sigmaY: widget.blurSigma,
+            ),
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: shape,
+              border: Border.all(color: widget.borderColor ?? p.glassBorder),
+              gradient: LinearGradient(
+                begin: const Alignment(-0.6, -1),
+                end: const Alignment(0.6, 1),
+                colors: [p.glassTop, p.glassMid, p.glassBottom],
+                stops: const [0, .46, 1],
+              ),
+            ),
+            child: Stack(
+              children: [
+                if (widget.tint != null)
+                  Positioned.fill(child: ColoredBox(color: widget.tint!)),
+                // bottom inner glow
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 26,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [p.innerGlow, p.innerGlow.withValues(alpha: 0)],
+                      ),
+                    ),
+                  ),
+                ),
+                // top rim light
+                Positioned(
+                  left: math.min(radius * .5, 28),
+                  right: math.min(radius * .5, 28),
+                  top: 0,
+                  height: 1.5,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          p.rim.withValues(alpha: 0),
+                          p.rim,
+                          p.rim,
+                          p.rim.withValues(alpha: 0),
+                        ],
+                        stops: const [0, .2, .8, 1],
+                      ),
+                    ),
+                  ),
+                ),
+                if (widget.sheen)
+                  Positioned.fill(
+                    child: SheenSweep(
+                      force: widget.sheenForce,
+                      delay: widget.sheenDelay,
+                      opacity: p.isDark ? .09 : .38,
+                    ),
+                  ),
+                if (widget.interactive && _light != null)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedOpacity(
+                        duration: Duration(milliseconds: _lit ? 120 : 600),
+                        opacity: _lit ? 1 : 0,
+                        child: CustomPaint(
+                          painter: _SpotlightPainter(
+                            _light!,
+                            p.isDark
+                                ? const Color(0x33F08AA0)
+                                : const Color(0x8CFFFFFF),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                Padding(padding: widget.padding, child: widget.child),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (widget.interactive) {
+      surface = MouseRegion(
+        onHover: (e) => _move(e.localPosition),
+        onExit: (_) => _leave(),
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (e) => _move(e.localPosition),
+          onPointerMove: (e) => _move(e.localPosition),
+          onPointerUp: (_) => _leave(),
+          onPointerCancel: (_) => _leave(),
+          child: surface,
+        ),
+      );
+    }
+    return surface;
+  }
+}
+
+class _SpotlightPainter extends CustomPainter {
+  _SpotlightPainter(this.center, this.color);
+
+  final Offset center;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const r = 140.0;
+    canvas.drawCircle(
+      center,
+      r,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [color, color.withValues(alpha: 0)],
+        ).createShader(Rect.fromCircle(center: center, radius: r)),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SpotlightPainter old) =>
+      old.center != center || old.color != color;
+}
+
+/// Fade + rise + slight scale entrance, staggered with [delay]
+/// (the design's `.rise .d1–.d5` classes).
+class RiseIn extends StatefulWidget {
+  const RiseIn({
+    super.key,
+    required this.child,
+    this.delay = Duration.zero,
+    this.offsetY = 18,
+  });
+
+  final Widget child;
+  final Duration delay;
+  final double offsetY;
+
+  @override
+  State<RiseIn> createState() => _RiseInState();
+}
+
+class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 700),
+  );
+  late final Animation<double> _t =
+      CurvedAnimation(parent: _c, curve: const Cubic(.2, .8, .2, 1));
+  bool _started = false;
+  Timer? _delay;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduceMotion) {
+      _c.value = 1;
+    } else {
+      if (widget.delay == Duration.zero) {
+        _c.forward();
+      } else {
+        _delay = Timer(widget.delay, () {
+          if (mounted) _c.forward();
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _delay?.cancel();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _t,
+      child: widget.child,
+      builder: (context, child) {
+        final v = _t.value;
+        return Opacity(
+          opacity: v.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, widget.offsetY * (1 - v)),
+            child: Transform.scale(scale: .98 + .02 * v, child: child),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Smooth, springy press feedback ("liquid" squish) for any tappable child.
+class PressScale extends StatefulWidget {
+  const PressScale({
+    super.key,
+    required this.child,
+    this.enabled = true,
+    this.pressedScale = .95,
+  });
+
+  final Widget child;
+  final bool enabled;
+  final double pressedScale;
+
+  @override
+  State<PressScale> createState() => _PressScaleState();
+}
+
+class _PressScaleState extends State<PressScale> {
+  bool _down = false;
+
+  void _set(bool v) {
+    if (!widget.enabled || _down == v) return;
+    setState(() => _down = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) => _set(true),
+      onPointerUp: (_) => _set(false),
+      onPointerCancel: (_) => _set(false),
+      child: AnimatedScale(
+        scale: _down ? widget.pressedScale : 1,
+        duration: Duration(milliseconds: _down ? 120 : 420),
+        curve: _down ? Curves.easeOut : Curves.elasticOut,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Horizontal shake used for validation errors (wrong / incomplete code).
+class ShakeOnChange extends StatefulWidget {
+  const ShakeOnChange({super.key, required this.trigger, required this.child});
+
+  /// Change this value to play the shake once.
+  final int trigger;
+  final Widget child;
+
+  @override
+  State<ShakeOnChange> createState() => _ShakeOnChangeState();
+}
+
+class _ShakeOnChangeState extends State<ShakeOnChange>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 420),
+  );
+
+  @override
+  void didUpdateWidget(ShakeOnChange oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.trigger != widget.trigger &&
+        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      _c.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      child: widget.child,
+      builder: (context, child) {
+        final t = _c.value;
+        final dx = (1 - t) * 10 * _wave(t);
+        return Transform.translate(offset: Offset(dx, 0), child: child);
+      },
+    );
+  }
+
+  static double _wave(double t) {
+    // 4 back-and-forth swings that die out.
+    const swings = 4;
+    final x = (t * swings * 2) % 2;
+    return x < 1 ? (x * 2 - 1) : (3 - x * 2);
+  }
+}

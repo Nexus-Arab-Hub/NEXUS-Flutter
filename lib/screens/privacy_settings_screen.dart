@@ -1,6 +1,9 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import '../services/user_service.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 
 class PrivacySettingsScreen extends StatefulWidget {
   const PrivacySettingsScreen({super.key});
@@ -43,6 +46,9 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   // only that one shows a busy indicator instead of blocking the
   // whole screen.
   String? _savingField;
+
+  // Which visibility card has its options open (presentation only).
+  String? _expandedField;
 
   // ------------------------------------------------------------
   // VISIBILITY OPTIONS (label <-> int mapping)
@@ -284,30 +290,40 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        centerTitle: true,
-        leading: IconButton(
-          onPressed: () {
-            Navigator.pop(context);
-          },
-          icon: const Icon(
-            Icons.arrow_back_rounded,
-            color: Color(0xFF1A1C1E),
-          ),
-        ),
-        title: const Text(
-          'Privacy & Visibility',
-          style: TextStyle(
-            color: Color(0xFF1A1C1E),
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-          ),
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                  child: RiseIn(
+                    child: Row(
+                      children: [
+                        NexusBackButton(
+                          onPressed: () {
+                            Navigator.pop(context);
+                          },
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Privacy & visibility',
+                            style: NexusText.title(p),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(child: _buildBody(context)),
+              ],
+            );
+          }),
         ),
       ),
-      body: _buildBody(),
     );
   }
 
@@ -315,12 +331,12 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   // BODY
   // ------------------------------------------------------------
 
-  Widget _buildBody() {
+  Widget _buildBody(BuildContext context) {
+    final p = NexusScope.of(context);
+
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(
-          color: Color(0xFF7D0418),
-        ),
+      return Center(
+        child: CircularProgressIndicator(color: p.primary),
       );
     }
 
@@ -328,161 +344,75 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(
-                Icons.error_outline_rounded,
-                size: 52,
-                color: Color(0xFF7D0418),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Could not load privacy settings',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF1A1C1E),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: Color(0xFF556066),
-                ),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: _loadSettings,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF7D0418),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 13,
+          child: RiseIn(
+            child: GlassSurface(
+              sheen: true,
+              padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  NexusIconTile(
+                    icon: Icons.error_outline_rounded,
+                    background: p.soft,
+                    foreground: p.softInk,
+                    size: 56,
+                    radius: 18,
+                    iconSize: 26,
                   ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Could not load privacy settings',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: p.ink,
+                    ),
                   ),
-                ),
-                child: const Text(
-                  'Retry',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: NexusText.body(p).copyWith(fontSize: 13),
+                  ),
+                  const SizedBox(height: 18),
+                  NexusButton(
+                    label: 'Retry',
+                    leadingIcon: Icons.refresh_rounded,
+                    compact: true,
+                    onPressed: _loadSettings,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       );
     }
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // --------------------------------------------------
-          // DIGITAL FOOTPRINT HEADER
-          // --------------------------------------------------
-
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(
-              horizontal: 28,
-              vertical: 26,
-            ),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color(0xFFDCEAF0),
-                  Color(0xFFD7E4EB),
-                ],
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              RiseIn(child: _buildFootprintCard(p)),
+              const SizedBox(height: 20),
+              RiseIn(
+                delay: const Duration(milliseconds: 80),
+                child: const _SectionLabel('Profile visibility'),
               ),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Column(
-              children: [
-                Container(
-                  width: 54,
-                  height: 54,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFF4F8FA),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.admin_panel_settings_outlined,
-                    color: Color(0xFF7D0418),
-                    size: 28,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Your Digital Footprint',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF556066),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Control who sees your personal\n'
-                  'information and activity across the\n'
-                  'network.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.4,
-                    color: Color(0xFF838786),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 22),
-
-          // --------------------------------------------------
-          // PROFILE VISIBILITY
-          // --------------------------------------------------
-
-          const Padding(
-            padding: EdgeInsets.only(left: 6),
-            child: Text(
-              'PROFILE VISIBILITY',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.7,
-                color: Color(0xFF7D0418),
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 8),
-
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F1F4),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Column(
-              children: [
-                _buildVisibilityTile(
-                  icon: Icons.account_circle_outlined,
-                  title: 'Profile Avatar',
+              const SizedBox(height: 10),
+              RiseIn(
+                delay: const Duration(milliseconds: 110),
+                child: _buildVisibilityCard(
+                  icon: Icons.person_outline_rounded,
+                  accent: const Color(0xFFE0466A),
+                  title: 'Profile avatar',
                   fieldKey: 'avatar',
                   value: _avatarVisibility,
-                  isFirst: true,
                   onChanged: (value) {
                     _updateVisibility(
                       fieldKey: 'avatar',
@@ -492,10 +422,14 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     );
                   },
                 ),
-                _buildDivider(),
-                _buildVisibilityTile(
-                  icon: Icons.phone_outlined,
-                  title: 'Phone Number',
+              ),
+              const SizedBox(height: 12),
+              RiseIn(
+                delay: const Duration(milliseconds: 150),
+                child: _buildVisibilityCard(
+                  icon: Icons.person_outline_rounded,
+                  accent: const Color(0xFF2F9E6B),
+                  title: 'Phone number',
                   fieldKey: 'phone',
                   value: _phoneVisibility,
                   onChanged: (value) {
@@ -507,13 +441,16 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     );
                   },
                 ),
-                _buildDivider(),
-                _buildVisibilityTile(
-                  icon: Icons.mail_outline_rounded,
-                  title: 'Email Address',
+              ),
+              const SizedBox(height: 12),
+              RiseIn(
+                delay: const Duration(milliseconds: 190),
+                child: _buildVisibilityCard(
+                  icon: Icons.person_outline_rounded,
+                  accent: const Color(0xFF5B8DEF),
+                  title: 'Email address',
                   fieldKey: 'email',
                   value: _emailVisibility,
-                  isLast: true,
                   onChanged: (value) {
                     _updateVisibility(
                       fieldKey: 'email',
@@ -523,43 +460,21 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     );
                   },
                 ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 26),
-
-          // --------------------------------------------------
-          // INTERACTIONS
-          // --------------------------------------------------
-
-          const Padding(
-            padding: EdgeInsets.only(left: 6),
-            child: Text(
-              'INTERACTIONS',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.7,
-                color: Color(0xFF7D0418),
               ),
-            ),
-          ),
-
-          const SizedBox(height: 8),
-
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F1F4),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Column(
-              children: [
-                _buildSwitchTile(
-                  title: 'Read Receipts',
+              const SizedBox(height: 20),
+              RiseIn(
+                delay: const Duration(milliseconds: 220),
+                child: const _SectionLabel('Interactions'),
+              ),
+              const SizedBox(height: 10),
+              RiseIn(
+                delay: const Duration(milliseconds: 250),
+                child: _buildSwitchCard(
+                  icon: Icons.done_all_rounded,
+                  accent: const Color(0xFF2F9E6B),
+                  title: 'Read receipts',
                   description:
-                      "Let others know when you've read their messages.",
+                      "Let others see when you've read their messages.",
                   fieldKey: 'readReceipts',
                   value: _readReceiptsEnabled,
                   onChanged: (value) {
@@ -571,8 +486,13 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     );
                   },
                 ),
-                _buildDivider(),
-                _buildSwitchTile(
+              ),
+              const SizedBox(height: 12),
+              RiseIn(
+                delay: const Duration(milliseconds: 290),
+                child: _buildSwitchCard(
+                  icon: Icons.search_rounded,
+                  accent: const Color(0xFF5B8DEF),
                   title: 'Discoverability',
                   description:
                       'Allow users to find you by searching your @username.',
@@ -587,114 +507,289 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     );
                   },
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
-  }
-
-  // ============================================================
-  // VISIBILITY TILE
-  // ============================================================
-
-  Widget _buildVisibilityTile({
-    required IconData icon,
-    required String title,
-    required String fieldKey,
-    required int value,
-    required ValueChanged<int> onChanged,
-    bool isFirst = false,
-    bool isLast = false,
-  }) {
-    final isSaving = _savingField == fieldKey;
-
-    return InkWell(
-      borderRadius: BorderRadius.vertical(
-        top: isFirst ? const Radius.circular(14) : Radius.zero,
-        bottom: isLast ? const Radius.circular(14) : Radius.zero,
-      ),
-      onTap: isSaving
-          ? null
-          : () {
-              _showVisibilityPicker(
-                title: title,
-                currentValue: _labelFor(value),
-                onChanged: (label) => onChanged(_valueFor(label)),
-              );
-            },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: title == 'Profile Avatar'
-                    ? const Color(0xFFB42335)
-                    : const Color(0xFFDCEAF0),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                icon,
-                size: 19,
-                color: title == 'Profile Avatar'
-                    ? Colors.white
-                    : const Color(0xFF556066),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF1A1C1E),
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    _labelFor(value),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF556066),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (isSaving)
-              const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Color(0xFF7D0418),
-                ),
-              )
-            else
-              const Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 21,
-                color: Color(0xFF7D0418),
-              ),
-          ],
         ),
       ),
     );
   }
 
   // ============================================================
-  // SWITCH TILE
+  // FOOTPRINT HERO
   // ============================================================
 
-  Widget _buildSwitchTile({
+  Widget _buildFootprintCard(NexusPalette p) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            color: p.primary.withValues(alpha: p.isDark ? .5 : .82),
+            border: Border.all(color: Colors.white.withValues(alpha: .25)),
+          ),
+          child: Stack(
+            children: [
+              const Positioned.fill(
+                child: SheenSweep(
+                  opacity: .16,
+                  delay: Duration(milliseconds: 700),
+                ),
+              ),
+              Positioned(
+                left: 40,
+                right: 40,
+                top: 0,
+                height: 1.5,
+                child: ColoredBox(color: Colors.white.withValues(alpha: .35)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: .22),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: const Icon(
+                        Icons.verified_user_outlined,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Your digital footprint',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.44,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Control who sees your personal information and '
+                      'activity across the network.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.45,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFFF6DCDF),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // VISIBILITY CARD (options expand inside the card)
+  // ============================================================
+
+  Widget _buildVisibilityCard({
+    required IconData icon,
+    required Color accent,
+    required String title,
+    required String fieldKey,
+    required int value,
+    required ValueChanged<int> onChanged,
+  }) {
+    final isSaving = _savingField == fieldKey;
+    final expanded = _expandedField == fieldKey;
+
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      final tile = nexusChipColors(accent, p);
+      return GlassSurface(
+        radius: 22,
+        padding: const EdgeInsets.all(14),
+        interactive: true,
+        child: AnimatedSize(
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  NexusIconTile(
+                    icon: icon,
+                    background: tile.bg,
+                    foreground: tile.fg,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: NexusText.strong(p)),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Choose who can see this information.',
+                          style: NexusText.cap(p),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: isSaving
+                        ? SizedBox(
+                            key: const ValueKey('saving'),
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: p.primary,
+                            ),
+                          )
+                        : PressScale(
+                            key: ValueKey('chip-$value'),
+                            pressedScale: .94,
+                            child: GestureDetector(
+                              onTap: () => setState(() {
+                                _expandedField = expanded ? null : fieldKey;
+                              }),
+                              child: Container(
+                                height: 36,
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 0, 8, 0),
+                                decoration: BoxDecoration(
+                                  color: p.soft,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _labelFor(value),
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: p.softInk,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    AnimatedRotation(
+                                      turns: expanded ? .5 : 0,
+                                      duration:
+                                          const Duration(milliseconds: 260),
+                                      child: Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                        size: 18,
+                                        color: p.softInk,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+              if (expanded) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (var i = 0; i < _visibilityLabels.length; i++)
+                      _optionPill(
+                        p,
+                        label: _visibilityLabels[i],
+                        selected: _labelFor(value) == _visibilityLabels[i],
+                        delay: i,
+                        onTap: () {
+                          setState(() => _expandedField = null);
+                          if (_labelFor(value) != _visibilityLabels[i]) {
+                            onChanged(_valueFor(_visibilityLabels[i]));
+                          }
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
+  Widget _optionPill(
+    NexusPalette p, {
+    required String label,
+    required bool selected,
+    required int delay,
+    required VoidCallback onTap,
+  }) {
+    return RiseIn(
+      delay: Duration(milliseconds: 40 * delay),
+      offsetY: 8,
+      child: PressScale(
+        pressedScale: .93,
+        child: GestureDetector(
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              gradient: selected
+                  ? LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [p.primaryTop, p.primary, p.primaryBottom],
+                      stops: const [0, .6, 1],
+                    )
+                  : null,
+              color: selected
+                  ? null
+                  : (p.isDark
+                      ? Colors.white.withValues(alpha: .06)
+                      : Colors.white.withValues(alpha: .85)),
+              border: Border.all(
+                color: selected ? Colors.transparent : p.inputBorder,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: selected ? Colors.white : p.ink,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // SWITCH CARD
+  // ============================================================
+
+  Widget _buildSwitchCard({
+    required IconData icon,
+    required Color accent,
     required String title,
     required String description,
     required String fieldKey,
@@ -703,156 +798,75 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   }) {
     final isSaving = _savingField == fieldKey;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 13, 8, 13),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF1A1C1E),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  description,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF7D0418),
-                  ),
-                ),
-              ],
+    return Builder(builder: (context) {
+      final p = NexusScope.of(context);
+      final tile = nexusChipColors(accent, p);
+      return GlassSurface(
+        radius: 22,
+        padding: const EdgeInsets.all(14),
+        interactive: true,
+        child: Row(
+          children: [
+            NexusIconTile(
+              icon: icon,
+              background: tile.bg,
+              foreground: tile.fg,
             ),
-          ),
-          const SizedBox(width: 8),
-          if (isSaving)
-            const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Color(0xFF7D0418),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: NexusText.strong(p)),
+                  const SizedBox(height: 2),
+                  Text(description, style: NexusText.cap(p)),
+                ],
               ),
-            )
-          else
-            Switch(
-              value: value,
-              onChanged: onChanged,
-              activeThumbColor: Colors.white,
-              activeTrackColor: const Color(0xFF990019),
-              inactiveThumbColor: const Color(0xFF5E4A4A),
-              inactiveTrackColor: const Color(0xFFD9D4D6),
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-        ],
-      ),
-    );
-  }
-
-  // ============================================================
-  // DIVIDER
-  // ============================================================
-
-  Widget _buildDivider() {
-    return const Padding(
-      padding: EdgeInsets.only(left: 60),
-      child: Divider(
-        height: 1,
-        thickness: 0.6,
-        color: Color(0xFFE0DDE0),
-      ),
-    );
-  }
-
-  // ============================================================
-  // VISIBILITY PICKER
-  // ============================================================
-
-  void _showVisibilityPicker({
-    required String title,
-    required String currentValue,
-    required ValueChanged<String> onChanged,
-  }) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFFFAF9FC),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFD5D1D4),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF1A1C1E),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Choose who can see this information.',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
-                ),
-                const SizedBox(height: 16),
-                ..._visibilityLabels.map(
-                  (option) {
-                    final isSelected = option == currentValue;
-
-                    return ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                      ),
-                      title: Text(
-                        option,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight:
-                              isSelected ? FontWeight.w600 : FontWeight.w400,
-                          color: const Color(0xFF1A1C1E),
+            const SizedBox(width: 10),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: isSaving
+                  ? SizedBox(
+                      key: const ValueKey('saving'),
+                      width: 52,
+                      height: 32,
+                      child: Center(
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: p.primary,
+                          ),
                         ),
                       ),
-                      trailing: isSelected
-                          ? const Icon(
-                              Icons.check_rounded,
-                              color: Color(0xFF7D0418),
-                            )
-                          : null,
-                      onTap: () {
-                        onChanged(option);
-                        Navigator.pop(context);
-                      },
-                    );
-                  },
-                ),
-              ],
+                    )
+                  : NexusSwitch(
+                      key: const ValueKey('switch'),
+                      value: value,
+                      semanticLabel: title,
+                      onChanged: onChanged,
+                    ),
             ),
-          ),
-        );
-      },
+          ],
+        ),
+      );
+    });
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: 2),
+      child: Text(text.toUpperCase(), style: NexusText.over(p)),
     );
   }
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'dart:ui' show ImageFilter;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
@@ -18,9 +19,11 @@ import '../services/chat_service.dart';
 import '../services/notification_service.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
+import '../widgets/chat_theme.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
 import '../widgets/conversation_search_bar.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 import 'conversation_management.dart';
 
 class ChatDetailScreen extends StatefulWidget {
@@ -106,10 +109,29 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   int _localMessageCounter = 0;
 
+  // ---- UI-only state (no effect on messaging logic) ----
+  /// Voice note playback speed: 1x → 1.5x → 2x.
+  double _voiceSpeed = 1.0;
+
+  /// Shown when the list is scrolled away from the newest message.
+  bool _showJumpToLatest = false;
+
+  /// When the user scrolled away from the bottom; messages from others
+  /// newer than this are counted on the jump button.
+  DateTime? _awayFromBottomAt;
+
+  /// Floating day pill ("Today", "Yesterday"…) while scrolling.
+  String? _stickyDay;
+  bool _stickyVisible = false;
+  Timer? _stickyTimer;
+  final GlobalKey _listAreaKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _scrollController.addListener(_onScroll);
+    unawaited(ChatThemeStore.ensureLoaded());
 
     _chat = widget.chat;
     ActiveConversationTracker.instance.pushConversation(_chat.id);
@@ -193,6 +215,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _searchController.dispose();
     _messageFocusNode.dispose();
     _searchFocusNode.dispose();
+    _scrollController.removeListener(_onScroll);
+    _stickyTimer?.cancel();
     _scrollController.dispose();
 
     _recordingTimer?.cancel();
@@ -2455,6 +2479,119 @@ final assetId = attachment.assetId.trim();
     debugPrint('CHAT_DIAG: voice playback started: path=$path length=$length');
     await _audioPlayer.setVolume(1.0);
     await _audioPlayer.play(DeviceFileSource(file.path));
+    if (_voiceSpeed != 1.0) {
+      try {
+        await _audioPlayer.setPlaybackRate(_voiceSpeed);
+      } catch (_) {}
+    }
+  }
+
+  /// Cycles 1x → 1.5x → 2x and applies it to the playing voice note.
+  void _cycleVoiceSpeed() {
+    final next = _voiceSpeed == 1.0
+        ? 1.5
+        : _voiceSpeed == 1.5
+            ? 2.0
+            : 1.0;
+    setState(() => _voiceSpeed = next);
+    unawaited(() async {
+      try {
+        await _audioPlayer.setPlaybackRate(next);
+      } catch (_) {}
+    }());
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scroll helpers (jump-to-latest button + floating day pill)
+  // ---------------------------------------------------------------------------
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final distance = position.maxScrollExtent - position.pixels;
+    final nearBottom = distance < 160;
+    final showJump = distance > 320;
+
+    if (nearBottom && _awayFromBottomAt != null) {
+      _awayFromBottomAt = null;
+    } else if (!nearBottom && _awayFromBottomAt == null) {
+      _awayFromBottomAt = DateTime.now();
+    }
+
+    // The day pill only floats while reading older messages.
+    final day = nearBottom ? null : _firstVisibleDay();
+    final wantSticky = day != null;
+    final changed = showJump != _showJumpToLatest ||
+        (day != null && day != _stickyDay) ||
+        wantSticky != _stickyVisible;
+    if (changed && mounted) {
+      setState(() {
+        _showJumpToLatest = showJump;
+        if (day != null) _stickyDay = day;
+        _stickyVisible = wantSticky;
+      });
+    }
+    _stickyTimer?.cancel();
+    _stickyTimer = Timer(const Duration(milliseconds: 1300), () {
+      if (mounted && _stickyVisible) setState(() => _stickyVisible = false);
+    });
+  }
+
+  /// Day label of the first message visible at the top of the list.
+  String? _firstVisibleDay() {
+    final areaBox =
+        _listAreaKey.currentContext?.findRenderObject() as RenderBox?;
+    if (areaBox == null || !areaBox.attached) return null;
+    final top = areaBox.localToGlobal(Offset.zero).dy;
+    for (final message in _messages) {
+      final ctx = _messageKeys[message.localId]?.currentContext;
+      final box = ctx?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      final bottom = box.localToGlobal(Offset(0, box.size.height)).dy;
+      if (bottom > top + 8) return _dayLabel(message.createdAt);
+    }
+    return null;
+  }
+
+  int get _unseenCount {
+    final since = _awayFromBottomAt;
+    if (since == null) return 0;
+    return _messages
+        .where((m) => !m.isMe && m.createdAt.isAfter(since))
+        .length;
+  }
+
+  void _jumpToLatest() {
+    _awayFromBottomAt = null;
+    _scrollToBottom();
+  }
+
+  static const List<String> _weekdays = [
+    'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+    'Sunday',
+  ];
+  static const List<String> _monthNames = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+
+  String _dayLabel(DateTime when) {
+    final d = when.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    if (diff > 1 && diff < 7) return _weekdays[d.weekday - 1];
+    if (d.year == now.year) return '${_monthNames[d.month - 1]} ${d.day}';
+    return '${_monthNames[d.month - 1]} ${d.day}, ${d.year}';
+  }
+
+  bool _sameDay(DateTime a, DateTime b) {
+    final x = a.toLocal();
+    final y = b.toLocal();
+    return x.year == y.year && x.month == y.month && x.day == y.day;
   }
 
   void _showVoicePlaybackFailure(Object error) {
@@ -2769,8 +2906,8 @@ final assetId = attachment.assetId.trim();
     try {
       final deleted = await Navigator.push(
         context,
-        MaterialPageRoute(
-          builder: (context) => ConversationManagementScreen(
+        nexusPushRoute(
+          (context) => ConversationManagementScreen(
             chat: _chat,
             currentUserRole: _myRole(),
           ),
@@ -2811,14 +2948,7 @@ final assetId = attachment.assetId.trim();
 
   void _showSnackBar(String message) {
     if (!mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: kChatAccentColor,
-      ),
-    );
+    showNexusSnack(context, message);
   }
 
   @override
@@ -2830,250 +2960,569 @@ final assetId = attachment.assetId.trim();
         : _currentMatchIndex.clamp(0, matches.length - 1).toInt();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
+      backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: true,
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        toolbarHeight: 58,
-        leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back_rounded,
-            color: Color(0xFF1A1C1E),
-            size: 22,
-          ),
-          onPressed: () => Navigator.maybePop(context),
+      body: NexusBackdrop(
+        child: SafeArea(
+          child: Builder(builder: (context) {
+            return Column(
+              children: [
+                _buildHeader(context),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  child: _isSearchActive
+                      ? ConversationSearchBar(
+                          key: const ValueKey('conversation-search'),
+                          controller: _searchController,
+                          focusNode: _searchFocusNode,
+                          onChanged: _onSearchChanged,
+                          onClose: _closeSearch,
+                          onPrevious: () => _moveSearchResult(-1),
+                          onNext: () => _moveSearchResult(1),
+                          matchCount: matches.length,
+                          currentMatchIndex: safeMatchIndex,
+                        )
+                      : const SizedBox(
+                          key: ValueKey('conversation-search-empty'),
+                          height: 0,
+                        ),
+                ),
+                Expanded(
+                  child: _buildMessagesArea(),
+                ),
+                ConversationComposer(
+                  controller: _messageController,
+                  focusNode: _messageFocusNode,
+                  replyingTo: _replyingTo,
+                  pendingOfflineCount: _pendingOfflineCount,
+                  isRecording: _isRecording,
+                  recordingDuration: _recordingDuration,
+                  onSendText: _sendTextMessage,
+                  onCancelReply: _cancelReply,
+                  onRetryAll: _retryAllPending,
+                  onAttachmentPressed: _pickAndSendAttachment,
+                  onStartVoiceRecording: _startRecording,
+                  onCancelVoiceRecording: _cancelVoiceRecording,
+                  onSendVoiceRecording: _sendVoiceRecording,
+                ),
+              ],
+            );
+          }),
         ),
-        titleSpacing: 0,
-        title: _buildHeaderTitle(),
-        actions: [
-          IconButton(
-            onPressed: _openSearch,
-            icon: const Icon(
-              Icons.search_rounded,
-              color: Color(0xFF1A1C1E),
-              size: 22,
-            ),
-            tooltip: 'Search conversation',
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: IconButton(
-              onPressed: _openConversationManagement,
-              icon: const Icon(
-                Icons.info_outline_rounded,
-                color: Color(0xFF1A1C1E),
-                size: 21,
-              ),
-              tooltip: 'Conversation information',
-            ),
-          ),
-        ],
       ),
-      body: Column(
-        children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
-            child: _isSearchActive
-                ? ConversationSearchBar(
-                    key: const ValueKey('conversation-search'),
-                    controller: _searchController,
-                    focusNode: _searchFocusNode,
-                    onChanged: _onSearchChanged,
-                    onClose: _closeSearch,
-                    onPrevious: () => _moveSearchResult(-1),
-                    onNext: () => _moveSearchResult(1),
-                    matchCount: matches.length,
-                    currentMatchIndex: safeMatchIndex,
-                  )
-                : const SizedBox(
-                    key: ValueKey('conversation-search-empty'),
-                    height: 0,
+    );
+  }
+
+  /// Glass header: back, avatar, name + status, search, info.
+  Widget _buildHeader(BuildContext context) {
+    final p = NexusScope.of(context);
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(8, 8, 14, 10),
+          decoration: BoxDecoration(
+            color: p.isDark
+                ? Colors.white.withValues(alpha: .05)
+                : Colors.white.withValues(alpha: .6),
+            border: Border(
+              bottom: BorderSide(
+                color: p.isDark
+                    ? Colors.white.withValues(alpha: .1)
+                    : Colors.white.withValues(alpha: .85),
+              ),
+            ),
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Back',
+                onPressed: () => Navigator.maybePop(context),
+                icon: Icon(Icons.chevron_left_rounded, size: 28, color: p.ink),
+              ),
+              Expanded(child: _buildHeaderTitle()),
+              const SizedBox(width: 6),
+              // Info opens by tapping the name / photo.
+              _headerButton(
+                p,
+                icon: Icons.search_rounded,
+                tooltip: 'Search conversation',
+                onTap: _openSearch,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _headerButton(
+    NexusPalette p, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: PressScale(
+        pressedScale: .9,
+        child: SizedBox(
+          width: 38,
+          height: 38,
+          child: GlassSurface(
+            radius: 13,
+            padding: EdgeInsets.zero,
+            blurSigma: 10,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(13),
+                onTap: onTap,
+                child: SizedBox.expand(
+                  child: Center(
+                    child: Icon(icon, size: 19, color: p.ink),
                   ),
+                ),
+              ),
+            ),
           ),
-          Expanded(
-            child: _buildMessagesArea(),
-          ),
-          ConversationComposer(
-            controller: _messageController,
-            focusNode: _messageFocusNode,
-            replyingTo: _replyingTo,
-            pendingOfflineCount: _pendingOfflineCount,
-            isRecording: _isRecording,
-            recordingDuration: _recordingDuration,
-            onSendText: _sendTextMessage,
-            onCancelReply: _cancelReply,
-            onRetryAll: _retryAllPending,
-            onAttachmentPressed: _pickAndSendAttachment,
-            onStartVoiceRecording: _startRecording,
-            onCancelVoiceRecording: _cancelVoiceRecording,
-            onSendVoiceRecording: _sendVoiceRecording,
-          ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildMessagesArea() {
+    final p = NexusScope.of(context);
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(
-          color: kChatAccentColor,
-        ),
-      );
+      return const NexusLoader();
     }
 
     if (_errorMessage != null) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.wifi_off_rounded,
-                color: Color(0xFF8C706F),
-                size: 40,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Color(0xFF556066),
-                  fontSize: 13,
-                  height: 1.35,
-                ),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: _loadMessages,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: kChatAccentColor,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
-                child: const Text('Retry'),
-              ),
-            ],
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: NexusErrorCard(
+            title: 'Could not load messages',
+            message: _errorMessage!,
+            onRetry: _loadMessages,
           ),
         ),
       );
     }
 
     if (_messages.isEmpty) {
-      return const Center(
-        child: Text(
-          'No messages yet.',
-          style: TextStyle(
-            color: Color(0xFF838786),
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      );
+      return _buildEmptyConversation(p);
     }
 
     final highlightedLocalId = _currentHighlightedLocalId;
+    final unseen = _unseenCount;
 
-    return ListView.builder(
-      controller: _scrollController,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-      itemCount: _messages.length,
-      itemBuilder: (context, index) {
-        final message = _messages[index];
+    // Keep the 🔥 chat streak up to date with the loaded messages.
+    final streakDates = [for (final m in _messages) m.createdAt];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ChatStreakStore.update(_chat.id, streakDates);
+    });
 
-        final key = _messageKeys.putIfAbsent(
-          message.localId,
-          () => GlobalKey(),
-        );
+    return Stack(
+      key: _listAreaKey,
+      children: [
+        ValueListenableBuilder<int>(
+          valueListenable: ChatThemeStore.version,
+          builder: (context, _, _) {
+            final themeIndex = ChatThemeStore.indexFor(_chat.id);
+            final themeColors = themeIndex == 0
+                ? null
+                : ChatThemeStore.themeFor(_chat.id).colors;
+            return ListView.builder(
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              itemCount: _messages.length,
+              itemBuilder: (context, index) {
+                final message = _messages[index];
 
-        final assetId = message.attachment?.assetId.trim() ?? '';
+                final key = _messageKeys.putIfAbsent(
+                  message.localId,
+                  () => GlobalKey(),
+                );
 
-        final inlineImageBytes = assetId.isNotEmpty
-            ? _inlineImageBytes[assetId] ?? _inlineImageBytes[message.localId]
-            : _inlineImageBytes[message.localId];
+                final assetId = message.attachment?.assetId.trim() ?? '';
 
-        final isReplyJumpHighlighted =
-            message.seqId != null && message.seqId == _replyJumpHighlightedSeqId;
+                final inlineImageBytes = assetId.isNotEmpty
+                    ? _inlineImageBytes[assetId] ??
+                        _inlineImageBytes[message.localId]
+                    : _inlineImageBytes[message.localId];
 
-// AFTER
-return Container(
-  key: key,
-  child: ConversationMessageBubble(
-    message: message,
-    isHighlighted:
-        highlightedLocalId == message.localId || isReplyJumpHighlighted,
-    searchQuery: _searchText,
-    onReply: () => _startReply(message),
-    onRetry: () => _retryMessage(message),
-    onDeleteUnsent: () => _deleteUnsentMessage(message),
-    onDeleteMessage: _deleteMessage,
-    onDeleteForMe: _deleteMessageForMe,
-    onReplyPreviewTap: _jumpToRepliedMessage,
-    onDownloadAttachment: () => _downloadAttachment(message),
-    onPlayVoice: _toggleVoicePlayback,
-    isPlayingVoice:
-        _playingVoiceMessageLocalId == message.localId && _isVoicePlaying,
-    isVoicePaused:
-        _playingVoiceMessageLocalId == message.localId && !_isVoicePlaying,
-    voicePositionNotifier:
-        _playingVoiceMessageLocalId == message.localId
-            ? _voicePositionNotifier
-            : null,
-    onSeekVoice:
-        _playingVoiceMessageLocalId == message.localId ? _seekVoice : null,
-    photo: _senderPhotos[message.senderId],
-    readReceiptsEnabled: PrivacySettingsStore.readReceiptsEnabled,
-    isGroup: _chat.isGroup,
-    inlineImageBytes: inlineImageBytes,
-  ),
-);
-      },
+                final isReplyJumpHighlighted = message.seqId != null &&
+                    message.seqId == _replyJumpHighlightedSeqId;
+
+                final showDay = index == 0 ||
+                    !_sameDay(
+                      _messages[index - 1].createdAt,
+                      message.createdAt,
+                    );
+
+                final bubble = Container(
+                  key: key,
+                  child: ConversationMessageBubble(
+                    message: message,
+                    isHighlighted: highlightedLocalId == message.localId ||
+                        isReplyJumpHighlighted,
+                    searchQuery: _searchText,
+                    onReply: () => _startReply(message),
+                    onRetry: () => _retryMessage(message),
+                    onDeleteUnsent: () => _deleteUnsentMessage(message),
+                    onDeleteMessage: _deleteMessage,
+                    onDeleteForMe: _deleteMessageForMe,
+                    onReplyPreviewTap: _jumpToRepliedMessage,
+                    onDownloadAttachment: () => _downloadAttachment(message),
+                    onPlayVoice: _toggleVoicePlayback,
+                    isPlayingVoice:
+                        _playingVoiceMessageLocalId == message.localId &&
+                            _isVoicePlaying,
+                    isVoicePaused:
+                        _playingVoiceMessageLocalId == message.localId &&
+                            !_isVoicePlaying,
+                    voicePositionNotifier:
+                        _playingVoiceMessageLocalId == message.localId
+                            ? _voicePositionNotifier
+                            : null,
+                    onSeekVoice:
+                        _playingVoiceMessageLocalId == message.localId
+                            ? _seekVoice
+                            : null,
+                    photo: _senderPhotos[message.senderId],
+                    readReceiptsEnabled:
+                        PrivacySettingsStore.readReceiptsEnabled,
+                    isGroup: _chat.isGroup,
+                    inlineImageBytes: inlineImageBytes,
+                    themeColors: themeColors,
+                    voiceSpeed: _voiceSpeed,
+                    onVoiceSpeed:
+                        _playingVoiceMessageLocalId == message.localId
+                            ? _cycleVoiceSpeed
+                            : null,
+                  ),
+                );
+
+                if (!showDay) return bubble;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Center(
+                        child: _dayPill(p, _dayLabel(message.createdAt)),
+                      ),
+                    ),
+                    bubble,
+                  ],
+                );
+              },
+            );
+          },
+        ),
+        // floating day pill while scrolling
+        Positioned(
+          top: 8,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 220),
+              opacity: _stickyVisible && _stickyDay != null ? 1 : 0,
+              child: Center(child: _dayPill(p, _stickyDay ?? '', glass: true)),
+            ),
+          ),
+        ),
+        // jump to the newest message
+        Positioned(
+          right: 14,
+          bottom: 12,
+          child: AnimatedScale(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutBack,
+            scale: _showJumpToLatest ? 1 : 0,
+            child: _jumpButton(p, unseen),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _dayPill(NexusPalette p, String label, {bool glass = false}) {
+    final child = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      child: Text(
+        label,
+        style: NexusText.cap(p).copyWith(fontWeight: FontWeight.w700),
+      ),
+    );
+    if (glass) {
+      return GlassSurface(
+        radius: 999,
+        padding: EdgeInsets.zero,
+        blurSigma: 16,
+        child: child,
+      );
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.isDark
+            ? Colors.white.withValues(alpha: .08)
+            : Colors.white.withValues(alpha: .6),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _jumpButton(NexusPalette p, int unseen) {
+    return Tooltip(
+      message: 'Jump to latest',
+      child: PressScale(
+        pressedScale: .9,
+        child: GestureDetector(
+          onTap: _jumpToLatest,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              SizedBox(
+                width: 44,
+                height: 44,
+                child: GlassSurface(
+                  radius: 999,
+                  padding: EdgeInsets.zero,
+                  blurSigma: 16,
+                  child: SizedBox.expand(
+                    child: Center(
+                      child: Icon(
+                        Icons.keyboard_double_arrow_down_rounded,
+                        color: p.ink,
+                        size: 22,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (unseen > 0)
+                Positioned(
+                  top: -6,
+                  right: -4,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 20),
+                    height: 20,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      gradient: LinearGradient(
+                        colors: [p.primaryTop, p.primary],
+                      ),
+                      border: Border.all(
+                        color: p.isDark
+                            ? const Color(0xFF120A10)
+                            : Colors.white,
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Text(
+                      unseen > 99 ? '99+' : '$unseen',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// First-message screen: a playful illustration and quick starters that
+  /// fill the composer (nothing is sent until the user taps send).
+  Widget _buildEmptyConversation(NexusPalette p) {
+    const starters = [
+      '👋 Hi!',
+      'Can you share the notes?',
+      'When is the deadline?',
+      'Done ✓',
+    ];
+    final name = _chat.name.trim();
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RiseIn(
+              child: SizedBox(
+                width: 132,
+                height: 132,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Floating(
+                      child: Container(
+                        width: 112,
+                        height: 112,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: ChatThemeStore.themeFor(_chat.id).colors,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: ChatThemeStore.themeFor(_chat.id)
+                                  .main
+                                  .withValues(alpha: .35),
+                              blurRadius: 30,
+                              offset: const Offset(0, 14),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.forum_rounded,
+                          color: Colors.white,
+                          size: 46,
+                        ),
+                      ),
+                    ),
+                    const Positioned(
+                      top: 6,
+                      right: 10,
+                      child: Text('✨', style: TextStyle(fontSize: 22)),
+                    ),
+                    const Positioned(
+                      bottom: 8,
+                      left: 6,
+                      child: Text('💬', style: TextStyle(fontSize: 22)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              name.isEmpty ? 'Start the conversation' : 'Say hi to $name',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: p.ink,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'No messages yet. Pick a starter or write your own.',
+              textAlign: TextAlign.center,
+              style: NexusText.small(p),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < starters.length; i++)
+                  RiseIn(
+                    delay: Duration(milliseconds: 120 + i * 60),
+                    offsetY: 8,
+                    child: PressScale(
+                      pressedScale: .92,
+                      child: GestureDetector(
+                        onTap: () {
+                          _messageController.text = starters[i];
+                          _messageController.selection =
+                              TextSelection.collapsed(
+                            offset: starters[i].length,
+                          );
+                          _messageFocusNode.requestFocus();
+                        },
+                        child: GlassSurface(
+                          radius: 999,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 9,
+                          ),
+                          blurSigma: 12,
+                          child: Text(
+                            starters[i],
+                            style: NexusText.strong(p).copyWith(fontSize: 13),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   Widget _buildHeaderTitle() {
-    final subtitle =
-        _chat.type == ChatType.group ? 'Group chat' : 'Direct chat';
+    final p = NexusScope.of(context);
+    final isGroup = _chat.type == ChatType.group;
+    final subtitle = isGroup ? 'Group chat' : 'Direct chat';
+    final name = _chat.name.isEmpty ? 'Conversation' : _chat.name;
+    final statusColor =
+        p.isDark ? const Color(0xFF9EE0C0) : const Color(0xFF2F6B4F);
 
     return InkWell(
       onTap: _openConversationManagement,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(12),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
         child: Row(
           children: [
-            _HeaderAvatar(photo: _headerPhoto),
+            _HeaderAvatar(photo: _headerPhoto, name: name, id: _chat.id),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    _chat.name.isEmpty ? 'Conversation' : _chat.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFF1A1C1E),
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
-                    ),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.strong(p),
+                        ),
+                      ),
+                      ChatStreakBadge(conversationId: _chat.id, compact: true),
+                    ],
                   ),
-                  const SizedBox(height: 1),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFF556066),
-                      fontWeight: FontWeight.w500,
-                      fontSize: 11,
-                    ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF2F9E6B),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.cap(p).copyWith(color: statusColor),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -3087,43 +3536,38 @@ return Container(
 
 class _HeaderAvatar extends StatelessWidget {
   final Uint8List? photo;
+  final String name;
+  final String id;
 
-  const _HeaderAvatar({required this.photo});
+  const _HeaderAvatar({
+    required this.photo,
+    required this.name,
+    required this.id,
+  });
 
   @override
   Widget build(BuildContext context) {
-    const size = 36.0;
+    const size = 40.0;
+    final fallback = NexusPersonAvatar(
+      initials: nexusInitials(name),
+      tone: nexusToneFor(id),
+      size: size,
+    );
 
     if (photo != null && photo!.isNotEmpty) {
-      return ClipOval(
-        child: Image.memory(
+      return NexusPersonAvatar(
+        initials: '',
+        tone: NexusTone.neutral,
+        size: size,
+        image: Image.memory(
           photo!,
-          width: size,
-          height: size,
           fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _fallback(size),
+          errorBuilder: (_, _, _) => fallback,
         ),
       );
     }
 
-    return _fallback(size);
-  }
-
-  Widget _fallback(double size) {
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: Color(0xFFD8E4EB),
-        shape: BoxShape.circle,
-      ),
-      child: const Icon(
-        Icons.person_rounded,
-        color: kChatAccentColor,
-        size: 20,
-      ),
-    );
+    return fallback;
   }
 }
 

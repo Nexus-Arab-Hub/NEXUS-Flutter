@@ -8,6 +8,7 @@ import '../services/workspace_service.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/edit_task_sheet.dart';
 import '../widgets/new_task_sheet.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 import 'member_edit_submission_screen.dart';
 import 'submission_management_screen.dart';
 import 'task_details_screen.dart';
@@ -272,13 +273,15 @@ class _TasksScreenState extends State<TasksScreen> {
   // Filtering (local only) + role visibility
   // ---------------------------------------------------------------------------
 
-  List<WorkspaceTask> get _visibleTasks {
+  List<WorkspaceTask> get _visibleTasks => _tasksFor(_tab);
+
+  List<WorkspaceTask> _tasksFor(_TasksTab tab) {
     // A regular MEMBER never sees drafts — only published/delivered tasks.
     final source = _isMember
         ? _tasks.where((t) => t.isDelivered).toList()
         : List<WorkspaceTask>.from(_tasks);
 
-    switch (_tab) {
+    switch (tab) {
       case _TasksTab.all:
         return source;
       case _TasksTab.todo:
@@ -437,6 +440,18 @@ class _TasksScreenState extends State<TasksScreen> {
           _showMessage('Could not delete the task.');
         }
         break;
+      case _TaskCardAction.viewSubmissions:
+        if (!task.isDelivered) return;
+        await Navigator.push<void>(
+          context,
+          nexusPushRoute(
+            (context) => SubmissionManagementScreen(
+              workspace: widget.workspace,
+              task: task,
+            ),
+          ),
+        );
+        break;
       case _TaskCardAction.editSubmission:
         // Unreachable for staff (handled above).
         break;
@@ -523,8 +538,7 @@ class _TasksScreenState extends State<TasksScreen> {
 
     final result = await Navigator.push<MemberEditSubmissionResult>(
       context,
-      MaterialPageRoute(
-        builder: (context) => MemberEditSubmissionScreen(
+      nexusPushRoute((context) => MemberEditSubmissionScreen(
           workspace: widget.workspace,
           task: task,
         ),
@@ -550,9 +564,7 @@ class _TasksScreenState extends State<TasksScreen> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showNexusSnack(context, message);
   }
 
   // ---------------------------------------------------------------------------
@@ -567,8 +579,7 @@ class _TasksScreenState extends State<TasksScreen> {
     if (destination == TaskDestination.submissionManagement) {
       await Navigator.push<void>(
         context,
-        MaterialPageRoute(
-          builder: (context) => SubmissionManagementScreen(
+        nexusPushRoute((context) => SubmissionManagementScreen(
             workspace: widget.workspace,
             task: task,
           ),
@@ -582,8 +593,7 @@ class _TasksScreenState extends State<TasksScreen> {
   Future<void> _openTaskDetails(WorkspaceTask task) async {
     final result = await Navigator.push<TaskDetailsResult>(
       context,
-      MaterialPageRoute(
-        builder: (context) => TaskDetailsScreen(
+      nexusPushRoute((context) => TaskDetailsScreen(
           workspace: widget.workspace,
           task: task,
           isStaff: _isStaff,
@@ -742,6 +752,9 @@ class _TasksScreenState extends State<TasksScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(
+        alpha: NexusScope.of(context).isDark ? .5 : .22,
+      ),
       builder: (context) => _CommentsSheet(
         service: _service,
         task: task,
@@ -759,269 +772,134 @@ class _TasksScreenState extends State<TasksScreen> {
   // UI
   // ---------------------------------------------------------------------------
 
+  List<String> get _tabLabels => _isStaff
+      ? const ['All tasks', 'Draft', 'Delivered']
+      : const ['All tasks', 'To do', 'Submitted'];
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: true,
-        titleSpacing: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Stack(
-          alignment: Alignment.center,
-          children: [
-            const Text(
-              'Workspace Tasks',
-              style: TextStyle(
-                color: Color(0xFF1A1C1E),
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          const Padding(
-            padding: EdgeInsets.only(right: 16),
-            child: CurrentUserAvatar(radius: 16),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          const SizedBox(height: 20),
-          _headerCard(),
-          const SizedBox(height: 18),
-          _filterChips(),
-          const SizedBox(height: 20),
-          Expanded(child: _body()),
-        ],
-      ),
-    );
-  }
-
-  Widget _headerCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE5E7EB),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1D262E).withValues(alpha: 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Tasks',
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF1A1C1E),
-                    height: 1.1,
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            return RefreshIndicator(
+              color: p.primary,
+              onRefresh: _load,
+              child: ListView(
+                controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+                children: [
+                  RiseIn(
+                    offsetY: 8,
+                    child: NexusTopRow(
+                      title: widget.workspace.title,
+                      subtitle: 'Workspace tasks',
+                      onBack: () => Navigator.pop(context),
+                      trailing: const [CurrentUserAvatar(radius: 20)],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _isStaff
-                      ? 'Manage workspace deliverables.'
-                      : 'View and submit your deliverables.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: const Color(0xFF6B7280).withValues(alpha: 0.9),
+                  const SizedBox(height: 22),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 60),
+                    child: NexusDisplayHeader(
+                      title: 'Tasks',
+                      subtitle: _isStaff
+                          ? 'Manage workspace deliverables.'
+                          : 'View and submit your deliverables.',
+                      action: _isStaff
+                          ? NexusButton(
+                              label: 'New task',
+                              leadingIcon: Icons.add_rounded,
+                              compact: true,
+                              onPressed: _openNewTask,
+                            )
+                          : null,
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          if (_isStaff)
-            ElevatedButton.icon(
-              onPressed: _openNewTask,
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text(
-                'New Task',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  const SizedBox(height: 18),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 120),
+                    child: NexusSegmentedTabs(
+                      labels: _tabLabels,
+                      selected: _tabs.indexOf(_tab),
+                      counts: _isLoading || _errorMessage != null
+                          ? null
+                          : [for (final t in _tabs) _tasksFor(t).length],
+                      onChanged: (i) => setState(() => _tab = _tabs[i]),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  ..._content(context),
+                ],
               ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF7D0418),
-                foregroundColor: Colors.white,
-                elevation: 0,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-        ],
+            );
+          }),
+        ),
       ),
     );
   }
 
-  Widget _filterChips() {
-    return SizedBox(
-      height: 32,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        itemCount: _tabs.length,
-        itemBuilder: (context, index) {
-          final tab = _tabs[index];
-          final isSelected = _tab == tab;
-          // Staff:   All Tasks / Draft / Delivered
-          // Member:  All Tasks / To Do (NOT submitted yet) /
-          //          Submit (ALREADY submitted: SUBMITTED / GRADED / RETURNED)
-          final String label;
-          if (index == 1) {
-            label = _isStaff ? 'Draft' : 'To Do';
-          } else if (index == 2) {
-            label = _isStaff ? 'Delivered' : 'Submit';
-          } else {
-            label = 'All Tasks';
-          }
-          return GestureDetector(
-            onTap: () => setState(() => _tab = tab),
-            child: Container(
-              margin: const EdgeInsets.only(right: 28),
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 6),
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? const Color(0xFF7D0418)
-                    : const Color(0xFFD8E4EB),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: isSelected ? Colors.white : const Color(0xFF556066),
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _body() {
+  List<Widget> _content(BuildContext context) {
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(color: Color(0xFF7D0418)),
-      );
+      return const [
+        SizedBox(height: 80),
+        NexusLoader(),
+      ];
     }
 
     if (_errorMessage != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Color(0xFF556066)),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: _load,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF7D0418),
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Retry'),
-              ),
-            ],
+      return [
+        RiseIn(
+          child: NexusErrorCard(
+            title: 'Could not load tasks',
+            message: _errorMessage!,
+            onRetry: _load,
           ),
         ),
-      );
+      ];
     }
 
     final tasks = _visibleTasks;
 
     if (tasks.isEmpty) {
-      return RefreshIndicator(
-        color: const Color(0xFF7D0418),
-        onRefresh: _load,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            SizedBox(
-              height: MediaQuery.of(context).size.height * 0.45,
-              child: _emptyState(_tab),
-            ),
-          ],
-        ),
-      );
+      return [RiseIn(child: _emptyState(_tab))];
     }
 
-    return RefreshIndicator(
-      color: const Color(0xFF7D0418),
-      onRefresh: _load,
-      child: ListView(
-        controller: _scrollController,
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-        children: [
-          for (final task in tasks)
-            _TaskCard(
-              task: task,
+    return [
+      for (var i = 0; i < tasks.length; i++)
+        Padding(
+          key: ValueKey('task-${tasks[i].id}'),
+          padding: const EdgeInsets.only(bottom: 14),
+          child: RiseIn(
+            delay: Duration(milliseconds: (150 + i * 70).clamp(0, 600)),
+            offsetY: 14,
+            child: _TaskCard(
+              task: tasks[i],
               isStaff: _isStaff,
-              commentCount: _commentsFor(task),
-              onOpen: () => _openTask(task),
-              onComment: () => _openComments(task),
-              onAction: (action) => _handleAction(action, task),
+              commentCount: _commentsFor(tasks[i]),
+              onOpen: () => _openTask(tasks[i]),
+              onComment: () => _openComments(tasks[i]),
+              onAction: (action) => _handleAction(action, tasks[i]),
             ),
-          const SizedBox(height: 18),
-          _loadMoreButton(),
-        ],
-      ),
-    );
+          ),
+        ),
+      const SizedBox(height: 4),
+      _loadMoreButton(),
+    ];
   }
 
   Widget _loadMoreButton() {
     if (!_hasMore) return const SizedBox.shrink();
 
-    return Center(
-      child: OutlinedButton(
-        onPressed: _isLoadingMore ? null : _loadMore,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: const Color(0xFF7D0418),
-          side: const BorderSide(color: Color(0xFFC9CDD1)),
-          padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 12),
-          shape: const StadiumBorder(),
-          textStyle:
-              const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-        ),
-        child: _isLoadingMore
-            ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Color(0xFF7D0418),
-                ),
-              )
-            : const Text('Load More Tasks'),
-      ),
+    return NexusGlassButton(
+      label: 'Load more tasks',
+      icon: Icons.refresh_rounded,
+      loading: _isLoadingMore,
+      onPressed: _isLoadingMore ? null : _loadMore,
     );
   }
 
@@ -1049,61 +927,19 @@ class _TasksScreenState extends State<TasksScreen> {
         break;
     }
 
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 68,
-              height: 68,
-              decoration: const BoxDecoration(
-                color: Color(0xFFEEEDEF),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.assignment_outlined,
-                size: 30,
-                color: Color(0xFF7D0418),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              heading,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF1A1C1E),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              copy,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: Color(0xFF838786)),
-            ),
-            if (_isStaff) ...[
-              const SizedBox(height: 22),
-              ElevatedButton.icon(
-                onPressed: _openNewTask,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Create First Task'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF7D0418),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 13,
-                  ),
-                  shape: const StadiumBorder(),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+    return NexusEmptyCard(
+      icon: Icons.check_circle_outline_rounded,
+      tone: NexusTone.mint,
+      title: heading,
+      text: copy,
+      action: _isStaff
+          ? NexusButton(
+              label: 'Create first task',
+              leadingIcon: Icons.add_rounded,
+              compact: true,
+              onPressed: _openNewTask,
+            )
+          : null,
     );
   }
 }
@@ -1112,7 +948,7 @@ class _TasksScreenState extends State<TasksScreen> {
 // Task card
 // ---------------------------------------------------------------------------
 
-enum _TaskCardAction { edit, deliver, delete, editSubmission }
+enum _TaskCardAction { edit, deliver, viewSubmissions, delete, editSubmission }
 
 class _TaskCard extends StatelessWidget {
   final WorkspaceTask task;
@@ -1136,35 +972,33 @@ class _TaskCard extends StatelessWidget {
 
   bool get _isDelivered => task.isDelivered;
 
-  /// Deadline is today (any card type — the red highlight in
-  /// [_deadlineBadge] and the left bar on draft cards).
+  /// Deadline is today (any card type).
   bool get _isDueToday =>
       task.deadline != null &&
       _isSameDay(task.deadline!.toLocal(), DateTime.now());
 
-  bool get _isMissed =>
-      !_isDelivered &&
+  bool get _deadlinePassed =>
       task.deadline != null &&
       task.deadline!.toLocal().isBefore(DateTime.now());
 
-  bool get _memberMissed =>
-      !isStaff &&
-      !_memberHasSubmitted &&
-      task.deadline != null &&
-      task.deadline!.toLocal().isBefore(DateTime.now());
+  bool get _isMissed => !_isDelivered && _deadlinePassed;
+
+  bool get _memberMissed => !isStaff && !_memberHasSubmitted && _deadlinePassed;
+
+  String get _status => task.submissionStatus.toUpperCase();
 
   bool get _memberHasSubmitted =>
       task.submitted ||
-      task.submissionStatus.toUpperCase() == 'SUBMITTED' ||
-      task.submissionStatus.toUpperCase() == 'GRADED' ||
-      task.submissionStatus.toUpperCase() == 'RETURNED';
+      _status == 'SUBMITTED' ||
+      _status == 'GRADED' ||
+      _status == 'RETURNED';
 
   /// Whether the MEMBER can edit their submission from the card menu.
   /// Requires: delivered, member has submitted, not graded, deadline open.
   bool get _memberCanEditSubmission {
     if (isStaff) return false;
     if (!_isDelivered) return false;
-    final status = task.submissionStatus.toUpperCase();
+    final status = _status;
     final hasSubmitted = status == 'SUBMITTED' ||
         status == 'GRADED' ||
         status == 'RETURNED' ||
@@ -1178,511 +1012,288 @@ class _TaskCard extends StatelessWidget {
     return true;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final Widget card = _isDelivered
-        ? _deliveredCard()
-        : (_isDueToday ? _highlightedCard() : _standardCard());
+  bool get _hasMenu => isStaff || _memberCanEditSubmission;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: GestureDetector(
-        onTap: onOpen,
-        child: card,
-      ),
-    );
-  }
+  // ---- colours / labels ----------------------------------------------------
 
-  Widget _commentBar() {
-    return GestureDetector(
-      onTap: onComment,
-      behavior: HitTestBehavior.opaque,
-      child: Row(
-        children: [
-          const Icon(
-            Icons.chat_bubble_outline_rounded,
-            size: 16,
-            color: Color(0xFF6B7280),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            commentCount > 0 ? '$commentCount Comments' : 'Add Comment',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: Color(0xFF6B7280),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _statusText() {
-    if (_memberMissed) return 'Missed';
-    if (isStaff) return 'Delivered';
-    if (task.submissionStatus.toUpperCase() == 'GRADED') return 'Graded';
-    if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
-      return 'Submitted';
-    }
-    return 'Submit';
-  }
-
-  IconData _statusIcon() {
-    if (_memberMissed) return Icons.timer_off_outlined;
-    if (isStaff) return Icons.check_circle_rounded;
-    if (task.submissionStatus.toUpperCase() == 'GRADED') {
-      return Icons.check_circle_outline_rounded;
-    }
-    if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
-      return Icons.check_circle_rounded;
-    }
-    return Icons.schedule_rounded;
-  }
-
-  Color _statusIconColor() {
-    if (isStaff) return const Color(0xFF7D0418);
-    if (task.submissionStatus.toUpperCase() == 'GRADED') {
-      return const Color(0xFF2E7D32);
-    }
-    if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
-      return const Color(0xFF7D0418);
-    }
-    return const Color(0xFF7D0418);
-  }
-
-  Widget _deliveredCard() {
-    return _baseCard(
-      color: const Color(0xFFF3F4F6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _visibilityBadge(background: const Color(0xFFE9E8EB)),
-              const SizedBox(width: 8),
-              // Deadline box — shown in EVERY role, right next to the
-              // Public/Private box, so the due date is visible at a glance
-              // (highlights "Today" when the deadline is today; hidden when
-              // the task has no deadline).
-              _deadlineBadge(),
-              const SizedBox(width: 8),
-              _badge(
-                text: _statusText(),
-                icon: _statusIcon(),
-                iconColor: _statusIconColor(),
-                foreground: const Color(0xFF556066),
-                background: const Color(0xFFE9E8EB),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _title(fontSize: 16),
-          const SizedBox(height: 6),
-          Text(
-            _deliveredText(),
-            style: const TextStyle(fontSize: 13, color: Color(0xFF838786)),
-          ),
-          const SizedBox(height: 12),
-          _commentBar(),
-        ],
-      ),
-    );
-  }
-
-  String _deliveredText() {
-    if (!isStaff) {
-      if (_memberMissed) {
-        return 'Deadline has passed — no submission.';
+  Color get _rail {
+    if (isStaff) {
+      if (_isMissed) return const Color(0xFFB3261E);
+      if (!_isDelivered) {
+        return _isDueToday ? const Color(0xFFE0466A) : const Color(0xFF4F6D8F);
       }
-      if (task.submissionStatus.toUpperCase() == 'GRADED') {
-        return 'Graded — ${task.submitted ? 'view your feedback' : 'feedback available'}';
-      }
-      if (task.submitted || task.submissionStatus.toUpperCase() == 'SUBMITTED') {
-        return 'Submitted — ${task.deliveredAt != null ? _formatMonthDay(task.deliveredAt!) : 'awaiting feedback'}';
-      }
-      return 'Not submitted yet';
+      return _deadlinePassed ? const Color(0xFF2F9E6B) : const Color(0xFF5B8DEF);
     }
-    if (task.deliveredAt != null) {
-      return 'Published ${_formatMonthDay(task.deliveredAt!)}';
-    }
-    return 'Published';
+    if (_status == 'GRADED') return const Color(0xFF2F9E6B);
+    if (_status == 'RETURNED') return const Color(0xFFF2A93B);
+    if (_memberHasSubmitted) return const Color(0xFF5B8DEF);
+    if (_memberMissed) return const Color(0xFFB3261E);
+    return _isDueToday ? const Color(0xFFE0466A) : const Color(0xFF7A1426);
   }
 
-  Widget _highlightedCard() {
-    return _baseCard(
-      color: const Color(0xFFF3F4F6),
-      leftBar: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _visibilityBadge(background: const Color(0xFFCDDDE6)),
-              const SizedBox(width: 8),
-              _milestoneBadge(background: const Color(0xFFCDDDE6)),
-              const SizedBox(width: 8),
-              _deadlineBadge(),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _title(fontSize: 20),
-          const SizedBox(height: 8),
-          if (task.description.isNotEmpty)
-            Text(
-              task.description,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13,
-                color: Color(0xFF584140),
-                height: 1.4,
-              ),
-            ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              _avatarStack(count: 2),
-              const Spacer(),
-              _points(color: const Color(0xFF7D0418)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _commentBar(),
-        ],
-      ),
-    );
-  }
-
-  Widget _standardCard() {
-    return _baseCard(
-      color: const Color(0xFFF3F4F6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _visibilityBadge(background: const Color(0xFFE3E2E5)),
-              const SizedBox(width: 8),
-              _milestoneBadge(background: const Color(0xFFE3E2E5)),
-              const SizedBox(width: 8),
-              _deadlineBadge(),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _title(fontSize: 16),
-          const SizedBox(height: 8),
-          if (task.description.isNotEmpty)
-            Text(
-              task.description,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13,
-                color: Color(0xFF584140),
-                height: 1.4,
-              ),
-            ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              _avatarStack(count: 1),
-              const Spacer(),
-              _points(color: const Color(0xFF838786)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _commentBar(),
-        ],
-      ),
-    );
-  }
-
-  Widget _baseCard({
-    required Color color,
-    bool leftBar = false,
-    required Widget child,
-  }) {
-    final cardBody = Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 6, 14),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Stack(
-        children: [
-          Align(
-            alignment: Alignment.topRight,
-            child: _menuButton(),
-          ),
-          child,
-        ],
-      ),
-    );
-
-    if (!leftBar) return cardBody;
-
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            width: 4,
-            decoration: const BoxDecoration(
-              color: Color(0xFF7D0418),
-              borderRadius: BorderRadius.horizontal(
-                left: Radius.circular(12),
-              ),
-            ),
-          ),
-          Expanded(child: cardBody),
-        ],
-      ),
-    );
-  }
-
-  Widget _milestoneBadge({required Color background}) {
-    if (_isMissed) {
-      return _badge(
-        text: 'Missed',
-        icon: Icons.timer_off_outlined,
-        foreground: Colors.white,
-        background: const Color(0xFF7D0418),
-      );
-    }
-    return _badge(
-      text: 'Draft',
-      foreground: const Color(0xFF556066),
-      background: background,
-    );
-  }
-
-  Widget _visibilityBadge({required Color background}) {
+  List<Widget> _chips() {
     final isPrivate = task.visibility.toUpperCase() == 'PRIVATE';
-    return _badge(
-      text: isPrivate ? 'Private' : 'Public',
-      icon: isPrivate ? Icons.lock_outline_rounded : Icons.public_rounded,
-      foreground: const Color(0xFF556066),
-      background: background,
-    );
-  }
-
-  Widget _deadlineBadge() {
-    if (task.deadline == null) return const SizedBox.shrink();
-
-    if (_isDueToday) {
-      return _badge(
-        text: 'Today',
-        icon: Icons.schedule_rounded,
-        foreground: const Color(0xFF7D0418),
-        background: const Color(0xFFFFDAD6),
-      );
-    }
-
-    return _badge(
-      text: _formatMonthDay(task.deadline!),
-      foreground: const Color(0xFF343D46),
-      background: const Color(0xFFE3E2E5),
-    );
-  }
-
-  Widget _badge({
-    required String text,
-    IconData? icon,
-    required Color foreground,
-    required Color background,
-    Color? iconColor,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 13, color: iconColor ?? foreground),
-            const SizedBox(width: 5),
-          ],
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: foreground,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _title({required double fontSize}) {
-    return Text(
-      task.title,
-      style: TextStyle(
-        fontSize: fontSize,
-        fontWeight: FontWeight.w600,
-        color: const Color(0xFF1A1C1E),
-        height: 1.2,
-      ),
-    );
-  }
-
-  Widget _avatarStack({required int count}) {
-    final size = 26.0;
-    return SizedBox(
-      height: size,
-      width: size + (count - 1) * 14,
-      child: Stack(
-        children: [
-          for (var i = count - 1; i >= 0; i--)
-            Positioned(
-              left: i * 14.0,
-              top: 0,
-              child: Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 1.5),
-                ),
-                child: Container(
-                  color: const Color(0xFFD8E4EB),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.person_rounded,
-                    color: const Color(0xFF556066),
-                    size: size * 0.6,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _points({required Color color}) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 12,
-          height: 12,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.25),
-            shape: BoxShape.circle,
-          ),
-          child: Center(
-            child: Container(
-              width: 5,
-              height: 5,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-          ),
-        ),
-        const SizedBox(width: 7),
-        Text(
-          '${task.points}',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-            color: color,
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Role-aware 3-dot menu.
-  ///
-  /// - **Staff** (ADMIN / MODERATOR): Edit Task (always) + Mark as Delivered
-  ///   (only while undelivered) + Delete.
-  /// - **Member**: only an "Edit Submission" item, and only after the member
-  ///   has submitted an open (delivered, not graded, within deadline) task.
-  ///   Members are never shown Edit/Deliver/Delete — those are staff actions.
-  Widget _menuButton() {
-    if (!isStaff) {
-      // Member path: hide the menu unless the member can edit their submission.
-      if (!_memberCanEditSubmission) {
-        return const SizedBox.shrink();
-      }
-
-      return PopupMenuButton<_TaskCardAction>(
-        tooltip: 'More',
-        padding: EdgeInsets.zero,
-        offset: const Offset(0, 44),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        color: Colors.white,
-        onSelected: onAction,
-        itemBuilder: (context) => [
-          const PopupMenuItem(
-            value: _TaskCardAction.editSubmission,
-            child: Row(
-              children: [
-                Icon(Icons.edit_outlined, size: 18, color: Color(0xFF7D0418)),
-                SizedBox(width: 12),
-                Text('Edit Submission'),
-              ],
-            ),
-          ),
-        ],
-        child: const SizedBox(
-          width: 32,
-          height: 32,
-          child: Icon(Icons.more_vert, size: 20, color: Color(0xFF1A1C1E)),
-        ),
-      );
-    }
-
-    final items = <PopupMenuEntry<_TaskCardAction>>[
-      const PopupMenuItem(
-        value: _TaskCardAction.edit,
-        child: Row(
-          children: [
-            Icon(Icons.edit_outlined, size: 18, color: Color(0xFF1A1C1E)),
-            SizedBox(width: 12),
-            Text('Edit Task'),
-          ],
-        ),
-      ),
-      if (!_isDelivered)
-        const PopupMenuItem(
-          value: _TaskCardAction.deliver,
-          child: Row(
-            children: [
-              Icon(Icons.send_rounded, size: 18, color: Color(0xFF1A1C1E)),
-              SizedBox(width: 12),
-              Text('Mark as Delivered'),
-            ],
-          ),
-        ),
-      const PopupMenuItem(
-        value: _TaskCardAction.delete,
-        child: Row(
-          children: [
-            Icon(Icons.delete_outline, size: 18, color: Color(0xFFB42335)),
-            SizedBox(width: 12),
-            Text('Delete', style: TextStyle(color: Color(0xFFB42335))),
-          ],
-        ),
+    final chips = <Widget>[
+      NexusToneChip(
+        label: isPrivate ? 'Private' : 'Public',
+        tone: NexusTone.neutral,
+        icon: isPrivate ? Icons.lock_outline_rounded : Icons.public_rounded,
       ),
     ];
 
-    return PopupMenuButton<_TaskCardAction>(
-      tooltip: 'More',
-      padding: EdgeInsets.zero,
-      offset: const Offset(0, 44),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      color: Colors.white,
-      onSelected: onAction,
-      itemBuilder: (context) => items,
-      child: const SizedBox(
-        width: 32,
-        height: 32,
-        child: Icon(Icons.more_vert, size: 20, color: Color(0xFF1A1C1E)),
+    if (isStaff) {
+      if (_isMissed) {
+        chips.add(const NexusToneChip(
+          label: 'Missed',
+          tone: NexusTone.danger,
+          icon: Icons.timer_off_outlined,
+        ));
+      } else {
+        chips.add(NexusToneChip(
+          label: _isDelivered ? 'Delivered' : 'Draft',
+          tone: _isDelivered ? NexusTone.mint : NexusTone.amber,
+        ));
+      }
+    } else if (_memberMissed) {
+      chips.add(const NexusToneChip(label: 'Missed', tone: NexusTone.danger));
+    } else if (_status == 'GRADED') {
+      chips.add(const NexusToneChip(label: 'Graded', tone: NexusTone.mint));
+    } else if (_status == 'RETURNED') {
+      chips.add(const NexusToneChip(label: 'Returned', tone: NexusTone.amber));
+    } else if (_memberHasSubmitted) {
+      chips.add(const NexusToneChip(label: 'Submitted', tone: NexusTone.blue));
+    }
+
+    // Deadline chip — every role ("Today" when due today; hidden when the
+    // task has no deadline).
+    if (task.deadline != null) {
+      if (_isDueToday) {
+        chips.add(const NexusToneChip(
+          label: 'Today',
+          tone: NexusTone.pink,
+          icon: Icons.schedule_rounded,
+        ));
+      } else {
+        chips.add(NexusToneChip(
+          label: _formatMonthDay(task.deadline!),
+          tone: _isDelivered && !_deadlinePassed
+              ? NexusTone.blue
+              : NexusTone.neutral,
+        ));
+      }
+    }
+    return chips;
+  }
+
+  /// Status strip under the description (null = none).
+  ({String text, NexusTone tone, IconData icon})? _statusStrip() {
+    if (isStaff) {
+      if (!_isDelivered) return null;
+      return (
+        text: task.deliveredAt != null
+            ? 'Published ${_formatMonthDay(task.deliveredAt!)}'
+            : 'Published',
+        tone: NexusTone.mint,
+        icon: Icons.check_circle_outline_rounded,
+      );
+    }
+    if (_memberMissed) {
+      return (
+        text: 'Deadline has passed — no submission.',
+        tone: NexusTone.danger,
+        icon: Icons.timer_off_outlined,
+      );
+    }
+    if (_status == 'GRADED') {
+      return (
+        text:
+            'Graded — ${task.submitted ? 'view your feedback' : 'feedback available'}',
+        tone: NexusTone.mint,
+        icon: Icons.verified_outlined,
+      );
+    }
+    if (_status == 'RETURNED') {
+      return (
+        text: 'Returned — update your work',
+        tone: NexusTone.amber,
+        icon: Icons.undo_rounded,
+      );
+    }
+    if (task.submitted || _status == 'SUBMITTED') {
+      return (
+        text:
+            'Submitted — ${task.deliveredAt != null ? _formatMonthDay(task.deliveredAt!) : 'awaiting feedback'}',
+        tone: NexusTone.blue,
+        icon: Icons.check_circle_outline_rounded,
+      );
+    }
+    return (
+      text: 'Not submitted yet',
+      tone: NexusTone.amber,
+      icon: Icons.schedule_rounded,
+    );
+  }
+
+  Future<void> _openMenu(BuildContext context) async {
+    final actions = <NexusSheetAction<_TaskCardAction>>[];
+    if (isStaff) {
+      actions.add(const NexusSheetAction(
+        value: _TaskCardAction.edit,
+        icon: Icons.edit_outlined,
+        label: 'Edit task',
+        caption: 'Title, deadline, points, visibility, files',
+        tone: NexusTone.blue,
+      ));
+      if (!_isDelivered) {
+        actions.add(const NexusSheetAction(
+          value: _TaskCardAction.deliver,
+          icon: Icons.send_rounded,
+          label: 'Mark as delivered',
+          caption: 'Members can see it and submit work',
+          tone: NexusTone.mint,
+        ));
+      } else {
+        actions.add(const NexusSheetAction(
+          value: _TaskCardAction.viewSubmissions,
+          icon: Icons.inbox_outlined,
+          label: 'View submissions',
+          caption: 'Grade and return student work',
+          tone: NexusTone.amber,
+        ));
+      }
+      actions.add(const NexusSheetAction(
+        value: _TaskCardAction.delete,
+        icon: Icons.delete_outline_rounded,
+        label: 'Delete task',
+        caption: 'The task and its comments will be removed',
+        danger: true,
+      ));
+    } else if (_memberCanEditSubmission) {
+      actions.add(const NexusSheetAction(
+        value: _TaskCardAction.editSubmission,
+        icon: Icons.edit_note_rounded,
+        label: 'Edit submission',
+        caption: 'Update your files before the deadline',
+        tone: NexusTone.maroon,
+      ));
+    }
+    if (actions.isEmpty) return;
+
+    final picked = await showNexusActionSheet<_TaskCardAction>(
+      context,
+      title: task.title.isEmpty ? 'Task' : task.title,
+      subtitle: 'Task actions',
+      banner: isStaff && _isDelivered
+          ? const NexusStatusStrip(
+              text: 'Task delivered to members.',
+              tone: NexusTone.mint,
+              icon: Icons.check_circle_outline_rounded,
+            )
+          : null,
+      actions: actions,
+    );
+    if (picked != null) onAction(picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final strip = _statusStrip();
+
+    return Semantics(
+      button: true,
+      label: task.title,
+      child: PressScale(
+        pressedScale: .98,
+        child: GestureDetector(
+          onTap: onOpen,
+          behavior: HitTestBehavior.opaque,
+          child: NexusRailCard(
+            rail: _rail,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _chips(),
+                      ),
+                    ),
+                    if (_hasMenu)
+                      NexusSmallIconButton(
+                        icon: Icons.more_vert_rounded,
+                        tooltip: 'Task actions',
+                        ghost: true,
+                        onPressed: () => _openMenu(context),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  task.title,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -.17,
+                    height: 1.25,
+                    color: p.ink,
+                  ),
+                ),
+                if (task.description.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    task.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: NexusText.body(p).copyWith(fontSize: 13),
+                  ),
+                ],
+                if (strip != null) ...[
+                  const SizedBox(height: 12),
+                  NexusStatusStrip(
+                    text: strip.text,
+                    tone: strip.tone,
+                    icon: strip.icon,
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    InkWell(
+                      onTap: onComment,
+                      borderRadius: BorderRadius.circular(10),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 16,
+                              color: p.ink3,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              commentCount > 0
+                                  ? '$commentCount ${commentCount == 1 ? 'comment' : 'comments'}'
+                                  : 'Add comment',
+                              style: NexusText.cap(p),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    NexusPointsChip(label: '${task.points}'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1845,8 +1456,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+      showNexusSnack(context, e.message, error: true);
     } catch (_) {
       if (!mounted) return;
       setState(() => _sending = false);
@@ -1897,8 +1507,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+      showNexusSnack(context, e.message, error: true);
     } catch (_) {
       if (!mounted) return;
       setState(() => _sending = false);
@@ -1924,8 +1533,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       widget.onCount(_comments.length);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+      showNexusSnack(context, e.message, error: true);
     }
   }
 
@@ -1933,171 +1541,81 @@ class _CommentsSheetState extends State<_CommentsSheet> {
   Widget build(BuildContext context) {
     final visible = _visible;
 
-    return Padding(
-      padding:
-          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: Container(
-          decoration: const BoxDecoration(
-            color: Color(0xFFFAF9FC),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.75,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                margin: const EdgeInsets.only(top: 12),
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFD6D6DB),
-                  borderRadius: BorderRadius.circular(2),
-                ),
+    return NexusSheetPanel(
+      heightFactor: .82,
+      child: Builder(builder: (context) {
+        final p = NexusScope.of(context);
+        final Widget list;
+        if (_loading) {
+          list = const Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: NexusLoader(),
+          );
+        } else if (_error != null) {
+          list = Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            child: Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: NexusText.body(p),
+            ),
+          );
+        } else if (visible.isEmpty) {
+          list = _emptyComments(p);
+        } else {
+          list = ListView.separated(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: 12),
+            itemCount: visible.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 14),
+            itemBuilder: (context, index) => RiseIn(
+              delay: Duration(milliseconds: (index * 40).clamp(0, 280)),
+              offsetY: 10,
+              child: _commentTile(visible[index]),
+            ),
+          );
+        }
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            NexusSheetHeader(
+              title: 'Comments',
+              subtitle: widget.task.title,
+              badge: NexusToneChip(
+                label: '${visible.length}',
+                tone: NexusTone.maroon,
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-                child: Row(
-                  children: [
-                    const Icon(Icons.chat_bubble_outline_rounded,
-                        size: 20, color: Color(0xFF7D0418)),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Text(
-                        'Comments',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF1A1C1E),
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${visible.length}',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF838786),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    widget.task.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        const TextStyle(fontSize: 13, color: Color(0xFF838786)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: _loading
-                    ? const Center(
-                        child: CircularProgressIndicator(
-                          color: Color(0xFF7D0418),
-                        ),
-                      )
-                    : _error != null
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Text(
-                                _error!,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(color: Color(0xFF556066)),
-                              ),
-                            ),
-                          )
-                        : visible.isEmpty
-                            ? _emptyComments()
-                            : ListView.separated(
-                                padding:
-                                    const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                                itemCount: visible.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(height: 12),
-                                itemBuilder: (context, index) {
-                                  return _commentTile(visible[index]);
-                                },
-                              ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _controller,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: (_) => _add(),
-                        decoration: InputDecoration(
-                          hintText: 'Write a comment...',
-                          hintStyle: const TextStyle(
-                              color: Color(0xFF9AA0A6), fontSize: 14),
-                          filled: true,
-                          fillColor: const Color(0xFFF3F4F6),
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 12),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    SizedBox(
-                      width: 46,
-                      height: 46,
-                      child: ElevatedButton(
-                        onPressed: _sending ? null : _add,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF7D0418),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: EdgeInsets.zero,
-                          shape: const CircleBorder(),
-                        ),
-                        child: const Icon(Icons.send_rounded, size: 20),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+              onClose: () => Navigator.pop(context),
+            ),
+            const SizedBox(height: 16),
+            Flexible(child: list),
+            const SizedBox(height: 8),
+            NexusComposer(
+              controller: _controller,
+              sending: _sending && _editingId == null,
+              onSend: _sending ? null : _add,
+              onSubmitted: (_) => _add(),
+            ),
+          ],
+        );
+      }),
     );
   }
 
-  Widget _emptyComments() {
-    return const Center(
+  Widget _emptyComments(NexusPalette p) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 24),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.chat_bubble_outline_rounded,
-              size: 34, color: Color(0xFFC7CBD0)),
-          SizedBox(height: 12),
-          Text(
-            'No comments yet',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF1A1C1E),
-            ),
-          ),
-          SizedBox(height: 4),
+          Text('No comments yet', style: NexusText.title(p)),
+          const SizedBox(height: 6),
           Text(
             'Be the first to start the conversation.',
-            style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
+            textAlign: TextAlign.center,
+            style: NexusText.small(p),
           ),
         ],
       ),
@@ -2125,164 +1643,58 @@ class _CommentsSheetState extends State<_CommentsSheet> {
 
   Widget _commentTile(WorkspaceTaskComment comment) {
     final editing = _editingId == comment.id;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(
-            radius: 16,
-            backgroundColor: const Color(0xFFD8E4EB),
-            backgroundImage: _photos[comment.userId.trim()] != null
-                ? MemoryImage(_photos[comment.userId.trim()]!)
-                : null,
-            child: _photos[comment.userId.trim()] == null
-                ? const Icon(
-                    Icons.person_rounded,
-                    color: Color(0xFF556066),
-                    size: 16,
-                  )
-                : null,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
-              decoration: const BoxDecoration(
-                color: Color(0xFFF4F3F6),
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(16),
-                  topRight: Radius.circular(16),
-                  bottomRight: Radius.circular(16),
+    final name = _nameFor(comment);
+    final photo = _photos[comment.userId.trim()];
+    final mine = _isMine(comment);
+
+    return NexusCommentBubble(
+      initials: nexusInitials(name),
+      tone: mine ? NexusTone.maroon : nexusToneFor(comment.userId),
+      avatar: photo != null
+          ? NexusPersonAvatar(
+              initials: '',
+              tone: NexusTone.neutral,
+              image: Image.memory(photo, fit: BoxFit.cover),
+            )
+          : null,
+      name: name,
+      time: _commentTime(comment),
+      mine: mine,
+      highlighted: editing,
+      onEdit: !editing && _canEdit(comment) ? () => _startEdit(comment) : null,
+      onDelete:
+          !editing && _canDelete(comment) ? () => _delete(comment) : null,
+      child: editing
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                NexusArea(
+                  controller: _editController,
+                  minLines: 1,
+                  maxLines: 4,
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _nameFor(comment),
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            height: 1.2,
-                            color: Color(0xFF1A1C1E),
-                          ),
-                        ),
-                      ),
-                      Text(
-                        _commentTime(comment),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          height: 1.2,
-                          color: Color(0xFF838786),
-                        ),
-                      ),
-                      if (_canEdit(comment) || _canDelete(comment))
-                        SizedBox(
-                          width: 28,
-                          height: 28,
-                          child: PopupMenuButton<String>(
-                            padding: EdgeInsets.zero,
-                            splashRadius: 16,
-                            constraints: const BoxConstraints(
-                              minWidth: 28,
-                              minHeight: 28,
-                            ),
-                            iconSize: 18,
-                            icon: const Icon(
-                              Icons.more_vert,
-                              size: 18,
-                              color: Color(0xFF556066),
-                            ),
-                            onSelected: (value) {
-                              if (value == 'edit') {
-                                _startEdit(comment);
-                              } else if (value == 'delete') {
-                                _delete(comment);
-                              }
-                            },
-                            itemBuilder: (context) => [
-                              if (_canEdit(comment))
-                                const PopupMenuItem(
-                                  value: 'edit',
-                                  child: Text('Edit'),
-                                ),
-                              if (_canDelete(comment))
-                                const PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text(
-                                    'Delete',
-                                    style: TextStyle(color: Color(0xFFB42335)),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        )
-                      else
-                        const SizedBox(width: 8),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  if (editing)
-                    Column(
-                      children: [
-                        TextField(
-                          controller: _editController,
-                          minLines: 1,
-                          maxLines: 4,
-                          autofocus: true,
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: Colors.white,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                            contentPadding: const EdgeInsets.all(10),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            TextButton(
-                              onPressed: _cancelEdit,
-                              child: const Text('Cancel'),
-                            ),
-                            const SizedBox(width: 8),
-                            ElevatedButton(
-                              onPressed:
-                                  _sending ? null : () => _saveEdit(comment),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF7D0418),
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                              ),
-                              child: const Text('Save'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    )
-                  else
-                    Text(
-                      comment.content,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        color: Color(0xFF1A1C1E),
-                        height: 1.35,
-                      ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    NexusButton(
+                      label: 'Cancel',
+                      tone: NexusButtonTone.soft,
+                      compact: true,
+                      onPressed: _cancelEdit,
                     ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+                    const SizedBox(width: 8),
+                    NexusButton(
+                      label: 'Save',
+                      compact: true,
+                      loading: _sending,
+                      onPressed: _sending ? null : () => _saveEdit(comment),
+                    ),
+                  ],
+                ),
+              ],
+            )
+          : Text(comment.content),
     );
   }
 }
@@ -2292,97 +1704,7 @@ Future<bool?> _showDeleteConfirmDialog(
   required String title,
   required String body,
 }) {
-  return showDialog<bool>(
-    context: context,
-    barrierColor: Colors.black.withValues(alpha: 0.5),
-    builder: (context) {
-      return Dialog(
-        backgroundColor: Colors.white,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 32),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFFDAD6),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.delete_forever_rounded,
-                  color: Color(0xFF93000A),
-                  size: 24,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF1A1C1E),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                body,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF556066),
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF1A1C1E),
-                        side: const BorderSide(color: Color(0xFFDDDCE0)),
-                        shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: const Text(
-                        'Cancel',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFBA1A1A),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: const Text(
-                        'Delete',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
+  return showNexusDeleteDialog(context, title: title, message: body);
 }
 
 // ---------------------------------------------------------------------------

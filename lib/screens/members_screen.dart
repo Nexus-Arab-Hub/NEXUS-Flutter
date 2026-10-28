@@ -6,6 +6,7 @@ import '../models/workspace_model.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../widgets/current_user_avatar.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 
 /// Workspace Members page — wired to:
 ///   GET    /api/v1/workspaces/{id}/members
@@ -159,9 +160,7 @@ class _MembersScreenState extends State<MembersScreen> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showNexusSnack(context, message);
   }
 
   Future<void> _onInvite() async {
@@ -213,32 +212,15 @@ class _MembersScreenState extends State<MembersScreen> {
   }
 
   Future<void> _onLeave() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Leave Workspace'),
-        content: Text(
-          _isAdmin
-              ? 'If you are the last admin you must promote someone else before leaving.'
-              : 'You will lose access until you join again with the invite code.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              'Leave',
-              style: TextStyle(
-                color: Color(0xFFB42335),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
+    final ok = await showNexusConfirmDialog(
+      context,
+      title: 'Leave workspace',
+      message: _isAdmin
+          ? 'If you are the last admin you must promote someone else before leaving.'
+          : 'You will lose access until you join again with the invite code.',
+      confirmLabel: 'Leave',
+      icon: Icons.logout_rounded,
+      danger: true,
     );
     if (ok != true || !mounted) return;
 
@@ -255,28 +237,13 @@ class _MembersScreenState extends State<MembersScreen> {
   Future<void> _removeMember(WorkspaceMember member) async {
     if (!_isAdmin || member.isYou) return;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Remove Member'),
-        content: Text('Remove ${member.displayName} from this workspace?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              'Remove',
-              style: TextStyle(
-                color: Color(0xFFB42335),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
+    final ok = await showNexusConfirmDialog(
+      context,
+      title: 'Remove member',
+      message: 'Remove ${member.displayName} from this workspace?',
+      confirmLabel: 'Remove',
+      icon: Icons.person_remove_outlined,
+      danger: true,
     );
     if (ok != true || !mounted) return;
 
@@ -326,218 +293,131 @@ class _MembersScreenState extends State<MembersScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: true,
-        titleSpacing: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Stack(
-          alignment: Alignment.center,
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Image.asset(
-                'assets/images/logo.jpeg',
-                height: 30,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            return RefreshIndicator(
+              color: p.primary,
+              onRefresh: _load,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+                children: [
+                  RiseIn(
+                    offsetY: 8,
+                    child: NexusTopRow(
+                      title: 'Workspace members',
+                      onBack: () => Navigator.pop(context),
+                      trailing: const [CurrentUserAvatar(radius: 20)],
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 60),
+                    child: NexusDisplayHeader(
+                      title: 'Members',
+                      subtitle:
+                          '${_members.length} members in ${widget.workspace.title}',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 120),
+                    child: Row(
+                      children: [
+                        if (_isAdmin) ...[
+                          Expanded(
+                            child: NexusButton(
+                              label: 'Invite',
+                              leadingIcon: Icons.person_add_alt_1_rounded,
+                              onPressed: _onInvite,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: NexusGlassButton(
+                            label: 'Code',
+                            icon: Icons.qr_code_2_rounded,
+                            onPressed: _openCodeDialog,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ..._body(p),
+                  const SizedBox(height: 12),
+                  NexusButton(
+                    label: 'Leave workspace',
+                    leadingIcon: Icons.logout_rounded,
+                    tone: NexusButtonTone.soft,
+                    onPressed: _onLeave,
+                  ),
+                ],
               ),
-            ),
-            const Text(
-              'Workspace Members',
-              style: TextStyle(
-                color: Color(0xFF1A1C1E),
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          const Padding(
-            padding: EdgeInsets.only(right: 16),
-            child: CurrentUserAvatar(radius: 16),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_loading)
-            const LinearProgressIndicator(
-              minHeight: 2,
-              color: Color(0xFF7D0418),
-              backgroundColor: Color(0x00000000),
-            ),
-          _headerBlock(),
-          const SizedBox(height: 2),
-          Expanded(child: _body()),
-        ],
-      ),
-    );
-  }
-
-  Widget _headerBlock() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Members',
-            style: TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF1A1C1E),
-              height: 1.1,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${_members.length} members in ${widget.workspace.title}',
-            style: const TextStyle(fontSize: 13, color: Color(0xFF737776)),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              if (_isAdmin) ...[
-                _actionButton(
-                  label: 'Invite',
-                  icon: Icons.person_add_alt_1_rounded,
-                  background: const Color(0xFF7D0418),
-                  foreground: Colors.white,
-                  onTap: _onInvite,
-                ),
-                const SizedBox(width: 10),
-              ],
-              _actionButton(
-                label: 'Code',
-                icon: Icons.key_rounded,
-                background: const Color(0xFFE5E7EB),
-                foreground: const Color(0xFF1A1C1E),
-                onTap: _openCodeDialog,
-              ),
-              const Spacer(),
-              _actionButton(
-                label: 'Leave',
-                icon: Icons.logout_rounded,
-                background: const Color(0xFFE5E7EB),
-                foreground: const Color(0xFF1A1C1E),
-                onTap: _onLeave,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _actionButton({
-    required String label,
-    required IconData icon,
-    required Color background,
-    required Color foreground,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: background,
-      borderRadius: BorderRadius.circular(22),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(22),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 16, color: foreground),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: foreground,
-                ),
-              ),
-            ],
-          ),
+            );
+          }),
         ),
       ),
     );
   }
 
-  Widget _body() {
+  List<Widget> _body(NexusPalette p) {
     if (_loading && _members.isEmpty) {
-      return const SizedBox.shrink();
+      return const [SizedBox(height: 40), NexusLoader(), SizedBox(height: 40)];
     }
 
     if (_error != null && _members.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _error!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Color(0xFF737776)),
-              ),
-              const SizedBox(height: 12),
-              TextButton(
-                onPressed: _load,
-                child: const Text('Retry'),
-              ),
-            ],
-          ),
+      return [
+        NexusErrorCard(
+          title: 'Could not load members',
+          message: _error!,
+          onRetry: _load,
         ),
-      );
+      ];
     }
 
     if (_members.isEmpty) {
-      return const Center(
-        child: Text(
-          'No members yet',
-          style: TextStyle(color: Color(0xFF737776)),
+      return const [
+        NexusEmptyCard(
+          icon: Icons.group_outlined,
+          tone: NexusTone.blue,
+          title: 'No members yet',
+          text: 'Share the workspace code so classmates can join.',
         ),
-      );
+      ];
     }
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-      children: [
-        for (final member in _members)
-          _MemberCard(
-            member: member,
-            photo: _photos[member.userId.trim()],
-            isAdmin: _isAdmin,
-            onRemove: () => _removeMember(member),
-            onChangeRole: (role) => _changeRole(member, role),
+    return [
+      for (var i = 0; i < _members.length; i++)
+        Padding(
+          key: ValueKey('member-${_members[i].id}'),
+          padding: const EdgeInsets.only(bottom: 10),
+          child: RiseIn(
+            delay: Duration(milliseconds: (180 + i * 50).clamp(0, 600)),
+            offsetY: 10,
+            child: _MemberCard(
+              member: _members[i],
+              photo: _photos[_members[i].userId.trim()],
+              isAdmin: _isAdmin,
+              onRemove: () => _removeMember(_members[i]),
+              onChangeRole: (role) => _changeRole(_members[i], role),
+            ),
           ),
-        const SizedBox(height: 18),
-        if (_hasMore) _loadMoreButton(),
-      ],
-    );
+        ),
+      if (_hasMore) _loadMoreButton(),
+    ];
   }
 
   Widget _loadMoreButton() {
-    return Center(
-      child: OutlinedButton(
-        onPressed: _loadingMore ? null : () => _load(more: true),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: const Color(0xFF7D0418),
-          side: const BorderSide(color: Color(0xFFC9CDD1)),
-          padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 12),
-          shape: const StadiumBorder(),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-        ),
-        child: Text(_loadingMore ? 'Loading…' : 'Load More'),
-      ),
+    return NexusGlassButton(
+      label: 'Load more',
+      loading: _loadingMore,
+      onPressed: _loadingMore ? null : () => _load(more: true),
     );
   }
 }
@@ -559,16 +439,25 @@ class _MemberCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE5E7EB),
-        borderRadius: BorderRadius.circular(14),
-      ),
+    final p = NexusScope.of(context);
+    final showEmail = member.isYou &&
+        member.email.trim().isNotEmpty &&
+        !PrivacySettingsStore.isEmailNobody;
+    return GlassSurface(
+      radius: 22,
+      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+      interactive: true,
       child: Row(
         children: [
-          _photoCircle(),
+          NexusPersonAvatar(
+            initials: nexusInitials(member.displayName),
+            tone: member.isYou
+                ? NexusTone.maroon
+                : nexusToneFor(member.userId),
+            image: photo != null
+                ? Image.memory(photo!, fit: BoxFit.cover)
+                : null,
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -581,119 +470,81 @@ class _MemberCard extends StatelessWidget {
                         member.displayName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1A1C1E),
-                        ),
+                        style: NexusText.strong(p),
                       ),
                     ),
                     if (member.isYou) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE5E7EB),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Text(
-                          'You',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
+                      const SizedBox(width: 6),
+                      const NexusToneChip(
+                        label: 'You',
+                        tone: NexusTone.neutral,
+                        small: true,
                       ),
                     ],
                   ],
                 ),
-                // Only render email for the "You" row.  The backend
+                // Only render email for the "You" row. The backend
                 // GET /api/v1/users/{id} returns email unconditionally and
-                // Flutter cannot check another user's email_visibility setting
-                // (privacy-settings is a self-only endpoint).
-                if (member.isYou &&
-                    member.email.trim().isNotEmpty &&
-                    !PrivacySettingsStore.isEmailNobody) ...[
-                  const SizedBox(height: 2),
+                // Flutter cannot check another user's email_visibility
+                // setting (privacy-settings is a self-only endpoint).
+                if (showEmail)
                   Text(
                     member.email,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF737776),
-                    ),
+                    style: NexusText.cap(p),
                   ),
-                ],
               ],
             ),
           ),
           const SizedBox(width: 8),
           _roleBadge(member.role),
-          const SizedBox(width: 4),
-          _menu(),
+          if (isAdmin && !member.isYou) _menu() else const SizedBox(width: 8),
         ],
       ),
     );
   }
 
-  Widget _photoCircle() {
-    return CircleAvatar(
-      radius: 22,
-      backgroundColor: const Color(0xFFE3E2E5),
-      backgroundImage: photo != null ? MemoryImage(photo!) : null,
-      child: photo == null
-          ? const Icon(
-              Icons.person_rounded,
-              color: Color(0xFF7D0418),
-              size: 22,
-            )
-          : null,
-    );
-  }
-
   Widget _roleBadge(WorkspaceRole role) {
-    final (bg, fg) = switch (role) {
-      WorkspaceRole.admin => (const Color(0xFF7D0418), Colors.white),
-      WorkspaceRole.moderator => (
-          const Color(0xFFD8E4EB),
-          const Color(0xFF556066)
-        ),
-      WorkspaceRole.member => (const Color(0xFF4B545D), Colors.white),
+    final tone = switch (role) {
+      WorkspaceRole.admin => NexusTone.solid,
+      WorkspaceRole.moderator => NexusTone.pink,
+      WorkspaceRole.member => NexusTone.neutral,
     };
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        role.apiValue,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: fg,
-          letterSpacing: 0.2,
-        ),
-      ),
-    );
+    final label = switch (role) {
+      WorkspaceRole.admin => 'Admin',
+      WorkspaceRole.moderator => 'Moderator',
+      WorkspaceRole.member => 'Member',
+    };
+    return NexusToneChip(label: label, tone: tone);
   }
 
   Widget _menu() {
-    if (!isAdmin || member.isYou) {
-      return const SizedBox.shrink();
-    }
-
-    return PopupMenuButton<String>(
-      tooltip: 'More',
-      padding: EdgeInsets.zero,
-      offset: const Offset(0, 44),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      color: Colors.white,
+    return NexusMenuButton<String>(
+      tooltip: 'Member actions',
+      items: const [
+        NexusMenuItem(
+          value: 'admin',
+          icon: Icons.shield_outlined,
+          label: 'Make admin',
+        ),
+        NexusMenuItem(
+          value: 'moderator',
+          icon: Icons.verified_user_outlined,
+          label: 'Make moderator',
+        ),
+        NexusMenuItem(
+          value: 'member',
+          icon: Icons.person_outline_rounded,
+          label: 'Make member',
+        ),
+        NexusMenuItem(
+          value: 'remove',
+          icon: Icons.person_remove_outlined,
+          label: 'Remove',
+          danger: true,
+        ),
+      ],
       onSelected: (value) {
         switch (value) {
           case 'admin':
@@ -706,31 +557,35 @@ class _MemberCard extends StatelessWidget {
             onRemove();
         }
       },
-      itemBuilder: (context) => [
-        const PopupMenuItem(
-          value: 'admin',
-          child: Text('Make Admin'),
-        ),
-        const PopupMenuItem(
-          value: 'moderator',
-          child: Text('Make Moderator'),
-        ),
-        const PopupMenuItem(
-          value: 'member',
-          child: Text('Make Member'),
-        ),
-        const PopupMenuDivider(),
-        const PopupMenuItem(
-          value: 'remove',
-          child: Text(
-            'Remove',
-            style: TextStyle(color: Color(0xFFB42335)),
+    );
+  }
+}
+
+/// Glass dialog shell used by the members dialogs (same look as sheets).
+class _GlassDialog extends StatelessWidget {
+  const _GlassDialog({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return NexusThemeScope(
+      builder: (context, p) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: GlassSurface(
+            radius: 30,
+            blurSigma: 26,
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+            tint: p.isDark
+                ? const Color(0xEB1C1018)
+                : Colors.white.withValues(alpha: .86),
+            child: SingleChildScrollView(child: child),
           ),
         ),
-      ],
-      child: const Padding(
-        padding: EdgeInsets.all(8),
-        child: Icon(Icons.more_vert, size: 20, color: Color(0xFF1A1C1E)),
       ),
     );
   }
@@ -839,141 +694,83 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: const Color(0xFFFAF9FC),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 32),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-        child: Column(
+    return _GlassDialog(
+      child: Builder(builder: (context) {
+        return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Center(
-              child: Text(
-                'Add Member',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF1A1C1E),
-                ),
+            NexusSheetHeader(
+              title: 'Add member',
+              onClose: _isLoading ? null : () => Navigator.pop(context),
+            ),
+            const SizedBox(height: 18),
+            NexusField(
+              label: 'Email',
+              error: _errorMessage,
+              child: NexusInput(
+                controller: _controller,
+                hintText: 'name@university.edu',
+                icon: Icons.mail_outline_rounded,
+                enabled: !_isLoading,
+                error: _errorMessage != null,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.done,
+                onChanged: (_) {
+                  if (_errorMessage != null) {
+                    setState(() => _errorMessage = null);
+                  }
+                },
+                onSubmitted: (_) => _submit(),
               ),
             ),
             const SizedBox(height: 16),
-            TextField(
-              controller: _controller,
-              keyboardType: TextInputType.emailAddress,
-              enabled: !_isLoading,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _submit(),
-              onChanged: (_) {
-                if (_errorMessage != null) {
-                  setState(() => _errorMessage = null);
-                }
-              },
-              decoration: InputDecoration(
-                hintText: 'Email',
-                filled: true,
-                fillColor: const Color(0xFFF4F3F6),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
+            NexusField(
+              label: 'Role',
+              child: NexusSegmentedTabs(
+                labels: const ['Member', 'Moderator', 'Admin'],
+                selected: switch (_role) {
+                  WorkspaceRole.member => 0,
+                  WorkspaceRole.moderator => 1,
+                  WorkspaceRole.admin => 2,
+                },
+                onChanged: (i) {
+                  if (_isLoading) return;
+                  setState(() {
+                    _role = const [
+                      WorkspaceRole.member,
+                      WorkspaceRole.moderator,
+                      WorkspaceRole.admin,
+                    ][i];
+                  });
+                },
               ),
             ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<WorkspaceRole>(
-              initialValue: _role,
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: const Color(0xFFF4F3F6),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-              items: WorkspaceRole.values
-                  .map(
-                    (role) => DropdownMenuItem(
-                      value: role,
-                      child: Text(role.apiValue),
-                    ),
-                  )
-                  .toList(),
-              onChanged: _isLoading
-                  ? null
-                  : (value) {
-                      if (value == null) return;
-                      setState(() => _role = value);
-                    },
-            ),
-            if (_errorMessage != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _errorMessage!,
-                style: const TextStyle(
-                  color: Color(0xFFB42335),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ],
-            const SizedBox(height: 16),
+            const SizedBox(height: 22),
             Row(
               children: [
                 Expanded(
-                  child: SizedBox(
-                    height: 46,
-                    child: ElevatedButton(
-                      onPressed: _isLoading ? null : _submit,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF7D0418),
-                        foregroundColor: Colors.white,
-                        disabledBackgroundColor:
-                            const Color(0xFF7D0418).withValues(alpha: 0.6),
-                        disabledForegroundColor: Colors.white70,
-                        elevation: 0,
-                        shape: const StadiumBorder(),
-                      ),
-                      child: _isLoading
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor:
-                                    AlwaysStoppedAnimation<Color>(Colors.white),
-                              ),
-                            )
-                          : const Text(
-                              'Add',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                    ),
+                  child: NexusButton(
+                    label: 'Cancel',
+                    tone: NexusButtonTone.soft,
+                    onPressed:
+                        _isLoading ? null : () => Navigator.pop(context),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: SizedBox(
-                    height: 46,
-                    child: OutlinedButton(
-                      onPressed:
-                          _isLoading ? null : () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF1A1C1E),
-                        side: const BorderSide(color: Color(0xFFC9CDD1)),
-                        shape: const StadiumBorder(),
-                      ),
-                      child: const Text('Cancel'),
-                    ),
+                  child: NexusButton(
+                    label: 'Add',
+                    leadingIcon: Icons.person_add_alt_1_rounded,
+                    loading: _isLoading,
+                    onPressed: _isLoading ? null : _submit,
                   ),
                 ),
               ],
             ),
           ],
-        ),
-      ),
+        );
+      }),
     );
   }
 }
@@ -991,96 +788,121 @@ class _WorkspaceCodeDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: Colors.white,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 32),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-        child: Column(
+    final chars = _displayCode.split('');
+    return _GlassDialog(
+      child: Builder(builder: (context) {
+        return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Center(
-              child: Text(
-                'Workspace Code',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF1A1C1E),
-                ),
-              ),
+            NexusSheetHeader(
+              title: 'Workspace code',
+              onClose: () => Navigator.pop(context),
             ),
             const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 24),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: const Color(0xFFF4F3F6),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Text(
-                _displayCode,
-                style: const TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF7D0418),
-                  letterSpacing: 1,
-                ),
+            NexusHeroCard(
+              child: Column(
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: .2),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: const Icon(
+                      Icons.vpn_key_outlined,
+                      color: Colors.white,
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < chars.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 6),
+                          RiseIn(
+                            delay: Duration(milliseconds: 50 * (i + 1)),
+                            offsetY: 8,
+                            child: Container(
+                              width: 32,
+                              height: 42,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: .16),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: .3),
+                                ),
+                              ),
+                              child: Text(
+                                chars[i],
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Share this code so classmates can join this workspace.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: nexusOnHero,
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
-                  child: SizedBox(
-                    height: 46,
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        final raw =
-                            code.trim().isEmpty ? _displayCode : code.trim();
-                        await Clipboard.setData(ClipboardData(text: raw));
-                        if (!context.mounted) return;
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(
-                            const SnackBar(content: Text('Code copied')),
-                          );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF7D0418),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: const StadiumBorder(),
-                      ),
-                      child: const Text(
-                        'Copy Code',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
+                  child: NexusButton(
+                    label: 'Close',
+                    tone: NexusButtonTone.soft,
+                    onPressed: () => Navigator.pop(context),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: SizedBox(
-                    height: 46,
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF1A1C1E),
-                        side: const BorderSide(color: Color(0xFFC9CDD1)),
-                        shape: const StadiumBorder(),
-                      ),
-                      child: const Text('Close'),
-                    ),
+                  child: NexusButton(
+                    label: 'Copy code',
+                    leadingIcon: Icons.copy_rounded,
+                    onPressed: () async {
+                      final raw =
+                          code.trim().isEmpty ? _displayCode : code.trim();
+                      await Clipboard.setData(ClipboardData(text: raw));
+                      if (!context.mounted) return;
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      Navigator.pop(context);
+                      messenger
+                        ?..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          const SnackBar(
+                            behavior: SnackBarBehavior.floating,
+                            content: Text('Code copied'),
+                          ),
+                        );
+                    },
                   ),
                 ),
               ],
             ),
           ],
-        ),
-      ),
+        );
+      }),
     );
   }
 }
@@ -1111,66 +933,66 @@ class _MemberCandidatePickerState extends State<MemberCandidatePicker> {
   Widget build(BuildContext context) {
     final multiple = widget.candidates.length > 1;
 
-    return AlertDialog(
-      backgroundColor: const Color(0xFFFAF9FC),
-      title: const Text('Confirm member'),
-      content: SizedBox(
-        width: double.maxFinite,
-        child: Column(
+    return _GlassDialog(
+      child: Builder(builder: (context) {
+        final p = NexusScope.of(context);
+        return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            NexusSheetHeader(
+              title: 'Confirm member',
+              onClose: () => Navigator.pop(context),
+            ),
+            const SizedBox(height: 8),
             Text(
               multiple
                   ? '${widget.candidates.length} users match '
-                      '"${widget.email}". Select the person to add:'
+                      '“${widget.email}”. Select the person to add:'
                   : 'Is this the person you want to add for '
-                      '"${widget.email}"?',
-              style: const TextStyle(fontSize: 13, color: Color(0xFF44474E)),
+                      '“${widget.email}”?',
+              style: NexusText.small(p),
             ),
-            const SizedBox(height: 8),
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final candidate in widget.candidates)
-                    ListTile(
-                      key: ValueKey('candidate-${candidate.id}'),
-                      contentPadding: EdgeInsets.zero,
-                      selected: identical(candidate, _selected),
-                      selectedColor: const Color(0xFF7D0418),
-                      leading: Icon(
-                        identical(candidate, _selected)
-                            ? Icons.check_circle
-                            : Icons.radio_button_unchecked,
-                      ),
-                      title: Text(candidate.title),
-                      subtitle: candidate.subtitle.isEmpty
-                          ? null
-                          : Text(candidate.subtitle),
-                      onTap: () => setState(() => _selected = candidate),
-                    ),
-                ],
+            const SizedBox(height: 12),
+            for (final candidate in widget.candidates) ...[
+              NexusPickRow(
+                key: ValueKey('candidate-${candidate.id}'),
+                selected: identical(candidate, _selected),
+                title: candidate.title,
+                caption: candidate.subtitle,
+                leading: NexusPersonAvatar(
+                  initials: nexusInitials(candidate.title),
+                  tone: nexusToneFor(candidate.id),
+                ),
+                onTap: () => setState(() => _selected = candidate),
               ),
+              const SizedBox(height: 8),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: NexusButton(
+                    label: 'Cancel',
+                    tone: NexusButtonTone.soft,
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: NexusButton(
+                    label: 'Add',
+                    leadingIcon: Icons.check_rounded,
+                    onPressed: _selected == null
+                        ? null
+                        : () => Navigator.pop(context, _selected),
+                  ),
+                ),
+              ],
             ),
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFF7D0418),
-          ),
-          onPressed: _selected == null
-              ? null
-              : () => Navigator.pop(context, _selected),
-          child: const Text('Add'),
-        ),
-      ],
+        );
+      }),
     );
   }
 }

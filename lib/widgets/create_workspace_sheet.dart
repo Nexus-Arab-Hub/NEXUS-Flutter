@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'nexus_ui/nexus_ui.dart';
+
 class CreateWorkspaceResult {
   final String name;
   final String description;
@@ -83,184 +85,137 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final nameEmpty = _nameController.text.trim().isEmpty;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Create Workspace',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF1A1C1E),
+    return NexusSheetFrame(
+      child: Builder(builder: (context) {
+        final p = NexusScope.of(context);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Create workspace',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.44,
+                          color: p.ink,
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'A space for your course, club, or study group.',
+                        style: NexusText.small(p),
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, color: Color(0xFF1A1C1E)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Workspace Name',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF1A1C1E),
                 ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _nameController,
-                onChanged: (_) => setState(() {}),
-                textInputAction: TextInputAction.next,
-                decoration: _fieldDecoration(
-                  hint: 'e.g. Advanced Physics 101',
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Description',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF1A1C1E),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _descriptionController,
-                minLines: 3,
-                maxLines: 4,
-                decoration: _fieldDecoration(
-                  hint: 'What is this workspace for?',
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Cover Image',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF1A1C1E),
-                ),
-              ),
-              const SizedBox(height: 8),
-              GestureDetector(
+                const SizedBox(width: 12),
+                NexusCloseButton(onPressed: () => Navigator.pop(context)),
+              ],
+            ),
+            const SizedBox(height: 18),
+            const NexusFieldLabel('Workspace name'),
+            const SizedBox(height: 8),
+            NexusTextArea(
+              controller: _nameController,
+              hintText: 'e.g. Advanced Physics 101',
+              minLines: 1,
+              maxLines: 1,
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 16),
+            const NexusFieldLabel('Description'),
+            const SizedBox(height: 8),
+            NexusTextArea(
+              controller: _descriptionController,
+              hintText: 'What is this workspace for?',
+              minLines: 3,
+              maxLines: 4,
+            ),
+            const SizedBox(height: 16),
+            const NexusFieldLabel('Cover image'),
+            const SizedBox(height: 8),
+            PressScale(
+              pressedScale: .98,
+              child: GestureDetector(
                 onTap: _pickCover,
                 child: CustomPaint(
                   painter: _DashedRRectPainter(
-                    color: const Color(0xFFE0B4B0),
-                    radius: 14,
+                    color: p.accent.withValues(alpha: .45),
+                    radius: 20,
                   ),
                   child: Container(
                     width: double.infinity,
-                    height: 108,
+                    height: 112,
+                    decoration: BoxDecoration(
+                      color: p.isDark
+                          ? Colors.white.withValues(alpha: .04)
+                          : Colors.white.withValues(alpha: .5),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
                     alignment: Alignment.center,
                     child: _coverPath == null
                         ? Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              if (_isPicking)
-                                const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Color(0xFF7D0418),
-                                  ),
-                                )
-                              else
-                                const Icon(
-                                  Icons.file_upload_outlined,
-                                  color: Color(0xFF6B4A4A),
-                                  size: 26,
-                                ),
-                              const SizedBox(height: 8),
-                              const Text(
+                              _isPicking
+                                  ? SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: p.primary,
+                                      ),
+                                    )
+                                  : NexusIconTile(
+                                      icon: Icons.file_upload_outlined,
+                                      background: p.soft,
+                                      foreground: p.softInk,
+                                      size: 40,
+                                      radius: 13,
+                                    ),
+                              const SizedBox(height: 10),
+                              Text(
                                 'Tap to upload cover',
                                 style: TextStyle(
                                   fontSize: 13,
-                                  color: Color(0xFF6B4A4A),
+                                  fontWeight: FontWeight.w700,
+                                  color: p.accent,
                                 ),
                               ),
                             ],
                           )
                         : ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(18),
                             child: Image.file(
                               File(_coverPath!),
                               width: double.infinity,
-                              height: 108,
+                              height: 112,
                               fit: BoxFit.cover,
                             ),
                           ),
                   ),
                 ),
               ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: nameEmpty ? null : _submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF7D0418),
-                    disabledBackgroundColor: const Color(0xFFBFA0A5),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: const Text(
-                    'Create Workspace',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  InputDecoration _fieldDecoration({required String hint}) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: const TextStyle(
-        color: Color(0xFF9AA0A6),
-        fontSize: 14,
-      ),
-      filled: true,
-      fillColor: const Color(0xFFF3F4F6),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide.none,
-      ),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 14,
-        vertical: 14,
-      ),
+            ),
+            const SizedBox(height: 20),
+            NexusButton(
+              label: 'Create workspace',
+              leadingIcon: Icons.add_rounded,
+              onPressed: nameEmpty ? null : _submit,
+            ),
+          ],
+        );
+      }),
     );
   }
 }

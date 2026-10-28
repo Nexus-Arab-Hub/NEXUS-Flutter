@@ -7,6 +7,7 @@ import 'package:open_filex/open_filex.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
+import 'nexus_ui/nexus_ui.dart';
 
 /// Result of a task edit. Maps to `PUT /api/v1/tasks/{taskId}`
 /// (title, description, deadline, points, visibility, materials).
@@ -336,471 +337,191 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final titleEmpty = _titleController.text.trim().isEmpty;
     final deadlinePast = _isDeadlinePast;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Edit Task',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF1A1C1E),
-                      ),
+    return NexusSheetFrame(
+      child: Builder(builder: (context) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            NexusSheetHeader(
+              title: 'Edit task',
+              onClose: _saving ? null : () => Navigator.pop(context),
+            ),
+            const SizedBox(height: 18),
+            NexusField(
+              label: 'Title',
+              child: NexusInput(
+                controller: _titleController,
+                hintText: 'Task title',
+                enabled: !_saving,
+                textInputAction: TextInputAction.next,
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            const SizedBox(height: 16),
+            NexusField(
+              label: 'Description',
+              child: NexusArea(
+                controller: _descriptionController,
+                hintText: 'Task description',
+                enabled: !_saving,
+                minLines: 3,
+                maxLines: 6,
+              ),
+            ),
+            const SizedBox(height: 16),
+            NexusField(
+              label: 'Deadline',
+              helper: 'Deadline must be in the future.',
+              error: deadlinePast ? 'Deadline must be in the future.' : null,
+              child: NexusPickerField(
+                text: _deadline == null
+                    ? 'mm/dd/yyyy'
+                    : _formatDeadline(_deadline!),
+                placeholder: _deadline == null,
+                error: deadlinePast,
+                onTap: _saving ? null : _pickDate,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: NexusField(
+                    label: 'Points',
+                    child: NexusStepper(
+                      controller: _pointsController,
+                      enabled: !_saving,
+                      onChanged: (value) => setState(() => _points = value),
                     ),
                   ),
-                  IconButton(
-                    onPressed: _saving ? null : () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, color: Color(0xFF1A1C1E)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: NexusField(
+                    label: 'Visibility',
+                    child: NexusSegmentedTabs(
+                      labels: const ['Public', 'Private'],
+                      selected: _visibility == 'PRIVATE' ? 1 : 0,
+                      onChanged: (i) {
+                        if (_saving) return;
+                        setState(() => _visibility = i == 1 ? 'PRIVATE' : 'PUBLIC');
+                      },
+                    ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              _label('Title'),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _titleController,
-                enabled: !_saving,
-                onChanged: (_) => setState(() {}),
-                textInputAction: TextInputAction.next,
-                decoration: _fieldDecoration('Task title'),
-              ),
-              const SizedBox(height: 16),
-              _label('Description'),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _descriptionController,
-                enabled: !_saving,
-                minLines: 4,
-                maxLines: 6,
-                decoration: _fieldDecoration('Task description'),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            NexusField(
+              label: 'Attachments',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _label('Deadline'),
-                        const SizedBox(height: 8),
-                        InkWell(
-                          onTap: _saving ? null : _pickDate,
-                          child: Container(
-                            height: 50,
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF3F4F6),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              children: [
-                                Text(
-                                  _deadline == null
-                                      ? 'mm/dd/yyyy'
-                                      : _formatDeadline(_deadline!),
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: _deadline == null
-                                        ? const Color(0xFF9AA0A6)
-                                        : const Color(0xFF1A1C1E),
-                                  ),
-                                ),
-                                const Spacer(),
-                                const Icon(
-                                  Icons.calendar_today_outlined,
-                                  size: 18,
-                                  color: Color(0xFF556066),
-                                ),
-                              ],
-                            ),
+                  if (_loadingMaterials) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: LinearProgressIndicator(
+                        minHeight: 2,
+                        color: NexusScope.of(context).primary,
+                        backgroundColor: Colors.transparent,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  for (var i = 0; i < _materials.length; i++) ...[
+                    NexusFileTile(
+                      name: _materials[i].fileName.isEmpty
+                          ? 'File ${i + 1}'
+                          : _materials[i].fileName,
+                      caption: _sizeLabel(_materials[i].sizeBytes).isEmpty
+                          ? 'Uploaded · Tap to open'
+                          : '${_sizeLabel(_materials[i].sizeBytes)} · Tap to open',
+                      onTap: _saving ? null : () => _openMaterial(_materials[i]),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          NexusSmallIconButton(
+                            icon: Icons.download_rounded,
+                            tooltip: 'Download file',
+                            onPressed: _saving
+                                ? null
+                                : () => _openMaterial(_materials[i]),
                           ),
-                        ),
-                        if (deadlinePast) ...[
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Deadline must be in the future.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFFB42335),
-                            ),
+                          const SizedBox(width: 6),
+                          NexusSmallIconButton(
+                            icon: Icons.close_rounded,
+                            tooltip: 'Remove file',
+                            danger: true,
+                            onPressed: _saving
+                                ? null
+                                : () => setState(() => _materials.removeAt(i)),
                           ),
                         ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  SizedBox(
-                    width: 110,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _label('Points'),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          height: 50,
-                          child: TextField(
-                            controller: _pointsController,
-                            enabled: !_saving,
-                            keyboardType: TextInputType.number,
-                            onChanged: (value) {
-                              setState(() {
-                                _points = int.tryParse(value.trim()) ?? 0;
-                              });
-                            },
-                            decoration: _fieldDecoration('0'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              _label('Visibility'),
-              const SizedBox(height: 8),
-              _visibilityToggle(),
-              const SizedBox(height: 16),
-              _label('Attachments'),
-              const SizedBox(height: 8),
-              _uploadBox(),
-              if (_loadingMaterials) ...[
-                const SizedBox(height: 10),
-                const LinearProgressIndicator(
-                  minHeight: 2,
-                  color: Color(0xFF7D0418),
-                  backgroundColor: Color(0xFFF3F4F6),
-                ),
-              ],
-              if (_materials.isNotEmpty || _pending.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                for (var i = 0; i < _materials.length; i++)
-                  _fileTile(
-                    name: _materials[i].fileName.isEmpty
-                        ? 'File ${i + 1}'
-                        : _materials[i].fileName,
-                    subtitle: _sizeLabel(_materials[i].sizeBytes),
-                    onOpen: _saving
-                        ? null
-                        : () => _openMaterial(_materials[i]),
-                    onRemove: _saving
-                        ? null
-                        : () => setState(() => _materials.removeAt(i)),
-                  ),
-                for (var i = 0; i < _pending.length; i++)
-                  _fileTile(
-                    name: _pending[i].name,
-                    subtitle: 'New • ${_sizeLabel(_pending[i].size)}',
-                    onRemove: _saving
-                        ? null
-                        : () => setState(() => _pending.removeAt(i)),
-                  ),
-              ],
-              const SizedBox(height: 22),
-              Row(
-                children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 50,
-                      child: OutlinedButton(
-                        onPressed:
-                            _saving ? null : () => Navigator.pop(context),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF1A1C1E),
-                          side: const BorderSide(color: Color(0xFFC9CDD1)),
-                          shape: const StadiumBorder(),
-                        ),
-                        child: const Text('Cancel'),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: SizedBox(
-                      height: 50,
-                      child: ElevatedButton(
-                        onPressed: titleEmpty || _saving || deadlinePast
-                            ? null
-                            : _submit,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF7D0418),
-                          disabledBackgroundColor: const Color(0xFFBFA0A5),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: const StadiumBorder(),
-                        ),
-                        child: _saving
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Text(
-                                'Save Changes',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _uploadBox() {
-    return InkWell(
-      onTap: _saving ? null : _pickFiles,
-      borderRadius: BorderRadius.circular(12),
-      child: CustomPaint(
-        painter: _DashedRRectPainter(
-          color: const Color(0xFFC9CDD1),
-          radius: 12,
-        ),
-        child: SizedBox(
-          width: double.infinity,
-          height: 92,
-          child: _isPicking
-              ? const Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Color(0xFF7D0418),
-                    ),
-                  ),
-                )
-              : const Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.file_upload_outlined,
-                      size: 22,
-                      color: Color(0xFF9AA0A6),
-                    ),
-                    SizedBox(height: 6),
-                    Text(
-                      'Upload files',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Color(0xFF9AA0A6),
-                      ),
-                    ),
+                    const SizedBox(height: 8),
                   ],
-                ),
-        ),
-      ),
-    );
-  }
-
-  Widget _fileTile({
-    required String name,
-    required String subtitle,
-    VoidCallback? onOpen,
-    VoidCallback? onRemove,
-  }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF3F4F6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.insert_drive_file_outlined,
-            size: 18,
-            color: Color(0xFF7D0418),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: GestureDetector(
-              onTap: onOpen,
-              behavior: HitTestBehavior.opaque,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF1A1C1E),
-                    ),
-                  ),
-                  if (subtitle.isNotEmpty)
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Color(0xFF838786),
+                  for (var i = 0; i < _pending.length; i++) ...[
+                    RiseIn(
+                      offsetY: 8,
+                      child: NexusFileTile(
+                        name: _pending[i].name,
+                        caption: 'New • ${_sizeLabel(_pending[i].size)}',
+                        trailing: NexusSmallIconButton(
+                          icon: Icons.close_rounded,
+                          tooltip: 'Remove file',
+                          danger: true,
+                          onPressed: _saving
+                              ? null
+                              : () => setState(() => _pending.removeAt(i)),
+                        ),
                       ),
                     ),
+                    const SizedBox(height: 8),
+                  ],
+                  NexusUploadBox(
+                    title: 'Upload files',
+                    caption: 'PDF, images and documents up to 50MB',
+                    compact: true,
+                    loading: _isPicking,
+                    onTap: _saving ? null : _pickFiles,
+                  ),
                 ],
               ),
             ),
-          ),
-          if (onOpen != null)
-            IconButton(
-              onPressed: onOpen,
-              tooltip: 'Download',
-              icon: const Icon(
-                Icons.download_outlined,
-                size: 18,
-                color: Color(0xFF7D0418),
-              ),
+            const SizedBox(height: 22),
+            Row(
+              children: [
+                Expanded(
+                  child: NexusButton(
+                    label: 'Cancel',
+                    tone: NexusButtonTone.soft,
+                    onPressed: _saving ? null : () => Navigator.pop(context),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: NexusButton(
+                    label: 'Save changes',
+                    leadingIcon: Icons.check_rounded,
+                    loading: _saving,
+                    onPressed: titleEmpty || _saving || deadlinePast
+                        ? null
+                        : _submit,
+                  ),
+                ),
+              ],
             ),
-          IconButton(
-            onPressed: onRemove,
-            icon: const Icon(Icons.close, size: 18, color: Color(0xFF556066)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _label(String text) {
-    return Text(
-      text,
-      style: const TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-        color: Color(0xFF1A1C1E),
-      ),
-    );
-  }
-
-  Widget _visibilityToggle() {
-    return Container(
-      height: 50,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEEEDEF),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        children: [
-          _visibilityOption('Public', 'PUBLIC'),
-          const SizedBox(width: 4),
-          _visibilityOption('Private', 'PRIVATE'),
-        ],
-      ),
-    );
-  }
-
-  Widget _visibilityOption(String label, String value) {
-    final selected = _visibility == value;
-    return Expanded(
-      child: GestureDetector(
-        onTap: _saving ? null : () => setState(() => _visibility = value),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? Colors.white : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: const Color(0xFF1D262E).withValues(alpha: 0.08),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: selected
-                  ? const Color(0xFF7D0418)
-                  : const Color(0xFF556066),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  InputDecoration _fieldDecoration(String hint) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: const TextStyle(color: Color(0xFF9AA0A6), fontSize: 14),
-      filled: true,
-      fillColor: const Color(0xFFF3F4F6),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide.none,
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-    );
-  }
-}
-
-class _DashedRRectPainter extends CustomPainter {
-  final Color color;
-  final double radius;
-
-  _DashedRRectPainter({required this.color, required this.radius});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-    final rrect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
-    );
-    const dash = 6.0;
-    const gap = 4.0;
-    final path = Path()..addRRect(rrect);
-    for (final metric in path.computeMetrics()) {
-      var distance = 0.0;
-      while (distance < metric.length) {
-        final next = distance + dash;
-        canvas.drawPath(
-          metric.extractPath(distance, next.clamp(0, metric.length)),
-          paint,
+          ],
         );
-        distance = next + gap;
-      }
-    }
+      }),
+    );
   }
-
-  @override
-  bool shouldRepaint(covariant _DashedRRectPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.radius != radius;
 }
 
 String _formatDate(DateTime d) =>
@@ -814,11 +535,4 @@ String _formatDeadline(DateTime d) {
   return '${_formatDate(local)} • $hour12:$minute $period';
 }
 
-String _sizeLabel(int bytes) {
-  if (bytes <= 0) return '';
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) {
-    return '${(bytes / 1024).toStringAsFixed(0)} KB';
-  }
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-}
+String _sizeLabel(int bytes) => nexusFileSize(bytes);

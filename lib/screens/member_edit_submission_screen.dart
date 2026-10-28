@@ -6,6 +6,7 @@ import 'package:open_filex/open_filex.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 
 /// Result returned to the Tasks list when this page pops, so the parent can
 /// keep the task's submission state in sync (mark submitted / refresh status).
@@ -434,286 +435,207 @@ class _MemberEditSubmissionScreenState
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showNexusSnack(context, message);
   }
 
   // -------------------------------------------------------------------------
   // UI
   // -------------------------------------------------------------------------
 
+  void _popWithResult() {
+    Navigator.pop(
+      context,
+      MemberEditSubmissionResult(
+        changed: _changed,
+        status: _statusText,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: true,
-        titleSpacing: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
-          onPressed: () {
-            Navigator.pop(
-              context,
-              MemberEditSubmissionResult(
-                changed: _changed,
-                status: _statusText,
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            final top = RiseIn(
+              offsetY: 8,
+              child: Row(
+                children: [
+                  NexusBackButton(onPressed: _popWithResult),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text('Edit submission', style: NexusText.title(p)),
+                  ),
+                  if (!_loading && _error == null && _canSave)
+                    NexusButton(
+                      label: 'Save changes',
+                      compact: true,
+                      loading: _saving,
+                      onPressed: _saving ? null : _save,
+                    ),
+                ],
               ),
             );
-          },
-        ),
-        title: Stack(
-          alignment: Alignment.center,
-          children: [
-            const Text(
-              'Edit Submission',
-              style: TextStyle(
-                color: Color(0xFF1A1C1E),
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
-              ),
-            ),
-          ],
-        ),
-      ),
-      body: _loading
-          ? const Center(
-              child: CircularProgressIndicator(color: Color(0xFF7D0418)),
-            )
-          : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: Color(0xFF556066)),
-                        ),
-                        const SizedBox(height: 16),
-                        ElevatedButton(
-                          onPressed: _load,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF7D0418),
-                            foregroundColor: Colors.white,
-                          ),
-                          child: const Text('Retry'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : ListView(
-                  padding: EdgeInsets.zero,
+
+            if (_loading) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: Column(
+                  children: [top, const Expanded(child: NexusLoader())],
+                ),
+              );
+            }
+
+            if (_error != null) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: Column(
                   children: [
-                    _hero(),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _descriptionCard(),
-                          const SizedBox(height: 20),
-                          _existingSubmissionCard(),
-                          const SizedBox(height: 20),
-                          _attachmentsEditor(),
-                          const SizedBox(height: 20),
-                          if (_canSave)
-                            _primaryButton(
-                                label: 'Save Changes', onPressed: _save)
-                          else
-                            _lockedHint(),
-                        ],
+                    top,
+                    Expanded(
+                      child: Center(
+                        child: NexusErrorCard(
+                          title: 'Could not load your submission',
+                          message: _error!,
+                          onRetry: _load,
+                        ),
                       ),
                     ),
                   ],
                 ),
-    );
-  }
+              );
+            }
 
-  // -------------------------------------------------------------------------
-  // Hero header
-  // -------------------------------------------------------------------------
-
-  Widget _hero() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1D262E).withValues(alpha: 0.06),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _metaBadge(
-                text: _task.isDelivered ? 'Delivered' : 'Draft',
-                background: const Color(0xFFE9E8EB),
-                foreground: const Color(0xFF556066),
-              ),
-              _metaBadge(
-                text: _deadlineText(),
-                icon: Icons.schedule_rounded,
-                background: const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF343D46),
-              ),
-              _metaBadge(
-                text: _pointsText(),
-                icon: Icons.star_rounded,
-                background: const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF343D46),
-              ),
-              _metaBadge(
-                text: _visibilityText(),
-                icon: Icons.public_rounded,
-                background: const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF343D46),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Text(
-            _task.title,
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF1A1C1E),
-              height: 1.15,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Update your submitted work before the deadline.',
-            style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metaBadge({
-    required String text,
-    IconData? icon,
-    required Color background,
-    required Color foreground,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 13, color: foreground),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: foreground,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // -------------------------------------------------------------------------
-  // Description + existing submission info
-  // -------------------------------------------------------------------------
-
-  Widget _descriptionCard() {
-    final description = _task.description.trim().isEmpty
-        ? 'No description provided for this task.'
-        : _task.description;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Text(
-        description,
-        style: const TextStyle(
-          fontSize: 14,
-          height: 1.5,
-          color: Color(0xFF1D262E),
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+              children: [
+                top,
+                const SizedBox(height: 18),
+                RiseIn(
+                  delay: const Duration(milliseconds: 60),
+                  child: _hero(p),
+                ),
+                const SizedBox(height: 14),
+                RiseIn(
+                  delay: const Duration(milliseconds: 120),
+                  child: _existingSubmissionCard(p),
+                ),
+                const SizedBox(height: 18),
+                RiseIn(
+                  delay: const Duration(milliseconds: 180),
+                  child: _attachmentsEditor(p),
+                ),
+                if (!_canSave) ...[
+                  const SizedBox(height: 14),
+                  _lockedHint(),
+                ],
+              ],
+            );
+          }),
         ),
       ),
     );
   }
 
-  Widget _existingSubmissionCard() {
-    final submission = _mySubmission;
-    final existing = _attachments.where((a) => !a.isNew).toList();
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE8E7EB)),
-      ),
+  Widget _hero(NexusPalette p) {
+    final description = _task.description.trim();
+    return GlassSurface(
+      radius: 26,
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Existing Submission',
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    NexusToneChip(
+                      label: _task.isDelivered ? 'Delivered' : 'Draft',
+                      tone: _task.isDelivered ? NexusTone.mint : NexusTone.amber,
+                    ),
+                    NexusToneChip(
+                      label: _visibilityText(),
+                      tone: NexusTone.neutral,
+                    ),
+                  ],
+                ),
+              ),
+              NexusPointsChip(label: _pointsText().toLowerCase()),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            _task.title,
             style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF1A1C1E),
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -.44,
+              height: 1.2,
+              color: p.ink,
             ),
           ),
+          const SizedBox(height: 10),
+          NexusToneChip(
+            label: _deadlineText(),
+            tone: _pastDeadline ? NexusTone.danger : NexusTone.blue,
+            icon: Icons.schedule_rounded,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            description.isEmpty
+                ? 'Update your submitted work before the deadline.'
+                : description,
+            style: NexusText.small(p),
+          ),
+        ],
+      ),
+    );
+  }
+
+  NexusToneChip _statusChip() {
+    final status = _mySubmission?.status.toUpperCase() ?? '';
+    return switch (status) {
+      'GRADED' => const NexusToneChip(label: 'Graded', tone: NexusTone.mint),
+      'SUBMITTED' => const NexusToneChip(label: 'Submitted', tone: NexusTone.blue),
+      'RETURNED' => const NexusToneChip(label: 'Returned', tone: NexusTone.amber),
+      'DRAFT' => const NexusToneChip(label: 'Draft', tone: NexusTone.neutral),
+      _ => const NexusToneChip(label: 'Not submitted', tone: NexusTone.neutral),
+    };
+  }
+
+  Widget _existingSubmissionCard(NexusPalette p) {
+    final submission = _mySubmission;
+    return GlassSurface(
+      radius: 24,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const NexusOverLabel('Existing submission'),
           const SizedBox(height: 12),
           Row(
             children: [
+              const NexusPersonAvatar(initials: 'ME', tone: NexusTone.maroon),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'You',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF1A1C1E),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
+                    Text('You', style: NexusText.strong(p)),
                     Text(
                       submission?.submittedAt != null
                           ? 'Submitted ${_formatDateTime(submission!.submittedAt!)}'
                           : (_task.deliveredAt != null
                               ? 'Task published ${_formatDateTime(_task.deliveredAt!)}'
                               : 'Not submitted yet'),
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF838786),
-                      ),
+                      style: NexusText.cap(p),
                     ),
                   ],
                 ),
@@ -721,418 +643,185 @@ class _MemberEditSubmissionScreenState
               _statusChip(),
             ],
           ),
-
-          // Grade + feedback when graded
           if (submission != null && submission.isGraded) ...[
             const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFDCEDC8),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Grade: ${_formatGrade(submission.grade)}',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF2E7D32),
+            NexusStatusStrip(
+              text: 'Grade: ${_formatGrade(submission.grade)}',
+              tone: NexusTone.mint,
+              icon: Icons.verified_outlined,
+            ),
+            if (submission.feedback.trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.only(left: 12),
+                decoration: BoxDecoration(
+                  border: Border(
+                    left: BorderSide(
+                      color: p.isDark
+                          ? const Color(0x55E0466A)
+                          : const Color(0xFFF6DCDF),
+                      width: 3,
                     ),
                   ),
-                  if (submission.feedback.trim().isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      submission.feedback.trim(),
-                      style: const TextStyle(fontSize: 13, height: 1.4),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-
-          if (existing.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Text(
-              'Current files',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF556066),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final attach in existing)
-                  _attachmentChip(attach),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _statusChip() {
-    final status = _statusText;
-    final (String text, Color fg, Color bg) = switch (status) {
-      'GRADED' => ('Graded', const Color(0xFF2E7D32), const Color(0xFFDCEDC8)),
-      'SUBMITTED' => ('Submitted', const Color(0xFF556066), const Color(0xFFE9E8EB)),
-      'RETURNED' => ('Returned', const Color(0xFFB45309), const Color(0xFFFFE7CC)),
-      'DRAFT' => ('Draft', const Color(0xFF556066), const Color(0xFFE9E8EB)),
-      _ => ('Not submitted', const Color(0xFF838786), const Color(0xFFEEEDEF)),
-    };
-    final IconData icon = status == 'GRADED'
-        ? Icons.check_circle_outline_rounded
-        : Icons.schedule_rounded;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: fg),
-          const SizedBox(width: 5),
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: fg,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _attachmentChip(_EditableAttachment attachment) {
-    return GestureDetector(
-      onTap: () => _openAttachment(attachment),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF4F3F6),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.insert_drive_file_outlined,
-                size: 15, color: Color(0xFF7D0418)),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 200),
-              child: Text(
-                attachment.data.fileName.isEmpty
-                    ? 'File'
-                    : attachment.data.fileName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                softWrap: false,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF343D46),
+                ),
+                child: Text(
+                  '“${submission.feedback.trim()}”',
+                  style: NexusText.body(p).copyWith(
+                    fontSize: 13,
+                    fontStyle: FontStyle.italic,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 4),
-            const Icon(Icons.download_outlined,
-                size: 12, color: Color(0xFF7D0418)),
+            ],
           ],
-        ),
+        ],
       ),
     );
   }
 
-  // -------------------------------------------------------------------------
-  // Attachments editor (view / add / replace / remove / download)
-  // -------------------------------------------------------------------------
-
-  Widget _attachmentsEditor() {
+  Widget _attachmentsEditor(NexusPalette p) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          'My Work',
+        Text(
+          'My work',
           style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF1A1C1E),
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: p.ink,
           ),
         ),
         const SizedBox(height: 10),
-        _uploadBox(),
-        if (_attachments.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          for (var i = 0; i < _attachments.length; i++) ...[
-            _editableAttachmentTile(i),
-            const SizedBox(height: 8),
-          ],
+        for (var i = 0; i < _attachments.length; i++) ...[
+          RiseIn(
+            key: ValueKey('att-$i-${_attachments[i].data.assetId}'),
+            offsetY: 8,
+            child: _editableAttachmentTile(p, i),
+          ),
+          const SizedBox(height: 10),
         ],
+        if (_attachments.isEmpty) ...[
+          const NexusInfoBanner(
+            title: 'Add at least one file',
+            text: 'You need at least one attachment before you can save.',
+            tone: NexusTone.danger,
+            icon: Icons.error_outline_rounded,
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (!_isLocked)
+          NexusUploadBox(
+            title: 'Add attachment',
+            caption: 'Tap to add another file to your submission.',
+            loading: _saving,
+            onTap: _saving ? null : _pickAndUpload,
+          ),
       ],
     );
   }
 
-  Widget _uploadBox() {
-    return InkWell(
-      onTap: _isLocked || _saving ? null : _pickAndUpload,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        width: double.infinity,
-        height: 120,
-        decoration: BoxDecoration(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: const Color(0xFFE0B4B0),
-            width: 1.4,
-            style: BorderStyle.solid,
-          ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: const BoxDecoration(
-                color: Color(0xFF7D0418),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.add_rounded, size: 26, color: Colors.white),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Add Attachment',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF1A1C1E),
-              ),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Tap to add another file to your submission.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Color(0xFF838786)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Editable tile showing one attachment: tap the file row to download,
-  /// Replace/Remove on the right.
-  Widget _editableAttachmentTile(int index) {
+  Widget _editableAttachmentTile(NexusPalette p, int index) {
     final attachment = _attachments[index];
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
+    final name =
+        attachment.data.fileName.isEmpty ? 'File' : attachment.data.fileName;
+    final style = nexusFileStyle(name);
+    final solid = nexusToneSolid(style.tone, p);
+    final size = _sizeLabel(attachment.data.fileSize);
+    final meta = attachment.isNew
+        ? (size.isEmpty ? 'New' : 'New • $size')
+        : (size.isEmpty ? 'Submitted file' : size);
+
+    return GlassSurface(
+      radius: 20,
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          GestureDetector(
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
             onTap: () => _openAttachment(attachment),
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              alignment: Alignment.center,
-              child: const Icon(Icons.insert_drive_file_outlined,
-                  size: 20, color: Color(0xFF7D0418)),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        attachment.data.fileName.isEmpty
-                            ? 'File'
-                            : attachment.data.fileName,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1A1C1E),
-                        ),
-                      ),
-                    ),
-                    if (attachment.isNew) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDCEFDD),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Text(
-                          'New',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF2E7D32),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+                NexusIconTile(
+                  icon: style.icon,
+                  background: solid.bg,
+                  foreground: solid.fg,
+                  size: 40,
+                  radius: 12,
+                  iconSize: 19,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  _sizeLabel(attachment.data.fileSize),
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF838786)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: NexusText.strong(p),
+                      ),
+                      Text(meta, style: NexusText.cap(p)),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-          IconButton(
-            tooltip: 'Download',
-            onPressed: _saving ? null : () => _openAttachment(attachment),
-            icon: const Icon(Icons.download_outlined,
-                size: 18, color: Color(0xFF7D0418)),
-          ),
-          IconButton(
-            tooltip: 'Replace',
-            onPressed: _isLocked || _saving ? null : () => _replaceAt(index),
-            icon: const Icon(Icons.refresh_rounded,
-                size: 18, color: Color(0xFF556066)),
-          ),
-          IconButton(
-            tooltip: 'Remove',
-            onPressed: _isLocked || _saving ? null : () => _removeAt(index),
-            icon: const Icon(Icons.close, size: 18, color: Color(0xFFB42335)),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              NexusMiniButton(
+                label: 'Download',
+                icon: Icons.download_rounded,
+                tone: NexusTone.blue,
+                onPressed: _saving ? null : () => _openAttachment(attachment),
+              ),
+              NexusMiniButton(
+                label: 'Replace',
+                icon: Icons.swap_horiz_rounded,
+                tone: NexusTone.amber,
+                onPressed:
+                    _isLocked || _saving ? null : () => _replaceAt(index),
+              ),
+              NexusMiniButton(
+                label: 'Remove',
+                icon: Icons.delete_outline_rounded,
+                tone: NexusTone.danger,
+                onPressed: _isLocked || _saving ? null : () => _removeAt(index),
+              ),
+            ],
           ),
         ],
-      ),
-    );
-  }
-
-  // -------------------------------------------------------------------------
-  // Save / locked
-  // -------------------------------------------------------------------------
-
-  Widget _primaryButton({required String label, required VoidCallback onPressed}) {
-    return SizedBox(
-      width: double.infinity,
-      height: 52,
-      child: ElevatedButton(
-        onPressed: _saving ? null : onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFF7D0418),
-          disabledBackgroundColor: const Color(0xFFBFA0A5),
-          foregroundColor: Colors.white,
-          elevation: 0,
-          shape: const StadiumBorder(),
-        ),
-        child: _saving
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-            : Text(
-                label,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-              ),
       ),
     );
   }
 
   Widget _lockedHint() {
-    final bool graded = _isGraded;
-    final String title;
-    final String subtitle;
-    final Color bg;
-    final Color fg;
-    final IconData icon;
-
-    if (graded) {
-      title = 'Graded';
-      subtitle = 'This submission has been graded and is now read-only.';
-      bg = const Color(0xFFDCEFDD);
-      fg = const Color(0xFF2E7D32);
-      icon = Icons.check_circle_outline_rounded;
-    } else if (_pastDeadline) {
-      title = 'Locked — Deadline Passed';
-      subtitle = 'The deadline has passed. This submission is now read-only.';
-      bg = const Color(0xFFEEEDEF);
-      fg = const Color(0xFF556066);
-      icon = Icons.lock_outline_rounded;
-    } else if (_attachments.isEmpty) {
-      title = 'Add at least one file';
-      subtitle = 'You need at least one attachment before you can save.';
-      bg = const Color(0xFFEEEDEF);
-      fg = const Color(0xFF556066);
-      icon = Icons.attach_file_rounded;
-    } else {
-      title = 'Loading…';
-      subtitle = 'Please wait while your submission loads.';
-      bg = const Color(0xFFEEEDEF);
-      fg = const Color(0xFF556066);
-      icon = Icons.hourglass_empty_rounded;
+    if (_isGraded) {
+      return const NexusInfoBanner(
+        title: 'Graded',
+        text: 'This submission has been graded and is now read-only.',
+        tone: NexusTone.mint,
+        icon: Icons.check_circle_outline_rounded,
+      );
     }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: fg),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: fg,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: TextStyle(fontSize: 12.5, color: fg, height: 1.4),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    if (_pastDeadline) {
+      return const NexusInfoBanner(
+        title: 'Locked — Deadline passed',
+        text: 'The deadline has passed. This submission is now read-only.',
+        tone: NexusTone.danger,
+        icon: Icons.lock_outline_rounded,
+      );
+    }
+    if (_attachments.isEmpty) return const SizedBox.shrink();
+    return const NexusInfoBanner(
+      title: 'Loading…',
+      text: 'Please wait while your submission loads.',
+      tone: NexusTone.neutral,
+      icon: Icons.hourglass_empty_rounded,
     );
   }
 }
@@ -1161,11 +850,4 @@ String _formatDateTime(DateTime d) =>
 String _formatGrade(double grade) =>
     grade == grade.roundToDouble() ? grade.toInt().toString() : grade.toString();
 
-String _sizeLabel(int bytes) {
-  if (bytes <= 0) return '';
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) {
-    return '${(bytes / 1024).toStringAsFixed(0)} KB';
-  }
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-}
+String _sizeLabel(int bytes) => nexusFileSize(bytes);
