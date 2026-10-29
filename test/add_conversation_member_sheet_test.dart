@@ -5,11 +5,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/services/chat_service.dart';
 import 'package:nexus/widgets/add_conversation_member_sheet.dart';
+import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
 
 ChatUserSummary user(String id, String display, String username) =>
     ChatUserSummary(id: id, displayName: display, username: '@$username');
 
 const searchField = ValueKey('add-member-search');
+
+/// The confirmation's "Add" button (showNexusConfirmDialog has no keys).
+final confirmAdd = find.widgetWithText(NexusButton, 'Add');
 
 /// Controllable stand-in for ChatService.searchUsers / addUsers.
 class Fakes {
@@ -284,7 +288,7 @@ void main() {
         reason: 'nothing is added before confirming',
       );
 
-      await tester.tap(find.byKey(const ValueKey('confirm-add-member')));
+      await tester.tap(confirmAdd);
       await settle(tester);
 
       expect(fakes.added.map((u) => u.id), [
@@ -328,7 +332,7 @@ void main() {
         await openSheet(tester);
 
         await findAndTap(tester, sara, [sara]);
-        await tester.tap(find.byKey(const ValueKey('confirm-add-member')));
+        await tester.tap(confirmAdd);
         await settle(tester);
 
         expect(find.text('You do not have permission.'), findsOneWidget);
@@ -339,7 +343,7 @@ void main() {
         fakes.addError = null;
         await tester.tap(find.byKey(ValueKey('add-member-${sara.id}')));
         await settle(tester);
-        await tester.tap(find.byKey(const ValueKey('confirm-add-member')));
+        await tester.tap(confirmAdd);
         await settle(tester);
 
         expect(fakes.added.length, 2);
@@ -354,7 +358,7 @@ void main() {
       await openSheet(tester);
 
       await findAndTap(tester, sara, [sara, saraB]);
-      await tester.tap(find.byKey(const ValueKey('confirm-add-member')));
+      await tester.tap(confirmAdd);
       await settle(tester); // add is now in flight
 
       // Hammer the same and the other tile, plus the clear button.

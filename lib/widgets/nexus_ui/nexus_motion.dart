@@ -128,7 +128,6 @@ class PulseRings extends StatelessWidget {
   Widget build(BuildContext context) {
     return LoopAnimation(
       duration: duration,
-      child: child,
       restValue: 1,
       builder: (context, t, child) {
         return Stack(
@@ -159,6 +158,7 @@ class PulseRings extends StatelessWidget {
           ],
         );
       },
+      child: child,
     );
   }
 }

@@ -25,7 +25,9 @@ import 'package:path_provider/path_provider.dart';
 
 import '../config/api_config.dart';
 import 'auth_service.dart';
+import 'asset_ids.dart';
 import 'auth_session.dart';
+import 'user_search_ranking.dart';
 import 'chat_connection_manager.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
@@ -686,11 +688,9 @@ class ChatService {
               .trim();
           final email = (item['email'] ?? '').toString().trim();
           final phone = (item['phone'] ?? '').toString().trim();
-          final profileImageId = (item['profile_image_id'] ??
-                  item['profileImageId'] ??
-                  '')
-              .toString()
-              .trim();
+          final profileImageId = normalizeAssetId(
+            item['profile_image_id'] ?? item['profileImageId'],
+          );
 
           try {
             await _usersDao.upsertUser(
@@ -1399,10 +1399,16 @@ class ChatService {
   // POST /api/v1/users/search  { query, page, page_size }
   // ============================================================
 
+  /// Candidates fetched per search. The backend returns substring matches
+  /// alphabetically, so a wider page gives [rankUserMatches] a better chance
+  /// of seeing the closest matches; page_size is not capped server-side.
+  static const int userSearchPageSize = 50;
+
+  /// Results are deduplicated and ordered best match first.
   Future<List<ChatUserSummary>> searchUsers(
     String query, {
     int page = 1,
-    int pageSize = 20,
+    int pageSize = userSearchPageSize,
   }) async {
     final q = query.trim();
     if (q.isEmpty) return const [];
@@ -1432,11 +1438,13 @@ class ChatService {
       }
       if (raw is! List) return const [];
 
-      return raw
-          .whereType<Map>()
-          .map((e) => ChatUserSummary.fromJson(Map<String, dynamic>.from(e)))
-          .where((u) => u.id.isNotEmpty)
-          .toList();
+      return rankUserMatches(
+        q,
+        raw
+            .whereType<Map>()
+            .map((e) => ChatUserSummary.fromJson(Map<String, dynamic>.from(e)))
+            .where((u) => u.id.isNotEmpty),
+      );
     } on ChatServiceException {
       rethrow;
     } on WorkspaceServiceException catch (e) {

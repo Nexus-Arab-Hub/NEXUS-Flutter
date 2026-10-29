@@ -15,6 +15,7 @@ import '../local_storage/models/workspace_asset_cache_row.dart';
 import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
 import 'app_data_events.dart';
+import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'token_storage.dart';
 
@@ -1044,11 +1045,9 @@ class WorkspaceService {
               .trim();
           final email = (item['email'] ?? '').toString().trim();
           final phone = (item['phone'] ?? '').toString().trim();
-          final profileImageId = (item['profile_image_id'] ??
-                  item['profileImageId'] ??
-                  '')
-              .toString()
-              .trim();
+          final profileImageId = normalizeAssetId(
+            item['profile_image_id'] ?? item['profileImageId'],
+          );
 
           try {
             await _usersDao.upsertUser(
@@ -2459,13 +2458,12 @@ class WorkspaceService {
           ? Map<String, dynamic>.from(nested)
           : decoded;
 
-      final assetId = (map['profile_image_id'] ??
-              map['profileImageId'] ??
-              map['avatar_id'] ??
-              map['avatarId'] ??
-              '')
-          .toString()
-          .trim();
+      final assetId = normalizeAssetId(
+        map['profile_image_id'] ??
+            map['profileImageId'] ??
+            map['avatar_id'] ??
+            map['avatarId'],
+      );
       if (assetId.isEmpty) return null;
 
       final url = await getAvatarDownloadUrl(assetId);

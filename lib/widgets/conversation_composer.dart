@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 
@@ -326,7 +325,7 @@ class _RecordingControlsBar extends StatelessWidget {
 
 /// Red recording dot with a soft ping.
 class _PulseDot extends StatelessWidget {
-  const _PulseDot({super.key});
+  const _PulseDot();
 
   @override
   Widget build(BuildContext context) {

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../widgets/chat_list_item.dart';
+import '../widgets/conversation_avatar.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'chat_detail_screen.dart';
@@ -288,12 +289,14 @@ class _ChatScreenState extends State<ChatScreen> {
     final currentUserId = await _service.getCurrentUserId() ?? '';
 
     for (final chat in conversations) {
+      // A group's avatar is a placeholder, never a member photo, so its
+      // members' photos are not needed here.
+      if (chat.type != ChatType.direct) continue;
+
       for (final member in chat.members) {
         if (member.userId.isEmpty) continue;
 
-        if (chat.type == ChatType.direct && member.userId == currentUserId) {
-          continue;
-        }
+        if (member.userId == currentUserId) continue;
 
         if (_photos.containsKey(member.userId)) continue;
 
@@ -306,21 +309,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Uint8List? _photoFor(ChatConversation chat) {
-    for (final member in chat.members) {
-      if (!member.isMe && _photos.containsKey(member.userId)) {
-        return _photos[member.userId];
-      }
-    }
-
-    for (final member in chat.members) {
-      if (_photos.containsKey(member.userId)) {
-        return _photos[member.userId];
-      }
-    }
-
-    return null;
-  }
+  Uint8List? _photoFor(ChatConversation chat) => directChatPhoto(chat, _photos);
 
   void _retryLoad() {
     setState(() {

@@ -952,7 +952,7 @@ class AnnouncementCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (menu != null) menu,
+              ?menu,
             ],
           ),
           const SizedBox(height: 10),

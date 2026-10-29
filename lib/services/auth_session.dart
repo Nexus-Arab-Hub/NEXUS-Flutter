@@ -32,12 +32,26 @@ typedef TokenRefresher = Future<void> Function();
 /// A second, concurrent refresh would present the just-revoked token, fail
 /// with 401 and clear the stored session.
 class AuthSession {
-  /// [_refresher] replaces the real refresh call (used by tests).
-  AuthSession([this._refresher]);
+  /// [_refresher] replaces the real refresh call and [clock] the current
+  /// time (both used by tests).
+  AuthSession([
+    this._refresher,
+    this.failureCooldown = defaultFailureCooldown,
+    DateTime Function()? clock,
+  ]) : _clock = clock ?? DateTime.now;
 
   static final AuthSession instance = AuthSession();
 
+  /// After a transient refresh failure, further refresh() calls within this
+  /// window fail at once instead of calling the server. Without it every
+  /// 401 starts a new refresh, so a refresh endpoint that keeps failing
+  /// (e.g. answering 500 for an unknown token) is hit in a tight loop.
+  static const Duration defaultFailureCooldown = Duration(seconds: 30);
+
   final TokenRefresher? _refresher;
+  final Duration failureCooldown;
+  final DateTime Function() _clock;
+  DateTime? _lastTransientFailure;
   Future<RefreshResult>? _inFlight;
   final StreamController<void> _sessionExpired =
       StreamController<void>.broadcast();
@@ -50,6 +64,12 @@ class AuthSession {
   Future<RefreshResult> refresh() {
     final inFlight = _inFlight;
     if (inFlight != null) return inFlight;
+
+    final lastFailure = _lastTransientFailure;
+    if (lastFailure != null &&
+        _clock().difference(lastFailure) < failureCooldown) {
+      return Future.value(RefreshResult.temporaryFailure);
+    }
 
     final attempt = _performRefresh();
     _inFlight = attempt;
@@ -72,12 +92,15 @@ class AuthSession {
           authService.dispose();
         }
       }
+      _lastTransientFailure = null;
       return RefreshResult.refreshed;
     } on SessionExpiredException {
+      _lastTransientFailure = null;
       _sessionExpired.add(null);
       return RefreshResult.sessionExpired;
     } catch (e) {
       debugPrint('AUTH_SESSION: refresh failed transiently: $e');
+      _lastTransientFailure = _clock();
       return RefreshResult.temporaryFailure;
     }
   }

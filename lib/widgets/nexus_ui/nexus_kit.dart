@@ -526,7 +526,7 @@ class NexusPage extends StatelessWidget {
                 ),
               ),
               Expanded(child: body),
-              if (bottom != null) bottom!,
+              ?bottom,
             ],
           ),
         ),
@@ -1605,6 +1605,7 @@ class NexusArea extends StatefulWidget {
     this.maxLines = 6,
     this.enabled = true,
     this.onChanged,
+    this.maxLength,
   });
 
   final TextEditingController controller;
@@ -1613,6 +1614,10 @@ class NexusArea extends StatefulWidget {
   final int maxLines;
   final bool enabled;
   final ValueChanged<String>? onChanged;
+
+  /// Stops input at this many characters (no built-in counter is shown;
+  /// callers display their own). Null means unlimited.
+  final int? maxLength;
 
   @override
   State<NexusArea> createState() => _NexusAreaState();
@@ -1659,6 +1664,7 @@ class _NexusAreaState extends State<NexusArea> {
         enabled: widget.enabled,
         minLines: widget.minLines,
         maxLines: widget.maxLines,
+        maxLength: widget.maxLength,
         onChanged: widget.onChanged,
         cursorColor: p.focusBorder,
         style: TextStyle(
@@ -1677,6 +1683,7 @@ class _NexusAreaState extends State<NexusArea> {
           border: InputBorder.none,
           isDense: true,
           contentPadding: EdgeInsets.zero,
+          counterText: widget.maxLength == null ? null : '',
         ),
       ),
     );

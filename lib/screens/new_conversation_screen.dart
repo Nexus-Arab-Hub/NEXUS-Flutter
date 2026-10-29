@@ -8,7 +8,24 @@ import '../services/chat_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 
 class NewConversationScreen extends StatefulWidget {
-  const NewConversationScreen({super.key});
+  const NewConversationScreen({
+    super.key,
+    this.searchUsers,
+    this.loadUserPhoto,
+  });
+
+  /// User search; defaults to [ChatService.searchUsers] (ranked results).
+  final Future<List<ChatUserSummary>> Function(String query)? searchUsers;
+
+  /// Profile photo bytes for a user id; defaults to
+  /// [ChatService.fetchUserAvatarBytes].
+  final Future<Uint8List?> Function(String userId)? loadUserPhoto;
+
+  /// Shorter queries send no request: one letter matches almost everyone.
+  static const int minQueryLength = 2;
+
+  /// Results shown at first and added per "Show more" tap.
+  static const int resultPageSize = 10;
 
   @override
   State<NewConversationScreen> createState() => _NewConversationScreenState();
@@ -35,6 +52,13 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   String? _currentUserId;
   Timer? _searchDebounce;
 
+  /// Bumped by every edit, search and selection; a response whose number is
+  /// no longer current is stale and ignored.
+  int _searchSeq = 0;
+  int _visibleCount = NewConversationScreen.resultPageSize;
+  final Set<String> _photoRequested = {};
+  final Map<String, Uint8List> _photoCache = {};
+
   @override
   void initState() {
     super.initState();
@@ -57,10 +81,15 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   }
 
   List<_ConversationUser> get _filteredUsers {
-    return _searchResults
-        .where((user) => !_isMemberSelected(user))
-        .take(6)
-        .toList();
+    return _searchResults.where((user) => !_isMemberSelected(user)).toList();
+  }
+
+  List<_ConversationUser> get _visibleUsers =>
+      _filteredUsers.take(_visibleCount).toList();
+
+  void _showMoreResults() {
+    setState(() => _visibleCount += NewConversationScreen.resultPageSize);
+    _loadSearchPhotos(_visibleUsers);
   }
 
   bool _isMemberSelected(_ConversationUser user) {
@@ -80,6 +109,8 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
 
   void _onMemberSearchChanged(String value) {
     _searchDebounce?.cancel();
+    // Any edit invalidates a search that is still in flight.
+    _searchSeq++;
 
     setState(() {
       _memberSearchText = value;
@@ -87,7 +118,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     });
 
     final query = value.trim();
-    if (query.isEmpty) {
+    if (query.length < NewConversationScreen.minQueryLength) {
       setState(() {
         _searchResults = [];
         _isSearching = false;
@@ -101,14 +132,18 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   }
 
   Future<void> _searchUsers(String query) async {
+    final seq = ++_searchSeq;
     setState(() => _isSearching = true);
 
     try {
-      final users = await _service.searchUsers(query);
-      if (!mounted) return;
+      final search = widget.searchUsers ?? _service.searchUsers;
+      final users = await search(query);
+      if (!mounted || seq != _searchSeq) return; // stale response
 
       final mapped = <_ConversationUser>[];
+      final seen = <String>{};
       for (final user in users) {
+        if (user.id.isEmpty || !seen.add(user.id)) continue;
         if (_currentUserId != null && user.id == _currentUserId) continue;
         mapped.add(
           _ConversationUser(
@@ -121,13 +156,19 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
       }
 
       setState(() {
-        _searchResults = mapped;
+        _searchResults = [
+          for (final user in mapped)
+            _photoCache.containsKey(user.id)
+                ? user.copyWith(photo: _photoCache[user.id])
+                : user,
+        ];
         _isSearching = false;
+        _visibleCount = NewConversationScreen.resultPageSize;
       });
 
-      _loadSearchPhotos(mapped);
+      _loadSearchPhotos(_visibleUsers);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _searchSeq) return;
       setState(() {
         _searchResults = [];
         _isSearching = false;
@@ -135,11 +176,15 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     }
   }
 
+  /// Fetches photos only for rows on screen, once per user.
   Future<void> _loadSearchPhotos(List<_ConversationUser> users) async {
+    final loadPhoto = widget.loadUserPhoto ?? _service.fetchUserAvatarBytes;
     for (final user in users) {
-      final bytes = await _service.fetchUserAvatarBytes(user.id);
+      if (!_photoRequested.add(user.id)) continue;
+      final bytes = await loadPhoto(user.id);
       if (!mounted || bytes == null || bytes.isEmpty) continue;
 
+      _photoCache[user.id] = bytes;
       setState(() {
         _searchResults = _searchResults
             .map((item) => item.id == user.id ? item.copyWith(photo: bytes) : item)
@@ -152,6 +197,9 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   }
 
   void _selectMember(_ConversationUser user) {
+    // The box is cleared: a search still in flight must not refill the list.
+    _searchDebounce?.cancel();
+    _searchSeq++;
     setState(() {
       _memberValidationMessage = null;
 
@@ -402,7 +450,10 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                             child: _MembersSection(
                               conversationType: _conversationType,
                               selectedMembers: _selectedMembers,
-                              filteredUsers: _filteredUsers,
+                              filteredUsers: _visibleUsers,
+                              hiddenCount: _filteredUsers.length -
+                                  _visibleUsers.length,
+                              onShowMore: _showMoreResults,
                               searchController: _memberSearchController,
                               validationMessage: _memberValidationMessage,
                               isSearching: _isSearching,
@@ -583,6 +634,10 @@ class _MembersSection extends StatelessWidget {
   final ChatType conversationType;
   final List<_ConversationUser> selectedMembers;
   final List<_ConversationUser> filteredUsers;
+
+  /// Ranked matches not yet shown; revealed by [onShowMore].
+  final int hiddenCount;
+  final VoidCallback onShowMore;
   final TextEditingController searchController;
   final String? validationMessage;
   final bool isSearching;
@@ -595,6 +650,8 @@ class _MembersSection extends StatelessWidget {
     required this.conversationType,
     required this.selectedMembers,
     required this.filteredUsers,
+    required this.hiddenCount,
+    required this.onShowMore,
     required this.searchController,
     required this.validationMessage,
     required this.isSearching,
@@ -675,19 +732,27 @@ class _MembersSection extends StatelessWidget {
             child: Text(
               searchText.trim().isEmpty
                   ? 'Search for a user to add.'
-                  : isSearching
-                      ? 'Searching...'
-                      : 'No users found.',
+                  : searchText.trim().length <
+                          NewConversationScreen.minQueryLength
+                      ? 'Type at least '
+                          '${NewConversationScreen.minQueryLength} '
+                          'characters to search.'
+                      : isSearching
+                          ? 'Searching...'
+                          : 'No users found.',
               textAlign: TextAlign.center,
               style: NexusText.small(p),
             ),
           )
-        else
+        else ...[
           for (var i = 0; i < filteredUsers.length; i++) ...[
             if (i > 0) const SizedBox(height: 8),
             RiseIn(
               key: ValueKey('user-${filteredUsers[i].id}'),
-              delay: Duration(milliseconds: 30 * i),
+              // Revealed rows animate from their own position, not the top.
+              delay: Duration(
+                milliseconds: 30 * (i % NewConversationScreen.resultPageSize),
+              ),
               offsetY: 8,
               child: _UserSearchResultTile(
                 user: filteredUsers[i],
@@ -695,6 +760,20 @@ class _MembersSection extends StatelessWidget {
               ),
             ),
           ],
+          if (hiddenCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: TextButton(
+                key: const ValueKey('show-more-users'),
+                onPressed: onShowMore,
+                style: TextButton.styleFrom(foregroundColor: p.primary),
+                child: Text(
+                  'Show more ($hiddenCount)',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+        ],
       ],
     );
   }

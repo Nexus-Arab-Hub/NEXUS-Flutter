@@ -7,10 +7,21 @@ import 'package:mime/mime.dart';
 import '../services/auth_service.dart';
 import '../services/avatar_service.dart';
 import '../services/user_service.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 import 'delete_account_otp_screen.dart';
 
 class EditProfileScreen extends StatefulWidget {
-  const EditProfileScreen({super.key});
+  const EditProfileScreen({
+    super.key,
+    this.userService,
+    this.authService,
+    this.avatarService,
+  });
+
+  /// Optional services (tests); each defaults to a new real instance.
+  final UserService? userService;
+  final AuthService? authService;
+  final AvatarService? avatarService;
 
   @override
   State<EditProfileScreen> createState() => _EditProfileScreenState();
@@ -21,9 +32,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   // SERVICE
   // ============================================================
 
-  final UserService _userService = UserService();
-  final AuthService _authService = AuthService();
-  final AvatarService _avatarService = AvatarService();
+  late final UserService _userService = widget.userService ?? UserService();
+  late final AuthService _authService = widget.authService ?? AuthService();
+  late final AvatarService _avatarService =
+      widget.avatarService ?? AvatarService();
   final ImagePicker _imagePicker = ImagePicker();
 
   // ============================================================
@@ -76,6 +88,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   bool _isDeleting = false;
   bool _isUploadingAvatar = false;
   bool _isResolvingAvatar = false;
+
+  // True once a new photo has been linked to the profile. The photo is
+  // saved immediately (not on "Save"), so leaving the screen by any route
+  // must still tell the caller to refresh.
+  bool _avatarChanged = false;
 
   // ============================================================
   // INIT
@@ -293,6 +310,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       setState(() {
         _profileImageId = assetId;
         _avatarBytes = bytes;
+        _avatarChanged = true;
       });
 
       if (!mounted) return;
@@ -445,28 +463,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       return;
     }
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Deactivate Account'),
-        content: const Text(
-          'Are you sure you want to deactivate your account? '
+    final confirmed = await showNexusConfirmDialog(
+      context,
+      title: 'Deactivate Account',
+      message: 'Are you sure you want to deactivate your account? '
           'You can restore it later by logging in again.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text(
-              'Deactivate',
-              style: TextStyle(color: Color(0xFFB42335)),
-            ),
-          ),
-        ],
-      ),
+      confirmLabel: 'Deactivate',
+      icon: Icons.person_off_outlined,
+      danger: true,
     );
 
     if (confirmed != true || !mounted) return;
@@ -544,11 +548,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       initialDate: safeInitialDate,
       firstDate: DateTime(1950),
       lastDate: now,
-      builder: (context, child) {
+      // Follows the app's light / dark palette instead of a fixed light one.
+      builder: (pickerContext, child) {
+        final p = NexusScope.of(context);
         return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: Color(0xFF7D0418),
+          data: Theme.of(pickerContext).copyWith(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: p.primary,
+              primary: p.primary,
+              brightness: p.isDark ? Brightness.dark : Brightness.light,
             ),
           ),
           child: child!,
@@ -589,371 +597,158 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Widget build(BuildContext context) {
     final isBusy = _isSaving || _isDeleting;
 
+    return PopScope(
+      canPop: !_avatarChanged,
+      onPopInvokedWithResult: (didPop, _) {
+        // System back / gesture after a photo change: pop ourselves so the
+        // caller receives `true` and reloads the profile.
+        if (!didPop) Navigator.pop(context, true);
+      },
+      child: _buildScaffold(isBusy),
+    );
+  }
+
+  Widget _buildScaffold(bool isBusy) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
-        elevation: 0,
-        centerTitle: true,
-        leading: IconButton(
-          onPressed: isBusy
-              ? null
-              : () {
-                  Navigator.pop(context);
-                },
-          icon: const Icon(
-            Icons.close_rounded,
-            color: Color(0xFF1A1C1E),
-          ),
-        ),
-        title: const Text(
-          'Edit Profile',
-          style: TextStyle(
-            color: Color(0xFF1A1C1E),
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(
-              right: 12,
-              top: 8,
-              bottom: 8,
-            ),
-            child: ElevatedButton(
-              onPressed: _isLoading || isBusy ? null : _saveProfile,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF7D0418),
-                foregroundColor: Colors.white,
-                disabledBackgroundColor: const Color(0xFFBFA0A5),
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-              ),
-              child: _isSaving
-                  ? const SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text(
-                      'Save',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-            ),
-          ),
-        ],
-      ),
-      body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(
-                color: Color(0xFF7D0418),
-              ),
-            )
-          : SingleChildScrollView(
-              padding: const EdgeInsets.only(
-                left: 10,
-                right: 10,
-                top: 16,
-                bottom: 32,
-              ),
-              child: Column(
-                children: [
-                  // ==================================================
-                  // PROFILE IMAGE
-                  // ==================================================
-
-                  Column(
-                    children: [
-                      GestureDetector(
-                        onTap: _onChangeAvatar,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Container(
-                              width: 92,
-                              height: 92,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: const Color(0xFFE8E7EA),
-                                border: Border.all(
-                                  color: Colors.white,
-                                  width: 3,
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color:
-                                        Colors.black.withValues(alpha: 0.08),
-                                    blurRadius: 8,
-                                    offset: const Offset(0, 3),
-                                  ),
-                                ],
-                              ),
-                              child: ClipOval(
-                                child: _buildAvatarContent(),
-                              ),
-                            ),
-                            Positioned(
-                              right: -2,
-                              bottom: -2,
-                              child: Container(
-                                width: 28,
-                                height: 28,
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFFDDEAF1),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: _isUploadingAvatar
-                                    ? const Padding(
-                                        padding: EdgeInsets.all(6),
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Color(0xFF556066),
-                                        ),
-                                      )
-                                    : const Icon(
-                                        Icons.edit_rounded,
-                                        size: 14,
-                                        color: Color(0xFF556066),
-                                      ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        _isUploadingAvatar
-                            ? 'Uploading photo...'
-                            : 'Tap the photo to change it',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFF7D0418),
-                          height: 1.35,
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 22),
-
-                  // ==================================================
-                  // PROFILE INFORMATION
-                  // ==================================================
-
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(10, 14, 10, 12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: const Color(0xFFEDE9EC),
-                      ),
-                    ),
-                    child: Column(
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+                  child: RiseIn(
+                    offsetY: 8,
+                    child: Row(
                       children: [
-                        // DISPLAY NAME
-                        _buildTextField(
-                          label: 'Display Name',
-                          controller: _displayNameController,
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        // USERNAME
-                        _buildTextField(
-                          label: 'Username',
-                          controller: _usernameController,
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        // BIO
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment:
-                                  MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text(
-                                  'Bio',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFF7D0418),
+                        NexusBackButton(
+                          onPressed: isBusy
+                              ? null
+                              : () => Navigator.pop(
+                                    context,
+                                    _avatarChanged ? true : null,
                                   ),
-                                ),
-                                ValueListenableBuilder<TextEditingValue>(
-                                  valueListenable: _bioController,
-                                  builder: (context, value, child) {
-                                    return Text(
-                                      '${value.text.length} / 150',
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        color: Color(0xFF838786),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            TextField(
-                              controller: _bioController,
-                              maxLength: 150,
-                              maxLines: 3,
-                              decoration: InputDecoration(
-                                counterText: '',
-                                filled: true,
-                                fillColor: const Color(0xFFEDEBED),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: BorderSide.none,
-                                ),
-                                contentPadding: const EdgeInsets.all(10),
-                              ),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF1A1C1E),
-                              ),
-                            ),
-                          ],
                         ),
-
-                        const SizedBox(height: 16),
-
-                        // DATE OF BIRTH
-                        _buildSectionLabel('Date of Birth'),
-                        const SizedBox(height: 6),
-                        InkWell(
-                          onTap: _selectBirthDate,
-                          borderRadius: BorderRadius.circular(10),
-                          child: Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 13,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEDEBED),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _birthDateController.text.isEmpty
-                                        ? 'Select date'
-                                        : _birthDateController.text,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: Color(0xFF1A1C1E),
-                                    ),
-                                  ),
-                                ),
-                                const Icon(
-                                  Icons.calendar_month_outlined,
-                                  size: 17,
-                                  color: Color(0xFF7D0418),
-                                ),
-                              ],
-                            ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Edit Profile',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: NexusText.title(p),
                           ),
+                        ),
+                        NexusButton(
+                          label: 'Save',
+                          trailingIcon: Icons.check_rounded,
+                          compact: true,
+                          loading: _isSaving,
+                          onPressed:
+                              _isLoading || isBusy ? null : _saveProfile,
                         ),
                       ],
                     ),
                   ),
-
-                  const SizedBox(height: 20),
-
-                  // ==================================================
-                  // ACCOUNT ACTIONS
-                  // ==================================================
-
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF9F0F1),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Account Actions',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Color(0xFFB42335),
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        InkWell(
-                          onTap: isBusy ? null : _onDeactivateAccount,
-                          borderRadius: BorderRadius.circular(10),
-                          child: Row(
+                ),
+                Expanded(
+                  child: _isLoading
+                      ? const Center(child: NexusLoader())
+                      : SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _isDeleting
-                                  ? const SizedBox(
-                                      width: 17,
-                                      height: 17,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Color(0xFFB42335),
-                                      ),
-                                    )
-                                  : const Icon(
-                                      Icons.delete_outline_rounded,
-                                      size: 17,
-                                      color: Color(0xFFB42335),
-                                    ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _isDeleting
-                                      ? 'Deactivating...'
-                                      : 'Deactivate Account',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFFB42335),
-                                    fontWeight: FontWeight.w500,
-                                  ),
+                              RiseIn(
+                                delay: const Duration(milliseconds: 60),
+                                child: _buildAvatarSection(p),
+                              ),
+                              const SizedBox(height: 22),
+                              RiseIn(
+                                delay: const Duration(milliseconds: 120),
+                                child: GlassSurface(
+                                  radius: 24,
+                                  padding: const EdgeInsets.all(18),
+                                  child: _buildProfileFields(),
                                 ),
+                              ),
+                              const SizedBox(height: 22),
+                              RiseIn(
+                                delay: const Duration(milliseconds: 180),
+                                child: _buildAccountActions(isBusy),
                               ),
                             ],
                           ),
                         ),
+                ),
+              ],
+            );
+          }),
+        ),
+      ),
+    );
+  }
 
-                        const SizedBox(height: 6),
+  // ============================================================
+  // PROFILE IMAGE (tap to change; ring as on the Profile page)
+  // ============================================================
 
-                        const Text(
-                          'This will deactivate your account. You can '
-                          'restore it by logging in again.',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: Color(0xFF838786),
-                          ),
-                        ),
-                      ],
+  Widget _buildAvatarSection(NexusPalette p) {
+    return Column(
+      children: [
+        Semantics(
+          button: true,
+          label: 'Change profile photo',
+          child: GestureDetector(
+            onTap: _onChangeAvatar,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                NexusAvatarRing(
+                  size: 108,
+                  ringWidth: 4,
+                  child: _buildAvatarContent(p),
+                ),
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: p.soft,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: p.ground, width: 3),
                     ),
+                    child: _isUploadingAvatar
+                        ? Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: p.primary,
+                            ),
+                          )
+                        : Icon(
+                            Icons.photo_camera_rounded,
+                            size: 16,
+                            color: p.softInk,
+                          ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          _isUploadingAvatar
+              ? 'Uploading photo...'
+              : 'Tap the photo to change it',
+          textAlign: TextAlign.center,
+          style: NexusText.small(p),
+        ),
+      ],
     );
   }
 
@@ -966,88 +761,120 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   // are fetched through AvatarService's redirecting client.
   // ============================================================
 
-  Widget _buildAvatarContent() {
+  Widget _buildAvatarContent(NexusPalette p) {
+    final placeholder = ColoredBox(
+      color: p.soft,
+      child: Center(
+        child: Icon(Icons.person_rounded, size: 48, color: p.softInk),
+      ),
+    );
+
     if (_avatarBytes != null) {
       return Image.memory(
         _avatarBytes!,
-        width: 92,
-        height: 92,
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) {
-          return const Icon(
-            Icons.person_outline_rounded,
-            size: 46,
-            color: Color(0xFF838786),
-          );
-        },
+        errorBuilder: (context, error, stackTrace) => placeholder,
       );
     }
 
     if (_isResolvingAvatar) {
-      return const Center(
-        child: SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(strokeWidth: 2),
+      return ColoredBox(
+        color: p.soft,
+        child: Center(
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: p.primary,
+            ),
+          ),
         ),
       );
     }
 
-    return const Icon(
-      Icons.person_outline_rounded,
-      size: 46,
-      color: Color(0xFF838786),
-    );
+    return placeholder;
   }
 
   // ============================================================
-  // SECTION LABEL
+  // PROFILE INFORMATION
   // ============================================================
 
-  Widget _buildSectionLabel(String text) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Text(
-        text,
-        style: const TextStyle(
-          fontSize: 11,
-          color: Color(0xFF7D0418),
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // TEXT FIELD
-  // ============================================================
-
-  Widget _buildTextField({
-    required String label,
-    required TextEditingController controller,
-  }) {
+  Widget _buildProfileFields() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSectionLabel(label),
-        const SizedBox(height: 6),
-        TextField(
-          controller: controller,
-          decoration: InputDecoration(
-            filled: true,
-            fillColor: const Color(0xFFEDEBED),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: 12,
-            ),
+        NexusField(
+          label: 'Display Name',
+          child: NexusInput(
+            controller: _displayNameController,
+            hintText: 'Your name',
+            icon: Icons.badge_outlined,
+            textInputAction: TextInputAction.next,
           ),
-          style: const TextStyle(
-            fontSize: 12,
-            color: Color(0xFF1A1C1E),
+        ),
+        const SizedBox(height: 16),
+        NexusField(
+          label: 'Username',
+          child: NexusInput(
+            controller: _usernameController,
+            hintText: 'username',
+            icon: Icons.alternate_email_rounded,
+            textInputAction: TextInputAction.next,
           ),
+        ),
+        const SizedBox(height: 16),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _bioController,
+          builder: (context, value, child) {
+            return NexusField(
+              label: 'Bio',
+              helper: '${value.text.length} / 150',
+              child: child!,
+            );
+          },
+          child: NexusArea(
+            controller: _bioController,
+            hintText: 'Tell people a little about yourself',
+            minLines: 3,
+            maxLines: 5,
+            maxLength: 150,
+          ),
+        ),
+        const SizedBox(height: 16),
+        NexusField(
+          label: 'Date of Birth',
+          child: NexusPickerField(
+            text: _birthDateController.text.isEmpty
+                ? 'Select date'
+                : _birthDateController.text,
+            placeholder: _birthDateController.text.isEmpty,
+            icon: Icons.calendar_month_outlined,
+            onTap: _selectBirthDate,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ============================================================
+  // ACCOUNT ACTIONS
+  // ============================================================
+
+  Widget _buildAccountActions(bool isBusy) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const NexusOverLabel('Account Actions'),
+        const SizedBox(height: 8),
+        NexusActionRow(
+          icon: Icons.delete_outline_rounded,
+          title: _isDeleting ? 'Deactivating...' : 'Deactivate Account',
+          subtitle: 'This will deactivate your account. You can '
+              'restore it by logging in again.',
+          danger: true,
+          loading: _isDeleting,
+          onTap: isBusy ? null : _onDeactivateAccount,
         ),
       ],
     );

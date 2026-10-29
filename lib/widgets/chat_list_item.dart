@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import 'chat_theme.dart';
+import 'conversation_avatar.dart';
 import 'nexus_ui/nexus_ui.dart';
 
 /// One conversation row on the Chats page (glass card from the design).
@@ -162,6 +163,11 @@ class _ChatAvatar extends StatelessWidget {
     final colors = nexusToneColors(tone, p);
 
     Widget face(double size) {
+      // A group never shows a member's photo (see conversation_avatar.dart).
+      if (chat.type == ChatType.group) {
+        return GroupConversationAvatar(conversationId: chat.id, size: size);
+      }
+
       Widget fallback() => Container(
             width: size,
             height: size,

@@ -85,6 +85,67 @@ void main() {
       await s.session.refresh();
       expect(s.calls(), 2);
     });
+
+    test('after a transient failure, refreshes within the cooldown do not '
+        'call the server', () async {
+      var now = DateTime(2026, 10, 27, 15);
+      var calls = 0;
+      var fail = true;
+      final session = AuthSession(
+        () async {
+          calls++;
+          if (fail) throw AuthTemporaryException('500');
+        },
+        const Duration(seconds: 30),
+        () => now,
+      );
+
+      expect(await session.refresh(), RefreshResult.temporaryFailure);
+      for (var i = 0; i < 10; i++) {
+        expect(await session.refresh(), RefreshResult.temporaryFailure);
+      }
+      expect(calls, 1, reason: 'a failing refresh endpoint must not be hammered');
+
+      // Once the cooldown has passed, the server is tried again.
+      now = now.add(const Duration(seconds: 31));
+      fail = false;
+      expect(await session.refresh(), RefreshResult.refreshed);
+      expect(calls, 2);
+
+      // A success clears the cooldown.
+      expect(await session.refresh(), RefreshResult.refreshed);
+      expect(calls, 3);
+    });
+
+    test('a 401 storm during the cooldown sends each request once, '
+        'with no refresh calls', () async {
+      var calls = 0;
+      final session = AuthSession(() async {
+        calls++;
+        throw AuthTemporaryException('500');
+      });
+      var sends = 0;
+      final client = AuthenticatedClient(
+        inner: MockClient((_) async {
+          sends++;
+          return http.Response('', 401);
+        }),
+        session: session,
+        tokenStorage: storage,
+        apiBaseUri: apiBase,
+      );
+
+      for (var i = 0; i < 20; i++) {
+        final response = await client.get(
+          apiBase.resolve('/api/v1/tasks/$i'),
+          headers: {'Authorization': 'Bearer old-token'},
+        );
+        expect(response.statusCode, 401);
+      }
+
+      expect(calls, 1);
+      expect(sends, 20);
+    });
   });
 
   group('AuthenticatedClient', () {

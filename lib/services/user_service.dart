@@ -8,6 +8,7 @@ import '../local_storage/daos/privacy_settings_dao.dart';
 import '../local_storage/daos/users_dao.dart';
 import '../local_storage/models/privacy_settings_row.dart';
 import '../local_storage/models/user_row.dart';
+import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'token_storage.dart';
 
@@ -92,7 +93,7 @@ class UserProfile {
         json['phone'],
       ),
 
-      profileImageId: _parseString(
+      profileImageId: normalizeAssetId(
         json['profile_image_id'],
       ),
 
@@ -157,7 +158,7 @@ class UserProfile {
       displayName: row.displayName ?? '',
       email: row.email ?? '',
       phone: row.phone ?? '',
-      profileImageId: row.profileImageId ?? '',
+      profileImageId: normalizeAssetId(row.profileImageId),
       bio: row.bio ?? '',
       bioStatus: row.bioStatus ?? '',
       accountBadge: int.tryParse(row.accountBadge ?? '0') ?? 0,

@@ -20,6 +20,8 @@ import '../services/notification_service.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../widgets/chat_theme.dart';
+import '../widgets/chat_search_navigation.dart';
+import '../widgets/conversation_avatar.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
 import '../widgets/conversation_search_bar.dart';
@@ -88,6 +90,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   bool _isSearchActive = false;
   String _searchText = '';
   int _currentMatchIndex = 0;
+
+  /// Bumped per search navigation; an older scroll-to-match stops early.
+  int _searchRevealSeq = 0;
 
   ChatReplyPreview? _replyingTo;
 
@@ -1625,42 +1630,51 @@ final assetId = attachment.assetId.trim();
   void _onSearchChanged(String value) {
     setState(() {
       _searchText = value;
-      _currentMatchIndex = 0;
+      // Start on the newest match, nearest the bottom where the user is.
+      _currentMatchIndex = initialSearchMatchIndex(_matchedMessages.length);
     });
 
     _ensureCurrentSearchMatchVisible();
   }
 
+  /// -1 = older match (up arrow), +1 = newer match (down arrow). No wrap.
   void _moveSearchResult(int delta) {
-    final matches = _matchedMessages;
+    final count = _matchedMessages.length;
+    if (count == 0) return;
 
-    if (matches.isEmpty) return;
+    // Matches can shrink (e.g. a deletion) while the index is unchanged.
+    final current = _currentMatchIndex.clamp(0, count - 1).toInt();
+    final next = stepSearchMatchIndex(current, delta, count);
 
-    setState(() {
-      _currentMatchIndex =
-          (_currentMatchIndex + delta + matches.length) % matches.length;
-    });
+    if (next == null) return;
+
+    setState(() => _currentMatchIndex = next);
 
     _ensureCurrentSearchMatchVisible();
   }
 
   void _ensureCurrentSearchMatchVisible() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final localId = _currentHighlightedLocalId;
+    final request = ++_searchRevealSeq;
 
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || request != _searchRevealSeq) return;
+
+      final localId = _currentHighlightedLocalId;
       if (localId == null) return;
 
-      final key = _messageKeys[localId];
-      final context = key?.currentContext;
+      final index = _messages.indexWhere((m) => m.localId == localId);
+      if (index == -1) return;
 
-      if (context == null) return;
-
-      Scrollable.ensureVisible(
-        context,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-        alignment: 0.35,
-      );
+      // The match may be far off-screen and not built yet.
+      unawaited(revealListItem(
+        controller: _scrollController,
+        index: index,
+        itemCount: _messages.length,
+        contextOf: (i) => i < _messages.length
+            ? _messageKeys[_messages[i].localId]?.currentContext
+            : null,
+        isCurrent: () => mounted && request == _searchRevealSeq,
+      ));
     });
   }
 
@@ -2977,8 +2991,19 @@ final assetId = attachment.assetId.trim();
                           focusNode: _searchFocusNode,
                           onChanged: _onSearchChanged,
                           onClose: _closeSearch,
-                          onPrevious: () => _moveSearchResult(-1),
-                          onNext: () => _moveSearchResult(1),
+                          // Disabled at either end: no wrap-around.
+                          onPrevious: canStepToOlderMatch(
+                            safeMatchIndex,
+                            matches.length,
+                          )
+                              ? () => _moveSearchResult(-1)
+                              : null,
+                          onNext: canStepToNewerMatch(
+                            safeMatchIndex,
+                            matches.length,
+                          )
+                              ? () => _moveSearchResult(1)
+                              : null,
                           matchCount: matches.length,
                           currentMatchIndex: safeMatchIndex,
                         )
@@ -3482,7 +3507,12 @@ final assetId = attachment.assetId.trim();
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
         child: Row(
           children: [
-            _HeaderAvatar(photo: _headerPhoto, name: name, id: _chat.id),
+            ConversationHeaderAvatar(
+              isGroup: isGroup,
+              photo: _headerPhoto,
+              name: name,
+              id: _chat.id,
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -3531,43 +3561,6 @@ final assetId = attachment.assetId.trim();
         ),
       ),
     );
-  }
-}
-
-class _HeaderAvatar extends StatelessWidget {
-  final Uint8List? photo;
-  final String name;
-  final String id;
-
-  const _HeaderAvatar({
-    required this.photo,
-    required this.name,
-    required this.id,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    const size = 40.0;
-    final fallback = NexusPersonAvatar(
-      initials: nexusInitials(name),
-      tone: nexusToneFor(id),
-      size: size,
-    );
-
-    if (photo != null && photo!.isNotEmpty) {
-      return NexusPersonAvatar(
-        initials: '',
-        tone: NexusTone.neutral,
-        size: size,
-        image: Image.memory(
-          photo!,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => fallback,
-        ),
-      );
-    }
-
-    return fallback;
   }
 }
 
