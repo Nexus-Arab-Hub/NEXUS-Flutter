@@ -740,17 +740,22 @@ class ChatService {
         const Duration(minutes: 30),
       );
 
-      if (cachedUser != null && !isStale) {
+      // A row written only from a user *summary* has no bio (null) yet a
+      // fresh fetched_at, so it must not stop the full profile fetch below;
+      // a full fetch always stores bio (possibly '').
+      if (cachedUser != null && !isStale && cachedUser.bio != null) {
         final username = cachedUser.username ?? member.username;
         final display = cachedUser.displayName ?? member.displayName;
         final email = cachedUser.email ?? member.email;
         final bio = cachedUser.bio ?? member.bio;
+        final phone = cachedUser.phone ?? member.phoneNumber;
 
         result.add(
           member.copyWith(
             username: username.isEmpty ? member.username : username,
             displayName: display.isEmpty ? member.displayName : display,
             email: email,
+            phoneNumber: phone,
             bio: bio,
           ),
         );
@@ -776,6 +781,7 @@ class ChatService {
                 username: cachedUser.username ?? member.username,
                 displayName: cachedUser.displayName ?? member.displayName,
                 email: cachedUser.email ?? member.email,
+                phoneNumber: cachedUser.phone ?? member.phoneNumber,
                 bio: cachedUser.bio ?? member.bio,
               ),
             );
@@ -803,12 +809,18 @@ class ChatService {
                 .toString()
                 .trim();
 
+        final phone =
+            (map['phone'] ?? map['phone_number'] ?? member.phoneNumber)
+                .toString()
+                .trim();
+
         await _usersDao.upsertUser(
           UserRow(
             id: member.userId.trim(),
             username: username,
             displayName: display,
             email: email,
+            phone: phone,
             bio: bio,
             fetchedAt: DateTime.now().toUtc().toIso8601String(),
           ),
@@ -819,6 +831,7 @@ class ChatService {
             username: username.isEmpty ? member.username : username,
             displayName: display.isEmpty ? member.displayName : display,
             email: email,
+            phoneNumber: phone,
             bio: bio,
           ),
         );
@@ -831,6 +844,7 @@ class ChatService {
               username: cachedUser.username ?? member.username,
               displayName: cachedUser.displayName ?? member.displayName,
               email: cachedUser.email ?? member.email,
+              phoneNumber: cachedUser.phone ?? member.phoneNumber,
               bio: cachedUser.bio ?? member.bio,
             ),
           );

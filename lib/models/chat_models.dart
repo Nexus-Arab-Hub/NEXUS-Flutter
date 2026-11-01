@@ -126,6 +126,64 @@ class ChatData {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Friendly previews for media messages ("🎤 Voice message · 0:05", "📷 Photo")
+// instead of the raw file name / asset id the message text carries.
+// ---------------------------------------------------------------------------
+
+const Set<String> _kPreviewImageExt = {
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'heif',
+};
+const Set<String> _kPreviewAudioExt = {
+  'm4a', 'aac', 'mp3', 'ogg', 'opus', 'wav', 'amr', 'flac',
+};
+const Set<String> _kPreviewVideoExt = {'mp4', 'mov', 'mkv', 'webm', '3gp'};
+
+final RegExp _kFileLikeName = RegExp(r'^\S+\.([A-Za-z0-9]{2,5})$');
+
+String _previewDuration(Duration d) {
+  final m = d.inMinutes;
+  final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+  return '$m:$s';
+}
+
+/// Returns a friendly label when [raw] (a message text / last-message
+/// preview) is really a media file name, otherwise null.
+///
+/// [forceVoice] marks a known voice message, [hasAttachment] a message that
+/// carries an asset (so an id-like text is not shown as-is).
+String? chatMediaPreviewLabel(
+  String? raw, {
+  Duration? duration,
+  bool forceVoice = false,
+  bool hasAttachment = false,
+}) {
+  final name = (raw ?? '').trim();
+  final match = _kFileLikeName.firstMatch(name);
+  final ext = match?.group(1)?.toLowerCase() ?? '';
+  final durationPart = duration != null && duration > Duration.zero
+      ? ' · ${_previewDuration(duration)}'
+      : '';
+
+  if (forceVoice ||
+      _kPreviewAudioExt.contains(ext) ||
+      name.toLowerCase().startsWith('voice_')) {
+    return '🎤 Voice message$durationPart';
+  }
+  if (_kPreviewImageExt.contains(ext)) return '📷 Photo';
+  if (_kPreviewVideoExt.contains(ext)) return '🎥 Video';
+
+  if (hasAttachment) {
+    if (match != null) return '📎 $name';
+    // An attachment whose text is an id-like token (no spaces), e.g. the
+    // asset id: don't show the raw string.
+    if (name.isEmpty || (!name.contains(' ') && name.length >= 12)) {
+      return '📎 Attachment';
+    }
+  }
+  return null;
+}
+
 class ChatConversation {
   final String id;
   final String name;
@@ -785,16 +843,23 @@ class ChatReplyPreview {
 
   String get previewText {
     final trimmedText = text?.trim();
+    final hasFile =
+        attachmentFileName != null && attachmentFileName!.trim().isNotEmpty;
+
+    final media = chatMediaPreviewLabel(
+      (trimmedText != null && trimmedText.isNotEmpty)
+          ? trimmedText
+          : attachmentFileName,
+      forceVoice: kind == ChatMessageKind.voice,
+      hasAttachment: hasFile || kind == ChatMessageKind.attachment,
+    );
+    if (media != null) return media;
 
     if (trimmedText != null && trimmedText.isNotEmpty) {
       return trimmedText;
     }
 
-    if (kind == ChatMessageKind.voice) {
-      return 'Voice message';
-    }
-
-    if (attachmentFileName != null && attachmentFileName!.trim().isNotEmpty) {
+    if (hasFile) {
       return attachmentFileName!;
     }
 
@@ -961,16 +1026,22 @@ class ChatMessage {
 
     final trimmedText = text?.trim();
 
+    final media = chatMediaPreviewLabel(
+      (trimmedText != null && trimmedText.isNotEmpty)
+          ? trimmedText
+          : attachment?.fileName,
+      duration: attachment?.duration,
+      forceVoice: kind == ChatMessageKind.voice || (attachment?.isVoice ?? false),
+      hasAttachment: attachment != null,
+    );
+    if (media != null) return media;
+
     if (trimmedText != null && trimmedText.isNotEmpty) {
       return trimmedText;
     }
 
-    if (kind == ChatMessageKind.voice) {
-      return 'Voice message';
-    }
-
     if (attachment != null) {
-      return attachment!.fileName;
+      return '📎 Attachment';
     }
 
     return 'Message';

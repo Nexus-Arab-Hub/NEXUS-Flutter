@@ -59,21 +59,7 @@ class _MainLayoutState extends State<MainLayout> {
         NotificationService.pendingLaunchConversationId = null;
         NotificationService.navigateToConversation(pending);
       }
-      unawaited(_requestNotificationPermission());
     });
-  }
-
-  /// Android 13+ silently drops every notification until the user grants
-  /// POST_NOTIFICATIONS, and nothing else asks for it. The system shows the
-  /// prompt only while the permission is undecided, so this is a no-op once
-  /// the user has answered (or on Android 12 and older).
-  Future<void> _requestNotificationPermission() async {
-    try {
-      final granted = await NotificationService.instance.requestPermissions();
-      debugPrint('NOTIFICATION_SERVICE: permission granted=$granted');
-    } catch (e) {
-      debugPrint('NOTIFICATION_SERVICE: permission request failed: $e');
-    }
   }
 
   @override
