@@ -1,4 +1,114 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+
+import '../models/chat_models.dart';
+
+/// In-chat search results and the active match, WhatsApp style.
+///
+/// Matches are cached per (query, message list) and recomputed only when
+/// either changes; the chat replaces its message list on every update, so
+/// list identity is the change signal. The active match is tracked by
+/// message id, so it survives re-sorting, older messages being inserted and
+/// new matches arriving. If it disappears (deleted), the match now at its
+/// old position takes over.
+class ChatSearchState {
+  String _query = '';
+  List<ChatMessage>? _source;
+  List<ChatMessage> _matches = const [];
+  String? _activeLocalId;
+  int _activeIndex = -1;
+
+  /// The query the results are for (trimmed).
+  String get query => _query;
+
+  bool get hasQuery => _query.isNotEmpty;
+
+  /// Starts a new search: selects the newest match, or none.
+  void setQuery(String query, List<ChatMessage> messages) {
+    _query = query.trim();
+    _recompute(messages);
+    _select(initialSearchMatchIndex(_matches.length));
+  }
+
+  /// Clears the query and results.
+  void clear() {
+    _query = '';
+    _source = null;
+    _matches = const [];
+    _select(-1);
+  }
+
+  /// Matches for [messages] (oldest first), recomputed only if they changed.
+  List<ChatMessage> matchesFor(List<ChatMessage> messages) {
+    if (!identical(messages, _source)) {
+      _recompute(messages);
+      _reattachActive();
+    }
+    return _matches;
+  }
+
+  /// Index of the active match in [matchesFor], or -1.
+  int activeIndexFor(List<ChatMessage> messages) {
+    matchesFor(messages);
+    return _activeIndex;
+  }
+
+  /// The active match's message id, or null.
+  String? activeLocalIdFor(List<ChatMessage> messages) {
+    matchesFor(messages);
+    return _activeLocalId;
+  }
+
+  bool canStepOlder(List<ChatMessage> messages) =>
+      canStepToOlderMatch(activeIndexFor(messages), _matches.length);
+
+  bool canStepNewer(List<ChatMessage> messages) =>
+      canStepToNewerMatch(activeIndexFor(messages), _matches.length);
+
+  /// Moves to the older (-1) or newer (+1) match; false at either end.
+  bool step(int delta, List<ChatMessage> messages) {
+    final next = stepSearchMatchIndex(
+      activeIndexFor(messages),
+      delta,
+      _matches.length,
+    );
+    if (next == null) return false;
+    _select(next);
+    return true;
+  }
+
+  void _recompute(List<ChatMessage> messages) {
+    _source = messages;
+    _matches = _query.isEmpty
+        ? const []
+        : [for (final m in messages) if (m.matchesQuery(_query)) m];
+  }
+
+  void _reattachActive() {
+    final id = _activeLocalId;
+    if (id == null || _matches.isEmpty) {
+      _select(_matches.isEmpty ? -1 : initialSearchMatchIndex(_matches.length));
+      return;
+    }
+    final found = _matches.indexWhere((m) => m.localId == id);
+    if (found != -1) {
+      _activeIndex = found;
+      return;
+    }
+    // The active message is gone: take the match now at its old position.
+    _select(_activeIndex.clamp(0, _matches.length - 1).toInt());
+  }
+
+  void _select(int index) {
+    if (index < 0 || index >= _matches.length) {
+      _activeIndex = -1;
+      _activeLocalId = null;
+    } else {
+      _activeIndex = index;
+      _activeLocalId = _matches[index].localId;
+    }
+  }
+}
 
 // In-chat search navigation, WhatsApp style. Matches are in chat order
 // (index 0 = oldest, at the top), so:
@@ -73,15 +183,30 @@ Future<bool> revealListItem({
       }
     }
 
+    // Aim from the real position and average height of the built items, so
+    // each jump corrects the previous estimate instead of crawling.
+    final firstTop = first == null ? null : _scrollOffsetOf(contextOf(first));
+    final lastTop = last == null ? null : _scrollOffsetOf(contextOf(last));
+    final lastHeight = last == null ? null : _heightOf(contextOf(last));
+
     double offset;
-    if (step == 0 || first == null || last == null) {
+    if (first == null ||
+        last == null ||
+        firstTop == null ||
+        lastTop == null ||
+        lastHeight == null) {
       final averageExtent =
           (position.maxScrollExtent + viewport) / itemCount;
       offset = index * averageExtent - viewport * alignment;
-    } else if (index < first) {
-      offset = position.pixels - viewport * 0.9;
-    } else if (index > last) {
-      offset = position.pixels + viewport * 0.9;
+    } else if (index < first || index > last) {
+      final builtCount = last - first + 1;
+      final averageExtent = builtCount > 1
+          ? (lastTop + lastHeight - firstTop) / builtCount
+          : lastHeight;
+      final estimatedTop = index < first
+          ? firstTop - (first - index) * averageExtent
+          : lastTop + (index - last) * averageExtent;
+      offset = estimatedTop - viewport * alignment;
     } else {
       // Inside the built range but without a context: let a frame pass.
       offset = position.pixels;
@@ -96,4 +221,18 @@ Future<bool> revealListItem({
     if (stuck && contextOf(index) == null) return false;
   }
   return false;
+}
+
+/// Scroll offset at which the item for [context] starts, or null.
+double? _scrollOffsetOf(BuildContext? context) {
+  final box = context?.findRenderObject();
+  if (box == null || !box.attached) return null;
+  final viewport = RenderAbstractViewport.maybeOf(box);
+  if (viewport == null) return null;
+  return viewport.getOffsetToReveal(box, 0).offset;
+}
+
+double? _heightOf(BuildContext? context) {
+  final box = context?.findRenderObject();
+  return box is RenderBox && box.hasSize ? box.size.height : null;
 }

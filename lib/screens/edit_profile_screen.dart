@@ -6,6 +6,7 @@ import 'package:mime/mime.dart';
 
 import '../services/auth_service.dart';
 import '../services/avatar_service.dart';
+import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'delete_account_otp_screen.dart';
@@ -299,7 +300,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       //    uploaded but orphaned.
       // --------------------------------------------------------
 
-      await _userService.updateCurrentUser(profileImageId: assetId);
+      final me = await _userService.updateCurrentUser(profileImageId: assetId);
+
+      // Every avatar in the app shows the new photo now, with no download.
+      await UserAvatarCache.instance.updateUserPhoto(me.id, assetId, bytes);
 
       if (!mounted) return;
 

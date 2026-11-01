@@ -3675,6 +3675,49 @@ class ChatService {
           }
         }
 
+        // messages_delivered: [{user_id, last_synced_seq_id}] — the highest
+        // seq each member's device has received (backend PR #94). Recovers
+        // double ticks missed while this device was offline. Our own entry
+        // is skipped: receipts only count OTHER members.
+        final delivers = payload['messages_delivered'] ??
+            payload['messagesDelivered'] ??
+            batch['messages_delivered'] ??
+            batch['messagesDelivered'];
+
+        final messagesDelivered = <({String userId, int lastSyncedSeqId})>[];
+
+        if (delivers is List) {
+          for (final item in delivers.whereType<Map>()) {
+            final uid = (item['user_id'] ?? item['userId'] ?? '')
+                .toString()
+                .trim();
+            final seq = parseSeqId(
+              item['last_synced_seq_id'] ?? item['lastSyncedSeqId'],
+            );
+            if (uid.isNotEmpty &&
+                uid != currentUserId &&
+                seq != null &&
+                seq > 0) {
+              messagesDelivered.add((userId: uid, lastSyncedSeqId: seq));
+            }
+          }
+        }
+
+        // Same forward-only per-member cursor a live MESSAGE_DELIVERED frame
+        // advances, so a later SEND_ACK is boosted consistently.
+        if (messagesDelivered.isNotEmpty) {
+          final cursors = _deliveredCursorByMember.putIfAbsent(
+            conversationId,
+            () => <String, int>{},
+          );
+          for (final delivered in messagesDelivered) {
+            cursors[delivered.userId] = math.max(
+              cursors[delivered.userId] ?? 0,
+              delivered.lastSyncedSeqId,
+            );
+          }
+        }
+
         var maxSeq = cursor;
 
         for (final message in pageItems) {
@@ -3685,7 +3728,8 @@ class ChatService {
         if (ownRows.isNotEmpty ||
             incomingRows.isNotEmpty ||
             deletedIds.isNotEmpty ||
-            messagesReads.isNotEmpty) {
+            messagesReads.isNotEmpty ||
+            messagesDelivered.isNotEmpty) {
           anyRowsMutated = true;
         }
 
@@ -3699,6 +3743,7 @@ class ChatService {
           incomingMessages: incomingRows,
           deletedSeqIds: deletedIds,
           messagesReads: messagesReads,
+          messagesDelivered: messagesDelivered,
           newCursorSeqId: maxSeq > cursor ? maxSeq : null,
           deliveredWatermark: await getDeliveredWatermark(conversationId),
           readWatermark: await getReadWatermark(conversationId),

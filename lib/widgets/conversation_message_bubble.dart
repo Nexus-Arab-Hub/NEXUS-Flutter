@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
+import '../models/text_match.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'nexus_ui/nexus_ui.dart';
@@ -12,6 +13,10 @@ class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
   final bool isHighlighted;
   final String searchQuery;
+
+  /// The in-chat search's current result: its matches get a stronger
+  /// colour than the other results' so it stands out.
+  final bool isActiveSearchMatch;
 
   /// Legacy double-tap hook. Reply no longer uses it (swipe-to-reply via
   /// [onReply] replaced it); kept optional for existing callers.
@@ -62,6 +67,7 @@ class ConversationMessageBubble extends StatelessWidget {
     required this.message,
     required this.isHighlighted,
     required this.searchQuery,
+    this.isActiveSearchMatch = false,
     this.onDoubleTap,
     this.onReply,
     required this.onRetry,
@@ -639,6 +645,7 @@ class ConversationMessageBubble extends StatelessWidget {
           _HighlightedMessageText(
             text: text,
             searchQuery: searchQuery,
+            isActiveMatch: isActiveSearchMatch,
             style: TextStyle(
               color: message.isMe ? Colors.white : NexusScope.of(context).ink,
               fontSize: 14,
@@ -1108,12 +1115,14 @@ class _BubbleReplyPreview extends StatelessWidget {
 class _HighlightedMessageText extends StatefulWidget {
   final String text;
   final String searchQuery;
+  final bool isActiveMatch;
   final TextStyle style;
 
   const _HighlightedMessageText({
     required this.text,
     required this.searchQuery,
     required this.style,
+    this.isActiveMatch = false,
   });
 
   @override
@@ -1126,6 +1135,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
 
   String? _builtForText;
   String? _builtForQuery;
+  bool? _builtForActive;
   List<InlineSpan>? _cachedSpans;
 
   @override
@@ -1139,7 +1149,8 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   List<InlineSpan> _spans() {
     if (_cachedSpans != null &&
         _builtForText == widget.text &&
-        _builtForQuery == widget.searchQuery) {
+        _builtForQuery == widget.searchQuery &&
+        _builtForActive == widget.isActiveMatch) {
       return _cachedSpans!;
     }
 
@@ -1151,6 +1162,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
     final spans = _buildMessageSpans(
       text: widget.text,
       searchQuery: widget.searchQuery,
+      isActiveMatch: widget.isActiveMatch,
       baseStyle: widget.style,
       onTapUrl: _launchUrl,
       recognizers: _recognizers,
@@ -1158,6 +1170,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
 
     _builtForText = widget.text;
     _builtForQuery = widget.searchQuery;
+    _builtForActive = widget.isActiveMatch;
     _cachedSpans = spans;
 
     return spans;
@@ -2070,11 +2083,17 @@ List<InlineSpan> _buildMessageSpans({
   required TextStyle baseStyle,
   required void Function(String url) onTapUrl,
   required List<TapGestureRecognizer> recognizers,
+  bool isActiveMatch = false,
 }) {
+  // Matches are found once over the whole message (the same rule as the
+  // search count), then applied to every segment, links included — so what
+  // is highlighted is exactly what was counted, even across a link.
+  final matches = findSearchMatches(text, searchQuery);
+  final highlight = _searchHighlightStyle(isActiveMatch);
   final urlMatches = _findUrlMatches(text);
 
   if (urlMatches.isEmpty) {
-    return _buildSearchHighlightSpans(text, searchQuery, baseStyle);
+    return _highlightedRange(text, 0, text.length, matches, baseStyle, highlight);
   }
 
   final spans = <InlineSpan>[];
@@ -2083,10 +2102,13 @@ List<InlineSpan> _buildMessageSpans({
   for (final match in urlMatches) {
     if (match.start > cursor) {
       spans.addAll(
-        _buildSearchHighlightSpans(
-          text.substring(cursor, match.start),
-          searchQuery,
+        _highlightedRange(
+          text,
+          cursor,
+          match.start,
+          matches,
           baseStyle,
+          highlight,
         ),
       );
     }
@@ -2095,19 +2117,22 @@ List<InlineSpan> _buildMessageSpans({
       ..onTap = () => onTapUrl(match.launchUrl);
     recognizers.add(recognizer);
 
-    spans.add(
-      TextSpan(
-        text: match.url,
-        style: baseStyle.copyWith(
-          color: baseStyle.color == Colors.white
-              ? Colors.white
-              : kChatAccentColor,
-          decoration: TextDecoration.underline,
-          decorationColor: baseStyle.color == Colors.white
-              ? Colors.white
-              : kChatAccentColor,
-          fontWeight: FontWeight.w600,
-        ),
+    final linkStyle = baseStyle.copyWith(
+      color: baseStyle.color == Colors.white ? Colors.white : kChatAccentColor,
+      decoration: TextDecoration.underline,
+      decorationColor:
+          baseStyle.color == Colors.white ? Colors.white : kChatAccentColor,
+      fontWeight: FontWeight.w600,
+    );
+
+    spans.addAll(
+      _highlightedRange(
+        text,
+        match.start,
+        match.end,
+        matches,
+        linkStyle,
+        highlight,
         recognizer: recognizer,
       ),
     );
@@ -2117,61 +2142,72 @@ List<InlineSpan> _buildMessageSpans({
 
   if (cursor < text.length) {
     spans.addAll(
-      _buildSearchHighlightSpans(text.substring(cursor), searchQuery, baseStyle),
+      _highlightedRange(
+        text,
+        cursor,
+        text.length,
+        matches,
+        baseStyle,
+        highlight,
+      ),
     );
   }
 
   return spans;
 }
 
-/// The original search-highlight algorithm, unchanged, scoped to run over
-/// one plain-text segment (a segment is either the whole message, when it
-/// has no URLs, or the text between/around URL matches).
-List<InlineSpan> _buildSearchHighlightSpans(
-  String segment,
-  String searchQuery,
-  TextStyle baseStyle,
-) {
-  final query = searchQuery.trim();
-
-  if (query.isEmpty) {
-    return [TextSpan(text: segment)];
-  }
-
-  final lowerSegment = segment.toLowerCase();
-  final lowerQuery = query.toLowerCase();
-
-  if (!lowerSegment.contains(lowerQuery)) {
-    return [TextSpan(text: segment)];
-  }
-
-  final spans = <InlineSpan>[];
-  var start = 0;
-
-  while (true) {
-    final index = lowerSegment.indexOf(lowerQuery, start);
-
-    if (index < 0) {
-      spans.add(TextSpan(text: segment.substring(start)));
-      break;
-    }
-
-    if (index > start) {
-      spans.add(TextSpan(text: segment.substring(start, index)));
-    }
-
-    spans.add(
-      TextSpan(
-        text: segment.substring(index, index + query.length),
-        style: baseStyle.copyWith(
-          backgroundColor: const Color(0xFFFFE08A),
-          color: const Color(0xFF111315),
-          fontWeight: FontWeight.w800,
-        ),
-      ),
+/// Search-match colours: light yellow for every result, a stronger amber for
+/// the current one (the result the ↑/↓ arrows are on).
+TextStyle _searchHighlightStyle(bool isActiveMatch) => TextStyle(
+      backgroundColor:
+          isActiveMatch ? const Color(0xFFFFB020) : const Color(0xFFFFE08A),
+      color: const Color(0xFF111315),
+      fontWeight: FontWeight.w800,
     );
 
-    start = index + query.length;
+/// Spans for text[from, to): parts inside [matches] get [highlight] merged
+/// over [style]. Offsets are the full message's, so a match that crosses a
+/// segment boundary is still highlighted on both sides.
+List<InlineSpan> _highlightedRange(
+  String text,
+  int from,
+  int to,
+  List<({int start, int end})> matches,
+  TextStyle style,
+  TextStyle highlight, {
+  TapGestureRecognizer? recognizer,
+}) {
+  final spans = <InlineSpan>[];
+  var cursor = from;
+
+  for (final match in matches) {
+    if (match.end <= from) continue;
+    if (match.start >= to) break;
+
+    final start = match.start < from ? from : match.start;
+    final end = match.end > to ? to : match.end;
+
+    if (start > cursor) {
+      spans.add(TextSpan(
+        text: text.substring(cursor, start),
+        style: recognizer == null ? null : style,
+        recognizer: recognizer,
+      ));
+    }
+    spans.add(TextSpan(
+      text: text.substring(start, end),
+      style: style.merge(highlight),
+      recognizer: recognizer,
+    ));
+    cursor = end;
+  }
+
+  if (cursor < to) {
+    spans.add(TextSpan(
+      text: text.substring(cursor, to),
+      style: recognizer == null ? null : style,
+      recognizer: recognizer,
+    ));
   }
 
   return spans;

@@ -18,6 +18,7 @@ import 'app_data_events.dart';
 import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'token_storage.dart';
+import 'user_avatar_cache.dart';
 
 class WorkspaceServiceException implements Exception {
   final String message;
@@ -2433,46 +2434,42 @@ class WorkspaceService {
     return info?.url;
   }
 
-  /// Photo bytes for any user: GET /users/{id} → profile_image_id →
-  /// GET /users/avatar/url/{asset_id} → MinIO bytes.
-  /// Returns null when they have no photo (caller shows the default image).
-  Future<Uint8List?> fetchUserAvatarBytes(String userId) async {
-    if (userId.trim().isEmpty) return null;
-    try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .get(
-            Uri.parse('$baseUrl/api/v1/users/${userId.trim()}'),
-            headers: headers,
-          )
-          .timeout(const Duration(seconds: 15));
+  /// Photo bytes for any user, or null when they have no photo (the caller
+  /// shows the default image). Served by the shared [UserAvatarCache]:
+  /// memory and disk first, one network fetch per photo, shared by
+  /// concurrent callers.
+  Future<Uint8List?> fetchUserAvatarBytes(String userId) =>
+      UserAvatarCache.instance.photoFor(userId);
 
-      _debugResponse('GET USER AVATAR $userId', response);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return null;
-      }
+  /// The user's current profile photo id ('' when they have none), from
+  /// GET /users/{id}. Throws when the server can't be reached or refuses, so
+  /// callers can fall back to a cached id instead of assuming "no photo".
+  Future<String> fetchProfileImageId(String userId) async {
+    final headers = await _authHeaders();
+    final response = await _client
+        .get(
+          Uri.parse('$baseUrl/api/v1/users/${userId.trim()}'),
+          headers: headers,
+        )
+        .timeout(const Duration(seconds: 15));
 
-      final decoded = _decodeMap(response);
-      final nested = decoded['user'];
-      final map = nested is Map
-          ? Map<String, dynamic>.from(nested)
-          : decoded;
-
-      final assetId = normalizeAssetId(
-        map['profile_image_id'] ??
-            map['profileImageId'] ??
-            map['avatar_id'] ??
-            map['avatarId'],
+    _debugResponse('GET USER AVATAR $userId', response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw WorkspaceServiceException(
+        'Could not load the profile (${response.statusCode}).',
       );
-      if (assetId.isEmpty) return null;
-
-      final url = await getAvatarDownloadUrl(assetId);
-      if (url == null || url.isEmpty) return null;
-      return await fetchPresignedBytes(url);
-    } catch (e) {
-      debugPrint('FETCH USER AVATAR ERROR: $e');
-      return null;
     }
+
+    final decoded = _decodeMap(response);
+    final nested = decoded['user'];
+    final map = nested is Map ? Map<String, dynamic>.from(nested) : decoded;
+
+    return normalizeAssetId(
+      map['profile_image_id'] ??
+          map['profileImageId'] ??
+          map['avatar_id'] ??
+          map['avatarId'],
+    );
   }
 
   Future<String?> getWorkspaceAssetDownloadUrl({

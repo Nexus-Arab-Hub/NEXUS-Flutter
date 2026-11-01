@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../local_storage/models/conversation_member_row.dart';
 import '../local_storage/models/conversation_row.dart';
 import '../local_storage/models/message_row.dart';
+import 'text_match.dart';
 
 enum ChatType { direct, group }
 
@@ -990,25 +991,14 @@ class ChatMessage {
     return clientLabel ?? shortLocalId;
   }
 
+  /// In-chat search: the message's own text only (like WhatsApp). Sender
+  /// names, ids, file names, replied-to text and placeholders such as
+  /// "Voice message" are not searched, and deleted messages never match.
   bool matchesQuery(String query) {
-    final normalized = query.trim().toLowerCase();
-
-    if (normalized.isEmpty) return false;
-
-    final searchableValues = <String>[
-      previewText,
-      senderName,
-      senderUsername,
-      senderId,
-      timelineIdLabel,
-      attachment?.fileName ?? '',
-      attachment?.assetId ?? '',
-      replyTo?.previewText ?? '',
-    ];
-
-    return searchableValues.any(
-      (value) => value.toLowerCase().contains(normalized),
-    );
+    if (isDeleted || kind == ChatMessageKind.deleted) return false;
+    final body = text;
+    if (body == null || body.isEmpty) return false;
+    return containsSearchMatch(body, query);
   }
 
   ChatMessage copyWith({

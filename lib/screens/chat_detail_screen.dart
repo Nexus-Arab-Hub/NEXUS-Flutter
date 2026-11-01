@@ -17,6 +17,7 @@ import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/notification_service.dart';
+import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../widgets/chat_theme.dart';
@@ -31,9 +32,13 @@ import 'conversation_management.dart';
 class ChatDetailScreen extends StatefulWidget {
   final ChatConversation chat;
 
+  /// Chat service to use; defaults to [ChatService.shared] (tests pass one).
+  final ChatService? service;
+
   const ChatDetailScreen({
     super.key,
     required this.chat,
+    this.service,
   });
 
   @override
@@ -42,7 +47,7 @@ class ChatDetailScreen extends StatefulWidget {
 
 class _ChatDetailScreenState extends State<ChatDetailScreen>
     with WidgetsBindingObserver {
-  final ChatService _service = ChatService.shared;
+  late final ChatService _service = widget.service ?? ChatService.shared;
 
   final TextEditingController _messageController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
@@ -58,6 +63,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   StreamSubscription<void>? _playerCompleteSubscription;
   StreamSubscription<Map<String, dynamic>>? _frameSubscription;
+
+  /// Someone's profile photo changed (or was removed): refresh their avatar.
+  StreamSubscription<String>? _avatarChangeSubscription;
   Timer? _recordingTimer;
   Timer? _replyJumpHighlightTimer;
   Timer? _retryEligibilityTimer;
@@ -88,8 +96,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   String? _errorMessage;
 
   bool _isSearchActive = false;
-  String _searchText = '';
-  int _currentMatchIndex = 0;
+  /// Results and the current result (tracked by message id).
+  final ChatSearchState _search = ChatSearchState();
+
+  /// Typing updates the field at once; the search itself runs after this
+  /// pause, so fast typing never recomputes or scrolls per keystroke.
+  static const Duration _searchDebounceDelay = Duration(milliseconds: 200);
+  Timer? _searchDebounce;
 
   /// Bumped per search navigation; an older scroll-to-match stops early.
   int _searchRevealSeq = 0;
@@ -145,6 +158,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     unawaited(_configureAudioPlayback());
 
     PrivacySettingsStore.notifier.addListener(_onPrivacyChanged);
+
+    _avatarChangeSubscription =
+        UserAvatarCache.instance.changes.listen(_onAvatarChanged);
 
     _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((_) {
       _voicePositionNotifier.value = Duration.zero;
@@ -223,9 +239,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _scrollController.removeListener(_onScroll);
     _stickyTimer?.cancel();
     _scrollController.dispose();
+    _avatarChangeSubscription?.cancel();
 
     _recordingTimer?.cancel();
     _replyJumpHighlightTimer?.cancel();
+    _searchDebounce?.cancel();
     _playerCompleteSubscription?.cancel();
     _playerPositionSubscription?.cancel();
     _voicePositionNotifier.dispose();
@@ -271,19 +289,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     });
 
     try {
-      await PrivacySettingsStore.ensureLoaded();
+      // Local-first: nothing below may wait on the network before the
+      // messages stored in SQLite are on screen.
+      //
+      // Privacy settings come from SQLite at once and refresh from the
+      // server in the background (the screen listens for the change). Read
+      // receipts wait for them further down, before acking.
+      final privacyReady = PrivacySettingsStore.ensureLoaded();
 
+      // Decoded from the stored token; no network.
       _currentUserId = await _service.getCurrentUserId() ?? '';
-
-      if (_currentUserId.isNotEmpty) {
-        final info = await _service.getUserPublicInfo(_currentUserId);
-        _currentDisplayName = info.name ?? '';
-
-        final myPhoto = await _service.fetchUserAvatarBytes(_currentUserId);
-        if (myPhoto != null && myPhoto.isNotEmpty) {
-          _senderPhotos[_currentUserId] = myPhoto;
-        }
-      }
 
       try {
         _locallyDeletedSeqIds =
@@ -311,8 +326,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         _preloadInlineImages(hydratedCached, allowDownload: false);
         _preloadVoiceAttachments(hydratedCached, allowDownload: false);
         _rescheduleRetryTimer();
-        _scrollToBottom();
+        _scrollToBottomUnlessSearching();
       }
+
+      // My own name and photo, after the messages are already showing.
+      unawaited(_loadCurrentUserProfile());
 
       try {
         _chat = await _service.getConversation(widget.chat.id);
@@ -342,9 +360,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _loadSenderPhotos(hydratedMessages);
       _preloadInlineImages(hydratedMessages, allowDownload: true);
       _preloadVoiceAttachments(hydratedMessages, allowDownload: true);
+      // Whether to send read receipts depends on the user's setting.
+      await privacyReady;
+      if (!mounted) return;
       _ackLatestRead();
       _rescheduleRetryTimer();
-      _scrollToBottom();
+      _scrollToBottomUnlessSearching();
     } catch (e) {
       if (!mounted) return;
 
@@ -463,6 +484,47 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   /// Direct: other person's photo via Users GET + avatar download URL.
   /// Group: no single partner photo. Fallback is default icon.
+  /// My display name (used on messages I send) and my photo. Runs in the
+  /// background; until it finishes my own messages show without them.
+  Future<void> _loadCurrentUserProfile() async {
+    final userId = _currentUserId;
+    if (userId.isEmpty) return;
+
+    try {
+      final info = await _service.getUserPublicInfo(userId);
+      if (!mounted || _currentUserId != userId) return;
+      _currentDisplayName = info.name ?? '';
+    } catch (e) {
+      debugPrint('CHAT_DIAG: own profile name unavailable: $e');
+    }
+
+    final photo = await _service.fetchUserAvatarBytes(userId);
+    if (!mounted || photo == null || photo.isEmpty) return;
+    setState(() => _senderPhotos[userId] = photo);
+  }
+
+  Future<void> _onAvatarChanged(String userId) async {
+    if (!mounted) return;
+    final shownAsSender = _senderPhotos.containsKey(userId);
+    final isHeaderPeer = _chat.type == ChatType.direct &&
+        _chat.members.any((m) => m.userId == userId && userId != _currentUserId);
+    if (!shownAsSender && !isHeaderPeer) return;
+
+    final photo = await _service.fetchUserAvatarBytes(userId);
+    if (!mounted) return;
+    setState(() {
+      // A removed photo falls back to the default avatar.
+      if (photo == null || photo.isEmpty) {
+        _senderPhotos.remove(userId);
+      } else {
+        _senderPhotos[userId] = photo;
+      }
+      if (isHeaderPeer) {
+        _headerPhoto = (photo == null || photo.isEmpty) ? null : photo;
+      }
+    });
+  }
+
   Future<void> _loadHeaderPhoto() async {
     String? userId;
 
@@ -1268,7 +1330,7 @@ final assetId = attachment.assetId.trim();
         _messages = _prepareMessages([..._messages, incoming]);
       });
 
-      _scrollToBottom();
+      _scrollToBottomUnlessSearching();
       _resolveSenderName(incoming);
       _loadSenderPhotos([incoming]);
       _preloadInlineImages([incoming], allowDownload: true);
@@ -1540,27 +1602,11 @@ final assetId = attachment.assetId.trim();
     }
   }
 
-  List<ChatMessage> get _matchedMessages {
-    final query = _searchText.trim();
+  /// Cached: recomputed only when the query or the message list changes.
+  List<ChatMessage> get _matchedMessages => _search.matchesFor(_messages);
 
-    if (query.isEmpty) {
-      return const [];
-    }
-
-    return _messages.where((message) => message.matchesQuery(query)).toList();
-  }
-
-  String? get _currentHighlightedLocalId {
-    final matches = _matchedMessages;
-
-    if (_searchText.trim().isEmpty || matches.isEmpty) {
-      return null;
-    }
-
-    final safeIndex = _currentMatchIndex.clamp(0, matches.length - 1).toInt();
-
-    return matches[safeIndex].localId;
-  }
+  String? get _currentHighlightedLocalId =>
+      _search.activeLocalIdFor(_messages);
 
   int get _pendingOfflineCount {
     final now = DateTime.now();
@@ -1605,6 +1651,14 @@ final assetId = attachment.assetId.trim();
     });
   }
 
+  /// Automatic jumps to the newest message (load, incoming message) must not
+  /// pull the user away from a search result they are looking at. The user's
+  /// own sends still scroll down.
+  void _scrollToBottomUnlessSearching() {
+    if (_isSearchActive && _search.hasQuery) return;
+    _scrollToBottom();
+  }
+
   void _openSearch() {
     setState(() => _isSearchActive = true);
 
@@ -1616,10 +1670,11 @@ final assetId = attachment.assetId.trim();
   }
 
   void _closeSearch() {
+    _searchDebounce?.cancel();
+    _searchRevealSeq++; // stop any scroll still heading to a result
     setState(() {
       _isSearchActive = false;
-      _searchText = '';
-      _currentMatchIndex = 0;
+      _search.clear();
       _searchController.clear();
     });
 
@@ -1628,28 +1683,33 @@ final assetId = attachment.assetId.trim();
   }
 
   void _onSearchChanged(String value) {
-    setState(() {
-      _searchText = value;
-      // Start on the newest match, nearest the bottom where the user is.
-      _currentMatchIndex = initialSearchMatchIndex(_matchedMessages.length);
-    });
+    _searchDebounce?.cancel();
 
+    if (value.trim().isEmpty) {
+      // Clearing is instant: drop results and any pending navigation.
+      _searchRevealSeq++;
+      if (_search.hasQuery) setState(_search.clear);
+      return;
+    }
+
+    _searchDebounce = Timer(_searchDebounceDelay, () => _runSearch(value));
+  }
+
+  /// Applies [value] once typing pauses: selects the newest match and
+  /// scrolls to it.
+  void _runSearch(String value) {
+    if (!mounted || !_isSearchActive) return;
+    if (value.trim() == _search.query) return; // nothing changed
+
+    setState(() => _search.setQuery(value, _messages));
     _ensureCurrentSearchMatchVisible();
   }
 
   /// -1 = older match (up arrow), +1 = newer match (down arrow). No wrap.
   void _moveSearchResult(int delta) {
-    final count = _matchedMessages.length;
-    if (count == 0) return;
+    if (!_search.step(delta, _messages)) return;
 
-    // Matches can shrink (e.g. a deletion) while the index is unchanged.
-    final current = _currentMatchIndex.clamp(0, count - 1).toInt();
-    final next = stepSearchMatchIndex(current, delta, count);
-
-    if (next == null) return;
-
-    setState(() => _currentMatchIndex = next);
-
+    setState(() {});
     _ensureCurrentSearchMatchVisible();
   }
 
@@ -2968,10 +3028,8 @@ final assetId = attachment.assetId.trim();
   @override
   Widget build(BuildContext context) {
     final matches = _matchedMessages;
-
-    final safeMatchIndex = matches.isEmpty
-        ? 0
-        : _currentMatchIndex.clamp(0, matches.length - 1).toInt();
+    final activeIndex = _search.activeIndexFor(_messages);
+    final safeMatchIndex = activeIndex < 0 ? 0 : activeIndex;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -2992,16 +3050,10 @@ final assetId = attachment.assetId.trim();
                           onChanged: _onSearchChanged,
                           onClose: _closeSearch,
                           // Disabled at either end: no wrap-around.
-                          onPrevious: canStepToOlderMatch(
-                            safeMatchIndex,
-                            matches.length,
-                          )
+                          onPrevious: _search.canStepOlder(_messages)
                               ? () => _moveSearchResult(-1)
                               : null,
-                          onNext: canStepToNewerMatch(
-                            safeMatchIndex,
-                            matches.length,
-                          )
+                          onNext: _search.canStepNewer(_messages)
                               ? () => _moveSearchResult(1)
                               : null,
                           matchCount: matches.length,
@@ -3192,7 +3244,11 @@ final assetId = attachment.assetId.trim();
                     message: message,
                     isHighlighted: highlightedLocalId == message.localId ||
                         isReplyJumpHighlighted,
-                    searchQuery: _searchText,
+                    // The applied (debounced) query, so highlights always
+                    // agree with the result count.
+                    searchQuery: _isSearchActive ? _search.query : '',
+                    isActiveSearchMatch:
+                        _isSearchActive && highlightedLocalId == message.localId,
                     onReply: () => _startReply(message),
                     onRetry: () => _retryMessage(message),
                     onDeleteUnsent: () => _deleteUnsentMessage(message),

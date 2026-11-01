@@ -619,6 +619,7 @@ class MessagesDao {
     required List<MessageRow> incomingMessages,
     required List<int> deletedSeqIds,
     List<({String userId, int lastReadSeqId})> messagesReads = const [],
+    List<({String userId, int lastSyncedSeqId})> messagesDelivered = const [],
     int? newCursorSeqId,
     int? deliveredWatermark,
     int? readWatermark,
@@ -673,6 +674,24 @@ class MessagesDao {
             peerUserId: read.userId,
             ownSenderId: currentUserId,
             lastReadSeqId: read.lastReadSeqId,
+          );
+        }
+      }
+
+      // messages_delivered (backend PR #94): how far each OTHER member's
+      // device has received. Recovers double ticks whose live
+      // MESSAGE_DELIVERED frame was missed while this device was offline.
+      // Receipt rows only, for the local user's own messages, forward-only;
+      // the members' sync cursors in conversation_members are untouched.
+      if (messagesDelivered.isNotEmpty) {
+        const receiptsDao = MessageReceiptsDao();
+        for (final delivered in messagesDelivered) {
+          await receiptsDao.markDeliveredByMemberTx(
+            executor: txn,
+            conversationId: conversationId,
+            upToSeqId: delivered.lastSyncedSeqId,
+            memberId: delivered.userId,
+            ownSenderId: currentUserId,
           );
         }
       }

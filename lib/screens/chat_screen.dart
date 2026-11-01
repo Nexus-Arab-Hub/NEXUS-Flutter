@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/user_avatar_cache.dart';
 import '../widgets/chat_list_item.dart';
 import '../widgets/conversation_avatar.dart';
 import '../widgets/current_user_avatar.dart';
@@ -26,6 +27,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   List<ChatConversation>? _liveConversations;
   StreamSubscription<Map<String, dynamic>>? _frameSubscription;
+  StreamSubscription<String>? _avatarChangeSubscription;
 
   int _selectedFilter = 0;
   final List<String> _filters = ['All', 'Unread', 'Group'];
@@ -42,13 +44,36 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _chatDataFuture = _loadChats();
     _connectForLiveUpdates();
+    _avatarChangeSubscription =
+        UserAvatarCache.instance.changes.listen(_onAvatarChanged);
   }
 
   @override
   void dispose() {
     _frameSubscription?.cancel();
+    _avatarChangeSubscription?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// A peer's profile photo changed or was removed: show the new one.
+  Future<void> _onAvatarChanged(String userId) async {
+    final shown = _photos.containsKey(userId) ||
+        (_liveConversations ?? const <ChatConversation>[]).any(
+          (c) =>
+              c.type == ChatType.direct &&
+              c.members.any((m) => m.userId == userId),
+        );
+    if (!shown) return;
+    final photo = await _service.fetchUserAvatarBytes(userId);
+    if (!mounted) return;
+    setState(() {
+      if (photo == null || photo.isEmpty) {
+        _photos.remove(userId);
+      } else {
+        _photos[userId] = photo;
+      }
+    });
   }
 
   Future<void> _connectForLiveUpdates() async {
