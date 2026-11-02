@@ -181,11 +181,8 @@ class _MainLayoutState extends State<MainLayout> {
   void _onTabTapped(int index) {
     setState(() => _currentIndex = index);
 
-    _pageController.animateToPage(
-      index,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    );
+    // Jump straight to the tab (no sliding through the pages in between).
+    if (_pageController.hasClients) _pageController.jumpToPage(index);
 
     if (index == 2) {
       unawaited(_refreshChatUnreadIndicator());
@@ -250,7 +247,7 @@ class _GlassNavBar extends StatelessWidget {
     ),
   ];
 
-  static const Duration _move = Duration(milliseconds: 420);
+  static const Duration _move = Duration(milliseconds: 200);
   static const Curve _curve = Cubic(.3, 1.3, .5, 1); // gentle spring
 
   @override
@@ -374,19 +371,6 @@ class _GlassNavBar extends StatelessWidget {
                 ),
                 child: content,
               ),
-              if (selected)
-                // light caught on the capsule's top edge
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  top: 0,
-                  height: 1.5,
-                  child: IgnorePointer(
-                    child: ColoredBox(
-                      color: Colors.white.withValues(alpha: .42),
-                    ),
-                  ),
-                ),
               if (i == 2)
                 Positioned(
                   top: 11,

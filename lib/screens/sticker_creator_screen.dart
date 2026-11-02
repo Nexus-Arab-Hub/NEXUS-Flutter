@@ -1,0 +1,485 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../services/sticker_store.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
+
+/// Result of the sticker editor: the saved sticker and whether the user
+/// tapped "Save & send".
+class StickerCreatorResult {
+  const StickerCreatorResult({required this.item, required this.send});
+  final StickerItem item;
+  final bool send;
+}
+
+enum _StickerShape { rounded, circle, full }
+
+/// "Create sticker": pick a photo, move/zoom it inside a square, choose a
+/// shape, add a caption, then save to "My stickers" (512×512 PNG).
+class StickerCreatorScreen extends StatefulWidget {
+  const StickerCreatorScreen({super.key, this.initialImage});
+
+  /// Start from this image (e.g. "Make sticker" on a chat photo). When null
+  /// the gallery opens first.
+  final Uint8List? initialImage;
+
+  static Future<StickerCreatorResult?> open(
+    BuildContext context, {
+    Uint8List? initialImage,
+  }) {
+    return Navigator.of(context).push<StickerCreatorResult>(
+      MaterialPageRoute(
+        builder: (_) => StickerCreatorScreen(initialImage: initialImage),
+      ),
+    );
+  }
+
+  @override
+  State<StickerCreatorScreen> createState() => _StickerCreatorScreenState();
+}
+
+class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
+  final GlobalKey _captureKey = GlobalKey();
+  final TextEditingController _caption = TextEditingController();
+  final TransformationController _transform = TransformationController();
+
+  Uint8List? _image;
+  _StickerShape _shape = _StickerShape.rounded;
+  bool _outline = true;
+  bool _captionTop = false;
+  int _colorIndex = 0;
+  bool _saving = false;
+
+  static const List<(Color, Color)> _captionColors = [
+    (Colors.white, Color(0xFF28121C)),
+    (Color(0xFFFFD24A), Color(0xFF3A2500)),
+    (Color(0xFFE0466A), Colors.white),
+    (Color(0xFF5B8DEF), Colors.white),
+    (Color(0xFF28121C), Colors.white),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _image = widget.initialImage;
+    if (_image == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _pick());
+    }
+    _caption.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _caption.dispose();
+    _transform.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pick({ImageSource source = ImageSource.gallery}) async {
+    try {
+      final file = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1600,
+        maxHeight: 1600,
+      );
+      if (file == null) {
+        if (_image == null && mounted) Navigator.of(context).maybePop();
+        return;
+      }
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _image = bytes;
+        _transform.value = Matrix4.identity();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the photo.')),
+      );
+    }
+  }
+
+  Future<void> _save({required bool send}) async {
+    if (_image == null || _saving) return;
+    setState(() => _saving = true);
+    try {
+      final boundary = _captureKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
+      if (boundary == null) throw StateError('nothing to capture');
+      final ratio = 512 / boundary.size.width;
+      final image = await boundary.toImage(pixelRatio: ratio);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      if (data == null) throw StateError('encode failed');
+      final png = await fitToStickerPng(data.buffer.asUint8List()) ??
+          data.buffer.asUint8List();
+      final item = await StickerStore.instance.saveMine(png);
+      if (!mounted) return;
+      Navigator.of(context).pop(StickerCreatorResult(item: item, send: send));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not create the sticker.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: NexusBackdrop(
+        child: SafeArea(
+          child: Builder(builder: (context) {
+            final p = NexusScope.of(context);
+            final side =
+                (MediaQuery.sizeOf(context).width - 64).clamp(200.0, 360.0);
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+              children: [
+                NexusTopRow(
+                  title: 'Create sticker',
+                  onBack: () => Navigator.of(context).maybePop(),
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: _CheckerBox(
+                    size: side,
+                    child: _image == null
+                        ? const Center(child: NexusLoader())
+                        : RepaintBoundary(
+                            key: _captureKey,
+                            child: SizedBox.square(
+                              dimension: side,
+                              child: _StickerFrame(
+                                shape: _shape,
+                                outline: _outline,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    InteractiveViewer(
+                                      transformationController: _transform,
+                                      minScale: 1,
+                                      maxScale: 5,
+                                      clipBehavior: Clip.none,
+                                      child: Image.memory(
+                                        _image!,
+                                        fit: BoxFit.cover,
+                                        width: side,
+                                        height: side,
+                                        gaplessPlayback: true,
+                                      ),
+                                    ),
+                                    if (_caption.text.trim().isNotEmpty)
+                                      Align(
+                                        alignment: _captionTop
+                                            ? const Alignment(0, -.82)
+                                            : const Alignment(0, .82),
+                                        child: IgnorePointer(
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                            ),
+                                            child: _OutlinedCaption(
+                                              text: _caption.text.trim(),
+                                              fill:
+                                                  _captionColors[_colorIndex].$1,
+                                              stroke:
+                                                  _captionColors[_colorIndex].$2,
+                                              size: side * .11,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Pinch to zoom and drag to move the photo.',
+                  textAlign: TextAlign.center,
+                  style: NexusText.cap(p),
+                ),
+                const SizedBox(height: 18),
+                GlassSurface(
+                  radius: 22,
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Shape', style: NexusText.strong(p)),
+                      const SizedBox(height: 10),
+                      NexusSegmentedTabs(
+                        labels: const ['Rounded', 'Circle', 'Full'],
+                        selected: _shape.index,
+                        onChanged: (i) =>
+                            setState(() => _shape = _StickerShape.values[i]),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text('White outline',
+                                style: NexusText.strong(p)),
+                          ),
+                          Switch(
+                            value: _outline,
+                            activeTrackColor: p.primary,
+                            onChanged: (v) => setState(() => _outline = v),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                GlassSurface(
+                  radius: 22,
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Caption', style: NexusText.strong(p)),
+                      const SizedBox(height: 10),
+                      NexusInput(
+                        controller: _caption,
+                        hintText: 'Add text (optional)',
+                        icon: Icons.text_fields_rounded,
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          for (var i = 0; i < _captionColors.length; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 10),
+                              child: GestureDetector(
+                                onTap: () => setState(() => _colorIndex = i),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: _captionColors[i].$1,
+                                    border: Border.all(
+                                      color: i == _colorIndex
+                                          ? p.primary
+                                          : p.ink3.withValues(alpha: .4),
+                                      width: i == _colorIndex ? 3 : 1.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          const Spacer(),
+                          TextButton.icon(
+                            onPressed: () =>
+                                setState(() => _captionTop = !_captionTop),
+                            icon: Icon(
+                              _captionTop
+                                  ? Icons.vertical_align_top_rounded
+                                  : Icons.vertical_align_bottom_rounded,
+                              color: p.primary,
+                            ),
+                            label: Text(
+                              _captionTop ? 'Top' : 'Bottom',
+                              style: TextStyle(color: p.primary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: NexusButton(
+                        label: 'Gallery',
+                        leadingIcon: Icons.photo_library_outlined,
+                        tone: NexusButtonTone.soft,
+                        onPressed: _saving ? null : () => _pick(),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: NexusButton(
+                        label: 'Camera',
+                        leadingIcon: Icons.photo_camera_outlined,
+                        tone: NexusButtonTone.soft,
+                        onPressed: _saving
+                            ? null
+                            : () => _pick(source: ImageSource.camera),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: NexusButton(
+                        label: 'Save',
+                        tone: NexusButtonTone.soft,
+                        onPressed: _image == null || _saving
+                            ? null
+                            : () => _save(send: false),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: NexusButton(
+                        label: 'Save & send',
+                        leadingIcon: Icons.send_rounded,
+                        loading: _saving,
+                        onPressed: _image == null || _saving
+                            ? null
+                            : () => _save(send: true),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          }),
+        ),
+      ),
+    );
+  }
+}
+
+/// Clips the photo to the chosen shape and draws the white die-cut outline.
+class _StickerFrame extends StatelessWidget {
+  const _StickerFrame({
+    required this.shape,
+    required this.outline,
+    required this.child,
+  });
+
+  final _StickerShape shape;
+  final bool outline;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final border = outline
+        ? Border.all(color: Colors.white, width: 10)
+        : null;
+    switch (shape) {
+      case _StickerShape.circle:
+        return DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(shape: BoxShape.circle, border: border),
+          child: ClipOval(child: child),
+        );
+      case _StickerShape.rounded:
+        return DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(48),
+            border: border,
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(48),
+            child: child,
+          ),
+        );
+      case _StickerShape.full:
+        return DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(border: border),
+          child: ClipRect(child: child),
+        );
+    }
+  }
+}
+
+/// Bold caption with a thick contrasting stroke (sticker style).
+class _OutlinedCaption extends StatelessWidget {
+  const _OutlinedCaption({
+    required this.text,
+    required this.fill,
+    required this.stroke,
+    required this.size,
+  });
+
+  final String text;
+  final Color fill;
+  final Color stroke;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = TextStyle(
+      fontSize: size,
+      fontWeight: FontWeight.w900,
+      height: 1.05,
+    );
+    return Stack(
+      children: [
+        Text(
+          text,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          style: base.copyWith(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = size * .18
+              ..strokeJoin = StrokeJoin.round
+              ..color = stroke,
+          ),
+        ),
+        Text(
+          text,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          style: base.copyWith(color: fill),
+        ),
+      ],
+    );
+  }
+}
+
+/// Transparent-checkerboard backdrop so the cut-out edges are visible.
+class _CheckerBox extends StatelessWidget {
+  const _CheckerBox({required this.size, required this.child});
+  final double size;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: size,
+      child: CustomPaint(painter: _CheckerPainter(), child: child),
+    );
+  }
+}
+
+class _CheckerPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    const cell = 16.0;
+    final a = Paint()..color = const Color(0x22FFFFFF);
+    final b = Paint()..color = const Color(0x11000000);
+    for (var y = 0.0; y < size.height; y += cell) {
+      for (var x = 0.0; x < size.width; x += cell) {
+        final even = ((x / cell).floor() + (y / cell).floor()).isEven;
+        canvas.drawRect(Rect.fromLTWH(x, y, cell, cell), even ? a : b);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}

@@ -1403,6 +1403,10 @@ class ChatService {
         return 'mp4';
       case 'video/quicktime':
         return 'mov';
+      case 'video/webm':
+        return 'webm';
+      case 'video/x-msvideo':
+        return 'avi';
       default:
         return '';
     }

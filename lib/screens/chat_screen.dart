@@ -10,6 +10,7 @@ import '../widgets/chat_list_item.dart';
 import '../widgets/conversation_avatar.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import 'notifications_screen.dart';
 import 'chat_detail_screen.dart';
 import 'new_conversation_screen.dart';
 
@@ -477,10 +478,16 @@ class _ChatScreenState extends State<ChatScreen> {
                         GlassSurface(
                           radius: 24,
                           padding: const EdgeInsets.all(24),
-                          child: Column(
+                          // Full width so the text sits in the middle.
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
                               Text(
                                 'No conversations found.',
+                                textAlign: TextAlign.center,
                                 style: NexusText.title(p),
                               ),
                               const SizedBox(height: 6),
@@ -490,6 +497,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 style: NexusText.small(p),
                               ),
                             ],
+                          ),
                           ),
                         )
                       else
@@ -557,7 +565,10 @@ class _ChatScreenState extends State<ChatScreen> {
         NexusBadgeIconButton(
           icon: Icons.notifications_none_rounded,
           tooltip: 'Notifications',
-          onPressed: () {},
+          onPressed: () => Navigator.push(
+            context,
+            nexusPushRoute((context) => const NotificationsScreen()),
+          ),
         ),
         const SizedBox(width: 10),
         const CurrentUserAvatar(radius: 22),

@@ -16,6 +16,7 @@ import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/sticker_store.dart';
 import '../services/notification_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
@@ -27,6 +28,9 @@ import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
 import '../widgets/conversation_search_bar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../widgets/sticker_picker_sheet.dart';
+import 'chat_video_player_screen.dart';
+import 'sticker_creator_screen.dart';
 import 'conversation_management.dart';
 
 class ChatDetailScreen extends StatefulWidget {
@@ -1902,6 +1906,53 @@ final assetId = attachment.assetId.trim();
     }
   }
 
+  /// Sticker panel → sends the chosen sticker as an image attachment named
+  /// `sticker_<time>.png` through the normal upload flow (no API change).
+  Future<void> _openStickers() async {
+    if (_isRecording) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final item = await showStickerPicker(context);
+    if (item == null || !mounted) return;
+    await _sendSticker(item);
+  }
+
+  Future<void> _sendSticker(StickerItem item) async {
+    try {
+      final bytes = await item.loadBytes();
+      if (bytes.isEmpty) throw StateError('empty sticker');
+      await _sendAssetMessage(
+        bytes: bytes,
+        fileName: newStickerFileName(),
+        mimeType: 'image/png',
+        kind: ChatMessageKind.attachment,
+      );
+    } catch (e) {
+      debugPrint('STICKERS: send failed: $e');
+      _showSnackBar('Could not send the sticker.');
+    }
+  }
+
+  /// "Make sticker" on a photo message: opens the editor with that photo.
+  Future<void> _makeStickerFrom(ChatMessage message) async {
+    final assetId = message.attachment?.assetId.trim() ?? '';
+    final bytes = (assetId.isNotEmpty ? _inlineImageBytes[assetId] : null) ??
+        _inlineImageBytes[message.localId];
+    if (bytes == null || bytes.isEmpty) {
+      _showSnackBar('Open the photo first, then try again.');
+      return;
+    }
+    final result = await StickerCreatorScreen.open(
+      context,
+      initialImage: bytes,
+    );
+    if (result == null || !mounted) return;
+    if (result.send) {
+      await _sendSticker(result.item);
+    } else {
+      _showSnackBar('Saved to My stickers.');
+    }
+  }
+
   Future<void> _pickAndSendAttachment() async {
     if (_isRecording) return;
 
@@ -2180,6 +2231,72 @@ final assetId = attachment.assetId.trim();
       _showSnackBar(
         e is ChatServiceException ? e.message : 'Could not send the file.',
       );
+    }
+  }
+
+  bool _openingVideo = false;
+
+  /// Opens a video attachment in the in-app player. Uses the same local
+  /// file / asset cache / conversation download flow as [_downloadAttachment]
+  /// (no new API calls), then plays the local copy.
+  Future<void> _playVideo(ChatMessage message) async {
+    if (_openingVideo) return;
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) return;
+
+    final attachment = message.attachment;
+    if (attachment == null) return;
+
+    final assetId = attachment.assetId.trim();
+    _openingVideo = true;
+
+    try {
+      String? path;
+
+      if (assetId.startsWith('local_file:')) {
+        path = assetId.replaceFirst('local_file:', '').trim();
+      } else if (assetId.isNotEmpty) {
+        final cached = await _service.assetCacheDao.getAssetCache(assetId);
+        final cachedPath = cached?.localPath;
+        if (cachedPath != null &&
+            cachedPath.trim().isNotEmpty &&
+            await File(cachedPath).exists() &&
+            await File(cachedPath).length() > 0) {
+          path = cachedPath;
+        } else {
+          _showSnackBar('Loading video...');
+          final downloaded = await _downloadAttachmentFile(message);
+          path = downloaded.localPath;
+        }
+      }
+
+      if (path == null || path.isEmpty || !await File(path).exists()) {
+        _showSnackBar('Video is not available yet.');
+        return;
+      }
+      if (!mounted) return;
+
+      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatVideoPlayerScreen(
+            file: File(path!),
+            title: message.senderName.trim().isNotEmpty && !message.isMe
+                ? message.senderName.trim()
+                : 'Video',
+          ),
+        ),
+      );
+    } catch (e) {
+      try {
+        if (assetId.isNotEmpty && !assetId.startsWith('local_file:')) {
+          await _service.assetCacheDao.markFailed(assetId);
+        }
+      } catch (_) {}
+      _showSnackBar(
+        e is ChatServiceException ? e.message : 'Could not open the video.',
+      );
+    } finally {
+      _openingVideo = false;
     }
   }
 
@@ -3078,6 +3195,7 @@ final assetId = attachment.assetId.trim();
                   onCancelReply: _cancelReply,
                   onRetryAll: _retryAllPending,
                   onAttachmentPressed: _pickAndSendAttachment,
+                  onStickerPressed: _openStickers,
                   onStartVoiceRecording: _startRecording,
                   onCancelVoiceRecording: _cancelVoiceRecording,
                   onSendVoiceRecording: _sendVoiceRecording,
@@ -3256,6 +3374,8 @@ final assetId = attachment.assetId.trim();
                     onDeleteForMe: _deleteMessageForMe,
                     onReplyPreviewTap: _jumpToRepliedMessage,
                     onDownloadAttachment: () => _downloadAttachment(message),
+                    onPlayVideo: () => _playVideo(message),
+                    onMakeSticker: _makeStickerFrom,
                     onPlayVoice: _toggleVoicePlayback,
                     isPlayingVoice:
                         _playingVoiceMessageLocalId == message.localId &&

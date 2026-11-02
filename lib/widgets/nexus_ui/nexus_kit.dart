@@ -1084,31 +1084,37 @@ class NexusEmptyCard extends StatelessWidget {
     return GlassSurface(
       radius: 28,
       padding: const EdgeInsets.all(28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          NexusIconTile(
-            icon: icon,
-            background: c.bg,
-            foreground: c.fg,
-            size: 64,
-            radius: 22,
-            iconSize: 28,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              color: p.ink,
+      // Full width so the content sits in the middle of the card
+      // (a GlassSurface child is laid out loosely).
+      child: SizedBox(
+        width: double.infinity,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            NexusIconTile(
+              icon: icon,
+              background: c.bg,
+              foreground: c.fg,
+              size: 64,
+              radius: 22,
+              iconSize: 28,
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(text, textAlign: TextAlign.center, style: NexusText.small(p)),
-          if (action != null) ...[const SizedBox(height: 16), action!],
-        ],
+            const SizedBox(height: 12),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: p.ink,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(text, textAlign: TextAlign.center, style: NexusText.small(p)),
+            if (action != null) ...[const SizedBox(height: 16), action!],
+          ],
+        ),
       ),
     );
   }
@@ -1133,41 +1139,47 @@ class NexusErrorCard extends StatelessWidget {
     return GlassSurface(
       radius: 28,
       padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          NexusIconTile(
-            icon: Icons.error_outline_rounded,
-            background: p.dangerSoft,
-            foreground: p.danger,
-            size: 56,
-            radius: 18,
-            iconSize: 26,
-          ),
-          const SizedBox(height: 14),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              color: p.ink,
+      // Full width so the content sits in the middle of the card
+      // (a GlassSurface child is laid out loosely).
+      child: SizedBox(
+        width: double.infinity,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            NexusIconTile(
+              icon: Icons.error_outline_rounded,
+              background: p.dangerSoft,
+              foreground: p.danger,
+              size: 56,
+              radius: 18,
+              iconSize: 26,
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: NexusText.body(p).copyWith(fontSize: 13),
-          ),
-          const SizedBox(height: 18),
-          NexusButton(
-            label: 'Retry',
-            leadingIcon: Icons.refresh_rounded,
-            compact: true,
-            onPressed: onRetry,
-          ),
-        ],
+            const SizedBox(height: 14),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: p.ink,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: NexusText.body(p).copyWith(fontSize: 13),
+            ),
+            const SizedBox(height: 18),
+            NexusButton(
+              label: 'Retry',
+              leadingIcon: Icons.refresh_rounded,
+              compact: true,
+              onPressed: onRetry,
+            ),
+          ],
+        ),
       ),
     );
   }

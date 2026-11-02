@@ -145,13 +145,9 @@ class _ConversationManagementScreenState
     return username.startsWith('@') ? username : '@$username';
   }
 
-  /// The backend `GET /api/v1/users/{id}` returns email regardless of the
-  /// target user's `email_visibility` setting.  Because Flutter can only read
-  /// the *current* user's own privacy settings (self-only endpoint), it has
-  /// no way to verify whether the other person has set their email to Nobody.
-  /// To honour the other user's privacy preference we always suppress their
-  /// email from this surface.
-  String get _directEmail => '';
+  String get _directEmail {
+    return _directOtherMember?.email.trim() ?? '';
+  }
 
   String get _directPhone {
     return _directOtherMember?.phoneNumber.trim() ?? '';
@@ -724,17 +720,13 @@ class _DirectContactInfoSection extends StatelessWidget {
         icon: Icons.mail_outline_rounded,
         tone: NexusTone.blue,
         label: 'Email',
-        value: email.trim().isEmpty
-            ? 'Hidden by privacy settings'
-            : email.trim(),
+        value: email.trim().isEmpty ? 'Not shared' : email.trim(),
       ),
       _DirectInfoRow(
         icon: Icons.phone_outlined,
         tone: NexusTone.mint,
         label: 'Phone',
-        value: phoneNumber.trim().isEmpty
-            ? 'Hidden by privacy settings'
-            : phoneNumber.trim(),
+        value: phoneNumber.trim().isEmpty ? 'Not shared' : phoneNumber.trim(),
       ),
     ];
     return GlassSurface(

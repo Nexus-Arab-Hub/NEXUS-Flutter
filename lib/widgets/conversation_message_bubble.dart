@@ -6,6 +6,7 @@ import '../models/chat_models.dart';
 import '../models/text_match.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/sticker_store.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'swipe_to_reply.dart';
 
@@ -36,6 +37,13 @@ class ConversationMessageBubble extends StatelessWidget {
   /// only. Never touches the server or other participants.
   final ValueChanged<ChatMessage>? onDeleteForMe;
   final VoidCallback? onDownloadAttachment;
+
+  /// Opens a video attachment in the in-app player. Falls back to
+  /// [onDownloadAttachment] when null.
+  final VoidCallback? onPlayVideo;
+
+  /// "Make sticker" from a photo message (shown in the long-press menu).
+  final ValueChanged<ChatMessage>? onMakeSticker;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final ValueChanged<ChatReplyPreview>? onReplyPreviewTap;
   final bool isPlayingVoice;
@@ -75,6 +83,8 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onDeleteMessage,
     this.onDeleteForMe,
     this.onDownloadAttachment,
+    this.onPlayVideo,
+    this.onMakeSticker,
     this.onPlayVoice,
     this.onReplyPreviewTap,
     this.isPlayingVoice = false,
@@ -142,11 +152,20 @@ class ConversationMessageBubble extends StatelessWidget {
                     onLongPress: () => _showMessageActions(context),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
-                      padding: EdgeInsets.symmetric(
-                        horizontal: _isDeletedMessage ? 12 : 14,
-                        vertical: _isDeletedMessage ? 7 : 10,
-                      ),
-                      decoration: _bubbleDecoration(p),
+                      padding: _isSticker
+                          ? EdgeInsets.zero
+                          : EdgeInsets.symmetric(
+                              horizontal: _isDeletedMessage ? 12 : 14,
+                              vertical: _isDeletedMessage ? 7 : 10,
+                            ),
+                      decoration: _isSticker
+                          ? BoxDecoration(
+                              borderRadius: BorderRadius.circular(18),
+                              border: isHighlighted
+                                  ? Border.all(color: p.focusBorder, width: 2)
+                                  : null,
+                            )
+                          : _bubbleDecoration(p),
                       child: _buildBubbleContent(context),
                     ),
                   ),
@@ -179,6 +198,24 @@ class ConversationMessageBubble extends StatelessWidget {
 
   bool get _isDeletedMessage =>
       message.isDeleted || message.kind == ChatMessageKind.deleted;
+
+  /// A sticker: an image attachment whose name starts with `sticker_`.
+  /// Drawn without the bubble, like WhatsApp.
+  bool get _isSticker {
+    final attachment = message.attachment;
+    if (attachment == null || _isDeletedMessage) return false;
+    return isStickerName(message.text) || isStickerName(attachment.fileName);
+  }
+
+  bool get _canMakeSticker {
+    final attachment = message.attachment;
+    return onMakeSticker != null &&
+        attachment != null &&
+        !_isSticker &&
+        _isImageAttachment(attachment) &&
+        inlineImageBytes != null &&
+        inlineImageBytes!.isNotEmpty;
+  }
 
   /// Glass bubble for others, maroon glass for mine (design `.b-them` /
   /// `.b-me`), a soft pill for deleted messages.
@@ -364,6 +401,24 @@ class ConversationMessageBubble extends StatelessWidget {
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
+                if (_canMakeSticker)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.auto_awesome_outlined,
+                      color: kChatAccentColor,
+                    ),
+                    title: const Text(
+                      'Make sticker',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onMakeSticker!.call(message);
+                    },
+                  ),
                 if (message.isMe &&
                     message.seqId == null &&
                     message.isEligibleForRetry() &&
@@ -597,6 +652,21 @@ class ConversationMessageBubble extends StatelessWidget {
 
     final attachment = message.attachment;
 
+    if (_isSticker && attachment != null) {
+      children.add(
+        _StickerContent(
+          attachment: attachment,
+          bytes: inlineImageBytes,
+          onTap: onDownloadAttachment,
+        ),
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      );
+    }
+
     if (message.kind == ChatMessageKind.voice ||
         (attachment != null && _isVoiceOrAudioAttachment(attachment))) {
       children.add(
@@ -609,6 +679,15 @@ class ConversationMessageBubble extends StatelessWidget {
           onSeek: onSeekVoice,
           speed: voiceSpeed,
           onSpeed: onVoiceSpeed,
+        ),
+      );
+    } else if (attachment != null &&
+        _isVideoAttachment(attachment, message.text)) {
+      children.add(
+        _VideoAttachmentCard(
+          attachment: attachment,
+          isMe: message.isMe,
+          onTap: onPlayVideo ?? onDownloadAttachment,
         ),
       );
     } else if (attachment != null && _isImageAttachment(attachment)) {
@@ -2342,4 +2421,229 @@ String _documentMetaLabel(ChatAttachment attachment) {
   }
 
   return parts.join(' • ');
+}
+
+const Set<String> _kVideoExtensions = {
+  'mp4', 'm4v', 'mov', 'webm', 'avi', 'mkv', '3gp',
+};
+
+/// A video attachment: by mime type, by the attachment file name, or by the
+/// message text (this app sends the file name as the message text).
+bool _isVideoAttachment(ChatAttachment attachment, String? text) {
+  final mime = attachment.mimeType.toLowerCase().trim();
+  if (mime.startsWith('video/')) return true;
+  if (_kVideoExtensions.contains(_extensionOf(attachment.fileName))) {
+    return true;
+  }
+  final t = (text ?? '').trim();
+  if (t.isEmpty || t.contains(' ')) return false;
+  return _kVideoExtensions.contains(_extensionOf(t));
+}
+
+/// Video bubble: a dark 16:9 card with a big play button; tapping opens the
+/// in-app player.
+class _VideoAttachmentCard extends StatelessWidget {
+  final ChatAttachment attachment;
+  final bool isMe;
+  final VoidCallback? onTap;
+
+  const _VideoAttachmentCard({
+    required this.attachment,
+    required this.isMe,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isUploading = attachment.uploadState == ChatUploadState.uploading;
+    final isFailed = attachment.uploadState == ChatUploadState.failed;
+    final duration = attachment.duration;
+    final size = attachment.readableSize;
+    final meta = [
+      if (duration != null && duration > Duration.zero)
+        '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
+      if (size.isNotEmpty) size,
+    ].join(' · ');
+
+    return InkWell(
+      onTap: isUploading ? null : onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: SizedBox(
+          width: 230,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AspectRatio(
+                aspectRatio: 16 / 10,
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF2A1520), Color(0xFF120A10)],
+                    ),
+                  ),
+                  child: Stack(
+                    children: [
+                      Positioned(
+                        right: -18,
+                        top: -18,
+                        child: Container(
+                          width: 90,
+                          height: 90,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFFE0466A)
+                                .withValues(alpha: .18),
+                          ),
+                        ),
+                      ),
+                      Center(
+                        child: Container(
+                          width: 54,
+                          height: 54,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white.withValues(alpha: .18),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: .5),
+                              width: 1.5,
+                            ),
+                          ),
+                          child: isUploading
+                              ? const Padding(
+                                  padding: EdgeInsets.all(15),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Icon(
+                                  isFailed
+                                      ? Icons.error_outline_rounded
+                                      : Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                  size: 32,
+                                ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 10,
+                        bottom: 8,
+                        right: 10,
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.videocam_rounded,
+                              size: 15,
+                              color: Colors.white70,
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                meta.isEmpty ? 'Video' : 'Video · $meta',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (isUploading || isFailed)
+                _AttachmentProgressLine(
+                  isUploading: isUploading,
+                  isFailed: isFailed,
+                  progress: attachment.uploadProgress,
+                  failedLabel: 'Video upload failed',
+                  uploadingLabel: 'Uploading video...',
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sticker message: the image itself, no bubble (WhatsApp style).
+class _StickerContent extends StatelessWidget {
+  final ChatAttachment attachment;
+  final Uint8List? bytes;
+  final VoidCallback? onTap;
+
+  const _StickerContent({
+    required this.attachment,
+    required this.bytes,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final uploading = attachment.uploadState == ChatUploadState.uploading;
+    final failed = attachment.uploadState == ChatUploadState.failed;
+    const size = 150.0;
+
+    Widget body;
+    if (bytes != null && bytes!.isNotEmpty) {
+      body = Image.memory(
+        bytes!,
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => _placeholder(p),
+      );
+    } else {
+      body = _placeholder(p);
+    }
+
+    return GestureDetector(
+      onTap: bytes == null ? onTap : null,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Opacity(opacity: uploading || failed ? .6 : 1, child: body),
+            if (uploading)
+              const SizedBox(
+                width: 26,
+                height: 26,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+            if (failed)
+              Icon(Icons.error_outline_rounded, color: p.danger, size: 30),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _placeholder(NexusPalette p) {
+    return Container(
+      width: 150,
+      height: 150,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        color: p.isDark
+            ? Colors.white.withValues(alpha: .06)
+            : Colors.white.withValues(alpha: .5),
+      ),
+      child: Icon(Icons.emoji_emotions_outlined, color: p.ink3, size: 40),
+    );
+  }
 }

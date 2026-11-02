@@ -165,6 +165,8 @@ String? chatMediaPreviewLabel(
       ? ' · ${_previewDuration(duration)}'
       : '';
 
+  if (name.toLowerCase().startsWith('sticker_')) return '🏷️ Sticker';
+
   if (forceVoice ||
       _kPreviewAudioExt.contains(ext) ||
       name.toLowerCase().startsWith('voice_')) {

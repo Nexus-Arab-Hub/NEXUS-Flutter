@@ -200,6 +200,17 @@ class WorkspaceService {
         return 'text/x-csharp';
       case 'java':
         return 'text/x-java-source';
+      // Videos (allowed by the assets service; without these they were
+      // sent as application/octet-stream and rejected).
+      case 'mp4':
+      case 'm4v':
+        return 'video/mp4';
+      case 'mov':
+        return 'video/quicktime';
+      case 'webm':
+        return 'video/webm';
+      case 'avi':
+        return 'video/x-msvideo';
       default:
         return 'application/octet-stream';
     }
