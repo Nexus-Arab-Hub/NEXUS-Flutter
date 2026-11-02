@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/local_storage/app_database.dart';
 import 'package:nexus/local_storage/daos/asset_cache_dao.dart';
 import 'package:nexus/local_storage/daos/users_dao.dart';
+import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/services/user_avatar_cache.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -81,6 +82,13 @@ void main() {
         maxPhotosInMemory: maxInMemory,
       );
 
+  /// Lets background refreshes finish.
+  Future<void> pump() async {
+    for (var i = 0; i < 5; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
   setUp(() {
     net = FakeNetwork()
       ..photoIdOf['sara'] = 'p1'
@@ -144,10 +152,14 @@ void main() {
       net.photos['p2'] = png(2);
       now = now.add(const Duration(minutes: 11)); // past the freshness window
 
+      // The known photo shows at once; the (slow) server is asked meanwhile.
+      net.gate = Completer<void>();
+      expect(await cache.photoFor('sara'), png(1));
+      net.gate!.complete();
+      await pump();
+      expect(changed, ['sara'], reason: 'screens told to reload');
       expect(await cache.photoFor('sara'), png(2));
       expect(net.downloads, ['p1', 'p2']);
-      await Future<void>.delayed(Duration.zero);
-      expect(changed, ['sara']);
       await sub.cancel();
     });
 
@@ -161,10 +173,12 @@ void main() {
       net.photoIdOf['sara'] = nilId;
       now = now.add(const Duration(minutes: 11));
 
-      expect(await cache.photoFor('sara'), isNull);
-      expect(store.ids['sara'], '', reason: 'removal persisted');
-      await Future<void>.delayed(Duration.zero);
+      await cache.photoFor('sara'); // known photo, re-checked in background
+      await pump();
       expect(changed, ['sara']);
+      expect(await cache.photoFor('sara'), isNull);
+      expect(cache.cachedPhotoFor('sara'), isNull);
+      expect(store.ids['sara'], '', reason: 'removal persisted');
       await sub.cancel();
     });
 
@@ -175,6 +189,7 @@ void main() {
       now = now.add(const Duration(minutes: 11));
 
       await cache.photoFor('sara');
+      await pump();
       expect(net.lookups, ['sara', 'sara']);
       expect(net.downloads, ['p1'], reason: 'same id: no new download');
     });
@@ -191,19 +206,28 @@ void main() {
       net.offline = true;
       final cache = newCache();
       expect(await cache.photoFor('sara'), isNull);
+      expect(await cache.photoFor('sara'), isNull);
+      expect(net.lookups, ['sara'], reason: 'no retry storm while offline');
 
       net.offline = false;
+      now = now.add(const Duration(seconds: 31));
       expect(await cache.photoFor('sara'), png(1),
           reason: 'a failure is not remembered as "no photo"');
     });
 
-    test('a failed download is retried on the next request', () async {
+    test('a failed download (e.g. hidden avatar, 403) is not re-requested by '
+        'every rebuild, but is retried later', () async {
       net.photos.remove('p1');
       final cache = newCache();
-      expect(await cache.photoFor('sara'), isNull);
+      for (var i = 0; i < 20; i++) {
+        expect(await cache.photoFor('sara'), isNull);
+      }
+      expect(net.downloads, ['p1']);
 
       net.photos['p1'] = png(1);
+      now = now.add(const Duration(seconds: 31));
       expect(await cache.photoFor('sara'), png(1));
+      expect(net.downloads, ['p1', 'p1']);
     });
 
     test('my own new photo is served at once, without a download', () async {
@@ -247,6 +271,192 @@ void main() {
       expect(await cache.photoFor('nobody'), isNull);
       expect(net.lookups, ['nobody']);
       expect(net.downloads, isEmpty);
+    });
+
+    test('chat list -> chat detail -> back, repeatedly: one lookup and one '
+        'download in total', () async {
+      final cache = newCache();
+      for (var visit = 0; visit < 5; visit++) {
+        await cache.photoFor('sara'); // chat list row
+        await Future.wait([
+          cache.photoFor('sara'), // detail header
+          for (var i = 0; i < 10; i++) cache.photoFor('sara'), // bubbles
+        ]);
+        expect(cache.cachedPhotoFor('sara'), png(1),
+            reason: 'next screen can paint it in its first frame');
+      }
+      expect(net.lookups, ['sara']);
+      expect(net.downloads, ['p1']);
+    });
+
+    test('search result with a photo: no profile lookup, one download, the '
+        'same bytes as the chat list', () async {
+      final cache = newCache();
+      cache.rememberPhotoId('sara', 'p1'); // from the search response
+
+      final fromSearch = await cache.photoFor('sara');
+      final fromChatList = await cache.photoFor('sara');
+      expect(fromSearch, png(1));
+      expect(identical(fromSearch, fromChatList), isTrue);
+      expect(net.lookups, isEmpty);
+      expect(net.downloads, ['p1']);
+      expect(store.ids['sara'], 'p1', reason: 'mapping kept for restarts');
+    });
+
+    test('search result without a photo: placeholder, no requests', () async {
+      final cache = newCache();
+      cache.rememberPhotoId('nobody', nilId);
+      expect(await cache.photoFor('nobody'), isNull);
+      expect(net.lookups, isEmpty);
+      expect(net.downloads, isEmpty);
+    });
+
+    test('a search result reporting a new photo replaces the old one '
+        'everywhere', () async {
+      final cache = newCache();
+      await cache.photoFor('sara');
+      final changed = <String>[];
+      final sub = cache.changes.listen(changed.add);
+      net.photos['p2'] = png(2);
+
+      cache.rememberPhotoId('sara', 'p2');
+      await pump();
+      expect(changed, ['sara']);
+      expect(await cache.photoFor('sara'), png(2));
+      await sub.cancel();
+    });
+
+    test('group members: each member costs at most one download, shared by '
+        'every widget', () async {
+      for (var i = 0; i < 8; i++) {
+        net
+          ..photoIdOf['m$i'] = 'g$i'
+          ..photos['g$i'] = png(10 + i);
+      }
+      net.gate = Completer<void>();
+      final cache = newCache();
+
+      // Member list, sender bubbles and the header all ask at once.
+      final requests = [
+        for (var round = 0; round < 3; round++)
+          for (var i = 0; i < 8; i++) cache.photoFor('m$i'),
+      ];
+      await Future<void>.delayed(Duration.zero);
+      net.gate!.complete();
+      final photos = await Future.wait(requests);
+
+      for (var i = 0; i < 8; i++) {
+        expect(photos[i], png(10 + i), reason: 'member m$i');
+      }
+      expect(net.lookups.toSet(), hasLength(8));
+      expect(net.lookups, hasLength(8));
+      expect(net.downloads, hasLength(8));
+    });
+
+    test('after a restart a cached photo shows without waiting for the '
+        'network', () async {
+      await newCache().photoFor('sara');
+      net.gate = Completer<void>(); // the server never answers
+
+      final restarted = newCache();
+      expect(await restarted.photoFor('sara'), png(1));
+      expect(net.downloads, ['p1'], reason: 'no new download');
+      net.gate!.complete();
+    });
+
+    test('offline after a restart: cached photos still show, nothing is '
+        'downloaded', () async {
+      await newCache().photoFor('sara');
+      net
+        ..offline = true
+        ..downloads.clear();
+
+      final restarted = newCache();
+      for (var i = 0; i < 5; i++) {
+        expect(await restarted.photoFor('sara'), png(1));
+      }
+      await pump();
+      expect(net.downloads, isEmpty);
+      expect(net.lookups.length, lessThanOrEqualTo(2),
+          reason: 'one failed re-check, then backoff');
+    });
+
+    test('a slow lookup answering with the old photo does not undo my new '
+        'photo', () async {
+      final cache = newCache();
+      await cache.photoFor('sara');
+      now = now.add(const Duration(minutes: 11));
+
+      net.gate = Completer<void>();
+      final stale = cache.photoFor('sara'); // re-check starts, server slow
+      await cache.updateUserPhoto('sara', 'p9', png(9));
+      net.gate!.complete(); // server still says p1 (request predates upload)
+      await stale;
+      await pump();
+
+      expect(await cache.photoFor('sara'), png(9));
+      expect(store.ids['sara'], 'p9');
+      expect(net.downloads, ['p1'], reason: 'my photo was never downloaded');
+    });
+
+    test('a delayed search response with the old id does not undo my new '
+        'photo', () async {
+      final cache = newCache();
+      await cache.updateUserPhoto('sara', 'p9', png(9));
+      cache.rememberPhotoId('sara', 'p1'); // response requested before upload
+      expect(await cache.photoFor('sara'), png(9));
+      expect(await cache.photoForKnownId('sara', 'p1'), png(9));
+    });
+
+    test('a photo that changes while downloading: callers get the new one',
+        () async {
+      net.photos['p2'] = png(2);
+      final cache = newCache();
+      cache.rememberPhotoId('sara', 'p1');
+
+      net.gate = Completer<void>();
+      final first = cache.photoFor('sara'); // downloading p1, slowly
+      await Future<void>.delayed(Duration.zero);
+      cache.rememberPhotoId('sara', 'p2');
+      net.gate!.complete();
+
+      expect(await first, png(2));
+    });
+
+    test('rebuilding and scrolling a list makes no further requests',
+        () async {
+      for (var i = 0; i < 30; i++) {
+        net
+          ..photoIdOf['u$i'] = i.isEven ? 's$i' : ''
+          ..photos['s$i'] = png(i);
+      }
+      final cache = newCache();
+      for (var i = 0; i < 30; i++) {
+        await cache.photoFor('u$i');
+      }
+      final lookups = net.lookups.length;
+      final downloads = net.downloads.length;
+
+      for (var pass = 0; pass < 10; pass++) {
+        for (var i = 0; i < 30; i++) {
+          await cache.photoFor('u$i');
+        }
+      }
+      expect(net.lookups, hasLength(lookups));
+      expect(net.downloads, hasLength(downloads));
+      expect(downloads, 15, reason: 'only users with a photo download');
+    });
+
+    test('invalidateUser keeps the photo on screen and re-checks once',
+        () async {
+      final cache = newCache();
+      await cache.photoFor('sara');
+      cache.invalidateUser('sara');
+
+      expect(await cache.photoFor('sara'), png(1));
+      await pump();
+      expect(net.lookups, ['sara', 'sara']);
+      expect(net.downloads, ['p1']);
     });
   });
 
@@ -329,6 +539,19 @@ void main() {
       expect(await restarted.photoFor('sara'), png(1));
       expect(net.downloads, ['p1'], reason: 'second session used the disk');
     });
+  });
+
+  test('search results carry the photo id: set, none (nil) or not sent', () {
+    ChatUserSummary parse(Map<String, dynamic> extra) =>
+        ChatUserSummary.fromJson({'id': 'u1', 'username': 'sara', ...extra});
+
+    expect(parse({'profile_image_id': ' p1 '}).profileImageId, 'p1');
+    expect(parse({'profileImageId': 'p2'}).profileImageId, 'p2');
+    expect(parse({'profile_image_id': nilId}).profileImageId, '',
+        reason: 'nil id means "no photo"');
+    expect(parse({'profile_image_id': ''}).profileImageId, '');
+    expect(parse({}).profileImageId, isNull,
+        reason: 'unknown: the cache must look it up');
   });
 
   test('looksLikeImage accepts common formats and rejects garbage', () {

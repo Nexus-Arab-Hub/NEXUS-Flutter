@@ -31,6 +31,7 @@ import 'user_search_ranking.dart';
 import 'chat_connection_manager.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
+import 'user_avatar_cache.dart';
 import 'workspace_service.dart';
 
 const String frameTypeSendMessage = 'SEND_MESSAGE';
@@ -688,6 +689,8 @@ class ChatService {
               .trim();
           final email = (item['email'] ?? '').toString().trim();
           final phone = (item['phone'] ?? '').toString().trim();
+          final hasPhotoId = item.containsKey('profile_image_id') ||
+              item.containsKey('profileImageId');
           final profileImageId = normalizeAssetId(
             item['profile_image_id'] ?? item['profileImageId'],
           );
@@ -700,13 +703,17 @@ class ChatService {
                 displayName: displayName.isNotEmpty ? displayName : null,
                 email: email.isNotEmpty ? email : null,
                 phone: phone.isNotEmpty ? phone : null,
-                profileImageId:
-                    profileImageId.isNotEmpty ? profileImageId : null,
+                // '' (not null) so a removed photo overwrites the old id.
+                profileImageId: hasPhotoId ? profileImageId : null,
                 fetchedAt: DateTime.now().toUtc().toIso8601String(),
               ),
             );
           } catch (e) {
             debugPrint('USERS DAO UPSERT BATCH ERROR: $e');
+          }
+          if (hasPhotoId) {
+            UserAvatarCache.instance
+                .rememberPhotoId(id, profileImageId, persist: false);
           }
         }
       }
@@ -1456,13 +1463,19 @@ class ChatService {
       }
       if (raw is! List) return const [];
 
-      return rankUserMatches(
-        q,
-        raw
-            .whereType<Map>()
-            .map((e) => ChatUserSummary.fromJson(Map<String, dynamic>.from(e)))
-            .where((u) => u.id.isNotEmpty),
-      );
+      final users = raw
+          .whereType<Map>()
+          .map((e) => ChatUserSummary.fromJson(Map<String, dynamic>.from(e)))
+          .where((u) => u.id.isNotEmpty)
+          .toList();
+      // Each result names the user's current photo: their avatar loads
+      // without a profile lookup per row.
+      for (final user in users) {
+        if (user.profileImageId != null) {
+          UserAvatarCache.instance.rememberPhotoId(user.id, user.profileImageId);
+        }
+      }
+      return rankUserMatches(q, users);
     } on ChatServiceException {
       rethrow;
     } on WorkspaceServiceException catch (e) {

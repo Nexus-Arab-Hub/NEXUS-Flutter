@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -198,7 +197,7 @@ class StickerStore {
       final ids = prefs.getStringList(_recentsKey) ?? const <String>[];
       return [
         for (final id in ids)
-          if (StickerItem.fromId(id) case final item?) item,
+          ?StickerItem.fromId(id),
       ];
     } catch (_) {
       return const [];

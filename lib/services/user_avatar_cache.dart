@@ -41,16 +41,24 @@ abstract class AvatarCacheNetwork {
 /// again, across screens and app restarts. A changed photo has a new id, so
 /// it can never be served from the old entry.
 ///
-/// Which photo a user currently has is re-checked with the server at most
-/// once per [freshFor] per user (one GET /users/{id}, no photo download when
-/// the id is unchanged). Offline, the last known id is used, so cached photos
-/// still show. Concurrent requests for the same user or photo share one
-/// network call.
+/// Which photo a user currently has comes from, in order: a fresh answer
+/// from this session (search results and user summaries count, see
+/// [rememberPhotoId]); else the last known id — memory or disk — served at
+/// once while the server is asked again in the background; else the server.
+/// The server is asked at most once per [freshFor] per user (one
+/// GET /users/{id}, no photo download when the id is unchanged); when it
+/// reports a different id, [changes] tells screens to reload. Offline, the
+/// last known id is used, so cached photos still show.
+///
+/// Concurrent requests for the same user or photo share one network call,
+/// and a failed lookup or download (offline, hidden avatar, missing asset)
+/// is not retried for [retryFailedAfter].
 class UserAvatarCache {
   UserAvatarCache({
     required this._network,
     required this._store,
     this.freshFor = const Duration(minutes: 10),
+    this.retryFailedAfter = const Duration(seconds: 30),
     this.maxPhotosInMemory = 150,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
@@ -66,20 +74,38 @@ class UserAvatarCache {
   @visibleForTesting
   static set instance(UserAvatarCache cache) => _instance = cache;
 
+  /// How long a photo the app itself just uploaded wins over ids reported by
+  /// responses that may have been requested before the upload.
+  static const Duration _ownUploadWins = Duration(minutes: 1);
+
+  /// checkedAt of an id read back from disk: known, but never fresh.
+  static final DateTime _never = DateTime.fromMillisecondsSinceEpoch(0);
+
   final AvatarCacheNetwork _network;
   final AvatarCacheStore _store;
   final DateTime Function() _clock;
   final Duration freshFor;
+  final Duration retryFailedAfter;
   final int maxPhotosInMemory;
 
-  /// userId -> (photo id, when the server confirmed it) for this session.
+  /// userId -> (photo id, when the server confirmed it).
   final Map<String, ({String photoId, DateTime checkedAt})> _photoIds = {};
+
+  /// userId -> number of photo-id changes; a lookup that started before a
+  /// newer change must not overwrite it.
+  final Map<String, int> _generation = {};
+
+  /// userId -> until when their own just-uploaded photo wins.
+  final Map<String, DateTime> _ownUploadUntil = {};
 
   /// photoId -> bytes, least recently used first.
   final LinkedHashMap<String, Uint8List> _photos = LinkedHashMap();
 
   final Map<String, Future<Uint8List?>> _userInFlight = {};
+  final Map<String, Future<String?>> _idInFlight = {};
   final Map<String, Future<Uint8List?>> _photoInFlight = {};
+  final Map<String, DateTime> _idFailedAt = {};
+  final Map<String, DateTime> _photoFailedAt = {};
   final StreamController<String> _changes = StreamController.broadcast();
 
   /// User ids whose photo changed (new photo, or removed) since it was last
@@ -98,14 +124,42 @@ class UserAvatarCache {
     });
   }
 
+  /// [userId]'s photo if it is already in memory, for a first frame that
+  /// shows the photo instead of a placeholder. Null when it is not in
+  /// memory; [photoFor] then loads it.
+  Uint8List? cachedPhotoFor(String userId) {
+    final photoId = _photoIds[userId.trim()]?.photoId;
+    if (photoId == null || photoId.isEmpty) return null;
+    return _photos[photoId];
+  }
+
   /// Same as [photoFor] when the caller already holds the user's fresh photo
   /// id (e.g. it just fetched their profile): no profile lookup is made.
   Future<Uint8List?> photoForKnownId(String userId, String photoId) {
     final id = userId.trim();
-    final normalized = normalizeAssetId(photoId);
-    if (id.isNotEmpty) _remember(id, normalized);
+    if (id.isNotEmpty) rememberPhotoId(id, photoId);
+    // A photo uploaded moments ago wins over an id fetched before it.
+    final normalized =
+        (id.isEmpty ? null : _photoIds[id]?.photoId) ?? normalizeAssetId(photoId);
     if (normalized.isEmpty) return Future.value(null);
     return _photo(normalized);
+  }
+
+  /// Records [userId]'s current photo id as just reported by the server in a
+  /// user payload (search results, user summaries, a profile), so no
+  /// separate profile lookup is needed. '' or the nil id means "no photo".
+  /// Pass [persist] false when the caller already stores it in the users
+  /// table.
+  void rememberPhotoId(String userId, Object? photoId, {bool persist = true}) {
+    final id = userId.trim();
+    if (id.isEmpty) return;
+    final until = _ownUploadUntil[id];
+    if (until != null && _clock().isBefore(until)) return;
+
+    final normalized = normalizeAssetId(photoId);
+    final changed = _photoIds[id]?.photoId != normalized;
+    _setPhotoId(id, normalized);
+    if (persist && changed) unawaited(_persistPhotoId(id, normalized));
   }
 
   /// Records a photo the app itself just uploaded for [userId] (own profile
@@ -115,53 +169,110 @@ class UserAvatarCache {
     String photoId,
     Uint8List bytes,
   ) async {
+    final id = userId.trim();
     final normalized = normalizeAssetId(photoId);
-    if (userId.trim().isEmpty || normalized.isEmpty) return;
+    if (id.isEmpty || normalized.isEmpty) return;
     _keep(normalized, bytes);
-    _remember(userId.trim(), normalized);
+    _photoFailedAt.remove(normalized);
+    _setPhotoId(id, normalized);
+    _ownUploadUntil[id] = _clock().add(_ownUploadWins);
     try {
       await _store.writePhoto(normalized, bytes);
     } catch (e) {
       debugPrint('AVATAR_CACHE: storing uploaded photo failed: $e');
     }
+    await _persistPhotoId(id, normalized);
   }
 
-  /// Forgets when [userId]'s photo was last checked, so the next request asks
-  /// the server again.
-  void invalidateUser(String userId) => _photoIds.remove(userId.trim());
+  /// Makes the next request for [userId] ask the server again; the known
+  /// photo keeps showing meanwhile.
+  void invalidateUser(String userId) {
+    final id = userId.trim();
+    final known = _photoIds[id];
+    if (known != null) {
+      _photoIds[id] = (photoId: known.photoId, checkedAt: _never);
+    }
+    _idFailedAt.remove(id);
+  }
 
   Future<Uint8List?> _photoForUser(String userId) async {
     final photoId = await _currentPhotoId(userId);
     if (photoId == null || photoId.isEmpty) return null;
-    return _photo(photoId);
+    final bytes = await _photo(photoId);
+
+    // The photo changed while this one was loading: never hand the old
+    // photo to a screen once the new one is known.
+    final current = _photoIds[userId]?.photoId;
+    if (current != null && current != photoId) {
+      return current.isEmpty ? null : _photo(current);
+    }
+    return bytes;
   }
 
-  /// The user's photo id: fresh from this session, else from the server,
-  /// else (offline) the last stored one.
+  /// The user's photo id: fresh from this session; else the last known one
+  /// (memory, then disk) while the server is asked in the background; else
+  /// the server.
   Future<String?> _currentPhotoId(String userId) async {
-    final known = _photoIds[userId];
+    var known = _photoIds[userId];
     if (known != null && _clock().difference(known.checkedAt) < freshFor) {
       return known.photoId;
     }
 
+    if (known == null) {
+      try {
+        final stored = await _store.readPhotoId(userId);
+        known = _photoIds[userId]; // something newer may have arrived
+        if (known == null && stored != null) {
+          known = (photoId: normalizeAssetId(stored), checkedAt: _never);
+          _photoIds[userId] = known;
+        }
+      } catch (e) {
+        debugPrint('AVATAR_CACHE: reading stored photo id failed: $e');
+      }
+    }
+
+    final refresh = _refreshPhotoId(userId);
+    if (known == null) return refresh;
+    // Show what is known now; a different answer arrives via [changes].
+    unawaited(refresh);
+    return known.photoId;
+  }
+
+  /// One shared server lookup per user. Returns the id known afterwards
+  /// (null if the lookup failed and nothing is known).
+  Future<String?> _refreshPhotoId(String userId) {
+    final failedAt = _idFailedAt[userId];
+    if (failedAt != null && _clock().difference(failedAt) < retryFailedAfter) {
+      return Future.value(_photoIds[userId]?.photoId);
+    }
+    return _idInFlight[userId] ??= _fetchPhotoId(userId).whenComplete(() {
+      _idInFlight.remove(userId);
+    });
+  }
+
+  Future<String?> _fetchPhotoId(String userId) async {
+    final generation = _generation[userId] ?? 0;
     try {
       final fresh = normalizeAssetId(await _network.fetchPhotoId(userId));
-      _remember(userId, fresh);
-      try {
-        await _store.writePhotoId(userId, fresh);
-      } catch (e) {
-        debugPrint('AVATAR_CACHE: storing photo id failed: $e');
+      if ((_generation[userId] ?? 0) != generation) {
+        // A newer id (own upload, search result) arrived meanwhile.
+        return _photoIds[userId]?.photoId;
       }
+      _setPhotoId(userId, fresh);
+      await _persistPhotoId(userId, fresh);
       return fresh;
     } catch (e) {
       debugPrint('AVATAR_CACHE: photo id lookup failed for $userId: $e');
-      if (known != null) return known.photoId;
-      try {
-        final stored = await _store.readPhotoId(userId);
-        return stored == null ? null : normalizeAssetId(stored);
-      } catch (_) {
-        return null;
-      }
+      _idFailedAt[userId] = _clock();
+      return _photoIds[userId]?.photoId;
+    }
+  }
+
+  Future<void> _persistPhotoId(String userId, String photoId) async {
+    try {
+      await _store.writePhotoId(userId, photoId);
+    } catch (e) {
+      debugPrint('AVATAR_CACHE: storing photo id failed: $e');
     }
   }
 
@@ -188,9 +299,17 @@ class UserAvatarCache {
       debugPrint('AVATAR_CACHE: reading stored photo failed: $e');
     }
 
+    // Hidden avatars (403), missing assets and offline downloads would
+    // otherwise be re-requested by every rebuild, scroll and message.
+    final failedAt = _photoFailedAt[photoId];
+    if (failedAt != null && _clock().difference(failedAt) < retryFailedAfter) {
+      return null;
+    }
+
     try {
       final bytes = await _network.downloadPhoto(photoId);
-      if (bytes.isEmpty) return null;
+      if (bytes.isEmpty) throw StateError('empty photo $photoId');
+      _photoFailedAt.remove(photoId);
       _keep(photoId, bytes);
       try {
         await _store.writePhoto(photoId, bytes);
@@ -200,14 +319,18 @@ class UserAvatarCache {
       return bytes;
     } catch (e) {
       debugPrint('AVATAR_CACHE: photo download failed for $photoId: $e');
+      _photoFailedAt[photoId] = _clock();
       return null;
     }
   }
 
-  void _remember(String userId, String photoId) {
+  void _setPhotoId(String userId, String photoId) {
     final previous = _photoIds[userId]?.photoId;
     _photoIds[userId] = (photoId: photoId, checkedAt: _clock());
-    if (previous != null && previous != photoId) {
+    _idFailedAt.remove(userId);
+    if (previous == photoId) return;
+    _generation[userId] = (_generation[userId] ?? 0) + 1;
+    if (previous != null) {
       // The old photo is no longer anyone's current photo for this user.
       _photos.remove(previous);
       if (!_changes.isClosed) _changes.add(userId);

@@ -240,12 +240,26 @@ class _ConversationManagementScreenState
     }
   }
 
+  /// All members at once: the shared cache serves known photos without the
+  /// network and shares concurrent requests.
   Future<void> _loadPhotos() async {
-    for (final member in List<ChatMember>.from(_members)) {
-      final bytes = await _service.fetchUserAvatarBytes(member.userId);
-      if (!mounted || bytes == null || bytes.isEmpty) continue;
-      setState(() => _photos[member.userId] = bytes);
-    }
+    final ids = {
+      for (final member in _members)
+        if (member.userId.isNotEmpty) member.userId,
+    };
+    await Future.wait(ids.map((userId) async {
+      final bytes = await _service.fetchUserAvatarBytes(userId);
+      if (!mounted) return;
+      if (bytes == null || bytes.isEmpty) {
+        // Removed photo: back to the placeholder.
+        if (_photos.containsKey(userId)) {
+          setState(() => _photos.remove(userId));
+        }
+        return;
+      }
+      if (identical(_photos[userId], bytes)) return;
+      setState(() => _photos[userId] = bytes);
+    }));
   }
 
   Future<void> _loadMediaCount() async {

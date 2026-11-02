@@ -95,6 +95,8 @@ class _ChatScreenState extends State<ChatScreen> {
     if (cached.isNotEmpty) {
       _liveConversations = List<ChatConversation>.from(cached);
       _publishUnreadIndicator();
+      // Cached photos show with the cached list, also when offline.
+      unawaited(_prefetchPhotos(cached));
     }
 
     try {
@@ -314,25 +316,35 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _prefetchPhotos(List<ChatConversation> conversations) async {
     final currentUserId = await _service.getCurrentUserId() ?? '';
 
-    for (final chat in conversations) {
-      // A group's avatar is a placeholder, never a member photo, so its
-      // members' photos are not needed here.
-      if (chat.type != ChatType.direct) continue;
+    final userIds = <String>{
+      for (final chat in conversations)
+        // A group's avatar is a placeholder, never a member photo, so its
+        // members' photos are not needed here.
+        if (chat.type == ChatType.direct)
+          for (final member in chat.members)
+            if (member.userId.isNotEmpty &&
+                member.userId != currentUserId &&
+                !_photos.containsKey(member.userId))
+              member.userId,
+    };
 
-      for (final member in chat.members) {
-        if (member.userId.isEmpty) continue;
-
-        if (member.userId == currentUserId) continue;
-
-        if (_photos.containsKey(member.userId)) continue;
-
-        final bytes = await _service.fetchUserAvatarBytes(member.userId);
-
-        if (!mounted || bytes == null || bytes.isEmpty) continue;
-
-        setState(() => _photos[member.userId] = bytes);
-      }
+    // Photos already in memory show in this frame, not after a round trip.
+    final inMemory = <String, Uint8List>{
+      for (final id in userIds)
+        id: ?UserAvatarCache.instance.cachedPhotoFor(id),
+    };
+    if (inMemory.isNotEmpty && mounted) {
+      setState(() => _photos.addAll(inMemory));
     }
+
+    // All at once: the shared cache answers from memory/disk without the
+    // network, and concurrent requests for one user share one call.
+    await Future.wait(userIds.map((userId) async {
+      final bytes = await _service.fetchUserAvatarBytes(userId);
+      if (!mounted || bytes == null || bytes.isEmpty) return;
+      if (identical(_photos[userId], bytes)) return;
+      setState(() => _photos[userId] = bytes);
+    }));
   }
 
   Uint8List? _photoFor(ChatConversation chat) => directChatPhoto(chat, _photos);

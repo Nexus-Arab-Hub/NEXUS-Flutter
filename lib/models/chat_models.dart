@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../local_storage/models/conversation_member_row.dart';
 import '../local_storage/models/conversation_row.dart';
 import '../local_storage/models/message_row.dart';
+import '../services/asset_ids.dart';
 import 'text_match.dart';
 
 enum ChatType { direct, group }
@@ -569,11 +570,16 @@ class ChatUserSummary {
   final String displayName;
   final String roleHint;
 
+  /// The user's photo (asset) id as the search response reported it: '' for
+  /// no photo, null when the response did not say.
+  final String? profileImageId;
+
   const ChatUserSummary({
     required this.id,
     this.username = '',
     this.displayName = '',
     this.roleHint = '',
+    this.profileImageId,
   });
 
   factory ChatUserSummary.fromJson(Map<String, dynamic> json) {
@@ -584,6 +590,8 @@ class ChatUserSummary {
     final badge = _asString(
       json['account_badge'] ?? json['accountBadge'],
     ).trim();
+    final hasPhotoId = json.containsKey('profile_image_id') ||
+        json.containsKey('profileImageId');
 
     return ChatUserSummary(
       id: _asString(json['id'] ?? json['user_id'] ?? json['userId']).trim(),
@@ -592,6 +600,11 @@ class ChatUserSummary {
           : (username.startsWith('@') ? username : '@$username'),
       displayName: display,
       roleHint: badge,
+      profileImageId: hasPhotoId
+          ? normalizeAssetId(
+              json['profile_image_id'] ?? json['profileImageId'],
+            )
+          : null,
     );
   }
 }

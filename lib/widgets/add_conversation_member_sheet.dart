@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
+import '../services/user_avatar_cache.dart';
 import 'nexus_ui/nexus_ui.dart';
 
 /// Searches users by username or email (ChatService.searchUsers).
@@ -31,6 +33,7 @@ class AddConversationMemberSheet extends StatefulWidget {
     required this.existingMemberIds,
     this.currentUserId,
     this.debounce = const Duration(milliseconds: 350),
+    this.loadUserPhoto,
   });
 
   final UserSearch search;
@@ -43,6 +46,10 @@ class AddConversationMemberSheet extends StatefulWidget {
   final String? currentUserId;
 
   final Duration debounce;
+
+  /// Profile photo bytes for a user id; defaults to the shared
+  /// [UserAvatarCache].
+  final Future<Uint8List?> Function(String userId)? loadUserPhoto;
 
   /// Shortest query that is sent to the server.
   static const int minQueryLength = 2;
@@ -70,6 +77,10 @@ class _AddConversationMemberSheetState
 
   bool _adding = false;
   String? _addError;
+
+  /// Photos of users shown as results, loaded once per user.
+  final Map<String, Uint8List> _photos = {};
+  final Set<String> _photoRequested = {};
 
   @override
   void dispose() {
@@ -130,6 +141,7 @@ class _AddConversationMemberSheetState
         _results = visible;
         _phase = visible.isEmpty ? _Phase.empty : _Phase.results;
       });
+      unawaited(_loadPhotos(visible));
     } catch (e) {
       if (!mounted || seq != _searchSeq) return;
       setState(() {
@@ -138,6 +150,18 @@ class _AddConversationMemberSheetState
         _searchError = _messageOf(e);
       });
     }
+  }
+
+  Future<void> _loadPhotos(List<ChatUserSummary> users) async {
+    final load = widget.loadUserPhoto ?? UserAvatarCache.instance.photoFor;
+    await Future.wait([
+      for (final user in users)
+        if (_photoRequested.add(user.id))
+          load(user.id).then((bytes) {
+            if (!mounted || bytes == null || bytes.isEmpty) return;
+            setState(() => _photos[user.id] = bytes);
+          }),
+    ]);
   }
 
   static String _messageOf(Object error) {
@@ -363,6 +387,7 @@ class _AddConversationMemberSheetState
           final existing = _isExisting(user);
           final label = _label(user);
           final enabled = !existing && !_adding;
+          final photo = _photos[user.id];
 
           return Opacity(
             key: ValueKey('add-member-${user.id}'),
@@ -380,6 +405,9 @@ class _AddConversationMemberSheetState
                     ? '?'
                     : nexusInitials(label.replaceAll('@', '')),
                 tone: nexusToneFor(user.id),
+                image: photo == null
+                    ? null
+                    : Image.memory(photo, fit: BoxFit.cover),
               ),
               onTap: enabled ? () => _select(user) : null,
             ),

@@ -1057,6 +1057,8 @@ class WorkspaceService {
               .trim();
           final email = (item['email'] ?? '').toString().trim();
           final phone = (item['phone'] ?? '').toString().trim();
+          final hasPhotoId = item.containsKey('profile_image_id') ||
+              item.containsKey('profileImageId');
           final profileImageId = normalizeAssetId(
             item['profile_image_id'] ?? item['profileImageId'],
           );
@@ -1069,13 +1071,17 @@ class WorkspaceService {
                 displayName: displayName.isNotEmpty ? displayName : null,
                 email: email.isNotEmpty ? email : null,
                 phone: phone.isNotEmpty ? phone : null,
-                profileImageId:
-                    profileImageId.isNotEmpty ? profileImageId : null,
+                // '' (not null) so a removed photo overwrites the old id.
+                profileImageId: hasPhotoId ? profileImageId : null,
                 fetchedAt: DateTime.now().toUtc().toIso8601String(),
               ),
             );
           } catch (e) {
             debugPrint('USERS DAO UPSERT BATCH ERROR: $e');
+          }
+          if (hasPhotoId) {
+            UserAvatarCache.instance
+                .rememberPhotoId(id, profileImageId, persist: false);
           }
         }
       }

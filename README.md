@@ -40,6 +40,12 @@ flutter pub get
 4. Check Flutter Installation
 flutter doctor
 
+Use Flutter 3.47.2 (stable, Dart 3.13.2), the version the team and CI build
+with. `flutter --version` must show 3.47.2; if not, run
+`git fetch --tags && git checkout 3.47.2` inside your Flutter SDK folder,
+then `flutter --version`. Other versions change pubspec.lock on every
+`flutter pub get`.
+
 Make sure there are no critical errors.
 
 5. Connect a Device or Start an Emulator

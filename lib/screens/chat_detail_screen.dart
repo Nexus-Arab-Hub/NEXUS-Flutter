@@ -546,6 +546,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       return;
     }
 
+    // Already in memory (e.g. shown in the chat list): no placeholder flash.
+    final inMemory = UserAvatarCache.instance.cachedPhotoFor(userId);
+    if (inMemory != null && mounted) setState(() => _headerPhoto = inMemory);
+
     final bytes = await _service.fetchUserAvatarBytes(userId);
 
     if (!mounted) return;
@@ -564,13 +568,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       ids.add(id);
     }
 
-    for (final userId in ids) {
+    // All at once: the shared cache serves known photos without the
+    // network and shares concurrent requests.
+    await Future.wait(ids.map((userId) async {
       final bytes = await _service.fetchUserAvatarBytes(userId);
 
-      if (!mounted || bytes == null || bytes.isEmpty) continue;
+      if (!mounted || bytes == null || bytes.isEmpty) return;
 
       setState(() => _senderPhotos[userId] = bytes);
-    }
+    }));
   }
 
   Future<List<ChatMessage>> _hydrateMessageAttachments(
