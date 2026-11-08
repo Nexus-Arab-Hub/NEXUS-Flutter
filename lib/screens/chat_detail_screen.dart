@@ -275,16 +275,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
       _currentUserId = await _service.getCurrentUserId() ?? '';
 
-      if (_currentUserId.isNotEmpty) {
-        final info = await _service.getUserPublicInfo(_currentUserId);
-        _currentDisplayName = info.name ?? '';
-
-        final myPhoto = await _service.fetchUserAvatarBytes(_currentUserId);
-        if (myPhoto != null && myPhoto.isNotEmpty) {
-          _senderPhotos[_currentUserId] = myPhoto;
-        }
-      }
-
       try {
         _locallyDeletedSeqIds =
             await _service.getLocallyDeletedSeqIds(widget.chat.id);
@@ -293,8 +283,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       }
 
       // Fast initial render from SQLite cache.
-      final initialCached = await _service.loadCachedMessages(widget.chat.id);
-      if (initialCached.isNotEmpty && mounted) {
+      final initialCached = await _service.loadCachedMessages(
+        widget.chat.id,
+        resolveMissingMetadata: false,
+      );
+      if (!mounted) return;
+      if (initialCached.isNotEmpty) {
         final hydratedCached = await _hydrateMessageAttachments(
           initialCached,
           resolveMissingMetadata: false,
@@ -314,16 +308,21 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         _scrollToBottom();
       }
 
+      unawaited(_loadCurrentDisplayName());
+
       try {
         _chat = await _service.getConversation(widget.chat.id);
       } catch (_) {
         _chat = widget.chat;
       }
 
+      if (!mounted) return;
       await _resolveHeaderName();
+      if (!mounted) return;
       _loadHeaderPhoto();
 
       await _frameSubscription?.cancel();
+      if (!mounted) return;
       _frameSubscription = _service.frames.listen(_onFrame);
 
       final syncedMessages = await _service.fetchConversationMessages(_chat);
@@ -489,8 +488,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     });
   }
 
+  Future<void> _loadCurrentDisplayName() async {
+    if (_currentUserId.isEmpty) return;
+    final info = await _service.getUserPublicInfo(_currentUserId);
+    if (mounted) _currentDisplayName = info.name ?? '';
+  }
+
   Future<void> _loadSenderPhotos(List<ChatMessage> messages) async {
-    final ids = <String>{};
+    final ids = <String>{
+      if (_currentUserId.isNotEmpty && !_senderPhotos.containsKey(_currentUserId))
+        _currentUserId,
+    };
 
     for (final message in messages) {
       final id = message.senderId.trim();

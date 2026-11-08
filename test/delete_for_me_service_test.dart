@@ -140,6 +140,25 @@ void main() {
     await db.close();
   });
 
+  test('local-only history does not fetch missing attachment metadata',
+      () async {
+    await insertMessage(db, 'asset-message', 1);
+    await db.update(
+      'messages',
+      {'asset_id': 'asset-without-metadata'},
+      where: 'local_id = ?',
+      whereArgs: ['asset-message'],
+    );
+
+    final messages = await chat.loadCachedMessages(
+      'c1',
+      resolveMissingMetadata: false,
+    );
+
+    expect(messages.single.attachment?.assetId, 'asset-without-metadata');
+    expect(httpCalls, 0);
+  });
+
   group('Delete for me is local only', () {
     test('sends no WebSocket frame and makes no HTTP request', () async {
       await insertMessage(db, 'a', 1);

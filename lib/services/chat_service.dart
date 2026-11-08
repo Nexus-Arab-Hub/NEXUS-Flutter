@@ -3351,7 +3351,10 @@ class ChatService {
     return max;
   }
 
-  Future<List<ChatMessage>> loadCachedMessages(String conversationId) async {
+  Future<List<ChatMessage>> loadCachedMessages(
+    String conversationId, {
+    bool resolveMissingMetadata = true,
+  }) async {
     await _ensureDeletedUnsentIdsLoaded();
     final currentUserId = await getCurrentUserId() ?? '';
     // Load hidden rows too: they are not shown, but a visible reply that
@@ -3418,7 +3421,10 @@ class ChatService {
       );
     }
 
-    return hydrateMessagesWithAttachmentMetadata(messages);
+    return hydrateMessagesWithAttachmentMetadata(
+      messages,
+      resolveMissingMetadata: resolveMissingMetadata,
+    );
   }
 
   /// A visible reply to a message the user deleted "for me" keeps showing
