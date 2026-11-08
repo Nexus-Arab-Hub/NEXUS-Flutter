@@ -316,7 +316,7 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Smooth, springy press feedback ("liquid" squish) for any tappable child.
+/// Subtle press feedback for tappable controls.
 class PressScale extends StatefulWidget {
   const PressScale({
     super.key,
@@ -337,7 +337,7 @@ class _PressScaleState extends State<PressScale> {
   bool _down = false;
 
   void _set(bool v) {
-    if (!widget.enabled || _down == v) return;
+    if ((v && !widget.enabled) || _down == v) return;
     setState(() => _down = v);
   }
 
@@ -348,9 +348,9 @@ class _PressScaleState extends State<PressScale> {
       onPointerUp: (_) => _set(false),
       onPointerCancel: (_) => _set(false),
       child: AnimatedScale(
-        scale: _down ? widget.pressedScale : 1,
-        duration: Duration(milliseconds: _down ? 120 : 420),
-        curve: _down ? Curves.easeOut : Curves.elasticOut,
+        scale: _down && widget.enabled ? widget.pressedScale : 1,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
         child: widget.child,
       ),
     );

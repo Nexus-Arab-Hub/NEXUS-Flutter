@@ -260,8 +260,8 @@ class _GlassNavBar extends StatelessWidget {
     ),
   ];
 
-  static const Duration _move = Duration(milliseconds: 420);
-  static const Curve _curve = Cubic(.3, 1.3, .5, 1); // gentle spring
+  static const Duration _move = Duration(milliseconds: 240);
+  static const Curve _curve = Curves.easeInOutCubic;
 
   @override
   Widget build(BuildContext context) {
@@ -335,7 +335,7 @@ class _GlassNavBar extends StatelessWidget {
       selected: selected,
       label: item.label,
       child: PressScale(
-        pressedScale: .94,
+        pressedScale: .97,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => onTap(i),
