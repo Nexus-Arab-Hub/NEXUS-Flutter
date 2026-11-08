@@ -127,7 +127,7 @@ class _MainLayoutState extends State<MainLayout> {
     // Mirror the service-maintained unread state (driven by PUSH_MESSAGE /
     // MESSAGE_DELETED / MESSAGE_READ frames + the per-conversation syncs of
     // whichever screen is open) onto the legacy static indicator all
-    // badges read. The REST repaint in _onTabTapped remains as a broader
+    // badges read. The REST repaint on entering Chats remains as a broader
     // reconciliation for conversation-level changes.
     void syncDot() {
       ChatUnreadIndicator.setHasUnread(
@@ -200,10 +200,6 @@ class _MainLayoutState extends State<MainLayout> {
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeInOut,
     );
-
-    if (index == 2) {
-      unawaited(_refreshChatUnreadIndicator());
-    }
   }
 
   @override
