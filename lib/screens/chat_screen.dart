@@ -23,6 +23,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final ChatService _service = ChatService.shared;
   late Future<ChatData> _chatDataFuture;
   final Map<String, Uint8List> _photos = {};
+  final Set<String> _shownChatIds = {};
 
   List<ChatConversation>? _liveConversations;
   StreamSubscription<Map<String, dynamic>>? _frameSubscription;
@@ -471,8 +472,11 @@ class _ChatScreenState extends State<ChatScreen> {
                         for (var i = 0; i < filtered.length; i++)
                           RiseIn(
                             key: ValueKey('chat-${filtered[i].id}'),
+                            shouldAnimate: () =>
+                                _shownChatIds.add(filtered[i].id),
+                            duration: const Duration(milliseconds: 240),
                             delay: Duration(
-                              milliseconds: (120 + i * 40).clamp(0, 480),
+                              milliseconds: (60 + i * 30).clamp(0, 180),
                             ),
                             offsetY: 10,
                             child: ChatListItem(
