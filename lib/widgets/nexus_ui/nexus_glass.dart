@@ -262,7 +262,7 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: widget.duration,
   );
-  late final Animation<double> _t =
+  late final CurvedAnimation _t =
       CurvedAnimation(parent: _c, curve: const Cubic(.2, .8, .2, 1));
   bool _started = false;
   bool _animate = true;
