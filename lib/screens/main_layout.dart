@@ -113,7 +113,7 @@ class _MainLayoutState extends State<MainLayout> {
     // Mirror the service-maintained unread state (driven by PUSH_MESSAGE /
     // MESSAGE_DELETED / MESSAGE_READ frames + the per-conversation syncs of
     // whichever screen is open) onto the legacy static indicator all
-    // badges read. The REST repaint in _onTabTapped remains as a broader
+    // badges read. The REST repaint on entering Chats remains as a broader
     // reconciliation for conversation-level changes.
     void syncDot() {
       ChatUnreadIndicator.setHasUnread(
@@ -195,6 +195,8 @@ class _MainLayoutState extends State<MainLayout> {
     }
   }
 
+  @override
+  Widget build(BuildContext context) {
   @override
   Widget build(BuildContext context) {
     return NexusThemeScope(
@@ -335,7 +337,7 @@ class _GlassNavBar extends StatelessWidget {
       selected: selected,
       label: item.label,
       child: PressScale(
-        pressedScale: .94,
+        pressedScale: .97,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => onTap(i),

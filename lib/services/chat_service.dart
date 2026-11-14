@@ -3653,10 +3653,12 @@ class ChatService {
     return max;
   }
 
+
   /// The whole cached history of [conversationId]. With
   /// [resolveMissingMetadata], attachments whose name or type isn't cached
   /// are looked up on the server one by one (slow, network); without it
   /// only local metadata is used.
+
   Future<List<ChatMessage>> loadCachedMessages(
     String conversationId, {
     bool resolveMissingMetadata = true,
@@ -3732,6 +3734,7 @@ class ChatService {
       messages,
       resolveMissingMetadata: resolveMissingMetadata,
     );
+
   }
 
   /// One page of cached history for paged display: like [loadCachedMessages]
@@ -3831,6 +3834,7 @@ class ChatService {
       hasOlder: page.hasOlder,
       floorSeqId: floorSeqId,
     );
+
   }
 
   /// A visible reply to a message the user deleted "for me" keeps showing

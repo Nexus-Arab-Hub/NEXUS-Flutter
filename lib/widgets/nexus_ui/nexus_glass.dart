@@ -254,11 +254,17 @@ class RiseIn extends StatefulWidget {
     required this.child,
     this.delay = Duration.zero,
     this.offsetY = 18,
+    this.duration = const Duration(milliseconds: 700),
+    this.shouldAnimate,
   });
 
   final Widget child;
   final Duration delay;
   final double offsetY;
+  final Duration duration;
+
+  /// Called once when this instance mounts. Returning false skips the entrance.
+  final bool Function()? shouldAnimate;
 
   @override
   State<RiseIn> createState() => _RiseInState();
@@ -267,11 +273,12 @@ class RiseIn extends StatefulWidget {
 class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 700),
+    duration: widget.duration,
   );
-  late final Animation<double> _t =
+  late final CurvedAnimation _t =
       CurvedAnimation(parent: _c, curve: const Cubic(.2, .8, .2, 1));
   bool _started = false;
+  bool _animate = true;
   Timer? _delay;
 
   @override
@@ -280,9 +287,8 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
     if (_started) return;
     _started = true;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (reduceMotion) {
-      _c.value = 1;
-    } else {
+    _animate = (widget.shouldAnimate?.call() ?? true) && !reduceMotion;
+    if (_animate) {
       if (widget.delay == Duration.zero) {
         _c.forward();
       } else {
@@ -296,12 +302,16 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
   @override
   void dispose() {
     _delay?.cancel();
-    _c.dispose();
+    if (_animate) {
+      _t.dispose();
+      _c.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!_animate) return widget.child;
     return AnimatedBuilder(
       animation: _t,
       child: widget.child,
@@ -319,7 +329,7 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Smooth, springy press feedback ("liquid" squish) for any tappable child.
+/// Subtle press feedback for tappable controls.
 class PressScale extends StatefulWidget {
   const PressScale({
     super.key,
@@ -340,7 +350,7 @@ class _PressScaleState extends State<PressScale> {
   bool _down = false;
 
   void _set(bool v) {
-    if (!widget.enabled || _down == v) return;
+    if ((v && !widget.enabled) || _down == v) return;
     setState(() => _down = v);
   }
 
@@ -351,9 +361,9 @@ class _PressScaleState extends State<PressScale> {
       onPointerUp: (_) => _set(false),
       onPointerCancel: (_) => _set(false),
       child: AnimatedScale(
-        scale: _down ? widget.pressedScale : 1,
-        duration: Duration(milliseconds: _down ? 120 : 420),
-        curve: _down ? Curves.easeOut : Curves.elasticOut,
+        scale: _down && widget.enabled ? widget.pressedScale : 1,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
         child: widget.child,
       ),
     );

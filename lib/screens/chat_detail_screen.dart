@@ -439,6 +439,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       // calls can take up to 15 s on a poor network), and frames arriving
       // meanwhile are shown at once instead of after it.
       await _frameSubscription?.cancel();
+      if (!mounted) return;
       _frameSubscription = _service.frames.listen(_onFrame);
       unawaited(_refreshConversationInfo());
 
@@ -874,8 +875,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     });
   }
 
+
+
   Future<void> _loadSenderPhotos(List<ChatMessage> messages) async {
-    final ids = <String>{};
+    final ids = <String>{
+      if (_currentUserId.isNotEmpty && !_senderPhotos.containsKey(_currentUserId))
+        _currentUserId,
+    };
 
     for (final message in messages) {
       final id = message.senderId.trim();
