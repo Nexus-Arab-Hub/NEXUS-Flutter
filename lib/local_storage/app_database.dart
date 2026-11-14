@@ -24,7 +24,23 @@ class AppDatabase {
   String? _openingUserId;
   Completer<Database>? _openCompleter;
 
+  /// [TokenStorage.tokensVersion] at the moment the open handle's owner was
+  /// last confirmed from the stored token; null when unconfirmed.
+  int? _verifiedTokensVersion;
+
   Future<Database> get database async {
+    // Hot path (every DAO call): the handle is open and the tokens have not
+    // been written or cleared since its owner was confirmed, so the session
+    // user is unchanged — no secure-storage read or JWT decode needed.
+    final db = _db;
+    if (db != null &&
+        db.isOpen &&
+        _currentUserId != null &&
+        _verifiedTokensVersion == TokenStorage.tokensVersion) {
+      return db;
+    }
+
+    final versionAtRead = TokenStorage.tokensVersion;
     final userId = await TokenStorage().getUserId();
     if (userId == null || userId.trim().isEmpty) {
       throw StateError(
@@ -36,6 +52,7 @@ class AppDatabase {
 
     // 1. Return existing handle if already open for this user.
     if (_db != null && _currentUserId == targetId && _db!.isOpen) {
+      _verifiedTokensVersion = versionAtRead;
       return _db!;
     }
 
@@ -68,6 +85,7 @@ class AppDatabase {
 
       _db = opened;
       _currentUserId = targetId;
+      _verifiedTokensVersion = versionAtRead;
       completer.complete(opened);
       return opened;
     } catch (e, st) {
@@ -107,7 +125,7 @@ class AppDatabase {
   }
 
   /// Current schema version. Bump together with [upgradeSchema].
-  static const int schemaVersion = 5;
+  static const int schemaVersion = 6;
 
   static Future<void> configureConnection(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -151,6 +169,12 @@ class AppDatabase {
     if (oldVersion < 5) {
       await db.execute(Tables.locallyDeletedMessages);
     }
+    // v5 → v6: idx_messages_pending — an index only (IF NOT EXISTS), no
+    // table or row is touched. An older app version opening this file just
+    // resets the version number; the extra index is harmless to it.
+    if (oldVersion < 6) {
+      await db.execute(Tables.indexMessagesPending);
+    }
   }
 
   /// Test seam: uses an already-open database (e.g. in-memory SQLite) as
@@ -160,6 +184,8 @@ class AppDatabase {
   void attachDatabaseForTesting(Database db, String userId) {
     _db = db;
     _currentUserId = userId;
+    // The next access still confirms the owner from the stored token.
+    _verifiedTokensVersion = null;
   }
 
   Future<void> _migrateLegacyDatabaseIfOwned(
@@ -301,6 +327,7 @@ class AppDatabase {
   Future<void> close() async {
     _currentUserId = null;
     _openingUserId = null;
+    _verifiedTokensVersion = null;
     final db = _db;
     _db = null;
     if (db != null && db.isOpen) {

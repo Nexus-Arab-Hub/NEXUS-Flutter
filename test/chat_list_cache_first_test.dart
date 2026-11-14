@@ -1,0 +1,228 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:nexus/local_storage/app_database.dart';
+import 'package:nexus/screens/chat_screen.dart';
+import 'package:nexus/services/auth_session.dart';
+import 'package:nexus/services/chat_connection_manager.dart';
+import 'package:nexus/services/chat_service.dart';
+import 'package:nexus/services/user_avatar_cache.dart';
+import 'package:nexus/services/workspace_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+String jwtFor(String sub) {
+  String part(Map<String, Object> m) =>
+      base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
+  return '${part({'alg': 'none'})}.${part({'sub': sub, 'exp': 4102444800})}.s';
+}
+
+class OfflineConnectivity implements ConnectivitySource {
+  @override
+  Future<bool> isOnline() async => false;
+  @override
+  Stream<bool> get onlineChanges => const Stream.empty();
+}
+
+class HangingAvatarNetwork implements AvatarCacheNetwork {
+  @override
+  Future<String> fetchPhotoId(String userId) => Completer<String>().future;
+  @override
+  Future<Uint8List> downloadPhoto(String photoId) =>
+      Completer<Uint8List>().future;
+}
+
+class NoStore implements AvatarCacheStore {
+  @override
+  Future<String?> readPhotoId(String userId) async => null;
+  @override
+  Future<void> writePhotoId(String userId, String photoId) async {}
+  @override
+  Future<Uint8List?> readPhoto(String photoId) async => null;
+  @override
+  Future<void> writePhoto(String photoId, Uint8List bytes) async {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  late Database db;
+  late List<String> requests;
+
+  Future<void> openDb() async {
+    db = await databaseFactoryFfi.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: AppDatabase.schemaVersion,
+        singleInstance: false,
+        onConfigure: AppDatabase.configureConnection,
+        onCreate: (db, v) => AppDatabase.createSchema(db),
+      ),
+    );
+    AppDatabase.instance.attachDatabaseForTesting(db, 'me');
+    await db.insert('conversations', {
+      'id': 'c1',
+      'type': 'DIRECT',
+      'title': 'Sara Cached',
+      'created_at': '2026-10-16T09:00:00Z',
+    });
+    await db.insert('messages', {
+      'local_id': 'm1',
+      'conversation_id': 'c1',
+      'sender_id': 'sara',
+      'seq_id': 1,
+      'text': 'see you tomorrow',
+      'status': 'DELIVERED',
+      'created_at': '2026-10-16T09:00:01Z',
+      'updated_at': '2026-10-16T09:00:01Z',
+    });
+  }
+
+  ChatService serviceWith(http.Client client) => ChatService(
+        client: client,
+        workspace: WorkspaceService(client: client),
+        authSession: AuthSession(() async {}),
+        connectivityFactory: () => OfflineConnectivity(),
+        webSocketConnector: (url, headers) =>
+            Future<WebSocket>.error(const SocketException('offline')),
+      );
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({'access_token': jwtFor('me')});
+    requests = [];
+    UserAvatarCache.instance =
+        UserAvatarCache(network: HangingAvatarNetwork(), store: NoStore());
+  });
+
+  group('ChatService.fetchChats', () {
+    test('concurrent callers (list, tab dot, frame handlers) share ONE '
+        'refresh', () async {
+      await openDb();
+      final gate = Completer<void>();
+      final service = serviceWith(MockClient((request) async {
+        requests.add('${request.method} ${request.url.path}');
+        await gate.future;
+        if (request.url.path.endsWith('/conversations')) {
+          return http.Response(
+            jsonEncode({
+              'conversations': [
+                {'id': 'c1', 'type': 'DIRECT', 'title': 'Sara', 'members': []},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'users': []}), 200);
+      }));
+
+      final calls = [for (var i = 0; i < 4; i++) service.fetchChats()];
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      gate.complete();
+      final results = await Future.wait(calls);
+
+      expect(
+        requests.where((r) => r == 'GET /api/v1/conversations'),
+        hasLength(1),
+      );
+      expect(results.map((r) => r.conversations.single.id), everyElement('c1'));
+      expect(service.lastChatsFetchAt, isNotNull);
+
+      // A later call (not overlapping) asks again.
+      await service.fetchChats();
+      expect(
+        requests.where((r) => r == 'GET /api/v1/conversations'),
+        hasLength(2),
+      );
+
+      await service.dispose();
+      await db.close();
+    });
+
+    test('a failed server refresh does not count as fresh', () async {
+      await openDb();
+      final service = serviceWith(MockClient((request) async {
+        return http.Response('{}', 503);
+      }));
+
+      // The screen catches this and keeps the cached list.
+      await expectLater(service.fetchChats(), throwsA(isA<ChatServiceException>()));
+      expect(service.lastChatsFetchAt, isNull);
+
+      await service.dispose();
+      await db.close();
+    });
+
+    test('the tab-bar unread check is local: no network request', () async {
+      await openDb();
+      final service = serviceWith(MockClient((request) async {
+        requests.add('${request.method} ${request.url.path}');
+        return http.Response('{}', 200);
+      }));
+
+      await service.refreshUnreadIndicator();
+      expect(requests, isEmpty);
+
+      await service.dispose();
+      await db.close();
+    });
+  });
+
+  testWidgets('the cached chat list shows while the server never answers', (
+    tester,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dexterous.com/flutter/local_notifications'),
+      (_) async => null,
+    );
+    late ChatService service;
+
+    await tester.runAsync(() async {
+      await openDb();
+      final hanging = MockClient((request) {
+        requests.add('${request.method} ${request.url.path}');
+        return Completer<http.Response>().future;
+      });
+      service = serviceWith(hanging);
+    });
+
+    await tester.pumpWidget(MaterialApp(home: ChatScreen(service: service)));
+
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.text('Sara Cached').evaluate().isNotEmpty) break;
+    }
+
+    final shownName = find.text('Sara Cached').evaluate().length;
+    final shownPreview =
+        find.textContaining('see you tomorrow').evaluate().length;
+    final spinners = find.byType(CircularProgressIndicator).evaluate().length;
+    final fetchPending = requests.contains('GET /api/v1/conversations');
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() async {
+      await service.dispose();
+      await db.close();
+    });
+    await tester.pump(const Duration(minutes: 2));
+
+    expect(shownName, 1, reason: 'cached conversation painted');
+    expect(shownPreview, 1, reason: 'cached last-message preview painted');
+    expect(spinners, 0, reason: 'no full-screen spinner over cached chats');
+    expect(fetchPending, isTrue, reason: 'the server refresh was still running');
+  });
+}

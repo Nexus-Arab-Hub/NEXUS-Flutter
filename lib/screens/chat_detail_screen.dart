@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -6,6 +7,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
@@ -21,6 +23,7 @@ import '../services/notification_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
+import '../utils/bounded_concurrency.dart';
 import '../widgets/chat_theme.dart';
 import '../widgets/chat_search_navigation.dart';
 import '../widgets/conversation_avatar.dart';
@@ -75,8 +78,38 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   Timer? _retryEligibilityTimer;
   bool _isOpeningManagement = false;
 
+  /// The loaded part of the history (oldest first): the newest page plus any
+  /// older pages loaded since. Messages below [_windowFloorSeq] stay in
+  /// SQLite until the user scrolls up, searches or jumps to a reply there.
   List<ChatMessage> _messages = [];
   late ChatConversation _chat;
+
+  /// Messages per page of history.
+  static const int pageSize = 50;
+
+  /// Lowest seq_id loaded; null until the first page is known.
+  int? _windowFloorSeq;
+
+  /// Lowest seq_id of the first page shown. Messages at or above it sit in
+  /// the list's center sliver; older pages go in the sliver above it, which
+  /// grows upward, so loading them never moves what is on screen.
+  int? _anchorSeq;
+
+  /// Whether SQLite holds sequenced messages below [_windowFloorSeq].
+  bool _hasOlder = false;
+  bool _loadingOlder = false;
+  Future<void>? _olderInFlight;
+
+  /// Whether a server sync has completed since the screen opened (pages
+  /// loaded after it may resolve attachment metadata over the network, as
+  /// the full list did before paging).
+  bool _syncedOnce = false;
+
+  /// Dates of synced messages below the loaded window, so the chat streak is
+  /// still computed from the whole history.
+  List<DateTime> _unloadedHistoryDates = const [];
+
+  final Key _newestPageKey = const ValueKey('chat-newest-page');
 
   String _currentUserId = '';
   final String _currentUsername = '';
@@ -91,6 +124,21 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// local_id is used only while an outgoing image is uploading before the
   /// backend returns the asset_id.
   final Map<String, Uint8List> _inlineImageBytes = {};
+
+  /// Asset ids whose inline image is being read or downloaded right now:
+  /// one load per image, however often its row is rebuilt.
+  final Set<String> _inlineImageLoading = {};
+
+  /// Inline images loaded by asset id, least recently shown first. Beyond
+  /// [_maxInlineImagesInMemory] the oldest bytes are dropped; the row reads
+  /// them back from the disk cache if it is scrolled into view again.
+  final LinkedHashSet<String> _inlineImageOrder = LinkedHashSet();
+  static const int _maxInlineImagesInMemory = 40;
+
+  /// When an inline image last failed to load (offline, not permitted,
+  /// missing). Rebuilds retry it only after [_inlineImageRetryAfter].
+  final Map<String, DateTime> _inlineImageFailedAt = {};
+  static const Duration _inlineImageRetryAfter = Duration(seconds: 30);
 
   /// Asset IDs currently being downloaded by [_preloadVoiceAttachments]
   /// to guard against duplicate concurrent downloads.
@@ -242,6 +290,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _searchFocusNode.dispose();
     _scrollController.removeListener(_onScroll);
     _stickyTimer?.cancel();
+    _slowLocalReadTimer?.cancel();
     _scrollController.dispose();
     _avatarChangeSubscription?.cancel();
 
@@ -286,11 +335,28 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
+  /// While true, the phone's own copy of this chat is still being read
+  /// ([_isLoading]); the chat's layout shows with an empty message area.
+  /// Only if that read takes unusually long does a small loader appear.
+  bool _slowLocalRead = false;
+  Timer? _slowLocalReadTimer;
+
+  /// The first server sync since the screen opened hasn't finished: an
+  /// empty chat says it is still checking instead of "No messages yet".
+  bool _initialSyncRunning = true;
+
   Future<void> _loadMessages() async {
+    _slowLocalReadTimer?.cancel();
     setState(() {
       _isLoading = _messages.isEmpty;
+      _slowLocalRead = false;
       _errorMessage = null;
     });
+    if (_isLoading) {
+      _slowLocalReadTimer = Timer(const Duration(milliseconds: 400), () {
+        if (mounted && _isLoading) setState(() => _slowLocalRead = true);
+      });
+    }
 
     try {
       // Local-first: nothing below may wait on the network before the
@@ -304,6 +370,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       // Decoded from the stored token; no network.
       _currentUserId = await _service.getCurrentUserId() ?? '';
 
+      // The other person's photo, from memory when it was shown in the
+      // chat list (no placeholder flash), else from the avatar cache. It
+      // used to wait for two server calls further down.
+      unawaited(_loadHeaderPhoto());
+
       try {
         _locallyDeletedSeqIds =
             await _service.getLocallyDeletedSeqIds(widget.chat.id);
@@ -311,23 +382,50 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         debugPrint('CHAT_DIAG: loading locally deleted ids failed: $e');
       }
 
-      // Fast initial render from SQLite cache.
-      final initialCached = await _service.loadCachedMessages(widget.chat.id);
-      if (initialCached.isNotEmpty && mounted) {
-        final hydratedCached = await _hydrateMessageAttachments(
-          initialCached,
-          resolveMissingMetadata: false,
+      // Fast initial render from SQLite cache: the newest page only. On a
+      // reload (reconnect, retry) with messages already showing, the window
+      // the user is reading stays as it is and the sync below refreshes it.
+      var initialCached = const <ChatMessage>[];
+      if (_messages.isEmpty) {
+        final page = await _service.loadCachedMessagesPage(
+          widget.chat.id,
+          limit: pageSize,
         );
+        initialCached = page.messages;
+        if (_windowFloorSeq == null && page.floorSeqId != null) {
+          _windowFloorSeq = page.floorSeqId;
+          _anchorSeq = page.floorSeqId;
+          _hasOlder = page.hasOlder;
+        }
+      }
+      if (initialCached.isEmpty && _hasOlder && mounted) {
+        // The newest page was all hidden ("Delete for me"): look further.
+        await _loadOlderPage();
+      }
+      final hydratedCached = initialCached.isEmpty || !mounted
+          ? const <ChatMessage>[]
+          : await _hydrateMessageAttachments(
+              initialCached,
+              resolveMissingMetadata: false,
+            );
+      if (!mounted) return;
 
-        if (!mounted) return;
-
-        setState(() {
+      // The local read is done: what the phone has is on screen now, and
+      // nothing below blocks it (an empty result shows the truthful empty
+      // state while the sync checks the server).
+      _slowLocalReadTimer?.cancel();
+      setState(() {
+        if (hydratedCached.isNotEmpty) {
           _messages = _prepareMessages(hydratedCached);
-          _isLoading = false;
-        });
+        }
+        _isLoading = false;
+        _slowLocalRead = false;
+      });
 
+      if (hydratedCached.isNotEmpty) {
         _loadSenderPhotos(hydratedCached);
-        _preloadInlineImages(hydratedCached, allowDownload: false);
+        // Inline images load lazily, as their rows are built (on screen or
+        // about to be): see _requestInlineImage.
         _preloadVoiceAttachments(hydratedCached, allowDownload: false);
         _rescheduleRetryTimer();
         _scrollToBottomUnlessSearching();
@@ -336,50 +434,91 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       // My own name and photo, after the messages are already showing.
       unawaited(_loadCurrentUserProfile());
 
-      try {
-        _chat = await _service.getConversation(widget.chat.id);
-      } catch (_) {
-        _chat = widget.chat;
-      }
-
-      await _resolveHeaderName();
-      _loadHeaderPhoto();
-
+      // Live messages first, then the server work side by side: the
+      // conversation/header refresh no longer delays the sync (each of its
+      // calls can take up to 15 s on a poor network), and frames arriving
+      // meanwhile are shown at once instead of after it.
       await _frameSubscription?.cancel();
       _frameSubscription = _service.frames.listen(_onFrame);
+      unawaited(_refreshConversationInfo());
 
+      // The sync returns the whole cached history; only the loaded window
+      // (newest page plus older pages the user already loaded) is kept,
+      // and only it pays for attachment preparation.
       final syncedMessages = await _service.fetchConversationMessages(_chat);
+      if (!mounted) return;
+      final window = _windowOf(syncedMessages);
       final hydratedMessages = await _hydrateMessageAttachments(
-        syncedMessages,
+        window.messages,
         resolveMissingMetadata: true,
       );
 
       if (!mounted) return;
 
+      // Cached messages were on screen while syncing: if the user scrolled
+      // up meanwhile, the synced list must not pull them back down.
+      final hadCachedList = _messages.isNotEmpty;
+      final following = !hadCachedList || _isNearBottom;
       setState(() {
-        _messages = _prepareMessages(hydratedMessages);
+        // Older pages may have loaded while attachments were prepared:
+        // keep them, and their floor.
+        final floor = window.floor;
+        final current = _windowFloorSeq;
+        final floorMovedMeanwhile =
+            floor != null && current != null && current < floor;
+        _messages = _prepareMessages(
+          _mergeOlder(_olderThan(_messages, floor), hydratedMessages),
+        );
+        if (!floorMovedMeanwhile) {
+          _windowFloorSeq = floor;
+          _hasOlder = window.hasOlder;
+        }
+        _anchorSeq ??= floor;
+        _unloadedHistoryDates = window.unloadedDates;
+        _syncedOnce = true;
+        _initialSyncRunning = false;
         _isLoading = false;
       });
 
       _loadSenderPhotos(hydratedMessages);
-      _preloadInlineImages(hydratedMessages, allowDownload: true);
       _preloadVoiceAttachments(hydratedMessages, allowDownload: true);
       // Whether to send read receipts depends on the user's setting.
       await privacyReady;
       if (!mounted) return;
       _ackLatestRead();
       _rescheduleRetryTimer();
-      _scrollToBottomUnlessSearching();
+      if (following) _scrollToBottomUnlessSearching();
     } catch (e) {
       if (!mounted) return;
+      _slowLocalReadTimer?.cancel();
 
       setState(() {
         _isLoading = false;
+        _slowLocalRead = false;
+        _initialSyncRunning = false;
+        // Shown only when there is nothing to show instead (see
+        // _buildMessagesArea): cached messages are never replaced by it.
         _errorMessage = e is ChatServiceException
             ? e.message
             : 'Failed to load conversation messages.';
       });
     }
+  }
+
+  /// The conversation's server copy (members, title) and the header name,
+  /// refreshed in the background; what is shown stays if it fails.
+  Future<void> _refreshConversationInfo() async {
+    try {
+      final fresh = await _service.getConversation(widget.chat.id);
+      if (!mounted) return;
+      setState(() => _chat = fresh);
+    } catch (_) {
+      // Offline, or refused: keep the conversation as shown.
+    }
+    if (!mounted) return;
+    await _resolveHeaderName();
+    if (!mounted) return;
+    unawaited(_loadHeaderPhoto());
   }
 
   List<ChatMessage> _prepareMessages(List<ChatMessage> messages) {
@@ -391,6 +530,182 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final prepared = _withResolvedReplyPreviews(sorted);
     _syncMessageKeys(prepared);
     return prepared;
+  }
+
+  // ---------------------------------------------------------------------------
+  // History paging
+  // ---------------------------------------------------------------------------
+
+  /// Cuts a full (synced) history down to the loaded window: messages at or
+  /// above [_windowFloorSeq], or the newest [pageSize] when no window exists
+  /// yet. Reply quotes are resolved against the whole history first, so a
+  /// reply keeps its quote when the original is outside the window.
+  ({
+    List<ChatMessage> messages,
+    int? floor,
+    bool hasOlder,
+    List<DateTime> unloadedDates,
+  }) _windowOf(List<ChatMessage> full) {
+    final visible =
+        ChatService.excludeLocallyDeleted(full, _locallyDeletedSeqIds);
+    final sorted = List<ChatMessage>.from(visible)..sort(_compareMessages);
+    final resolved = _withResolvedReplyPreviews(sorted);
+
+    var floor = _windowFloorSeq;
+    if (floor == null) {
+      final seqs = [
+        for (final m in resolved)
+          if (m.seqId != null) m.seqId!,
+      ];
+      if (seqs.isNotEmpty) floor = seqs[max(0, seqs.length - pageSize)];
+    }
+    if (floor == null) {
+      return (
+        messages: resolved,
+        floor: null,
+        hasOlder: false,
+        unloadedDates: const <DateTime>[],
+      );
+    }
+
+    final kept = <ChatMessage>[];
+    final unloadedDates = <DateTime>[];
+    for (final m in resolved) {
+      final seq = m.seqId;
+      if (seq != null && seq < floor) {
+        unloadedDates.add(m.createdAt);
+      } else {
+        kept.add(m);
+      }
+    }
+    return (
+      messages: kept,
+      floor: floor,
+      hasOlder: unloadedDates.isNotEmpty,
+      unloadedDates: unloadedDates,
+    );
+  }
+
+  static List<ChatMessage> _olderThan(List<ChatMessage> messages, int? floor) {
+    if (floor == null) return const [];
+    return [
+      for (final m in messages)
+        if (m.seqId != null && m.seqId! < floor) m,
+    ];
+  }
+
+  /// [older] followed by [rest], minus any of [older] already in [rest].
+  static List<ChatMessage> _mergeOlder(
+    List<ChatMessage> older,
+    List<ChatMessage> rest,
+  ) {
+    if (older.isEmpty) return rest;
+    final ids = {for (final m in rest) m.localId};
+    final seqs = {
+      for (final m in rest)
+        if (m.seqId != null) m.seqId!,
+    };
+    return [
+      for (final m in older)
+        if (!ids.contains(m.localId) &&
+            (m.seqId == null || !seqs.contains(m.seqId)))
+          m,
+      ...rest,
+    ];
+  }
+
+  /// Index in [_messages] of the first message of the center sliver.
+  int get _centerIndex {
+    final anchor = _anchorSeq;
+    if (anchor == null) return 0;
+    final index =
+        _messages.indexWhere((m) => m.seqId == null || m.seqId! >= anchor);
+    return index == -1 ? _messages.length : index;
+  }
+
+  /// Loads the next older page (all remaining history down to [fromSeqId]
+  /// when given, or everything with [all]) from SQLite and puts it above
+  /// the loaded messages. One load at a time; concurrent callers share it.
+  Future<void> _loadOlderPage({int? fromSeqId, bool all = false}) {
+    return _olderInFlight ??= _fetchOlderPage(fromSeqId: fromSeqId, all: all)
+        .whenComplete(() {
+      _olderInFlight = null;
+    });
+  }
+
+  Future<void> _fetchOlderPage({int? fromSeqId, required bool all}) async {
+    final floor = _windowFloorSeq;
+    if (!_hasOlder || floor == null || !mounted) return;
+    setState(() => _loadingOlder = true);
+
+    try {
+      var before = floor;
+      var hasOlder = true;
+      final added = <ChatMessage>[];
+      // A page can be entirely hidden ("Delete for me"): keep going, a few
+      // pages at most, until something visible turns up.
+      for (var i = 0; i < 5 && hasOlder && added.isEmpty; i++) {
+        final page = await _service.loadCachedMessagesPage(
+          _chat.id,
+          limit: all || fromSeqId != null ? null : pageSize,
+          beforeSeqId: before,
+          fromSeqId: all ? null : fromSeqId,
+        );
+        hasOlder = page.hasOlder;
+        added.addAll(page.messages);
+        final pageFloor = page.floorSeqId;
+        if (pageFloor == null) {
+          hasOlder = false;
+          break;
+        }
+        before = pageFloor;
+      }
+
+      if (!mounted) return;
+      final hydrated = await _hydrateMessageAttachments(
+        added,
+        resolveMissingMetadata: _syncedOnce,
+      );
+      if (!mounted) return;
+
+      setState(() {
+        // Merged with the list as it is now: live messages may have
+        // arrived while the page loaded.
+        _messages = _prepareMessages(_mergeOlder(hydrated, _messages));
+        if (_messages.isNotEmpty) _isLoading = false;
+        if (_windowFloorSeq == floor) {
+          _windowFloorSeq = before;
+          _hasOlder = hasOlder;
+        }
+      });
+
+      _loadSenderPhotos(hydrated);
+      _preloadVoiceAttachments(hydrated, allowDownload: _syncedOnce);
+    } catch (e) {
+      debugPrint('CHAT_DIAG: loading older messages failed: $e');
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
+  }
+
+  /// Loads every older message still in SQLite (in-chat search covers the
+  /// whole history, as before paging).
+  Future<void> _ensureFullHistoryLoaded() async {
+    for (var i = 0; i < 20 && _hasOlder && mounted; i++) {
+      final floorBefore = _windowFloorSeq;
+      await _loadOlderPage(all: true);
+      if (_windowFloorSeq == floorBefore && _olderInFlight == null) break;
+    }
+  }
+
+  /// Loads older history down to [seqId] (a reply's original).
+  Future<void> _ensureLoadedDownTo(int seqId) async {
+    for (var i = 0; i < 20 && _hasOlder && mounted; i++) {
+      final floor = _windowFloorSeq;
+      if (floor == null || floor <= seqId) return;
+      await _loadOlderPage(fromSeqId: seqId);
+      if (_windowFloorSeq == floor && _olderInFlight == null) break;
+    }
   }
 
   static int _compareMessages(ChatMessage a, ChatMessage b) {
@@ -583,18 +898,29 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     List<ChatMessage> messages, {
     required bool resolveMissingMetadata,
   }) async {
-    final result = <ChatMessage>[];
-
-    for (final message in messages) {
-      result.add(
-        await _hydrateMessageAttachment(
-          message,
-          resolveMissingMetadata: resolveMissingMetadata,
-        ),
-      );
+    // Order is kept. With network resolution, at most 4 lookups run at once
+    // (one by one made a window of photos wait for each round trip in
+    // turn); without it, every step is a local read.
+    if (!resolveMissingMetadata ||
+        !messages.any((m) => m.attachment != null)) {
+      final result = <ChatMessage>[];
+      for (final message in messages) {
+        result.add(
+          await _hydrateMessageAttachment(
+            message,
+            resolveMissingMetadata: resolveMissingMetadata,
+          ),
+        );
+      }
+      return result;
     }
-
-    return result;
+    return mapWithConcurrency(
+      messages,
+      (ChatMessage message) => _hydrateMessageAttachment(
+        message,
+        resolveMissingMetadata: true,
+      ),
+    );
   }
 
   Future<ChatMessage> _hydrateMessageAttachment(
@@ -785,6 +1111,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       if (_inlineImageBytes.containsKey(assetId)) {
         continue;
       }
+      if (!_inlineImageLoading.add(assetId)) continue; // already loading
 
       try {
         final cached = await _service.assetCacheDao.getAssetCache(assetId);
@@ -795,22 +1122,65 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           if (await file.exists() && await file.length() > 0) {
             final bytes = await file.readAsBytes();
             if (!mounted) return;
-            setState(() => _inlineImageBytes[assetId] = bytes);
+            setState(() => _keepInlineImage(assetId, bytes));
             continue;
           }
         }
 
         if (!allowDownload || message.seqId == null) {
+          _inlineImageFailedAt[assetId] = DateTime.now();
           continue;
         }
 
         final downloaded = await _downloadAttachmentFile(message);
         if (!mounted) return;
-        setState(() => _inlineImageBytes[assetId] = downloaded.bytes);
+        setState(() => _keepInlineImage(assetId, downloaded.bytes));
       } catch (e) {
         debugPrint('CHAT_DIAG: inline image preload failed: $e');
+        _inlineImageFailedAt[assetId] = DateTime.now();
+      } finally {
+        _inlineImageLoading.remove(assetId);
       }
     }
+  }
+
+  void _keepInlineImage(String assetId, Uint8List bytes) {
+    _inlineImageFailedAt.remove(assetId);
+    _inlineImageBytes[assetId] = bytes;
+    _inlineImageOrder
+      ..remove(assetId)
+      ..add(assetId);
+    while (_inlineImageOrder.length > _maxInlineImagesInMemory) {
+      _inlineImageBytes.remove(_inlineImageOrder.first);
+      _inlineImageOrder.remove(_inlineImageOrder.first);
+    }
+  }
+
+  /// Called while a message row is built: loads its inline image if it is
+  /// missing (disk cache first, then one download), or marks it as recently
+  /// shown so it is not the next one dropped from memory.
+  void _requestInlineImage(ChatMessage message, String assetId) {
+    if (assetId.isEmpty || assetId.startsWith('local_file:')) return;
+    if (_inlineImageBytes.containsKey(assetId)) {
+      if (_inlineImageOrder.remove(assetId)) _inlineImageOrder.add(assetId);
+      return;
+    }
+    final attachment = message.attachment;
+    if (attachment == null || !_attachmentLooksImage(attachment)) return;
+    if (_inlineImageLoading.contains(assetId)) return;
+    if (_autoScrolls > 0) {
+      // Built while the list glides to the newest message: decided when
+      // the glide ends, so rows only passed on the way aren't downloaded.
+      _deferredInlineImages[message.localId] = assetId;
+      return;
+    }
+    final failedAt = _inlineImageFailedAt[assetId];
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) < _inlineImageRetryAfter) {
+      return;
+    }
+    // Runs after this build: the load's first step is an await.
+    unawaited(_preloadInlineImages([message], allowDownload: true));
   }
 
   Future<void> _preloadVoiceAttachments(
@@ -929,12 +1299,6 @@ final assetId = attachment.assetId.trim();
       seqId: downloadSeqId,
     );
 
-    final bytes = await _service.fetchPresignedBytes(info.url);
-
-    if (bytes.isEmpty) {
-      throw ChatServiceException('Downloaded file is empty.');
-    }
-
     final fileName = info.fileName.trim().isNotEmpty
         ? info.fileName.trim()
         : attachment.fileName.trim().isNotEmpty
@@ -944,6 +1308,40 @@ final assetId = attachment.assetId.trim();
     final mimeType = info.fileType.trim().isNotEmpty
         ? info.fileType.trim()
         : attachment.mimeType.trim();
+
+    // Videos and large files stream straight to disk (no full copy in
+    // memory, size-aware timeout). Their bytes are not needed here: only
+    // images (inline preview) and audio (duration) use them.
+    if (ChatService.sendsFromFile(
+      mimeType: mimeType,
+      sizeBytes: info.sizeBytes > 0 ? info.sizeBytes : attachment.sizeBytes,
+    )) {
+      final localPath = await _downloadAssetFileToCache(
+        assetId: assetId,
+        fileName: fileName,
+        mimeType: mimeType,
+        url: info.url,
+        expectedBytes:
+            info.sizeBytes > 0 ? info.sizeBytes : attachment.sizeBytes,
+      );
+      return _DownloadedAttachmentFile(
+        info: WorkspaceAssetDownload(
+          assetId: assetId,
+          url: info.url,
+          fileName: fileName,
+          fileType: mimeType,
+          sizeBytes: await File(localPath).length(),
+        ),
+        bytes: Uint8List(0),
+        localPath: localPath,
+      );
+    }
+
+    final bytes = await _service.fetchPresignedBytes(info.url);
+
+    if (bytes.isEmpty) {
+      throw ChatServiceException('Downloaded file is empty.');
+    }
 
     final sizeBytes = info.sizeBytes > 0 ? info.sizeBytes : bytes.length;
 
@@ -1058,6 +1456,68 @@ final assetId = attachment.assetId.trim();
     return file.path;
   }
 
+  /// Streams a presigned download into the chat_assets cache and records it.
+  Future<String> _downloadAssetFileToCache({
+    required String assetId,
+    required String fileName,
+    required String mimeType,
+    required String url,
+    required int expectedBytes,
+  }) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final assetDir = Directory('${dir.path}/chat_assets');
+    if (!await assetDir.exists()) {
+      await assetDir.create(recursive: true);
+    }
+    final file = File(
+      '${assetDir.path}/${_safeStoredFileName(
+        assetId: assetId,
+        fileName: fileName,
+        mimeType: mimeType,
+      )}',
+    );
+    final int written;
+    try {
+      written = await _service.downloadPresignedToFile(
+        url: url,
+        target: file,
+        expectedBytes: expectedBytes,
+      );
+    } on WorkspaceServiceException catch (e) {
+      throw ChatServiceException(e.message);
+    }
+    return _registerCachedAssetFile(
+      assetId: assetId,
+      fileName: fileName,
+      mimeType: mimeType,
+      sizeBytes: expectedBytes > 0 ? expectedBytes : written,
+      path: file.path,
+    );
+  }
+
+  /// Records an already-written local file (the sender's own copy of a
+  /// streamed upload) as the cached file of [assetId], instead of writing a
+  /// second copy of a possibly large file.
+  Future<String> _registerCachedAssetFile({
+    required String assetId,
+    required String fileName,
+    required String mimeType,
+    required int sizeBytes,
+    required String path,
+  }) async {
+    await _service.assetCacheDao.upsertAssetMetadata(
+      AssetCacheRow(
+        assetId: assetId,
+        fileName: fileName.trim().isEmpty ? null : fileName.trim(),
+        mimeType: mimeType.trim().isEmpty ? null : mimeType.trim(),
+        sizeBytes: sizeBytes,
+        fetchedAt: DateTime.now().toUtc().toIso8601String(),
+      ),
+    );
+    await _service.assetCacheDao.markDownloaded(assetId, path);
+    return path;
+  }
+
   String _safeStoredFileName({
     required String assetId,
     required String fileName,
@@ -1169,7 +1629,13 @@ final assetId = attachment.assetId.trim();
                   : message)
               : message,
         );
-        unawaited(_loadMessages());
+        // Resync only when the frame concerns a message: a rejected delete
+        // (ChatService injects its seq_id into an ERROR it attributes to
+        // our delete). Any other ERROR (e.g. a rate limit) used to start a
+        // full conversation sync each time.
+        final concernsMessage = type == 'DELETE_FAILED' ||
+            (frame['seq_id'] ?? frame['seqId']) != null;
+        if (concernsMessage) unawaited(_loadMessages());
         break;
     }
   }
@@ -1335,12 +1801,22 @@ final assetId = attachment.assetId.trim();
 
       _preloadInlineImages([updated], allowDownload: true);
       _preloadVoiceAttachments([updated], allowDownload: true);
+    } else if (incoming.seqId != null &&
+        _windowFloorSeq != null &&
+        incoming.seqId! < _windowFloorSeq!) {
+      // An older message outside the loaded window (e.g. redelivered after
+      // a reconnect): it is in SQLite and shows when that page loads.
+      return;
     } else {
+      // Decided before the list grows: was the user following along?
+      final following = _isNearBottom;
       setState(() {
         _messages = _prepareMessages([..._messages, incoming]);
       });
 
-      _scrollToBottomUnlessSearching();
+      // Someone reading older messages stays where they are; the
+      // jump-to-latest button counts what arrived meanwhile.
+      if (following) _scrollToBottomUnlessSearching();
       _resolveSenderName(incoming);
       _loadSenderPhotos([incoming]);
       _preloadInlineImages([incoming], allowDownload: true);
@@ -1649,15 +2125,44 @@ final assetId = attachment.assetId.trim();
     return 'local#$prefix${_localMessageCounter.toString().padLeft(4, '0')}';
   }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients) return;
+  /// Automatic scrolls to the newest message still running (or about to
+  /// start). Rows the list only passes through on the way are built, but
+  /// must not each download their photo: see [_requestInlineImage].
+  int _autoScrolls = 0;
+  final Map<String, String> _deferredInlineImages = {};
 
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
+  void _scrollToBottom() {
+    _autoScrolls++;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) {
+        _autoScrollEnded();
+        return;
+      }
+
+      _scrollController
+          .animateTo(
+            _scrollController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(_autoScrollEnded);
+    });
+  }
+
+  /// Ends one automatic scroll; once none is left, loads the photos of the
+  /// rows that are still built (on screen or about to be).
+  void _autoScrollEnded() {
+    if (_autoScrolls > 0) _autoScrolls--;
+    if (_autoScrolls > 0 || !mounted) return;
+    final deferred = Map<String, String>.of(_deferredInlineImages);
+    _deferredInlineImages.clear();
+    if (deferred.isEmpty) return;
+    final byLocalId = {for (final m in _messages) m.localId: m};
+    deferred.forEach((localId, assetId) {
+      final message = byLocalId[localId];
+      if (message == null) return;
+      if (_messageKeys[localId]?.currentContext == null) return; // passed
+      _requestInlineImage(message, assetId);
     });
   }
 
@@ -1671,6 +2176,8 @@ final assetId = attachment.assetId.trim();
 
   void _openSearch() {
     setState(() => _isSearchActive = true);
+    // Search covers the whole history: start loading it now.
+    unawaited(_ensureFullHistoryLoaded());
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -1707,9 +2214,19 @@ final assetId = attachment.assetId.trim();
 
   /// Applies [value] once typing pauses: selects the newest match and
   /// scrolls to it.
-  void _runSearch(String value) {
+  Future<void> _runSearch(String value) async {
     if (!mounted || !_isSearchActive) return;
     if (value.trim() == _search.query) return; // nothing changed
+
+    if (_hasOlder) {
+      await _ensureFullHistoryLoaded();
+      // Typing went on (or search closed) while history loaded.
+      if (!mounted ||
+          !_isSearchActive ||
+          _searchController.text.trim() != value.trim()) {
+        return;
+      }
+    }
 
     setState(() => _search.setQuery(value, _messages));
     _ensureCurrentSearchMatchVisible();
@@ -1772,7 +2289,16 @@ final assetId = attachment.assetId.trim();
       return;
     }
 
-    final targetIndex = _messages.indexWhere((message) => message.seqId == seqId);
+    var targetIndex = _messages.indexWhere((message) => message.seqId == seqId);
+
+    if (targetIndex == -1 &&
+        _hasOlder &&
+        _windowFloorSeq != null &&
+        seqId < _windowFloorSeq!) {
+      await _ensureLoadedDownTo(seqId);
+      if (!mounted) return;
+      targetIndex = _messages.indexWhere((message) => message.seqId == seqId);
+    }
 
     if (targetIndex == -1) {
       _showSnackBar('Original message is not available in this chat.');
@@ -1805,17 +2331,20 @@ final assetId = attachment.assetId.trim();
     if (_ensureMessageVisibleByKey(localId)) return;
     if (!_scrollController.hasClients) return;
 
-    final maxScroll = _scrollController.position.maxScrollExtent;
-    final estimatedOffset = (index * 92.0).clamp(0.0, maxScroll).toDouble();
-
-    await _scrollController.animateTo(
-      estimatedOffset,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
-
-    await Future<void>.delayed(const Duration(milliseconds: 80));
-    _ensureMessageVisibleByKey(localId);
+    // The list starts above offset 0 once older pages are loaded, so the
+    // offset is found from the rows actually built, not estimated from 0.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(revealListItem(
+        controller: _scrollController,
+        index: index,
+        itemCount: _messages.length,
+        contextOf: (i) => i < _messages.length
+            ? _messageKeys[_messages[i].localId]?.currentContext
+            : null,
+        alignment: 0.28,
+      ));
+    });
   }
 
   bool _ensureMessageVisibleByKey(String localId) {
@@ -1962,25 +2491,41 @@ final assetId = attachment.assetId.trim();
   Future<void> _pickAndSendAttachment() async {
     if (_isRecording) return;
 
-    final result = await FilePicker.platform.pickFiles(withData: true);
+    // No `withData`: it made the picker read the whole file into memory
+    // before returning (a video can be up to 1 GB). The picked file's path
+    // is used instead; bytes are read only for what is sent from memory.
+    final result = await FilePicker.platform.pickFiles(withData: kIsWeb);
     if (result == null || result.files.isEmpty) return;
 
     final file = result.files.first;
+    final mimeType = _mimeForChatFile(file);
+    final kind = _metadataLooksAudio(mimeType, file.name)
+        ? ChatMessageKind.voice
+        : ChatMessageKind.attachment;
+
+    final path = file.path;
+    if (path != null &&
+        path.isNotEmpty &&
+        ChatService.sendsFromFile(mimeType: mimeType, sizeBytes: file.size)) {
+      await _sendAssetMessage(
+        sourceFile: File(path),
+        fileName: file.name,
+        mimeType: mimeType,
+        kind: kind,
+        localPreviewPath: path,
+      );
+      return;
+    }
 
     List<int>? bytes = file.bytes;
-    if ((bytes == null || bytes.isEmpty) && file.path != null) {
-      bytes = await File(file.path!).readAsBytes();
+    if ((bytes == null || bytes.isEmpty) && path != null) {
+      bytes = await File(path).readAsBytes();
     }
 
     if (bytes == null || bytes.isEmpty) {
       _showSnackBar('Could not read the file.');
       return;
     }
-
-    final mimeType = _mimeForChatFile(file);
-    final kind = _metadataLooksAudio(mimeType, file.name)
-        ? ChatMessageKind.voice
-        : ChatMessageKind.attachment;
 
     await _sendAssetMessage(
       bytes: bytes,
@@ -2023,14 +2568,19 @@ final assetId = attachment.assetId.trim();
     }
   }
 
+  /// Sends an attachment from [bytes] (images, audio, small files) or from
+  /// [sourceFile] (videos and large files: copied and streamed, never held
+  /// in memory). Exactly one of the two is given.
   Future<void> _sendAssetMessage({
-    required List<int> bytes,
+    List<int>? bytes,
+    File? sourceFile,
     required String fileName,
     required String mimeType,
     required ChatMessageKind kind,
     Duration? duration,
     String? localPreviewPath,
   }) async {
+    assert((bytes == null) != (sourceFile == null));
     final reply = _replyingTo;
     final localId = _newLocalUuid();
 
@@ -2042,6 +2592,18 @@ final assetId = attachment.assetId.trim();
         kind == ChatMessageKind.voice || _metadataLooksAudio(mime, fileName)
             ? ChatMessageKind.voice
             : ChatMessageKind.attachment;
+
+    final int sizeBytes;
+    try {
+      sizeBytes = bytes?.length ?? await sourceFile!.length();
+    } on FileSystemException {
+      _showSnackBar('Could not read the file.');
+      return;
+    }
+    if (sizeBytes <= 0) {
+      _showSnackBar('Could not read the file.');
+      return;
+    }
 
     // Persist file into app documents storage before upload
     final appDir = await getApplicationDocumentsDirectory();
@@ -2062,8 +2624,17 @@ final assetId = attachment.assetId.trim();
         File(localPreviewPath.trim()).existsSync() &&
         persistentFile.path == localPreviewPath.trim()) {
       // Already at target persistent path
-    } else {
+    } else if (bytes != null) {
       await persistentFile.writeAsBytes(bytes, flush: true);
+    } else {
+      // Disk-to-disk copy: the picked file is kept for retries and as the
+      // sender's local copy, without passing through memory.
+      try {
+        await sourceFile!.copy(persistentFile.path);
+      } on FileSystemException {
+        _showSnackBar('Could not read the file.');
+        return;
+      }
     }
 
     final localMarker = 'local_file:${persistentFile.path}';
@@ -2089,13 +2660,13 @@ final assetId = attachment.assetId.trim();
       assetId: localMarker,
       fileName: fileName,
       mimeType: mime,
-      sizeBytes: bytes.length,
+      sizeBytes: sizeBytes,
       uploadProgress: 0,
       uploadState: ChatUploadState.uploading,
       duration: duration,
     );
 
-    if (_attachmentLooksImage(pendingAttachment)) {
+    if (bytes != null && _attachmentLooksImage(pendingAttachment)) {
       _inlineImageBytes[localId] = Uint8List.fromList(bytes);
     }
 
@@ -2128,18 +2699,26 @@ final assetId = attachment.assetId.trim();
     _scrollToBottom();
 
     try {
-      final uploaded = await _service.uploadConversationAsset(
-        conversationId: _chat.id,
-        ownerId: _currentUserId,
-        fileName: fileName,
-        mimeType: mime,
-        bytes: bytes,
-      );
+      final uploaded = bytes != null
+          ? await _service.uploadConversationAsset(
+              conversationId: _chat.id,
+              ownerId: _currentUserId,
+              fileName: fileName,
+              mimeType: mime,
+              bytes: bytes,
+            )
+          : await _service.uploadConversationAssetFile(
+              conversationId: _chat.id,
+              ownerId: _currentUserId,
+              fileName: fileName,
+              mimeType: mime,
+              file: persistentFile,
+            );
 
       final uploadedAttachment = uploaded.copyWith(
         fileName: fileName,
         mimeType: mime,
-        sizeBytes: bytes.length,
+        sizeBytes: sizeBytes,
         duration: duration,
         uploadState: ChatUploadState.uploaded,
         uploadProgress: 1,
@@ -2148,13 +2727,21 @@ final assetId = attachment.assetId.trim();
       await _cacheAttachmentMetadata(uploadedAttachment);
 
       try {
-        final cachedPath = await _writeAssetBytesToCache(
-          assetId: uploadedAttachment.assetId,
-          fileName: uploadedAttachment.fileName,
-          mimeType: uploadedAttachment.mimeType,
-          sizeBytes: uploadedAttachment.sizeBytes,
-          bytes: bytes,
-        );
+        final cachedPath = bytes != null
+            ? await _writeAssetBytesToCache(
+                assetId: uploadedAttachment.assetId,
+                fileName: uploadedAttachment.fileName,
+                mimeType: uploadedAttachment.mimeType,
+                sizeBytes: uploadedAttachment.sizeBytes,
+                bytes: bytes,
+              )
+            : await _registerCachedAssetFile(
+                assetId: uploadedAttachment.assetId,
+                fileName: uploadedAttachment.fileName,
+                mimeType: uploadedAttachment.mimeType,
+                sizeBytes: uploadedAttachment.sizeBytes,
+                path: persistentFile.path,
+              );
 
         debugPrint(
           'CHAT_DIAG: cached uploaded chat asset locally at $cachedPath',
@@ -2163,7 +2750,7 @@ final assetId = attachment.assetId.trim();
         debugPrint('CHAT_DIAG: cache uploaded asset bytes failed: $e');
       }
 
-      if (_attachmentLooksImage(uploadedAttachment)) {
+      if (bytes != null && _attachmentLooksImage(uploadedAttachment)) {
         _inlineImageBytes[uploadedAttachment.assetId] =
             Uint8List.fromList(bytes);
       }
@@ -2702,12 +3289,29 @@ final assetId = attachment.assetId.trim();
   // Scroll helpers (jump-to-latest button + floating day pill)
   // ---------------------------------------------------------------------------
 
+  /// Whether the user is at (or close to) the newest message. Unknown
+  /// (no list yet) counts as yes, so a first load lands at the bottom.
+  bool get _isNearBottom {
+    if (!_scrollController.hasClients) return true;
+    final position = _scrollController.position;
+    return position.maxScrollExtent - position.pixels < 160;
+  }
+
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
     final distance = position.maxScrollExtent - position.pixels;
     final nearBottom = distance < 160;
     final showJump = distance > 320;
+
+    // Near the top of what is loaded: fetch the next older page before the
+    // user reaches it.
+    if (_hasOlder &&
+        _olderInFlight == null &&
+        position.pixels - position.minScrollExtent <
+            position.viewportDimension) {
+      unawaited(_loadOlderPage());
+    }
 
     if (nearBottom && _awayFromBottomAt != null) {
       _awayFromBottomAt = null;
@@ -2827,8 +3431,12 @@ final assetId = attachment.assetId.trim();
       final mime = message.attachment?.mimeType.trim().isNotEmpty == true
           ? message.attachment!.mimeType.trim()
           : (message.kind == ChatMessageKind.voice
-              ? 'audio/m4a'
-              : 'application/octet-stream');
+              // Voice notes are recorded as AAC in an MP4 container and sent
+              // as audio/mp4; "audio/m4a" is not a type the server accepts.
+              ? 'audio/mp4'
+              // From the extension (e.g. .mp4 → video/mp4) rather than
+              // octet-stream, which the upload always refuses.
+              : WorkspaceService.mimeFor(fileName, null));
 
       setState(() {
         final updatedMessages = List<ChatMessage>.from(_messages);
@@ -2846,19 +3454,32 @@ final assetId = attachment.assetId.trim();
       });
 
       try {
-        final bytes = await file.readAsBytes();
-        final uploaded = await _service.uploadConversationAsset(
-          conversationId: _chat.id,
-          ownerId: _currentUserId,
-          fileName: fileName,
-          mimeType: mime,
-          bytes: bytes,
-        );
+        // Videos and large files are re-sent from their local copy without
+        // loading it into memory, exactly like the first attempt.
+        final fileSize = await file.length();
+        final fromFile =
+            ChatService.sendsFromFile(mimeType: mime, sizeBytes: fileSize);
+        final bytes = fromFile ? null : await file.readAsBytes();
+        final uploaded = bytes != null
+            ? await _service.uploadConversationAsset(
+                conversationId: _chat.id,
+                ownerId: _currentUserId,
+                fileName: fileName,
+                mimeType: mime,
+                bytes: bytes,
+              )
+            : await _service.uploadConversationAssetFile(
+                conversationId: _chat.id,
+                ownerId: _currentUserId,
+                fileName: fileName,
+                mimeType: mime,
+                file: file,
+              );
 
         final uploadedAttachment = uploaded.copyWith(
           fileName: fileName,
           mimeType: mime,
-          sizeBytes: bytes.length,
+          sizeBytes: bytes?.length ?? fileSize,
           duration: message.attachment?.duration,
           uploadState: ChatUploadState.uploaded,
           uploadProgress: 1,
@@ -2867,13 +3488,23 @@ final assetId = attachment.assetId.trim();
         await _cacheAttachmentMetadata(uploadedAttachment);
 
         try {
-          await _writeAssetBytesToCache(
-            assetId: uploadedAttachment.assetId,
-            fileName: uploadedAttachment.fileName,
-            mimeType: uploadedAttachment.mimeType,
-            sizeBytes: uploadedAttachment.sizeBytes,
-            bytes: bytes,
-          );
+          if (bytes != null) {
+            await _writeAssetBytesToCache(
+              assetId: uploadedAttachment.assetId,
+              fileName: uploadedAttachment.fileName,
+              mimeType: uploadedAttachment.mimeType,
+              sizeBytes: uploadedAttachment.sizeBytes,
+              bytes: bytes,
+            );
+          } else {
+            await _registerCachedAssetFile(
+              assetId: uploadedAttachment.assetId,
+              fileName: uploadedAttachment.fileName,
+              mimeType: uploadedAttachment.mimeType,
+              sizeBytes: uploadedAttachment.sizeBytes,
+              path: file.path,
+            );
+          }
         } catch (_) {}
 
         // Update SAME SQLite row with server asset_id
@@ -3107,6 +3738,7 @@ final assetId = attachment.assetId.trim();
           (context) => ConversationManagementScreen(
             chat: _chat,
             currentUserRole: _myRole(),
+            service: _service,
           ),
         ),
       );
@@ -3295,10 +3927,17 @@ final assetId = attachment.assetId.trim();
   Widget _buildMessagesArea() {
     final p = NexusScope.of(context);
     if (_isLoading) {
-      return const NexusLoader();
+      // Reading the phone's own copy normally takes a few milliseconds:
+      // the chat's layout (header, background, composer) is already up and
+      // the message area stays empty; only a slow read shows the loader.
+      return _slowLocalRead
+          ? const NexusLoader()
+          : const SizedBox.expand(key: ValueKey('chat-local-read'));
     }
 
-    if (_errorMessage != null) {
+    // Cached messages are never replaced by an error: it is shown only when
+    // there is nothing else to show.
+    if (_errorMessage != null && _messages.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -3319,7 +3958,10 @@ final assetId = attachment.assetId.trim();
     final unseen = _unseenCount;
 
     // Keep the 🔥 chat streak up to date with the loaded messages.
-    final streakDates = [for (final m in _messages) m.createdAt];
+    final streakDates = [
+      ..._unloadedHistoryDates,
+      for (final m in _messages) m.createdAt,
+    ];
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ChatStreakStore.update(_chat.id, streakDates);
     });
@@ -3334,11 +3976,8 @@ final assetId = attachment.assetId.trim();
             final themeColors = themeIndex == 0
                 ? null
                 : ChatThemeStore.themeFor(_chat.id).colors;
-            return ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-              itemCount: _messages.length,
-              itemBuilder: (context, index) {
+            // [index] is the position in [_messages] (oldest first).
+            Widget messageAt(BuildContext context, int index) {
                 final message = _messages[index];
 
                 final key = _messageKeys.putIfAbsent(
@@ -3352,15 +3991,27 @@ final assetId = attachment.assetId.trim();
                     ? _inlineImageBytes[assetId] ??
                         _inlineImageBytes[message.localId]
                     : _inlineImageBytes[message.localId];
+                if (assetId.isNotEmpty &&
+                    !message.isDeleted &&
+                    message.kind != ChatMessageKind.deleted) {
+                  _requestInlineImage(message, assetId);
+                }
 
                 final isReplyJumpHighlighted = message.seqId != null &&
                     message.seqId == _replyJumpHighlightedSeqId;
 
-                final showDay = index == 0 ||
-                    !_sameDay(
-                      _messages[index - 1].createdAt,
-                      message.createdAt,
-                    );
+                // A day pill goes between two days. It is drawn at the end
+                // of the earlier day's last message, decided by the message
+                // after it (always loaded), so loading older history never
+                // adds or removes a pill on a row already on screen. The
+                // very first pill shows only once the start of the chat is
+                // loaded.
+                final showLeadingDay = index == 0 && !_hasOlder;
+                final next = index + 1 < _messages.length
+                    ? _messages[index + 1]
+                    : null;
+                final showTrailingDay = next != null &&
+                    !_sameDay(message.createdAt, next.createdAt);
 
                 final bubble = Container(
                   key: key,
@@ -3411,20 +4062,75 @@ final assetId = attachment.assetId.trim();
                   ),
                 );
 
-                if (!showDay) return bubble;
+                if (!showLeadingDay && !showTrailingDay) return bubble;
+                Widget pill(DateTime day) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Center(child: _dayPill(p, _dayLabel(day))),
+                    );
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Center(
-                        child: _dayPill(p, _dayLabel(message.createdAt)),
-                      ),
-                    ),
+                    if (showLeadingDay) pill(message.createdAt),
                     bubble,
+                    if (showTrailingDay) pill(next.createdAt),
                   ],
                 );
-              },
+            }
+
+            // Two slivers around a fixed center: the first page shown (and
+            // everything newer) below it, older pages above it. The upper
+            // sliver grows upward, so loading older history never moves the
+            // messages on screen; offsets above the center are negative.
+            final center = _centerIndex;
+            final olderCount = center;
+            final newerCount = _messages.length - center;
+            final showTop = olderCount > 0 || _loadingOlder;
+            return CustomScrollView(
+              controller: _scrollController,
+              center: _newestPageKey,
+              slivers: [
+                if (showTop)
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: _loadingOlder ? 44 : 12,
+                      child: _loadingOlder
+                          ? const Center(
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                if (olderCount > 0)
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        // Child 0 sits right above the center, so the
+                        // newest older message comes first.
+                        (context, i) => messageAt(context, center - 1 - i),
+                        childCount: olderCount,
+                      ),
+                    ),
+                  ),
+                SliverPadding(
+                  key: _newestPageKey,
+                  // Constant, so nothing below shifts when the first
+                  // older page (or its spinner) appears above.
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, i) => messageAt(context, center + i),
+                      childCount: newerCount,
+                    ),
+                  ),
+                ),
+              ],
             );
           },
         ),
@@ -3626,7 +4332,12 @@ final assetId = attachment.assetId.trim();
             ),
             const SizedBox(height: 6),
             Text(
-              'No messages yet. Pick a starter or write your own.',
+              // Nothing on this phone yet: until the first sync answers we
+              // don't know that the chat is empty, so it says so truthfully.
+              _initialSyncRunning
+                  ? 'Checking for messages…'
+                  : 'No messages yet. Pick a starter or write your own.',
+              key: const ValueKey('chat-empty-subtitle'),
               textAlign: TextAlign.center,
               style: NexusText.small(p),
             ),

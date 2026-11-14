@@ -40,6 +40,29 @@ class UsersDao {
     await db.update('users', merged.toMap(), where: 'id = ?', whereArgs: [user.id]);
   }
 
+  /// [getUserById] for many ids in one query per 500 ids: id -> row.
+  Future<Map<String, UserRow>> getUsersByIds(List<String> ids) async {
+    final result = <String, UserRow>{};
+    final unique = ids.where((id) => id.isNotEmpty).toSet().toList();
+    if (unique.isEmpty) return result;
+    final db = await AppDatabase.instance.database;
+    for (var i = 0; i < unique.length; i += 500) {
+      final part = unique.sublist(
+        i,
+        i + 500 < unique.length ? i + 500 : unique.length,
+      );
+      final rows = await db.query(
+        'users',
+        where: 'id IN (${List.filled(part.length, '?').join(',')})',
+        whereArgs: part,
+      );
+      for (final row in rows.map(UserRow.fromMap)) {
+        result[row.id] = row;
+      }
+    }
+    return result;
+  }
+
   Future<UserRow?> getUserById(String id) async {
     final db = await AppDatabase.instance.database;
     final rows = await db.query('users', where: 'id = ?', whereArgs: [id], limit: 1);

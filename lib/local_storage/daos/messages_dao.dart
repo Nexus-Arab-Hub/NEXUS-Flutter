@@ -1,3 +1,5 @@
+import 'dart:math' show min;
+
 import 'package:sqflite/sqflite.dart';
 
 import '../../models/chat_models.dart';
@@ -739,6 +741,97 @@ class MessagesDao {
     return rows.map(MessageRow.fromMap).toList();
   }
 
+  /// One page of a conversation's history, oldest first, for paged display.
+  ///
+  /// Server-sequenced rows with `seq_id < beforeSeqId` (all when null) and
+  /// `seq_id >= fromSeqId` (no floor when null), newest [limit] of them
+  /// (all when null). [hasOlder] is whether sequenced rows exist below the
+  /// page. With [includeUnsequenced], rows without a seq_id (pending sends)
+  /// follow, ordered by created_at, like [getMessagesForConversation].
+  ///
+  /// Rows hidden with "Delete for me" are included: the caller filters them
+  /// and still needs them for reply quotes. Uses idx_messages_conv_seq.
+  Future<({List<MessageRow> rows, bool hasOlder})> getMessagesPage(
+    String conversationId, {
+    int? limit,
+    int? beforeSeqId,
+    int? fromSeqId,
+    bool includeUnsequenced = false,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final where = StringBuffer('conversation_id = ? AND seq_id IS NOT NULL');
+    final args = <Object>[conversationId];
+    if (beforeSeqId != null) {
+      where.write(' AND seq_id < ?');
+      args.add(beforeSeqId);
+    }
+    if (fromSeqId != null) {
+      where.write(' AND seq_id >= ?');
+      args.add(fromSeqId);
+    }
+    final newestFirst = await db.query(
+      'messages',
+      where: where.toString(),
+      whereArgs: args,
+      orderBy: 'seq_id DESC',
+      limit: limit == null ? null : limit + 1,
+    );
+
+    var hasOlder = false;
+    var pageRows = newestFirst;
+    if (limit != null && newestFirst.length > limit) {
+      hasOlder = true;
+      pageRows = newestFirst.sublist(0, limit);
+    } else if (fromSeqId != null) {
+      final below = await db.query(
+        'messages',
+        columns: ['seq_id'],
+        where: 'conversation_id = ? AND seq_id IS NOT NULL AND seq_id < ?',
+        whereArgs: [conversationId, fromSeqId],
+        limit: 1,
+      );
+      hasOlder = below.isNotEmpty;
+    }
+
+    final rows = [
+      for (final map in pageRows.reversed) MessageRow.fromMap(map),
+    ];
+    if (includeUnsequenced) {
+      final pending = await db.query(
+        'messages',
+        where: 'conversation_id = ? AND seq_id IS NULL',
+        whereArgs: [conversationId],
+        orderBy: 'created_at ASC',
+      );
+      rows.addAll(pending.map(MessageRow.fromMap));
+    }
+    return (rows: rows, hasOlder: hasOlder);
+  }
+
+  /// Rows of [conversationId] with the given seq ids (hidden ones included),
+  /// for resolving reply quotes whose original is outside a loaded page.
+  Future<List<MessageRow>> getMessagesBySeqIds(
+    String conversationId,
+    Iterable<int> seqIds,
+  ) async {
+    final ids = seqIds.toSet().toList();
+    if (ids.isEmpty) return const [];
+    final db = await AppDatabase.instance.database;
+    final result = <MessageRow>[];
+    const chunk = 500;
+    for (var i = 0; i < ids.length; i += chunk) {
+      final part = ids.sublist(i, min(i + chunk, ids.length));
+      final rows = await db.query(
+        'messages',
+        where: 'conversation_id = ? AND seq_id IN '
+            '(${List.filled(part.length, '?').join(',')})',
+        whereArgs: [conversationId, ...part],
+      );
+      result.addAll(rows.map(MessageRow.fromMap));
+    }
+    return result;
+  }
+
   Future<List<MessageRow>> getPendingMessages(String conversationId) async {
     final db = await AppDatabase.instance.database;
     final rows = await db.query(
@@ -771,29 +864,81 @@ class MessagesDao {
     return rows.map(MessageRow.fromMap).toList();
   }
 
+  /// The row [getLatestMessagesForConversations] would return for one
+  /// conversation, without reading its whole history: the same order puts
+  /// unsequenced (pending) rows after every sequenced one, oldest first, so
+  /// the last row is the newest pending row if there is one, else the
+  /// highest seq_id. Hidden ("Delete for me") rows are skipped as there.
+  /// Two indexed LIMIT 1 lookups instead of decoding every message.
+  Future<MessageRow?> getLatestMessageForConversation(
+    String conversationId,
+  ) async {
+    final db = await AppDatabase.instance.database;
+    final pending = await db.query(
+      'messages',
+      where: 'conversation_id = ? AND seq_id IS NULL',
+      whereArgs: [conversationId],
+      // rowid breaks created_at ties like the full query's scan order.
+      orderBy: 'created_at DESC, rowid DESC',
+      limit: 1,
+    );
+    if (pending.isNotEmpty) return MessageRow.fromMap(pending.first);
+
+    final sequenced = await db.query(
+      'messages',
+      where: 'conversation_id = ? AND seq_id IS NOT NULL AND '
+          '$notLocallyDeleted',
+      whereArgs: [conversationId],
+      orderBy: 'seq_id DESC',
+      limit: 1,
+    );
+    return sequenced.isEmpty ? null : MessageRow.fromMap(sequenced.first);
+  }
+
   /// Returns the latest message for each conversation.
   Future<Map<String, MessageRow>> getLatestMessagesForConversations(
     List<String> conversationIds,
   ) async {
     if (conversationIds.isEmpty) return {};
     final db = await AppDatabase.instance.database;
-    final placeholders = List.filled(conversationIds.length, '?').join(', ');
+    final ids = conversationIds.toSet().toList();
 
-    // Hidden ("Delete for me") messages must not be a conversation's
-    // preview: the preview falls back to the newest still-visible one.
-    final rows = await db.query(
-      'messages',
-      where: 'conversation_id IN ($placeholders) AND $notLocallyDeleted',
-      whereArgs: conversationIds,
-      orderBy: 'conversation_id ASC, '
-          'CASE WHEN seq_id IS NULL THEN 1 ELSE 0 END ASC, '
-          'seq_id ASC, created_at ASC',
-    );
-
+    // Same result as reading every row (ordered sequenced-first by seq_id,
+    // then pending by created_at) and keeping each conversation's last
+    // one, without decoding whole histories: per conversation, the newest
+    // pending row if any, else the highest visible seq_id (hidden "Delete
+    // for me" rows never become the preview). Each part is an indexed
+    // LIMIT 1; one statement per batch keeps round trips low.
+    const batch = 100; // 2 compound terms each, under SQLite's 500
     final latest = <String, MessageRow>{};
-    for (final row in rows) {
-      final message = MessageRow.fromMap(row);
-      latest[message.conversationId] = message;
+    for (var i = 0; i < ids.length; i += batch) {
+      final part = ids.sublist(i, min(i + batch, ids.length));
+      final terms = <String>[];
+      final args = <Object>[];
+      for (final id in part) {
+        terms.add(
+          'SELECT * FROM (SELECT messages.*, 0 AS preview_rank FROM messages '
+          'WHERE conversation_id = ? AND seq_id IS NULL '
+          'ORDER BY created_at DESC, rowid DESC LIMIT 1)',
+        );
+        terms.add(
+          'SELECT * FROM (SELECT messages.*, 1 AS preview_rank FROM messages '
+          'WHERE conversation_id = ? AND seq_id IS NOT NULL '
+          'AND $notLocallyDeleted ORDER BY seq_id DESC LIMIT 1)',
+        );
+        args
+          ..add(id)
+          ..add(id);
+      }
+      final rows = await db.rawQuery(terms.join(' UNION ALL '), args);
+      for (final row in rows) {
+        final message = MessageRow.fromMap(row);
+        final pending = (row['preview_rank'] as num?)?.toInt() == 0;
+        // A pending row outranks the sequenced one.
+        if (pending || !latest.containsKey(message.conversationId)) {
+          latest[message.conversationId] = message;
+        }
+      }
     }
     return latest;
   }
@@ -951,15 +1096,29 @@ class MessagesDao {
     final db = await AppDatabase.instance.database;
     final result = <String, int>{};
 
-    for (final entry in conversationLastReadSeqIds.entries) {
-      final rows = await db.rawQuery(
-        'SELECT COUNT(*) as cnt FROM messages '
-        'WHERE conversation_id = ? AND sender_id != ? '
-        'AND seq_id IS NOT NULL AND seq_id > ? AND status != ? '
-        'AND $notLocallyDeleted',
-        [entry.key, currentUserId, entry.value, 'DELETED'],
-      );
-      result[entry.key] = Sqflite.firstIntValue(rows) ?? 0;
+    // The same per-conversation COUNT (an index range scan each), sent as
+    // one statement per batch instead of one query per conversation.
+    final entries = conversationLastReadSeqIds.entries.toList();
+    const batch = 100;
+    for (var i = 0; i < entries.length; i += batch) {
+      final part = entries.sublist(i, min(i + batch, entries.length));
+      final terms = <String>[];
+      final args = <Object>[];
+      for (final entry in part) {
+        terms.add(
+          'SELECT ? AS conv, COUNT(*) AS cnt FROM messages '
+          'WHERE conversation_id = ? AND sender_id != ? '
+          'AND seq_id IS NOT NULL AND seq_id > ? AND status != ? '
+          'AND $notLocallyDeleted',
+        );
+        args.addAll(
+          [entry.key, entry.key, currentUserId, entry.value, 'DELETED'],
+        );
+      }
+      final rows = await db.rawQuery(terms.join(' UNION ALL '), args);
+      for (final row in rows) {
+        result[row['conv'] as String] = (row['cnt'] as num?)?.toInt() ?? 0;
+      }
     }
     return result;
   }

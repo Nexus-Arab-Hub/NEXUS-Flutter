@@ -6,6 +6,7 @@ import 'package:open_filex/open_filex.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
+import '../utils/bounded_concurrency.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 
@@ -55,6 +56,7 @@ class SubmissionManagementScreen extends StatefulWidget {
 class _SubmissionManagementScreenState
     extends State<SubmissionManagementScreen> {
   late final WorkspaceService _service;
+  final CoalescedUpdate _photoRefresh = CoalescedUpdate();
 
   List<TaskSubmission> _submissions = [];
   bool _loading = true;
@@ -102,6 +104,7 @@ class _SubmissionManagementScreenState
 
   @override
   void dispose() {
+    _photoRefresh.dispose();
     _service.dispose();
     super.dispose();
   }
@@ -205,7 +208,7 @@ class _SubmissionManagementScreenState
     if (needDetails.isEmpty) return;
 
     final details = <String, TaskSubmission>{};
-    await Future.wait(needDetails.map((s) async {
+    await mapWithConcurrency(needDetails, (TaskSubmission s) async {
       try {
         final d = await _service.getSubmission(s.id);
         // Only after a SUCCESSFUL fetch do we stop retrying this id;
@@ -217,7 +220,7 @@ class _SubmissionManagementScreenState
       } catch (_) {
         // Keep the (empty) list version — retried on next refresh.
       }
-    }));
+    });
     if (!mounted) return;
     setState(() {
       _submissions = [
@@ -238,13 +241,17 @@ class _SubmissionManagementScreenState
         .toList();
     if (ids.isEmpty) return;
 
-    await Future.wait(ids.map((id) async {
+    await mapWithConcurrency(ids, (String id) async {
       try {
         final bytes = await _service.fetchUserAvatarBytes(id);
         if (!mounted || bytes == null || bytes.isEmpty) return;
-        setState(() => _photos[id] = bytes);
+        _photos[id] = bytes;
+        // Photos arriving together cause one rebuild, not one each.
+        _photoRefresh.schedule(() {
+          if (mounted) setState(() {});
+        });
       } catch (_) {}
-    }));
+    });
   }
 
   /// Display name for a submission: the payload's own name, then the

@@ -786,6 +786,9 @@ class _MessageAvatar extends StatelessWidget {
           photo!,
           width: _size,
           height: _size,
+          // 2x: "cover" crops a landscape photo, so it needs more width.
+          cacheWidth:
+              (_size * 2 * MediaQuery.devicePixelRatioOf(context)).round(),
           fit: BoxFit.cover,
           errorBuilder: (context, error, stackTrace) => _fallback(),
         ),
@@ -983,9 +986,11 @@ class _MessageStatusIndicator extends StatelessWidget {
       case ChatMessageStatus.read:
         Color tickColor;
         if (isGroup) {
-          tickColor = const Color(0xFF8F2030); // Crimson RED for group read receipts
+          // NEXUS maroon: group read receipts are always shown.
+          tickColor = const Color(0xFF8F2030);
         } else if (readReceiptsEnabled) {
-          tickColor = const Color(0xFF8F2030); // WhatsApp Blue
+          // NEXUS maroon: read, and the user shares read receipts.
+          tickColor = const Color(0xFF8F2030);
         } else {
           tickColor = const Color(0xFF6C7378); // Grey double checkmarks when read receipts disabled
         }
@@ -1325,6 +1330,11 @@ class _ImageAttachmentContent extends StatelessWidget {
                 Flexible(
                   child: Image.memory(
                     imageBytes!,
+                    // Decoded at the box's largest width, not the photo's
+                    // full resolution (a camera photo is ~12 MP).
+                    cacheWidth: (240 *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
                     fit: BoxFit.contain,
                     errorBuilder: (context, error, stackTrace) {
                       return _ImagePlaceholder(

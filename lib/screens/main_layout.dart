@@ -179,13 +179,19 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   void _onTabTapped(int index) {
+    final alreadyShown = index == _currentIndex;
     setState(() => _currentIndex = index);
 
     // Jump straight to the tab (no sliding through the pages in between).
     if (_pageController.hasClients) _pageController.jumpToPage(index);
 
-    if (index == 2) {
-      unawaited(_refreshChatUnreadIndicator());
+    // Changing tab fires onPageChanged, which refreshes the dot itself;
+    // only a tap on the tab already shown needs to do it here (it used to
+    // run twice on every switch to Chats).
+    if (index == 2 && alreadyShown) {
+      // SQLite only: the dot is kept current by live frames; a full server
+      // refresh on every tap only repeated the same request.
+      unawaited(_chatIndicatorService.refreshUnreadIndicator());
     }
   }
 
@@ -205,10 +211,17 @@ class _MainLayoutState extends State<MainLayout> {
             if (index == 0) _homeShown.value++;
 
             if (index == 2) {
-              unawaited(_refreshChatUnreadIndicator());
+              unawaited(_chatIndicatorService.refreshUnreadIndicator());
             }
           },
-          children: _screens,
+          // Tabs stay alive when hidden (state and scroll position kept),
+          // but their animations, backdrop and tickers pause: they used to
+          // keep running offscreen and requesting frames behind the
+          // visible tab. Nothing visible changes.
+          children: [
+            for (var i = 0; i < _screens.length; i++)
+              TickerMode(enabled: i == _currentIndex, child: _screens[i]),
+          ],
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(

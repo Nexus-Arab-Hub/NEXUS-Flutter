@@ -33,7 +33,21 @@ class NexusOtpPage extends StatelessWidget {
     this.otpState = OtpVisualState.normal,
     this.shakeTrigger = 0,
     this.showFooter = true,
+    this.onOtpCompleted,
+    this.isResending = false,
+    this.infoMessage,
   });
+
+  /// Called when the boxes hold a complete code (auto-submit); screens
+  /// that must not act without an explicit tap leave it null.
+  final ValueChanged<String>? onOtpCompleted;
+
+  /// A new code is being requested: the resend button shows progress and
+  /// can't be pressed again.
+  final bool isResending;
+
+  /// A positive status line (e.g. "A new code was sent").
+  final String? infoMessage;
 
   final String titleFirst;
   final String titleSecond;
@@ -129,12 +143,19 @@ class NexusOtpPage extends StatelessWidget {
                   controllers: controllers,
                   focusNodes: focusNodes,
                   onChanged: onOtpChanged,
-                  enabled: !isLoading,
+                  onCompleted: onOtpCompleted,
+                  // Read-only rather than disabled while verifying: input
+                  // is ignored but the keyboard doesn't close and reopen.
+                  readOnly: isLoading,
                   state: otpState,
                   shakeTrigger: shakeTrigger,
                 ),
                 NexusFeedbackText(text: validationError),
                 const SizedBox(height: 4),
+                NexusStatusBanner(
+                  message: infoMessage,
+                  kind: NexusStatusKind.success,
+                ),
                 NexusStatusBanner(
                   message: apiError,
                   kind: NexusStatusKind.error,
@@ -156,7 +177,8 @@ class NexusOtpPage extends StatelessWidget {
           child: _ResendRow(
             remainingSeconds: remainingSeconds,
             formattedTime: formattedTime,
-            onResend: isLoading ? null : onResend,
+            resending: isResending,
+            onResend: isLoading || isResending ? null : onResend,
           ),
         ),
       ],
@@ -169,11 +191,13 @@ class _ResendRow extends StatelessWidget {
     required this.remainingSeconds,
     required this.formattedTime,
     required this.onResend,
+    this.resending = false,
   });
 
   final int remainingSeconds;
   final String formattedTime;
   final VoidCallback? onResend;
+  final bool resending;
 
   @override
   Widget build(BuildContext context) {
@@ -212,6 +236,7 @@ class _ResendRow extends StatelessWidget {
                   leadingIcon: Icons.refresh_rounded,
                   tone: NexusButtonTone.soft,
                   compact: true,
+                  loading: resending,
                   onPressed: onResend,
                 ),
         ),

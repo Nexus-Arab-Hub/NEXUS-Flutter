@@ -36,7 +36,14 @@ class GlassSurface extends StatefulWidget {
     this.sheenDelay = Duration.zero,
     this.sheenForce = false,
     this.interactive = false,
+    this.groupedBackdrop = false,
   });
+
+  /// Share the blur pass with sibling surfaces under the nearest
+  /// [BackdropGroup] (e.g. the rows of a list), instead of blurring the
+  /// background separately for each one. Same look; without a group
+  /// above, it is an ordinary backdrop blur.
+  final bool groupedBackdrop;
 
   final Widget child;
   final double radius;
@@ -63,6 +70,12 @@ class GlassSurface extends StatefulWidget {
 }
 
 class _GlassSurfaceState extends State<GlassSurface> {
+  Widget _backdrop({required ui.ImageFilter filter, required Widget child}) {
+    return widget.groupedBackdrop
+        ? BackdropFilter.grouped(filter: filter, child: child)
+        : BackdropFilter(filter: filter, child: child);
+  }
+
   Offset? _light;
   bool _lit = false;
 
@@ -100,7 +113,7 @@ class _GlassSurfaceState extends State<GlassSurface> {
       ),
       child: ClipRRect(
         borderRadius: shape,
-        child: BackdropFilter(
+        child: _backdrop(
           filter: ui.ImageFilter.compose(
             outer: _saturate(1.8),
             inner: ui.ImageFilter.blur(

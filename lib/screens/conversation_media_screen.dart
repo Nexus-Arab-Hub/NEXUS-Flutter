@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:collection';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -253,9 +253,15 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   List<ConversationDocItem> _docItems = [];
   List<ConversationLinkItem> _linkItems = [];
 
-  // Memory cache of thumbnail bytes for fast UI rendering
-  final Map<String, Uint8List> _thumbnailBytes = {};
-  final Set<String> _loadingThumbnails = {};
+  // Memory cache of thumbnail bytes for fast UI rendering. Bounded by total
+  // size (oldest out first): the bytes are whole image files, so an
+  // unbounded map grew with every photo in the conversation.
+  final LinkedHashMap<String, Uint8List> _thumbnailBytes = LinkedHashMap();
+  int _thumbnailBytesTotal = 0;
+  static const int _maxThumbnailBytes = 48 * 1024 * 1024;
+
+  /// One load per asset at a time, shared by every rebuild of its tile.
+  final Map<String, Future<Uint8List?>> _thumbnailLoads = {};
   final Set<String> _downloadingDocIds = {};
 
   @override
@@ -304,7 +310,8 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     try {
       final messages = await _service.loadCachedMessages(widget.chat.id);
       _processMessages(messages);
-      _preloadLocalThumbnails();
+      // Thumbnails load as their tiles are built (see _thumbnailFor), not
+      // every cached file up front on each reload.
     } catch (e) {
       debugPrint('MEDIA_SCREEN: Error loading messages: $e');
     }
@@ -398,51 +405,51 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     return results;
   }
 
-  Future<void> _preloadLocalThumbnails() async {
-    for (final item in _mediaItems) {
-      final assetId = item.assetId;
-      if (assetId.isEmpty || _thumbnailBytes.containsKey(assetId)) continue;
-
-      try {
-        final cached = await _service.assetCacheDao.getAssetCache(assetId);
-        final path = cached?.localPath;
-        if (path != null && path.isNotEmpty) {
-          final file = File(path);
-          if (await file.exists()) {
-            final bytes = await file.readAsBytes();
-            if (mounted) {
-              setState(() => _thumbnailBytes[assetId] = bytes);
-            }
-          }
-        }
-      } catch (_) {}
+  void _keepThumbnail(String assetId, Uint8List bytes) {
+    final previous = _thumbnailBytes.remove(assetId);
+    if (previous != null) _thumbnailBytesTotal -= previous.length;
+    _thumbnailBytes[assetId] = bytes;
+    _thumbnailBytesTotal += bytes.length;
+    while (_thumbnailBytesTotal > _maxThumbnailBytes &&
+        _thumbnailBytes.length > 1) {
+      final oldest = _thumbnailBytes.keys.first;
+      _thumbnailBytesTotal -= _thumbnailBytes.remove(oldest)!.length;
     }
+  }
+
+  Uint8List? _cachedThumbnail(String assetId) {
+    final bytes = _thumbnailBytes.remove(assetId);
+    if (bytes == null) return null;
+    _thumbnailBytes[assetId] = bytes; // most recently used
+    return bytes;
+  }
+
+  Future<Uint8List?> _thumbnailFor(ConversationMediaItem item) {
+    final assetId = item.assetId;
+    return _thumbnailLoads[assetId] ??=
+        _loadOrDownloadThumbnail(item).whenComplete(() {
+      _thumbnailLoads.remove(assetId);
+    });
   }
 
   Future<Uint8List?> _loadOrDownloadThumbnail(
       ConversationMediaItem item) async {
     final assetId = item.assetId;
-    if (_thumbnailBytes.containsKey(assetId)) {
-      return _thumbnailBytes[assetId];
-    }
+    final cached = _cachedThumbnail(assetId);
+    if (cached != null) return cached;
 
-    if (_loadingThumbnails.contains(assetId)) {
-      return null;
-    }
-
-    _loadingThumbnails.add(assetId);
+    // A video file is not an image: decoding it always fell back to the
+    // placeholder tile. It is still fetched and cached as before, but no
+    // longer read into memory.
+    final readBytes = item.isImage;
 
     try {
       // 1. Check local file
       final localFile = await _service.getCachedAttachmentFile(assetId);
       if (localFile != null) {
+        if (!readBytes) return null;
         final bytes = await localFile.readAsBytes();
-        if (mounted) {
-          setState(() {
-            _thumbnailBytes[assetId] = bytes;
-            _loadingThumbnails.remove(assetId);
-          });
-        }
+        if (mounted) setState(() => _keepThumbnail(assetId, bytes));
         return bytes;
       }
 
@@ -456,19 +463,13 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
           fallbackFileName: item.fileName,
           fallbackMimeType: item.mimeType,
         );
+        if (!readBytes) return null;
         final bytes = await file.readAsBytes();
-        if (mounted) {
-          setState(() {
-            _thumbnailBytes[assetId] = bytes;
-            _loadingThumbnails.remove(assetId);
-          });
-        }
+        if (mounted) setState(() => _keepThumbnail(assetId, bytes));
         return bytes;
       }
     } catch (e) {
       debugPrint('MEDIA_SCREEN: Thumbnail load error: $e');
-    } finally {
-      _loadingThumbnails.remove(assetId);
     }
     return null;
   }
@@ -496,7 +497,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
           item: item,
           conversationId: widget.chat.id,
           service: _service,
-          initialBytes: _thumbnailBytes[item.assetId],
+          initialBytes: _cachedThumbnail(item.assetId),
         ),
       ),
     );
@@ -777,7 +778,11 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
 
   Widget _buildMediaGridItem(ConversationMediaItem item) {
     final assetId = item.assetId;
-    final cachedBytes = _thumbnailBytes[assetId];
+    final cachedBytes = _cachedThumbnail(assetId);
+    // Decode at tile size (3 columns), not the photo's full resolution.
+    final tileWidth = (MediaQuery.sizeOf(context).width - 56) / 3;
+    final decodeWidth =
+        (tileWidth * MediaQuery.devicePixelRatioOf(context)).round();
 
     return PressScale(
       pressedScale: .95,
@@ -793,12 +798,13 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                 if (cachedBytes != null)
                   Image.memory(
                     cachedBytes,
+                    cacheWidth: decodeWidth > 0 ? decodeWidth : null,
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) => _buildMediaFallback(item),
                   )
                 else
                   FutureBuilder<Uint8List?>(
-                    future: _loadOrDownloadThumbnail(item),
+                    future: _thumbnailFor(item),
                     builder: (context, snapshot) {
                       if (snapshot.connectionState ==
                           ConnectionState.waiting) {
@@ -816,6 +822,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                       if (snapshot.hasData && snapshot.data != null) {
                         return Image.memory(
                           snapshot.data!,
+                          cacheWidth: decodeWidth > 0 ? decodeWidth : null,
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) =>
                               _buildMediaFallback(item),

@@ -69,27 +69,38 @@ class ApiHomeService implements HomeService {
         );
       }
 
-      // 1. Fetch user profile for greeting
-      String userName = 'Student';
-      try {
-        final profile = await _userService.getCurrentUser();
-        if (profile.displayName.trim().isNotEmpty) {
-          userName = profile.displayName.trim();
-        } else if (profile.username.trim().isNotEmpty) {
-          userName = profile.username.trim();
+      // 1 + 2. The greeting's profile and the enrolled workspaces don't
+      // depend on each other: both requests start together (each keeps
+      // its own fallback, as before).
+      Future<String> loadUserName() async {
+        try {
+          final profile = await _userService.getCurrentUser();
+          if (profile.displayName.trim().isNotEmpty) {
+            return profile.displayName.trim();
+          } else if (profile.username.trim().isNotEmpty) {
+            return profile.username.trim();
+          }
+        } catch (e) {
+          debugPrint('HOME: user profile fetch fallback: $e');
         }
-      } catch (e) {
-        debugPrint('HOME: user profile fetch fallback: $e');
+        return 'Student';
       }
 
-      // 2. Fetch enrolled workspaces
-      List<WorkspaceModel> workspaces = [];
-      try {
-        final wsData = await _workspaceService.loadWorkspaces(page: 1, pageSize: 20);
-        workspaces = wsData.workspaces;
-      } catch (e) {
-        debugPrint('HOME: workspaces fetch fallback: $e');
+      Future<List<WorkspaceModel>> loadEnrolledWorkspaces() async {
+        try {
+          final wsData =
+              await _workspaceService.loadWorkspaces(page: 1, pageSize: 20);
+          return wsData.workspaces;
+        } catch (e) {
+          debugPrint('HOME: workspaces fetch fallback: $e');
+          return [];
+        }
       }
+
+      final userNameFuture = loadUserName();
+      final workspacesFuture = loadEnrolledWorkspaces();
+      final String userName = await userNameFuture;
+      final List<WorkspaceModel> workspaces = await workspacesFuture;
 
       // 3. Concurrently fetch tasks and announcements across workspaces
       final deadlines = <DeadlineItem>[];

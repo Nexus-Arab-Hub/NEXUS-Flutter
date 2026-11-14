@@ -171,7 +171,7 @@ void main() {
   });
 
   group('UI Read Receipt & Privacy Appearance Tests', () {
-    testWidgets('Group chat read receipt renders Crimson RED ticks', (tester) async {
+    testWidgets('Group chat read receipt renders NEXUS maroon ticks', (tester) async {
       final message = ChatMessage(
         localId: 'm1',
         clientLabel: 'local#1',
@@ -207,10 +207,11 @@ void main() {
       expect(iconFinder, findsOneWidget);
 
       final icon = tester.widget<Icon>(iconFinder);
-      expect(icon.color, equals(const Color(0xFFD32F2F)));
+      // Read is NEXUS maroon; not-yet-read ticks are grey.
+      expect(icon.color, equals(const Color(0xFF8F2030)));
     });
 
-    testWidgets('Direct chat read receipt renders WhatsApp Blue when enabled', (tester) async {
+    testWidgets('Direct chat read receipt renders NEXUS maroon when enabled', (tester) async {
       final message = ChatMessage(
         localId: 'm2',
         clientLabel: 'local#2',
@@ -246,7 +247,8 @@ void main() {
       expect(iconFinder, findsOneWidget);
 
       final icon = tester.widget<Icon>(iconFinder);
-      expect(icon.color, equals(const Color(0xFF1E88E5)));
+      // Read is NEXUS maroon; grey when receipts are off (next test).
+      expect(icon.color, equals(const Color(0xFF8F2030)));
     });
 
     testWidgets('Direct chat read receipt renders Grey double ticks when disabled or unknown', (tester) async {

@@ -1,0 +1,396 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:nexus/local_storage/app_database.dart';
+import 'package:nexus/local_storage/daos/messages_dao.dart';
+import 'package:nexus/models/chat_models.dart';
+import 'package:nexus/screens/chat_detail_screen.dart';
+import 'package:nexus/services/auth_session.dart';
+import 'package:nexus/services/chat_connection_manager.dart';
+import 'package:nexus/services/chat_service.dart';
+import 'package:nexus/services/user_avatar_cache.dart';
+import 'package:nexus/services/workspace_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+String jwtFor(String sub) {
+  String part(Map<String, Object> m) =>
+      base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
+  return '${part({'alg': 'none'})}.${part({'sub': sub, 'exp': 4102444800})}.s';
+}
+
+class OfflineConnectivity implements ConnectivitySource {
+  @override
+  Future<bool> isOnline() async => false;
+  @override
+  Stream<bool> get onlineChanges => const Stream.empty();
+}
+
+class HangingAvatarNetwork implements AvatarCacheNetwork {
+  @override
+  Future<String> fetchPhotoId(String userId) => Completer<String>().future;
+  @override
+  Future<Uint8List> downloadPhoto(String photoId) =>
+      Completer<Uint8List>().future;
+}
+
+class NoStore implements AvatarCacheStore {
+  @override
+  Future<String?> readPhotoId(String userId) async => null;
+  @override
+  Future<void> writePhotoId(String userId, String photoId) async {}
+  @override
+  Future<Uint8List?> readPhoto(String photoId) async => null;
+  @override
+  Future<void> writePhoto(String photoId, Uint8List bytes) async {}
+}
+
+const total = 200;
+
+Future<Database> openSeededDb() async {
+  final db = await databaseFactoryFfi.openDatabase(
+    inMemoryDatabasePath,
+    options: OpenDatabaseOptions(
+      version: AppDatabase.schemaVersion,
+      singleInstance: false,
+      onConfigure: AppDatabase.configureConnection,
+      onCreate: (db, v) => AppDatabase.createSchema(db),
+    ),
+  );
+  AppDatabase.instance.attachDatabaseForTesting(db, 'me');
+  await db.insert('conversations', {
+    'id': 'c1',
+    'type': 'DIRECT',
+    'title': 'Sara',
+    'created_at': '2026-10-16T09:00:00Z',
+  });
+  final batch = db.batch();
+  for (var seq = 1; seq <= total; seq++) {
+    final at = DateTime.utc(2026, 10, 16, 9).add(Duration(minutes: seq));
+    batch.insert('messages', {
+      'local_id': 'm$seq',
+      'conversation_id': 'c1',
+      'sender_id': seq.isEven ? 'me' : 'sara',
+      'seq_id': seq,
+      'text': 'message number $seq',
+      // m190 replies to m3, far outside the newest page.
+      if (seq == 190) 'reply_to_seq_id': 3,
+      'status': 'DELIVERED',
+      'created_at': at.toIso8601String(),
+      'updated_at': at.toIso8601String(),
+    });
+  }
+  batch.insert('messages', {
+    'local_id': 'pending-1',
+    'conversation_id': 'c1',
+    'sender_id': 'me',
+    'text': 'not sent yet',
+    'status': 'PENDING',
+    'created_at': '2026-10-17T09:00:00Z',
+    'updated_at': '2026-10-17T09:00:00Z',
+  });
+  await batch.commit(noResult: true);
+  return db;
+}
+
+ChatService offlineService(http.Client client) => ChatService(
+      client: client,
+      workspace: WorkspaceService(client: client),
+      authSession: AuthSession(() async {}),
+      connectivityFactory: () => OfflineConnectivity(),
+      webSocketConnector: (url, headers) =>
+          Future<WebSocket>.error(const SocketException('offline')),
+    );
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({'access_token': jwtFor('me')});
+    UserAvatarCache.instance =
+        UserAvatarCache(network: HangingAvatarNetwork(), store: NoStore());
+  });
+
+  group('MessagesDao.getMessagesPage', () {
+    late Database db;
+    setUp(() async => db = await openSeededDb());
+    tearDown(() async => db.close());
+
+    test('newest page, then older pages, cover the history exactly once',
+        () async {
+      const dao = MessagesDao();
+      final first = await dao.getMessagesPage(
+        'c1',
+        limit: 50,
+        includeUnsequenced: true,
+      );
+      expect(first.rows.map((r) => r.seqId).take(50),
+          [for (var s = 151; s <= 200; s++) s]);
+      expect(first.rows.last.localId, 'pending-1', reason: 'pending last');
+      expect(first.hasOlder, isTrue);
+
+      final seen = <int>{for (final r in first.rows) if (r.seqId != null) r.seqId!};
+      var before = 151;
+      var hasOlder = first.hasOlder;
+      while (hasOlder) {
+        final page =
+            await dao.getMessagesPage('c1', limit: 50, beforeSeqId: before);
+        expect(page.rows.every((r) => r.seqId != null), isTrue);
+        for (final r in page.rows) {
+          expect(seen.add(r.seqId!), isTrue, reason: 'no duplicate ${r.seqId}');
+        }
+        before = page.rows.first.seqId!;
+        hasOlder = page.hasOlder;
+      }
+      expect(seen, {for (var s = 1; s <= total; s++) s});
+    });
+
+    test('fromSeqId loads everything down to a reply target', () async {
+      const dao = MessagesDao();
+      final page =
+          await dao.getMessagesPage('c1', beforeSeqId: 151, fromSeqId: 3);
+      expect(page.rows.first.seqId, 3);
+      expect(page.rows.last.seqId, 150);
+      expect(page.hasOlder, isTrue, reason: 'seq 1 and 2 remain');
+    });
+  });
+
+  test('a page keeps reply quotes whose original is not on it', () async {
+    final db = await openSeededDb();
+    final service =
+        offlineService(MockClient((_) async => http.Response('{}', 503)));
+
+    final page = await service.loadCachedMessagesPage('c1', limit: 50);
+    final reply = page.messages.firstWhere((m) => m.seqId == 190);
+    expect(reply.replyTo?.seqId, 3);
+    expect(reply.replyTo?.text, 'message number 3');
+    expect(page.floorSeqId, 151);
+    expect(page.hasOlder, isTrue);
+    expect(page.messages, hasLength(51), reason: '50 + the pending send');
+
+    await service.dispose();
+    await db.close();
+  });
+
+  testWidgets('a long chat opens with the newest page; older pages load on '
+      'scroll up without moving the messages on screen', (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    for (final name in [
+      'xyz.luan/audioplayers',
+      'xyz.luan/audioplayers.global',
+      'com.llfbandit.record/messages',
+      'dexterous.com/flutter/local_notifications',
+    ]) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+    }
+    final originalOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      if (details.exception is MissingPluginException) return;
+      originalOnError?.call(details);
+    };
+
+    late Database db;
+    late ChatService service;
+    await tester.runAsync(() async {
+      db = await openSeededDb();
+      final hanging = MockClient((_) => Completer<http.Response>().future);
+      service = offlineService(hanging);
+    });
+
+    final chat = ChatConversation(
+      id: 'c1',
+      name: 'Sara',
+      avatarUrl: '',
+      lastMessage: '',
+      timestamp: DateTime(2026, 10, 16),
+      unreadCount: 0,
+      isOnline: false,
+      type: ChatType.direct,
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ChatDetailScreen(chat: chat, service: service),
+    ));
+
+    Future<void> settle(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    Finder textOf(String text, {bool skipOffstage = true}) => find.text(
+          text,
+          findRichText: true,
+          skipOffstage: skipOffstage,
+        );
+    bool shows(String text) =>
+        textOf(text, skipOffstage: false).evaluate().isNotEmpty;
+
+    await settle(() => shows('not sent yet'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final openedWithNewest = shows('not sent yet');
+    final scrollable = find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byType(Scrollable),
+    );
+    final state = tester.state<ScrollableState>(scrollable);
+    final position = state.position;
+    final olderLoadedAtOpen = position.minScrollExtent < 0;
+
+    // Scroll to the top of the first page: the next page loads above it.
+    // A message that is on screen must stay where it is when it arrives.
+    var probe = '';
+    double? probeTop;
+    for (var step = 0; step < 5; step++) {
+      position.jumpTo(position.minScrollExtent);
+      await tester.pump();
+      if (probe.isEmpty) {
+        for (var s = 151; s <= 200; s++) {
+          final f = textOf('message number $s');
+          if (f.evaluate().isNotEmpty) {
+            probe = 'message number $s';
+            probeTop = tester.getTopLeft(f).dy;
+            break;
+          }
+        }
+      }
+      await settle(() => shows('message number 150'));
+      if (shows('message number 150')) break;
+    }
+    final probeTopAfter = probe.isEmpty || textOf(probe).evaluate().isEmpty
+        ? null
+        : tester.getTopLeft(textOf(probe)).dy;
+    final loadedOlder = shows('message number 150') ||
+        position.minScrollExtent < 0;
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() async {
+      await service.dispose();
+      await db.close();
+    });
+    await tester.pump(const Duration(minutes: 2));
+    FlutterError.onError = originalOnError;
+
+    expect(openedWithNewest, isTrue, reason: 'newest messages on screen');
+    expect(olderLoadedAtOpen, isFalse,
+        reason: 'only the newest page is loaded at open');
+    expect(loadedOlder, isTrue, reason: 'scrolling up loads older history');
+    expect(probe, isNotEmpty);
+    expect(probeTopAfter, probeTop,
+        reason: '"$probe" did not move when older messages were inserted');
+  });
+
+  testWidgets('tapping a quote whose original is outside the loaded page '
+      'loads history down to it and shows it', (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    for (final name in [
+      'xyz.luan/audioplayers',
+      'xyz.luan/audioplayers.global',
+      'com.llfbandit.record/messages',
+      'dexterous.com/flutter/local_notifications',
+    ]) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+    }
+    final originalOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      if (details.exception is MissingPluginException) return;
+      originalOnError?.call(details);
+    };
+
+    late Database db;
+    late ChatService service;
+    await tester.runAsync(() async {
+      db = await openSeededDb();
+      service = offlineService(
+        MockClient((_) => Completer<http.Response>().future),
+      );
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      home: ChatDetailScreen(
+        chat: ChatConversation(
+          id: 'c1',
+          name: 'Sara',
+          avatarUrl: '',
+          lastMessage: '',
+          timestamp: DateTime(2026, 10, 16),
+          unreadCount: 0,
+          isOnline: false,
+          type: ChatType.direct,
+        ),
+        service: service,
+      ),
+    ));
+
+    Finder textOf(String text, {bool skipOffstage = true}) =>
+        find.text(text, findRichText: true, skipOffstage: skipOffstage);
+    Future<void> settle(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    // The quote of m190 shows the text of m3, though m3 is not loaded.
+    await settle(() => textOf('message number 190').evaluate().isNotEmpty);
+    final quote = textOf('message number 3');
+    await settle(() => quote.evaluate().isNotEmpty);
+    final quoteShown = quote.evaluate().isNotEmpty;
+    final m4LoadedBefore =
+        textOf('message number 4', skipOffstage: false).evaluate().isNotEmpty;
+
+    if (quoteShown) {
+      await tester.ensureVisible(quote.first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(quote.first, warnIfMissed: false);
+    }
+    // m4 is built only once history down to m3 is loaded and revealed.
+    await settle(() =>
+        textOf('message number 4', skipOffstage: false).evaluate().isNotEmpty);
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    // The quote in m190 plus the original m3 itself.
+    final builtWithText3 =
+        textOf('message number 3', skipOffstage: false).evaluate().length;
+    final quoteStillBuilt =
+        textOf('message number 190', skipOffstage: false).evaluate().isNotEmpty;
+    final m4LoadedAfter =
+        textOf('message number 4', skipOffstage: false).evaluate().isNotEmpty;
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() async {
+      await service.dispose();
+      await db.close();
+    });
+    await tester.pump(const Duration(minutes: 2));
+    FlutterError.onError = originalOnError;
+
+    expect(quoteShown, isTrue, reason: 'quote resolved from SQLite');
+    expect(m4LoadedBefore, isFalse);
+    expect(m4LoadedAfter, isTrue, reason: 'history loaded down to the reply');
+    expect(builtWithText3, greaterThanOrEqualTo(quoteStillBuilt ? 2 : 1),
+        reason: 'the original message itself is built');
+  });
+}

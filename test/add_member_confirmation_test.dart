@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:nexus/models/workspace_model.dart';
 import 'package:nexus/screens/members_screen.dart';
 import 'package:nexus/services/workspace_service.dart';
+import 'package:nexus/widgets/nexus_ui/nexus_controls.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -75,13 +76,13 @@ void main() {
 
   Future<void> searchFor(WidgetTester tester, String email) async {
     await tester.enterText(find.byType(TextField), email);
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Add'));
+    await tester.tap(find.widgetWithText(NexusButton, 'Add').first);
     await settle(tester);
   }
 
   Finder pickerAdd() => find.descendant(
         of: find.byType(MemberCandidatePicker),
-        matching: find.widgetWithText(FilledButton, 'Add'),
+        matching: find.widgetWithText(NexusButton, 'Add'),
       );
 
   const ali = {'id': 'u-ali', 'username': 'ali', 'display_name': 'Ali Hassan'};
@@ -98,7 +99,7 @@ void main() {
       expect(find.text('Ali Hassan'), findsOneWidget);
       expect(addedUserIds, isEmpty);
       // No candidate preselected when several match.
-      expect(tester.widget<FilledButton>(pickerAdd()).onPressed, isNull);
+      expect(tester.widget<NexusButton>(pickerAdd()).onPressed, isNull);
 
       await tester.tap(find.byKey(const ValueKey('candidate-u-ali')));
       await tester.pump();
@@ -113,7 +114,10 @@ void main() {
       await pumpDialog(tester, serviceWithMatches([bali, ali]));
       await searchFor(tester, 'ali@uni.edu');
 
-      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.tap(find.descendant(
+        of: find.byType(MemberCandidatePicker),
+        matching: find.widgetWithText(NexusButton, 'Cancel'),
+      ));
       await settle(tester);
 
       expect(find.byType(MemberCandidatePicker), findsNothing);
@@ -121,7 +125,7 @@ void main() {
       // The add dialog is usable again.
       expect(
         tester
-            .widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Add'))
+            .widget<NexusButton>(find.widgetWithText(NexusButton, 'Add').first)
             .onPressed,
         isNotNull,
       );
@@ -134,7 +138,7 @@ void main() {
 
       expect(find.byType(MemberCandidatePicker), findsOneWidget);
       expect(addedUserIds, isEmpty);
-      expect(tester.widget<FilledButton>(pickerAdd()).onPressed, isNotNull);
+      expect(tester.widget<NexusButton>(pickerAdd()).onPressed, isNotNull);
 
       await tester.tap(pickerAdd());
       await settle(tester);

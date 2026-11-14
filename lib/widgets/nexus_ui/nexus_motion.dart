@@ -18,7 +18,12 @@ class LoopAnimation extends StatefulWidget {
     this.child,
     this.delay = Duration.zero,
     this.restValue = 0,
+    this.active = true,
   });
+
+  /// False: the loop is stopped at [restValue] (nothing to animate), so the
+  /// widget stops asking for frames. The subtree is kept as it is.
+  final bool active;
 
   final Duration duration;
   final Duration delay;
@@ -40,7 +45,19 @@ class _LoopAnimationState extends State<LoopAnimation>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_reduceMotion(context)) {
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(LoopAnimation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) _sync();
+  }
+
+  void _sync() {
+    if (!widget.active || _reduceMotion(context)) {
+      _delay?.cancel();
+      _scheduled = false;
       _c.stop();
       _c.value = widget.restValue;
     } else if (!_c.isAnimating && !_scheduled) {
@@ -51,7 +68,9 @@ class _LoopAnimationState extends State<LoopAnimation>
       } else {
         _delay = Timer(widget.delay, () {
           _scheduled = false;
-          if (mounted && !_reduceMotion(context)) _c.repeat();
+          if (mounted && widget.active && !_reduceMotion(context)) {
+            _c.repeat();
+          }
         });
       }
     }
@@ -233,7 +252,7 @@ class SteadySpin extends StatelessWidget {
 
 /// Light sweep that crosses its child every few seconds (the design's
 /// `.sheen`). Put it on top of a surface inside the surface's clip.
-class SheenSweep extends StatelessWidget {
+class SheenSweep extends StatefulWidget {
   const SheenSweep({
     super.key,
     this.duration = const Duration(milliseconds: 12000),
@@ -258,15 +277,70 @@ class SheenSweep extends StatelessWidget {
   final double sweepPortion;
 
   @override
+  State<SheenSweep> createState() => _SheenSweepState();
+}
+
+/// Same timing as before (after [SheenSweep.delay], a sweep at the start of
+/// every [SheenSweep.duration] cycle), but the animation only runs while
+/// the light travels; the pause in between is a timer, so the bar no
+/// longer asks for a frame every vsync while nothing on it changes.
+class _SheenSweepState extends State<SheenSweep>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _sweep = AnimationController(
+    vsync: this,
+    duration: _sweepDuration,
+  )..addStatusListener(_onStatus);
+  Timer? _next;
+  bool _started = false;
+
+  Duration get _sweepDuration => widget.duration * widget.sweepPortion;
+  Duration get _pause => widget.duration - _sweepDuration;
+
+  bool get _active => widget.force || SheenSweep.enabledEverywhere;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = _reduceMotion(context);
+    if (reduce) {
+      _next?.cancel();
+      _started = false;
+      _sweep.stop();
+      _sweep.value = 1; // rest: no light
+    } else if (_active && !_started) {
+      _started = true;
+      _schedule(widget.delay);
+    }
+  }
+
+  void _schedule(Duration wait) {
+    _next?.cancel();
+    _next = Timer(wait, () {
+      if (!mounted || _reduceMotion(context)) return;
+      _sweep.forward(from: 0);
+    });
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _started) _schedule(_pause);
+  }
+
+  @override
+  void dispose() {
+    _next?.cancel();
+    _sweep.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (!force && !enabledEverywhere) return const SizedBox.shrink();
+    if (!_active) return const SizedBox.shrink();
+    final opacity = widget.opacity;
     return IgnorePointer(
-      child: LoopAnimation(
-        duration: duration,
-        delay: delay,
-        restValue: 1,
-        builder: (context, t, _) {
-          final p = (t / sweepPortion).clamp(0.0, 1.0);
+      child: AnimatedBuilder(
+        animation: _sweep,
+        builder: (context, _) {
+          final p = _sweep.isAnimating ? _sweep.value : 1.0;
           if (p >= 1) return const SizedBox.expand();
           final c = -0.3 + 1.6 * Curves.easeInOut.transform(p);
           final w = Colors.white;

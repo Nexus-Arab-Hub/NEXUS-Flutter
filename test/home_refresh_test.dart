@@ -299,7 +299,12 @@ void main() {
         ),
       ]));
 
-      await tester.tap(find.byKey(const ValueKey('deadline-w1-gone')));
+      // The redesigned Home places the card below the fold of the test
+      // window: bring it into view, as a user scrolling would.
+      final card = find.byKey(const ValueKey('deadline-w1-gone'));
+      await tester.ensureVisible(card);
+      await tester.pump();
+      await tester.tap(card);
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
