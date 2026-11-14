@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../widgets/add_conversation_member_sheet.dart';
 import '../widgets/chat_theme.dart';
@@ -45,7 +47,11 @@ class ConversationManagementScreen extends StatefulWidget {
     // must not get an admin UI. The loaded conversation overrides this
     // with the real role in _loadConversation() anyway.
     this.currentUserRole = ConversationRole.member,
+    this.service,
   });
+
+  /// Defaults to [ChatService.shared] (tests pass their own).
+  final ChatService? service;
 
   @visibleForTesting
   static int calculateMediaCount(List<ChatMessage> messages) {
@@ -74,7 +80,7 @@ class ConversationManagementScreen extends StatefulWidget {
 class _ConversationManagementScreenState
     extends State<ConversationManagementScreen> {
 
-  final ChatService _service = ChatService.shared;
+  late final ChatService _service = widget.service ?? ChatService.shared;
 
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
@@ -86,8 +92,17 @@ class _ConversationManagementScreenState
 
   bool _isSavingInfo = false;
   bool _isDeleting = false;
-  bool _isLoading = true;
   int _mediaCount = 0;
+
+  /// The screen draws at once from what the phone has; these say how far
+  /// the private profile fields (bio, email, phone) can be trusted:
+  /// confirmed by the server this visit, cached recently enough
+  /// ([ChatService.profileFreshFor]), or neither (shown as pending).
+  bool _detailsConfirmed = false;
+  Set<String> _freshProfileIds = const {};
+
+  /// The server refresh failed (e.g. offline): pending fields say so.
+  bool _refreshFailed = false;
 
   bool get _isGroup => _chat.type == ChatType.group;
 
@@ -145,13 +160,9 @@ class _ConversationManagementScreenState
     return username.startsWith('@') ? username : '@$username';
   }
 
-  /// The backend `GET /api/v1/users/{id}` returns email regardless of the
-  /// target user's `email_visibility` setting.  Because Flutter can only read
-  /// the *current* user's own privacy settings (self-only endpoint), it has
-  /// no way to verify whether the other person has set their email to Nobody.
-  /// To honour the other user's privacy preference we always suppress their
-  /// email from this surface.
-  String get _directEmail => '';
+  String get _directEmail {
+    return _directOtherMember?.email.trim() ?? '';
+  }
 
   String get _directPhone {
     return _directOtherMember?.phoneNumber.trim() ?? '';
@@ -186,9 +197,58 @@ class _ConversationManagementScreenState
       text: widget.chat.description,
     );
 
-    _members = List<ChatMember>.from(widget.chat.members);
-    _loadConversation();
+    // Instant first frame: name, username, role and members as passed in;
+    // private fields wait for a trusted source (see _detailsKnownFor).
+    _members = [
+      for (final m in widget.chat.members)
+        m.copyWith(email: '', phoneNumber: '', bio: ''),
+    ];
+    // Photos already in memory (shown in the chat header / list).
+    for (final m in _members) {
+      final photo = UserAvatarCache.instance.cachedPhotoFor(m.userId);
+      if (photo != null && photo.isNotEmpty) _photos[m.userId] = photo;
+    }
+
+    // All independent, none blocks the screen: the cached profile details,
+    // the photos (avatar cache), the media count (local only) and the
+    // server refresh.
+    unawaited(_loadCachedDetails());
+    unawaited(_loadPhotos());
+    unawaited(_loadMediaCount());
+    unawaited(_loadConversation());
   }
+
+  /// Fills in what this account's local copy knows, without the network.
+  Future<void> _loadCachedDetails() async {
+    final cached = await _service.getCachedConversationDetails(widget.chat.id);
+    if (cached == null || !mounted || _detailsConfirmed) return;
+    final byId = {for (final m in cached.conversation.members) m.userId: m};
+    setState(() {
+      _freshProfileIds = cached.freshProfileIds;
+      _members = [
+        for (final m in _members)
+          if (byId[m.userId] case final local?)
+            m.copyWith(
+              username: m.username.trim().isNotEmpty ? m.username : local.username,
+              displayName: m.displayName.trim().isNotEmpty
+                  ? m.displayName
+                  : local.displayName,
+              email: local.email,
+              phoneNumber: local.phoneNumber,
+              bio: local.bio,
+            )
+          else
+            m,
+        // Members known locally but missing from what was passed in.
+        for (final local in cached.conversation.members)
+          if (!_members.any((m) => m.userId == local.userId)) local,
+      ];
+    });
+  }
+
+  bool _detailsKnownFor(ChatMember? member) =>
+      member != null &&
+      (_detailsConfirmed || _freshProfileIds.contains(member.userId));
 
   void _onPrivacyChanged() {
     if (mounted) setState(() {});
@@ -202,13 +262,15 @@ class _ConversationManagementScreenState
     super.dispose();
   }
 
-  /// Reloads the conversation from the server. Returns true when the member
-  /// list now reflects the server's state, false when the reload failed.
+  /// Reloads the conversation from the server, in the background: what is
+  /// shown stays on screen meanwhile and if it fails. Returns true when the
+  /// member list now reflects the server's state, false when the reload
+  /// failed (the server-only fetch makes that answer truthful: the old
+  /// call quietly fell back to the cache when offline).
   Future<bool> _loadConversation() async {
-    setState(() => _isLoading = true);
-
     try {
-      final conversation = await _service.getConversation(widget.chat.id);
+      final conversation =
+          await _service.getConversationFromServer(widget.chat.id);
 
       ConversationRole myRole = _currentUserRole;
       for (final member in conversation.members) {
@@ -223,38 +285,68 @@ class _ConversationManagementScreenState
       setState(() {
         _chat = conversation;
         _currentUserRole = myRole;
+        // The server's answer replaces every field, so a detail the person
+        // no longer shares disappears here.
         _members = List<ChatMember>.from(conversation.members);
-        _titleController.text = conversation.name;
-        _descriptionController.text = conversation.description;
-        _isLoading = false;
+        // Don't overwrite what the user is typing in the group fields.
+        if (!_isSavingInfo) {
+          _titleController.text = conversation.name;
+          _descriptionController.text = conversation.description;
+        }
+        _detailsConfirmed = true;
+        _refreshFailed = false;
       });
 
       _loadPhotos();
-      _loadMediaCount();
       return true;
     } catch (e) {
       if (!mounted) return false;
-      setState(() => _isLoading = false);
-      _showSnackBar(
-        e is ChatServiceException
-            ? e.message
-            : 'Could not load conversation details.',
-      );
+      setState(() => _refreshFailed = true);
+      // Not reaching the server keeps the cached screen quietly (the old
+      // call fell back to the cache too); an authoritative refusal — the
+      // conversation is gone or we were removed — is still reported.
+      final status = e is ChatServiceException ? e.statusCode : null;
+      if (status == 403 || status == 404) {
+        _showSnackBar(
+          e is ChatServiceException
+              ? e.message
+              : 'Could not load conversation details.',
+        );
+      }
       return false;
     }
   }
 
+  /// All members at once: the shared cache serves known photos without the
+  /// network and shares concurrent requests.
   Future<void> _loadPhotos() async {
-    for (final member in List<ChatMember>.from(_members)) {
-      final bytes = await _service.fetchUserAvatarBytes(member.userId);
-      if (!mounted || bytes == null || bytes.isEmpty) continue;
-      setState(() => _photos[member.userId] = bytes);
-    }
+    final ids = {
+      for (final member in _members)
+        if (member.userId.isNotEmpty) member.userId,
+    };
+    await Future.wait(ids.map((userId) async {
+      final bytes = await _service.fetchUserAvatarBytes(userId);
+      if (!mounted) return;
+      if (bytes == null || bytes.isEmpty) {
+        // Removed photo: back to the placeholder.
+        if (_photos.containsKey(userId)) {
+          setState(() => _photos.remove(userId));
+        }
+        return;
+      }
+      if (identical(_photos[userId], bytes)) return;
+      setState(() => _photos[userId] = bytes);
+    }));
   }
 
   Future<void> _loadMediaCount() async {
     try {
-      final messages = await _service.loadCachedMessages(_conversationId);
+      // Local data only: this used to look up every attachment of the whole
+      // history on the server, one by one, before the count could show.
+      final messages = await _service.loadCachedMessages(
+        _conversationId,
+        resolveMissingMetadata: false,
+      );
       final count = ConversationManagementScreen.calculateMediaCount(messages);
       if (mounted) setState(() => _mediaCount = count);
     } catch (_) {}
@@ -529,12 +621,9 @@ class _ConversationManagementScreenState
                   ),
                 ),
                 const SizedBox(height: 18),
-                if (_isLoading)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 80),
-                    child: NexusLoader(),
-                  )
-                else ...[
+                // Always the real content: drawn from the local copy at
+                // once, refreshed in place when the server answers.
+                ...[
                   RiseIn(
                     delay: const Duration(milliseconds: 60),
                     child: _profileHeader(p),
@@ -559,6 +648,8 @@ class _ConversationManagementScreenState
                         email: _directEmail,
                         phoneNumber: _directPhone,
                         bio: _directBio,
+                        detailsKnown: _detailsKnownFor(_directOtherMember),
+                        refreshFailed: _refreshFailed,
                       ),
                     ),
                   const SizedBox(height: 14),
@@ -703,38 +794,49 @@ class _DirectContactInfoSection extends StatelessWidget {
   final String phoneNumber;
   final String bio;
 
+  /// Whether empty fields are known to be empty ("Not shared"); otherwise
+  /// they are still being checked (or unavailable offline) and must not
+  /// claim anything.
+  final bool detailsKnown;
+  final bool refreshFailed;
+
   const _DirectContactInfoSection({
     required this.username,
     required this.email,
     this.phoneNumber = '',
     this.bio = '',
+    this.detailsKnown = true,
+    this.refreshFailed = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    String shown(String value, String emptyText) {
+      final v = value.trim();
+      if (v.isNotEmpty) return v;
+      if (detailsKnown) return emptyText;
+      return refreshFailed ? 'Not available offline' : '…';
+    }
+
     final rows = <Widget>[
       _DirectInfoRow(
         icon: Icons.info_outline_rounded,
         tone: NexusTone.maroon,
         label: 'Bio',
-        value: bio.trim().isEmpty ? 'No bio yet.' : bio.trim(),
+        value: shown(bio, 'No bio yet.'),
         maxLines: 3,
       ),
       _DirectInfoRow(
         icon: Icons.mail_outline_rounded,
         tone: NexusTone.blue,
         label: 'Email',
-        value: email.trim().isEmpty
-            ? 'Hidden by privacy settings'
-            : email.trim(),
+        value: shown(email, 'Not shared'),
       ),
       _DirectInfoRow(
         icon: Icons.phone_outlined,
         tone: NexusTone.mint,
         label: 'Phone',
-        value: phoneNumber.trim().isEmpty
-            ? 'Hidden by privacy settings'
-            : phoneNumber.trim(),
+        value: shown(phoneNumber, 'Not shared'),
       ),
     ];
     return GlassSurface(

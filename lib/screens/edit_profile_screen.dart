@@ -6,6 +6,7 @@ import 'package:mime/mime.dart';
 
 import '../services/auth_service.dart';
 import '../services/avatar_service.dart';
+import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'delete_account_otp_screen.dart';
@@ -67,17 +68,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   //
   // _profileImageId -> the asset_id currently linked to the
   //                    user (comes from GET /users/{id}).
-  // _avatarBytes    -> the raw image bytes fetched through
-  //                    AvatarService.downloadAssetBytes().
+  // _avatarBytes    -> the raw image bytes, from the shared
+  //                    UserAvatarCache.
   //
   // We NEVER pass the backend's download URL to Image.network.
   // That URL is signed for the internal MinIO host
   // (minio-service:9000), which the Android emulator cannot
   // resolve. Image.network uses Flutter's default HttpClient,
   // so it would fail DNS lookup and fall back to the
-  // placeholder. downloadAssetBytes() uses the custom
-  // _minioClient that keeps the signed Host header but
-  // physically connects to 10.0.2.2.
+  // placeholder. The cache downloads through the transport
+  // that keeps the signed Host header but physically connects
+  // to 10.0.2.2.
   // ------------------------------------------------------------
 
   String? _profileImageId;
@@ -144,6 +145,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
         _profileImageId =
             user.profileImageId.isNotEmpty ? user.profileImageId : null;
+        _avatarBytes ??= UserAvatarCache.instance.cachedPhotoFor(user.id);
 
         if (_birthDate != null) {
           _birthDateController.text = _formatDate(_birthDate!);
@@ -156,9 +158,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
       // Fetch the avatar bytes in the background. This doesn't
       // block the rest of the form from showing.
-      if (_profileImageId != null) {
-        _loadAvatarBytes(_profileImageId!);
-      }
+      _loadAvatarBytes(user.id, _profileImageId ?? '');
     } on UserServiceException catch (e) {
       if (!mounted) return;
 
@@ -181,50 +181,29 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   // ============================================================
   // LOAD AVATAR BYTES
   //
-  // Resolves the asset_id into a signed download URL, then
-  // fetches the bytes through AvatarService so the MinIO
-  // connection is redirected to 10.0.2.2. The result is
-  // rendered with Image.memory — never Image.network.
+  // Served by the shared UserAvatarCache: memory, then disk,
+  // then one download through the MinIO-aware transport. The
+  // result is rendered with Image.memory — never Image.network.
   // ============================================================
 
-  Future<void> _loadAvatarBytes(String assetId) async {
-    setState(() {
-      _isResolvingAvatar = true;
-    });
+  Future<void> _loadAvatarBytes(String userId, String assetId) async {
+    // A spinner only when there is nothing to show yet.
+    if (_avatarBytes == null && assetId.isNotEmpty) {
+      setState(() {
+        _isResolvingAvatar = true;
+      });
+    }
 
     try {
-      final info = await _avatarService.getDownloadUrl(assetId);
-
-      if (info.downloadUrl.isEmpty) {
-        if (!mounted) return;
-
-        setState(() {
-          _avatarBytes = null;
-        });
-        return;
-      }
-
-      final bytes = await _avatarService.downloadAssetBytes(
-        info.downloadUrl,
-      );
+      final bytes =
+          await UserAvatarCache.instance.photoForKnownId(userId, assetId);
 
       if (!mounted) return;
 
       setState(() {
-        _avatarBytes = bytes;
-      });
-    } on AvatarServiceException {
-      // Non-fatal: just fall back to the placeholder icon.
-      if (!mounted) return;
-
-      setState(() {
-        _avatarBytes = null;
-      });
-    } catch (_) {
-      if (!mounted) return;
-
-      setState(() {
-        _avatarBytes = null;
+        // An unavailable photo keeps the one already shown; a removed
+        // photo (no asset id) clears it.
+        if (bytes != null || assetId.isEmpty) _avatarBytes = bytes;
       });
     } finally {
       if (mounted) {
@@ -299,7 +278,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       //    uploaded but orphaned.
       // --------------------------------------------------------
 
-      await _userService.updateCurrentUser(profileImageId: assetId);
+      final me = await _userService.updateCurrentUser(profileImageId: assetId);
+
+      // Every avatar in the app shows the new photo now, with no download.
+      await UserAvatarCache.instance.updateUserPhoto(me.id, assetId, bytes);
 
       if (!mounted) return;
 

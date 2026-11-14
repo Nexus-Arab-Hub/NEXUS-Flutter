@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:jwt_decoder/jwt_decoder.dart';
 
@@ -13,7 +14,22 @@ import 'user_service.dart';
 class AuthServiceException implements Exception {
   final String message;
 
-  AuthServiceException(this.message);
+  /// HTTP status of the failed request; null when no response arrived.
+  final int? statusCode;
+
+  /// When the server says to wait before retrying (HTTP 429 `Retry-After`
+  /// header or `retry_after` field from the gateway's rate limiter).
+  final Duration? retryAfter;
+
+  /// No response at all (offline, DNS, timeout).
+  final bool isConnectionError;
+
+  AuthServiceException(
+    this.message, {
+    this.statusCode,
+    this.retryAfter,
+    this.isConnectionError = false,
+  });
 
   @override
   String toString() => message;
@@ -104,7 +120,7 @@ class AuthService {
             const Duration(seconds: 15),
           );
 
-      print(
+      debugPrint(
         'LOGIN STATUS: ${response.statusCode}',
       );
 
@@ -116,9 +132,7 @@ class AuthService {
         return;
       }
 
-      throw AuthServiceException(
-        _extractError(response),
-      );
+      throw _failure(response);
     } catch (e) {
       if (e is AuthServiceException) {
         rethrow;
@@ -126,6 +140,7 @@ class AuthService {
 
       throw AuthServiceException(
         'Could not connect to the server.',
+        isConnectionError: true,
       );
     }
   }
@@ -184,7 +199,7 @@ class AuthService {
             const Duration(seconds: 15),
           );
 
-      print(
+      debugPrint(
         'VERIFY OTP STATUS: ${response.statusCode}',
       );
 
@@ -193,9 +208,7 @@ class AuthService {
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {
-        throw AuthServiceException(
-          _extractError(response),
-        );
+        throw _failure(response);
       }
 
       final Map<String, dynamic> data =
@@ -222,7 +235,7 @@ class AuthService {
         refreshToken: refreshToken,
       );
 
-      print(
+      debugPrint(
         'TOKENS SAVED SUCCESSFULLY',
       );
 
@@ -238,7 +251,7 @@ class AuthService {
         );
       }
 
-      print(
+      debugPrint(
         'USER ID FROM JWT: $userId',
       );
 
@@ -254,6 +267,7 @@ class AuthService {
 
       throw AuthServiceException(
         'Could not connect to the server.',
+        isConnectionError: true,
       );
     }
   }
@@ -289,7 +303,7 @@ class AuthService {
           )
           .timeout(const Duration(seconds: 15));
 
-      print('REFRESH STATUS: ${response.statusCode}');
+      debugPrint('REFRESH STATUS: ${response.statusCode}');
       // Response body not logged: it contains live access/refresh
       // tokens (credential-leak fix).
 
@@ -336,7 +350,7 @@ class AuthService {
         );
       }
 
-      print('TOKEN REFRESHED SUCCESSFULLY');
+      debugPrint('TOKEN REFRESHED SUCCESSFULLY');
 
       return AuthTokens(
         accessToken: newAccessToken,
@@ -436,7 +450,7 @@ class AuthService {
         streamedResponse,
       );
 
-      print(
+      debugPrint(
         'DELETE ACCOUNT STATUS: ${response.statusCode}',
       );
 
@@ -520,7 +534,7 @@ class AuthService {
             const Duration(seconds: 15),
           );
 
-      print(
+      debugPrint(
         'VERIFY DELETE OTP STATUS: ${response.statusCode}',
       );
 
@@ -538,7 +552,7 @@ class AuthService {
       // notifications, database handle and caches must not survive.
       await _tearDownLocalSession();
 
-      print(
+      debugPrint(
         'ACCOUNT DELETED — LOCAL SESSION TORN DOWN',
       );
     } catch (e) {
@@ -610,7 +624,7 @@ class AuthService {
             const Duration(seconds: 15),
           );
 
-      print(
+      debugPrint(
         'RESTORE ACCOUNT STATUS: ${response.statusCode}',
       );
 
@@ -707,7 +721,7 @@ class AuthService {
             const Duration(seconds: 15),
           );
 
-      print(
+      debugPrint(
         'VERIFY RESTORE OTP STATUS: ${response.statusCode}',
       );
 
@@ -746,7 +760,7 @@ class AuthService {
         refreshToken: refreshToken,
       );
 
-      print(
+      debugPrint(
         'RESTORE TOKENS SAVED SUCCESSFULLY',
       );
 
@@ -762,7 +776,7 @@ class AuthService {
         );
       }
 
-      print(
+      debugPrint(
         'RESTORED USER ID: $userId',
       );
 
@@ -793,7 +807,7 @@ class AuthService {
 
   Future<void> logout() async {
     await _tearDownLocalSession();
-    print('LOGGED OUT — SERVICE RESET, DB CLOSED, TOKENS CLEARED');
+    debugPrint('LOGGED OUT — SERVICE RESET, DB CLOSED, TOKENS CLEARED');
   }
 
   /// Local session teardown shared by logout and account deletion.
@@ -810,6 +824,31 @@ class AuthService {
     ChatService.clearAllCachedIdentities();
     PrivacySettingsStore.clear();
     CurrentUserProfileStore.clear();
+  }
+
+  /// The backend's error for [response], with its status and, for the
+  /// gateway's rate limiter (429), how long to wait.
+  AuthServiceException _failure(http.Response response) {
+    Duration? retryAfter;
+    final header = int.tryParse(
+      (response.headers['retry-after'] ?? '').trim(),
+    );
+    if (header != null && header >= 0) {
+      retryAfter = Duration(seconds: header);
+    } else {
+      try {
+        final data = jsonDecode(response.body);
+        final field = data is Map ? data['retry_after'] : null;
+        if (field is num && field >= 0) {
+          retryAfter = Duration(seconds: field.toInt());
+        }
+      } catch (_) {}
+    }
+    return AuthServiceException(
+      _extractError(response),
+      statusCode: response.statusCode,
+      retryAfter: retryAfter,
+    );
   }
 
   // ============================================================

@@ -138,6 +138,57 @@ class ConversationMembersDao {
     return rows.map(ConversationMemberRow.fromMap).toList();
   }
 
+  /// [getMembers] for many conversations in one query per [_chunk] ids:
+  /// conversation id -> its members (same order as [getMembers]).
+  Future<Map<String, List<ConversationMemberRow>>> getMembersForConversations(
+    List<String> conversationIds,
+  ) async {
+    final result = <String, List<ConversationMemberRow>>{};
+    final ids = conversationIds.toSet().toList();
+    if (ids.isEmpty) return result;
+    final db = await AppDatabase.instance.database;
+    for (var i = 0; i < ids.length; i += _chunk) {
+      final part = ids.sublist(i, math.min(i + _chunk, ids.length));
+      final rows = await db.query(
+        'conversation_members',
+        where: 'conversation_id IN (${List.filled(part.length, '?').join(',')})',
+        whereArgs: part,
+      );
+      for (final row in rows.map(ConversationMemberRow.fromMap)) {
+        (result[row.conversationId] ??= []).add(row);
+      }
+    }
+    return result;
+  }
+
+  /// [getMember] of [userId] in many conversations at once:
+  /// conversation id -> that membership row (absent when not a member).
+  Future<Map<String, ConversationMemberRow>> getMembershipsOf(
+    String userId,
+    List<String> conversationIds,
+  ) async {
+    final result = <String, ConversationMemberRow>{};
+    final ids = conversationIds.toSet().toList();
+    if (ids.isEmpty || userId.isEmpty) return result;
+    final db = await AppDatabase.instance.database;
+    for (var i = 0; i < ids.length; i += _chunk) {
+      final part = ids.sublist(i, math.min(i + _chunk, ids.length));
+      final rows = await db.query(
+        'conversation_members',
+        where: 'user_id = ? AND conversation_id IN '
+            '(${List.filled(part.length, '?').join(',')})',
+        whereArgs: [userId, ...part],
+      );
+      for (final row in rows.map(ConversationMemberRow.fromMap)) {
+        result[row.conversationId] = row;
+      }
+    }
+    return result;
+  }
+
+  /// SQLite allows 999 bound variables by default; stay well below.
+  static const int _chunk = 500;
+
   Future<ConversationMemberRow?> getMember(String conversationId, String userId) async {
     final db = await AppDatabase.instance.database;
     final rows = await db.query(

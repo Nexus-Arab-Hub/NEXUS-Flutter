@@ -1055,10 +1055,13 @@ void main() {
 
         // Verify that individual snippets resolved the correct sender names
         final style = fakePlugin.posted.first.details?.android?.styleInformation;
-        expect(style, isA<InboxStyleInformation>());
-        final lines = (style as InboxStyleInformation).lines;
-        expect(lines.first, contains('Linus Torvalds: Git release'));
-        expect(lines.last, contains('Dennis Ritchie: C release'));
+        // Chat-style notification (Inbox style is only the fallback).
+        expect(style, isA<MessagingStyleInformation>());
+        final messages = (style as MessagingStyleInformation).messages!;
+        expect(
+          messages.map((m) => '${m.person?.name}: ${m.text}').toList(),
+          ['Linus Torvalds: Git release', 'Dennis Ritchie: C release'],
+        );
       });
 
       test('39. Group conversation retains authoritative group title while updating sender snippet', () async {

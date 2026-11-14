@@ -1,8 +1,15 @@
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'screens/auth_gate.dart';
 import 'services/notification_service.dart';
 
 Future<void> main() async {
+  // Diagnostics (sync, socket, HTTP status lines) are for debug and profile
+  // builds. In release they cost CPU on hot paths (every frame, page and
+  // request) and end up in the device log, so they are dropped there.
+  if (kReleaseMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
   WidgetsFlutterBinding.ensureInitialized();
   await NotificationService.instance.init();
   ActiveConversationTracker.instance.init();

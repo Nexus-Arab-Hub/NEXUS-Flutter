@@ -15,6 +15,7 @@ import '../utils/date_formatting.dart';
 import '../widgets/classroom_theme.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -451,7 +452,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             icon: Icons.notifications_none_rounded,
             tooltip: 'Notifications',
             showBadge: hasUnread,
-            onPressed: () {},
+            onPressed: () => Navigator.push(
+              context,
+              nexusPushRoute((context) => const NotificationsScreen()),
+            ),
           ),
         ],
       );
@@ -469,9 +473,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final weekStart = DateTime(now.year, now.month, now.day)
           .subtract(Duration(days: now.weekday - 1));
       final weekEnd = weekStart.add(const Duration(days: 7));
-      final progress =
-          (now.difference(weekStart).inMinutes / (7 * 24 * 60)).clamp(0.0, 1.0);
-      final percent = (progress * 100).round();
+      // Everything in the hero comes from the real deadlines (no fake
+      // "week %"): count due this week, the next one and how close it is.
+      final sorted = [...deadlines]
+        ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+      final next = sorted.isEmpty ? null : sorted.first;
       final dueThisWeek =
           deadlines.where((d) => d.dueDate.isBefore(weekEnd)).length;
       final workspaceCount = deadlines
@@ -481,11 +487,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           .length;
       final deadlineWord = deadlines.length == 1 ? 'deadline' : 'deadlines';
       final workspaceWord = workspaceCount == 1 ? 'workspace' : 'workspaces';
-      final subline = deadlines.isEmpty
-          ? 'No deadlines right now'
-          : workspaceCount > 0
-              ? '${deadlines.length} $deadlineWord across $workspaceCount $workspaceWord'
-              : '${deadlines.length} $deadlineWord coming up';
+
+      final String title;
+      final String subline;
+      if (next == null) {
+        title = 'You’re all caught up';
+        subline = 'No deadlines right now. New tasks will show up here.';
+      } else {
+        title = dueThisWeek > 0
+            ? '$dueThisWeek ${dueThisWeek == 1 ? 'deadline' : 'deadlines'} this week'
+            : '${deadlines.length} $deadlineWord coming up';
+        subline = workspaceCount > 0
+            ? 'Next: ${next.title} · ${deadlines.length} $deadlineWord across $workspaceCount $workspaceWord'
+            : 'Next: ${next.title}';
+      }
+      // How close the next deadline is (fuller = sooner), over a 7-day window.
+      final progress = next == null
+          ? 0.0
+          : (1 - next.dueDate.difference(now).inMinutes / (7 * 24 * 60))
+              .clamp(0.06, 1.0)
+              .toDouble();
 
       return ClipRRect(
         borderRadius: BorderRadius.circular(28),
@@ -545,7 +566,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        'You’re $percent% through this week',
+                        title,
                         style: const TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
@@ -557,14 +578,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       const SizedBox(height: 4),
                       Text(
                         subline,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
                           color: Color(0xFFF6DCDF),
                         ),
                       ),
-                      const SizedBox(height: 14),
-                      // progress bar fills on open
+                      if (next != null) ...[
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Next deadline',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFFF6DCDF),
+                                ),
+                              ),
+                            ),
+                            Text(
+                              next.timeRemainingLabel,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        // bar fills on open: fuller = the next deadline is closer
                       ClipRRect(
                         borderRadius: BorderRadius.circular(999),
                         child: SizedBox(
@@ -602,6 +649,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
+                      ],
                     ],
                   ),
                 ),

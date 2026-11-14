@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -90,26 +92,65 @@ class _AmbientBlobs extends StatefulWidget {
 }
 
 class _AmbientBlobsState extends State<_AmbientBlobs>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _drift = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 40),
-  );
+    with WidgetsBindingObserver {
+  /// One drift cycle, as before.
+  static const Duration _cycle = Duration(seconds: 40);
+
+  /// The blobs move about 3 px a second under a 34 px blur, so ten
+  /// updates a second look the same as one per frame, while the app no
+  /// longer has to draw 60-120 frames a second just for the background.
+  static const Duration _step = Duration(milliseconds: 100);
+
+  final ValueNotifier<double> _phase = ValueNotifier<double>(0);
+  final Stopwatch _clock = Stopwatch();
+  Timer? _timer;
+  bool _reduceMotion = false;
+  bool _tickerEnabled = true;
+  bool _appVisible = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _appVisible = state == null || state == AppLifecycleState.resumed;
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (reduceMotion) {
-      _drift.stop();
-    } else if (!_drift.isAnimating) {
-      _drift.repeat();
+    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    // Off for routes covered by another one, like a ticker would be.
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appVisible = state == AppLifecycleState.resumed;
+    _sync();
+  }
+
+  void _sync() {
+    final run = !_reduceMotion && _tickerEnabled && _appVisible;
+    if (run && _timer == null) {
+      _clock.start();
+      _timer = Timer.periodic(_step, (_) {
+        final cycleUs = _cycle.inMicroseconds;
+        _phase.value = (_clock.elapsedMicroseconds % cycleUs) / cycleUs;
+      });
+    } else if (!run && _timer != null) {
+      _timer!.cancel();
+      _timer = null;
+      _clock.stop();
     }
   }
 
   @override
   void dispose() {
-    _drift.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _phase.dispose();
     super.dispose();
   }
 
@@ -120,7 +161,7 @@ class _AmbientBlobsState extends State<_AmbientBlobs>
         child: ImageFiltered(
           imageFilter: ui.ImageFilter.blur(sigmaX: 34, sigmaY: 34),
           child: CustomPaint(
-            painter: _BlobPainter(_drift, widget.colors),
+            painter: _BlobPainter(_phase, widget.colors),
             size: Size.infinite,
           ),
         ),
@@ -132,7 +173,7 @@ class _AmbientBlobsState extends State<_AmbientBlobs>
 class _BlobPainter extends CustomPainter {
   _BlobPainter(this.animation, this.colors) : super(repaint: animation);
 
-  final Animation<double> animation;
+  final ValueListenable<double> animation;
   final List<Color> colors;
 
   // Centre (on a 390 x 844 canvas), radius, drift direction, phase.

@@ -8,19 +8,32 @@ class TokenStorage {
   static const String _accessTokenKey = 'access_token';
   static const String _refreshTokenKey = 'refresh_token';
 
+  /// Bumped whenever the stored tokens are written or cleared (login,
+  /// refresh, logout, account switch). Callers that resolved the user from
+  /// the token can keep using that answer while this number is unchanged,
+  /// instead of reading secure storage again.
+  static int get tokensVersion => _tokensVersion;
+  static int _tokensVersion = 0;
+
   Future<void> saveTokens({
     required String accessToken,
     required String refreshToken,
   }) async {
-    await _storage.write(
-      key: _accessTokenKey,
-      value: accessToken,
-    );
+    _tokensVersion++;
+    try {
+      await _storage.write(
+        key: _accessTokenKey,
+        value: accessToken,
+      );
 
-    await _storage.write(
-      key: _refreshTokenKey,
-      value: refreshToken,
-    );
+      await _storage.write(
+        key: _refreshTokenKey,
+        value: refreshToken,
+      );
+    } finally {
+      // Again after the write, so nothing verified mid-write is trusted.
+      _tokensVersion++;
+    }
   }
 
   Future<String?> getAccessToken() async {
@@ -52,13 +65,18 @@ class TokenStorage {
   }
 
   Future<void> clearTokens() async {
-    await _storage.delete(
-      key: _accessTokenKey,
-    );
+    _tokensVersion++;
+    try {
+      await _storage.delete(
+        key: _accessTokenKey,
+      );
 
-    await _storage.delete(
-      key: _refreshTokenKey,
-    );
+      await _storage.delete(
+        key: _refreshTokenKey,
+      );
+    } finally {
+      _tokensVersion++;
+    }
   }
 
     // ============================================================

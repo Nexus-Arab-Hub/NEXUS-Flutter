@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
+import '../models/text_match.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/sticker_store.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'swipe_to_reply.dart';
 
@@ -12,6 +14,10 @@ class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
   final bool isHighlighted;
   final String searchQuery;
+
+  /// The in-chat search's current result: its matches get a stronger
+  /// colour than the other results' so it stands out.
+  final bool isActiveSearchMatch;
 
   /// Legacy double-tap hook. Reply no longer uses it (swipe-to-reply via
   /// [onReply] replaced it); kept optional for existing callers.
@@ -31,6 +37,13 @@ class ConversationMessageBubble extends StatelessWidget {
   /// only. Never touches the server or other participants.
   final ValueChanged<ChatMessage>? onDeleteForMe;
   final VoidCallback? onDownloadAttachment;
+
+  /// Opens a video attachment in the in-app player. Falls back to
+  /// [onDownloadAttachment] when null.
+  final VoidCallback? onPlayVideo;
+
+  /// "Make sticker" from a photo message (shown in the long-press menu).
+  final ValueChanged<ChatMessage>? onMakeSticker;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final ValueChanged<ChatReplyPreview>? onReplyPreviewTap;
   final bool isPlayingVoice;
@@ -62,6 +75,7 @@ class ConversationMessageBubble extends StatelessWidget {
     required this.message,
     required this.isHighlighted,
     required this.searchQuery,
+    this.isActiveSearchMatch = false,
     this.onDoubleTap,
     this.onReply,
     required this.onRetry,
@@ -69,6 +83,8 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onDeleteMessage,
     this.onDeleteForMe,
     this.onDownloadAttachment,
+    this.onPlayVideo,
+    this.onMakeSticker,
     this.onPlayVoice,
     this.onReplyPreviewTap,
     this.isPlayingVoice = false,
@@ -136,11 +152,20 @@ class ConversationMessageBubble extends StatelessWidget {
                     onLongPress: () => _showMessageActions(context),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
-                      padding: EdgeInsets.symmetric(
-                        horizontal: _isDeletedMessage ? 12 : 14,
-                        vertical: _isDeletedMessage ? 7 : 10,
-                      ),
-                      decoration: _bubbleDecoration(p),
+                      padding: _isSticker
+                          ? EdgeInsets.zero
+                          : EdgeInsets.symmetric(
+                              horizontal: _isDeletedMessage ? 12 : 14,
+                              vertical: _isDeletedMessage ? 7 : 10,
+                            ),
+                      decoration: _isSticker
+                          ? BoxDecoration(
+                              borderRadius: BorderRadius.circular(18),
+                              border: isHighlighted
+                                  ? Border.all(color: p.focusBorder, width: 2)
+                                  : null,
+                            )
+                          : _bubbleDecoration(p),
                       child: _buildBubbleContent(context),
                     ),
                   ),
@@ -173,6 +198,24 @@ class ConversationMessageBubble extends StatelessWidget {
 
   bool get _isDeletedMessage =>
       message.isDeleted || message.kind == ChatMessageKind.deleted;
+
+  /// A sticker: an image attachment whose name starts with `sticker_`.
+  /// Drawn without the bubble, like WhatsApp.
+  bool get _isSticker {
+    final attachment = message.attachment;
+    if (attachment == null || _isDeletedMessage) return false;
+    return isStickerName(message.text) || isStickerName(attachment.fileName);
+  }
+
+  bool get _canMakeSticker {
+    final attachment = message.attachment;
+    return onMakeSticker != null &&
+        attachment != null &&
+        !_isSticker &&
+        _isImageAttachment(attachment) &&
+        inlineImageBytes != null &&
+        inlineImageBytes!.isNotEmpty;
+  }
 
   /// Glass bubble for others, maroon glass for mine (design `.b-them` /
   /// `.b-me`), a soft pill for deleted messages.
@@ -358,6 +401,24 @@ class ConversationMessageBubble extends StatelessWidget {
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
+                if (_canMakeSticker)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.auto_awesome_outlined,
+                      color: kChatAccentColor,
+                    ),
+                    title: const Text(
+                      'Make sticker',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onMakeSticker!.call(message);
+                    },
+                  ),
                 if (message.isMe &&
                     message.seqId == null &&
                     message.isEligibleForRetry() &&
@@ -591,6 +652,21 @@ class ConversationMessageBubble extends StatelessWidget {
 
     final attachment = message.attachment;
 
+    if (_isSticker && attachment != null) {
+      children.add(
+        _StickerContent(
+          attachment: attachment,
+          bytes: inlineImageBytes,
+          onTap: onDownloadAttachment,
+        ),
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      );
+    }
+
     if (message.kind == ChatMessageKind.voice ||
         (attachment != null && _isVoiceOrAudioAttachment(attachment))) {
       children.add(
@@ -603,6 +679,15 @@ class ConversationMessageBubble extends StatelessWidget {
           onSeek: onSeekVoice,
           speed: voiceSpeed,
           onSpeed: onVoiceSpeed,
+        ),
+      );
+    } else if (attachment != null &&
+        _isVideoAttachment(attachment, message.text)) {
+      children.add(
+        _VideoAttachmentCard(
+          attachment: attachment,
+          isMe: message.isMe,
+          onTap: onPlayVideo ?? onDownloadAttachment,
         ),
       );
     } else if (attachment != null && _isImageAttachment(attachment)) {
@@ -639,6 +724,7 @@ class ConversationMessageBubble extends StatelessWidget {
           _HighlightedMessageText(
             text: text,
             searchQuery: searchQuery,
+            isActiveMatch: isActiveSearchMatch,
             style: TextStyle(
               color: message.isMe ? Colors.white : NexusScope.of(context).ink,
               fontSize: 14,
@@ -700,6 +786,9 @@ class _MessageAvatar extends StatelessWidget {
           photo!,
           width: _size,
           height: _size,
+          // 2x: "cover" crops a landscape photo, so it needs more width.
+          cacheWidth:
+              (_size * 2 * MediaQuery.devicePixelRatioOf(context)).round(),
           fit: BoxFit.cover,
           errorBuilder: (context, error, stackTrace) => _fallback(),
         ),
@@ -897,9 +986,11 @@ class _MessageStatusIndicator extends StatelessWidget {
       case ChatMessageStatus.read:
         Color tickColor;
         if (isGroup) {
-          tickColor = const Color(0xFF8F2030); // Crimson RED for group read receipts
+          // NEXUS maroon: group read receipts are always shown.
+          tickColor = const Color(0xFF8F2030);
         } else if (readReceiptsEnabled) {
-          tickColor = const Color(0xFF8F2030); // WhatsApp Blue
+          // NEXUS maroon: read, and the user shares read receipts.
+          tickColor = const Color(0xFF8F2030);
         } else {
           tickColor = const Color(0xFF6C7378); // Grey double checkmarks when read receipts disabled
         }
@@ -1108,12 +1199,14 @@ class _BubbleReplyPreview extends StatelessWidget {
 class _HighlightedMessageText extends StatefulWidget {
   final String text;
   final String searchQuery;
+  final bool isActiveMatch;
   final TextStyle style;
 
   const _HighlightedMessageText({
     required this.text,
     required this.searchQuery,
     required this.style,
+    this.isActiveMatch = false,
   });
 
   @override
@@ -1126,6 +1219,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
 
   String? _builtForText;
   String? _builtForQuery;
+  bool? _builtForActive;
   List<InlineSpan>? _cachedSpans;
 
   @override
@@ -1139,7 +1233,8 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   List<InlineSpan> _spans() {
     if (_cachedSpans != null &&
         _builtForText == widget.text &&
-        _builtForQuery == widget.searchQuery) {
+        _builtForQuery == widget.searchQuery &&
+        _builtForActive == widget.isActiveMatch) {
       return _cachedSpans!;
     }
 
@@ -1151,6 +1246,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
     final spans = _buildMessageSpans(
       text: widget.text,
       searchQuery: widget.searchQuery,
+      isActiveMatch: widget.isActiveMatch,
       baseStyle: widget.style,
       onTapUrl: _launchUrl,
       recognizers: _recognizers,
@@ -1158,6 +1254,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
 
     _builtForText = widget.text;
     _builtForQuery = widget.searchQuery;
+    _builtForActive = widget.isActiveMatch;
     _cachedSpans = spans;
 
     return spans;
@@ -1233,6 +1330,11 @@ class _ImageAttachmentContent extends StatelessWidget {
                 Flexible(
                   child: Image.memory(
                     imageBytes!,
+                    // Decoded at the box's largest width, not the photo's
+                    // full resolution (a camera photo is ~12 MP).
+                    cacheWidth: (240 *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
                     fit: BoxFit.contain,
                     errorBuilder: (context, error, stackTrace) {
                       return _ImagePlaceholder(
@@ -2070,11 +2172,17 @@ List<InlineSpan> _buildMessageSpans({
   required TextStyle baseStyle,
   required void Function(String url) onTapUrl,
   required List<TapGestureRecognizer> recognizers,
+  bool isActiveMatch = false,
 }) {
+  // Matches are found once over the whole message (the same rule as the
+  // search count), then applied to every segment, links included — so what
+  // is highlighted is exactly what was counted, even across a link.
+  final matches = findSearchMatches(text, searchQuery);
+  final highlight = _searchHighlightStyle(isActiveMatch);
   final urlMatches = _findUrlMatches(text);
 
   if (urlMatches.isEmpty) {
-    return _buildSearchHighlightSpans(text, searchQuery, baseStyle);
+    return _highlightedRange(text, 0, text.length, matches, baseStyle, highlight);
   }
 
   final spans = <InlineSpan>[];
@@ -2083,10 +2191,13 @@ List<InlineSpan> _buildMessageSpans({
   for (final match in urlMatches) {
     if (match.start > cursor) {
       spans.addAll(
-        _buildSearchHighlightSpans(
-          text.substring(cursor, match.start),
-          searchQuery,
+        _highlightedRange(
+          text,
+          cursor,
+          match.start,
+          matches,
           baseStyle,
+          highlight,
         ),
       );
     }
@@ -2095,19 +2206,22 @@ List<InlineSpan> _buildMessageSpans({
       ..onTap = () => onTapUrl(match.launchUrl);
     recognizers.add(recognizer);
 
-    spans.add(
-      TextSpan(
-        text: match.url,
-        style: baseStyle.copyWith(
-          color: baseStyle.color == Colors.white
-              ? Colors.white
-              : kChatAccentColor,
-          decoration: TextDecoration.underline,
-          decorationColor: baseStyle.color == Colors.white
-              ? Colors.white
-              : kChatAccentColor,
-          fontWeight: FontWeight.w600,
-        ),
+    final linkStyle = baseStyle.copyWith(
+      color: baseStyle.color == Colors.white ? Colors.white : kChatAccentColor,
+      decoration: TextDecoration.underline,
+      decorationColor:
+          baseStyle.color == Colors.white ? Colors.white : kChatAccentColor,
+      fontWeight: FontWeight.w600,
+    );
+
+    spans.addAll(
+      _highlightedRange(
+        text,
+        match.start,
+        match.end,
+        matches,
+        linkStyle,
+        highlight,
         recognizer: recognizer,
       ),
     );
@@ -2117,61 +2231,72 @@ List<InlineSpan> _buildMessageSpans({
 
   if (cursor < text.length) {
     spans.addAll(
-      _buildSearchHighlightSpans(text.substring(cursor), searchQuery, baseStyle),
+      _highlightedRange(
+        text,
+        cursor,
+        text.length,
+        matches,
+        baseStyle,
+        highlight,
+      ),
     );
   }
 
   return spans;
 }
 
-/// The original search-highlight algorithm, unchanged, scoped to run over
-/// one plain-text segment (a segment is either the whole message, when it
-/// has no URLs, or the text between/around URL matches).
-List<InlineSpan> _buildSearchHighlightSpans(
-  String segment,
-  String searchQuery,
-  TextStyle baseStyle,
-) {
-  final query = searchQuery.trim();
-
-  if (query.isEmpty) {
-    return [TextSpan(text: segment)];
-  }
-
-  final lowerSegment = segment.toLowerCase();
-  final lowerQuery = query.toLowerCase();
-
-  if (!lowerSegment.contains(lowerQuery)) {
-    return [TextSpan(text: segment)];
-  }
-
-  final spans = <InlineSpan>[];
-  var start = 0;
-
-  while (true) {
-    final index = lowerSegment.indexOf(lowerQuery, start);
-
-    if (index < 0) {
-      spans.add(TextSpan(text: segment.substring(start)));
-      break;
-    }
-
-    if (index > start) {
-      spans.add(TextSpan(text: segment.substring(start, index)));
-    }
-
-    spans.add(
-      TextSpan(
-        text: segment.substring(index, index + query.length),
-        style: baseStyle.copyWith(
-          backgroundColor: const Color(0xFFFFE08A),
-          color: const Color(0xFF111315),
-          fontWeight: FontWeight.w800,
-        ),
-      ),
+/// Search-match colours: light yellow for every result, a stronger amber for
+/// the current one (the result the ↑/↓ arrows are on).
+TextStyle _searchHighlightStyle(bool isActiveMatch) => TextStyle(
+      backgroundColor:
+          isActiveMatch ? const Color(0xFFFFB020) : const Color(0xFFFFE08A),
+      color: const Color(0xFF111315),
+      fontWeight: FontWeight.w800,
     );
 
-    start = index + query.length;
+/// Spans for text[from, to): parts inside [matches] get [highlight] merged
+/// over [style]. Offsets are the full message's, so a match that crosses a
+/// segment boundary is still highlighted on both sides.
+List<InlineSpan> _highlightedRange(
+  String text,
+  int from,
+  int to,
+  List<({int start, int end})> matches,
+  TextStyle style,
+  TextStyle highlight, {
+  TapGestureRecognizer? recognizer,
+}) {
+  final spans = <InlineSpan>[];
+  var cursor = from;
+
+  for (final match in matches) {
+    if (match.end <= from) continue;
+    if (match.start >= to) break;
+
+    final start = match.start < from ? from : match.start;
+    final end = match.end > to ? to : match.end;
+
+    if (start > cursor) {
+      spans.add(TextSpan(
+        text: text.substring(cursor, start),
+        style: recognizer == null ? null : style,
+        recognizer: recognizer,
+      ));
+    }
+    spans.add(TextSpan(
+      text: text.substring(start, end),
+      style: style.merge(highlight),
+      recognizer: recognizer,
+    ));
+    cursor = end;
+  }
+
+  if (cursor < to) {
+    spans.add(TextSpan(
+      text: text.substring(cursor, to),
+      style: recognizer == null ? null : style,
+      recognizer: recognizer,
+    ));
   }
 
   return spans;
@@ -2306,4 +2431,229 @@ String _documentMetaLabel(ChatAttachment attachment) {
   }
 
   return parts.join(' • ');
+}
+
+const Set<String> _kVideoExtensions = {
+  'mp4', 'm4v', 'mov', 'webm', 'avi', 'mkv', '3gp',
+};
+
+/// A video attachment: by mime type, by the attachment file name, or by the
+/// message text (this app sends the file name as the message text).
+bool _isVideoAttachment(ChatAttachment attachment, String? text) {
+  final mime = attachment.mimeType.toLowerCase().trim();
+  if (mime.startsWith('video/')) return true;
+  if (_kVideoExtensions.contains(_extensionOf(attachment.fileName))) {
+    return true;
+  }
+  final t = (text ?? '').trim();
+  if (t.isEmpty || t.contains(' ')) return false;
+  return _kVideoExtensions.contains(_extensionOf(t));
+}
+
+/// Video bubble: a dark 16:9 card with a big play button; tapping opens the
+/// in-app player.
+class _VideoAttachmentCard extends StatelessWidget {
+  final ChatAttachment attachment;
+  final bool isMe;
+  final VoidCallback? onTap;
+
+  const _VideoAttachmentCard({
+    required this.attachment,
+    required this.isMe,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isUploading = attachment.uploadState == ChatUploadState.uploading;
+    final isFailed = attachment.uploadState == ChatUploadState.failed;
+    final duration = attachment.duration;
+    final size = attachment.readableSize;
+    final meta = [
+      if (duration != null && duration > Duration.zero)
+        '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
+      if (size.isNotEmpty) size,
+    ].join(' · ');
+
+    return InkWell(
+      onTap: isUploading ? null : onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: SizedBox(
+          width: 230,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AspectRatio(
+                aspectRatio: 16 / 10,
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF2A1520), Color(0xFF120A10)],
+                    ),
+                  ),
+                  child: Stack(
+                    children: [
+                      Positioned(
+                        right: -18,
+                        top: -18,
+                        child: Container(
+                          width: 90,
+                          height: 90,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFFE0466A)
+                                .withValues(alpha: .18),
+                          ),
+                        ),
+                      ),
+                      Center(
+                        child: Container(
+                          width: 54,
+                          height: 54,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white.withValues(alpha: .18),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: .5),
+                              width: 1.5,
+                            ),
+                          ),
+                          child: isUploading
+                              ? const Padding(
+                                  padding: EdgeInsets.all(15),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Icon(
+                                  isFailed
+                                      ? Icons.error_outline_rounded
+                                      : Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                  size: 32,
+                                ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 10,
+                        bottom: 8,
+                        right: 10,
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.videocam_rounded,
+                              size: 15,
+                              color: Colors.white70,
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                meta.isEmpty ? 'Video' : 'Video · $meta',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (isUploading || isFailed)
+                _AttachmentProgressLine(
+                  isUploading: isUploading,
+                  isFailed: isFailed,
+                  progress: attachment.uploadProgress,
+                  failedLabel: 'Video upload failed',
+                  uploadingLabel: 'Uploading video...',
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sticker message: the image itself, no bubble (WhatsApp style).
+class _StickerContent extends StatelessWidget {
+  final ChatAttachment attachment;
+  final Uint8List? bytes;
+  final VoidCallback? onTap;
+
+  const _StickerContent({
+    required this.attachment,
+    required this.bytes,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final uploading = attachment.uploadState == ChatUploadState.uploading;
+    final failed = attachment.uploadState == ChatUploadState.failed;
+    const size = 150.0;
+
+    Widget body;
+    if (bytes != null && bytes!.isNotEmpty) {
+      body = Image.memory(
+        bytes!,
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => _placeholder(p),
+      );
+    } else {
+      body = _placeholder(p);
+    }
+
+    return GestureDetector(
+      onTap: bytes == null ? onTap : null,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Opacity(opacity: uploading || failed ? .6 : 1, child: body),
+            if (uploading)
+              const SizedBox(
+                width: 26,
+                height: 26,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+            if (failed)
+              Icon(Icons.error_outline_rounded, color: p.danger, size: 30),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _placeholder(NexusPalette p) {
+    return Container(
+      width: 150,
+      height: 150,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        color: p.isDark
+            ? Colors.white.withValues(alpha: .06)
+            : Colors.white.withValues(alpha: .5),
+      ),
+      child: Icon(Icons.emoji_emotions_outlined, color: p.ink3, size: 40),
+    );
+  }
 }

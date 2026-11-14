@@ -9,6 +9,7 @@ import '../services/workspace_service.dart';
 import '../search/workspace_search_screen.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 
 class WorkspaceScreen extends StatefulWidget {
@@ -302,7 +303,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         NexusBadgeIconButton(
           icon: Icons.notifications_none_rounded,
           tooltip: 'Notifications',
-          onPressed: () {},
+          onPressed: () => Navigator.push(
+            context,
+            nexusPushRoute((context) => const NotificationsScreen()),
+          ),
         ),
         const SizedBox(width: 10),
         const NexusAvatarRing(

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../models/workspace_model.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
+import '../utils/bounded_concurrency.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 
@@ -33,6 +34,7 @@ class MembersScreen extends StatefulWidget {
 }
 
 class _MembersScreenState extends State<MembersScreen> {
+  final CoalescedUpdate _photoRefresh = CoalescedUpdate();
   late final WorkspaceService _service;
   final List<WorkspaceMember> _members = [];
   final Map<String, Uint8List> _photos = {};
@@ -64,6 +66,7 @@ class _MembersScreenState extends State<MembersScreen> {
   @override
   void dispose() {
     PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
+    _photoRefresh.dispose();
     _service.dispose();
     super.dispose();
   }
@@ -72,7 +75,8 @@ class _MembersScreenState extends State<MembersScreen> {
     final me = _currentUserId ?? await _service.getCurrentUserId();
     _currentUserId = me;
 
-    return Future.wait(members.map((member) async {
+    // At most a few profile requests at once, not one per member at once.
+    return mapWithConcurrency(members, (WorkspaceMember member) async {
       var name = member.name.trim();
       var email = member.email.trim();
       if (name.isEmpty || email.isEmpty) {
@@ -85,7 +89,7 @@ class _MembersScreenState extends State<MembersScreen> {
         email: email,
         isYou: me != null && me == member.userId,
       );
-    }));
+    });
   }
 
   Future<void> _loadPhotos(List<WorkspaceMember> members) async {
@@ -95,13 +99,17 @@ class _MembersScreenState extends State<MembersScreen> {
         .toSet();
     if (ids.isEmpty) return;
 
-    await Future.wait(ids.map((id) async {
+    await mapWithConcurrency(ids, (String id) async {
       try {
         final bytes = await _service.fetchUserAvatarBytes(id);
         if (!mounted || bytes == null || bytes.isEmpty) return;
-        setState(() => _photos[id] = bytes);
+        _photos[id] = bytes;
+        // Photos arriving together cause one rebuild, not one each.
+        _photoRefresh.schedule(() {
+          if (mounted) setState(() {});
+        });
       } catch (_) {}
-    }));
+    });
   }
 
   Future<void> _load({bool more = false}) async {

@@ -117,6 +117,9 @@ class NexusButton extends StatelessWidget {
           duration: const Duration(milliseconds: 200),
           opacity: onPressed == null && !loading ? .6 : 1,
           child: LoopAnimation(
+            // Soft and disabled buttons have no glow to animate: they are
+            // drawn once instead of on every frame (same look).
+            active: enabled && tone != NexusButtonTone.soft,
             duration: const Duration(milliseconds: 2800),
             // breathing glow under the button
             builder: (context, t, child) {

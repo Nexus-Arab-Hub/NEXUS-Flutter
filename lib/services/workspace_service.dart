@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -18,6 +19,7 @@ import 'app_data_events.dart';
 import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'token_storage.dart';
+import 'user_avatar_cache.dart';
 
 class WorkspaceServiceException implements Exception {
   final String message;
@@ -199,6 +201,17 @@ class WorkspaceService {
         return 'text/x-csharp';
       case 'java':
         return 'text/x-java-source';
+      // Videos (allowed by the assets service; without these they were
+      // sent as application/octet-stream and rejected).
+      case 'mp4':
+      case 'm4v':
+        return 'video/mp4';
+      case 'mov':
+        return 'video/quicktime';
+      case 'webm':
+        return 'video/webm';
+      case 'avi':
+        return 'video/x-msvideo';
       default:
         return 'application/octet-stream';
     }
@@ -215,7 +228,9 @@ class WorkspaceService {
     UsersDao? usersDao,
     AssetCacheDao? assetCacheDao,
     WorkspaceAssetCacheDao? workspaceAssetCacheDao,
-  })  : _client = ChangeNotifyingClient(client ?? AuthenticatedClient()),
+  })  : _client = ChangeNotifyingClient(
+          client ?? AuthenticatedClient(inner: _SharedHttpClient.instance),
+        ),
         _usersDao = usersDao ?? const UsersDao(),
         _assetCacheDao = assetCacheDao ?? const AssetCacheDao(),
         _workspaceAssetCacheDao =
@@ -1045,6 +1060,8 @@ class WorkspaceService {
               .trim();
           final email = (item['email'] ?? '').toString().trim();
           final phone = (item['phone'] ?? '').toString().trim();
+          final hasPhotoId = item.containsKey('profile_image_id') ||
+              item.containsKey('profileImageId');
           final profileImageId = normalizeAssetId(
             item['profile_image_id'] ?? item['profileImageId'],
           );
@@ -1057,13 +1074,17 @@ class WorkspaceService {
                 displayName: displayName.isNotEmpty ? displayName : null,
                 email: email.isNotEmpty ? email : null,
                 phone: phone.isNotEmpty ? phone : null,
-                profileImageId:
-                    profileImageId.isNotEmpty ? profileImageId : null,
+                // '' (not null) so a removed photo overwrites the old id.
+                profileImageId: hasPhotoId ? profileImageId : null,
                 fetchedAt: DateTime.now().toUtc().toIso8601String(),
               ),
             );
           } catch (e) {
             debugPrint('USERS DAO UPSERT BATCH ERROR: $e');
+          }
+          if (hasPhotoId) {
+            UserAvatarCache.instance
+                .rememberPhotoId(id, profileImageId, persist: false);
           }
         }
       }
@@ -2145,6 +2166,189 @@ class WorkspaceService {
     return _client.get(uri).timeout(const Duration(seconds: 120));
   }
 
+  /// How long a presigned transfer of [bytes] may take: two minutes, plus
+  /// enough for a slow (64 KiB/s, ~0.5 Mbit/s) link to move the file. The
+  /// old fixed two minutes failed any video larger than ~100 MB on a
+  /// typical mobile uplink before it could finish.
+  static Duration transferTimeoutFor(int bytes) =>
+      Duration(seconds: 120 + bytes ~/ (64 * 1024));
+
+  /// Streams [file] to a presigned upload URL without reading it into
+  /// memory (videos can be up to 1 GB). Same request as
+  /// [putPresignedBytes]: a PUT with the file's Content-Type and an exact
+  /// Content-Length (MinIO, like S3, requires one). Aborted after
+  /// [transferTimeoutFor] the file's size.
+  Future<void> putPresignedFile({
+    required String uploadUrl,
+    required String mimeType,
+    required File file,
+  }) async {
+    final length = await file.length();
+    final timeout = transferTimeoutFor(length);
+    final uri = _asStorageUri(uploadUrl);
+    final int statusCode;
+    final String body;
+
+    if (_needsEmulatorBridge(uri.host)) {
+      final signedHost = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+      final connectUri = uri.replace(host: ApiConfig.storageBridgeHost);
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 20);
+      final watchdog = Timer(timeout, () => client.close(force: true));
+      try {
+        final request = await client.putUrl(connectUri);
+        request.headers.set(HttpHeaders.hostHeader, signedHost);
+        request.headers.set(HttpHeaders.acceptHeader, '*/*');
+        request.headers.set(HttpHeaders.contentTypeHeader, mimeType);
+        request.contentLength = length;
+        await request.addStream(file.openRead());
+        final response = await request.close();
+        statusCode = response.statusCode;
+        body = await response.transform(utf8.decoder).join();
+      } on SocketException {
+        throw WorkspaceServiceException(
+          'Could not reach the file server (${ApiConfig.storageBridgeHost}:${uri.port}). '
+          'Is MinIO running on the PC (port ${uri.port})?',
+        );
+      } on HttpException {
+        throw WorkspaceServiceException(
+          watchdog.isActive
+              ? 'The upload was interrupted. Please try again.'
+              : 'The upload took too long and was stopped.',
+        );
+      } finally {
+        watchdog.cancel();
+        client.close(force: true);
+      }
+    } else {
+      final abort = Completer<void>();
+      final watchdog = Timer(timeout, () {
+        if (!abort.isCompleted) abort.complete();
+      });
+      try {
+        final request = http.AbortableStreamedRequest(
+          'PUT',
+          uri,
+          abortTrigger: abort.future,
+        )
+          ..headers['Content-Type'] = mimeType
+          ..contentLength = length;
+        final sending = _client.send(request);
+        // Stream the file into the request body as the connection takes it.
+        unawaited(request.sink
+            .addStream(file.openRead())
+            .then((_) => request.sink.close(), onError: (Object e) {
+          request.sink.addError(e);
+          request.sink.close();
+        }));
+        final response = await http.Response.fromStream(await sending);
+        statusCode = response.statusCode;
+        body = response.body;
+      } on http.RequestAbortedException {
+        throw WorkspaceServiceException(
+          'The upload took too long and was stopped.',
+        );
+      } finally {
+        watchdog.cancel();
+      }
+    }
+
+    debugPrint('UPLOAD ASSET PUT STATUS: $statusCode ($length bytes, streamed)');
+    if (statusCode < 200 || statusCode >= 300) {
+      if (kDebugMode) debugPrint('UPLOAD ASSET PUT BODY: $body');
+      throw WorkspaceServiceException(
+          'Could not upload the file (HTTP $statusCode). See the MinIO error above.');
+    }
+  }
+
+  /// Streams a presigned download straight into [target] (written to a
+  /// temporary sibling first, so a broken transfer never leaves a partial
+  /// file that looks complete). Returns the number of bytes written.
+  Future<int> downloadPresignedToFile({
+    required String presignedUrl,
+    required File target,
+    int expectedBytes = 0,
+  }) async {
+    final uri = _asStorageUri(presignedUrl);
+    final timeout = transferTimeoutFor(expectedBytes);
+    final partial = File('${target.path}.part');
+    var written = 0;
+
+    Future<void> save(Stream<List<int>> data, int status) async {
+      if (status < 200 || status >= 300) {
+        throw WorkspaceServiceException(
+            'Could not download the file (HTTP $status).');
+      }
+      final sink = partial.openWrite();
+      try {
+        await for (final chunk in data) {
+          sink.add(chunk);
+          written += chunk.length;
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      if (written == 0) {
+        throw WorkspaceServiceException('Downloaded file is empty.');
+      }
+      await partial.rename(target.path);
+    }
+
+    try {
+      if (_needsEmulatorBridge(uri.host)) {
+        final signedHost = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 20);
+        final watchdog = Timer(timeout, () => client.close(force: true));
+        try {
+          final request = await client
+              .getUrl(uri.replace(host: ApiConfig.storageBridgeHost));
+          request.headers.set(HttpHeaders.hostHeader, signedHost);
+          request.headers.set(HttpHeaders.acceptHeader, '*/*');
+          final response = await request.close();
+          await save(response, response.statusCode);
+        } on SocketException {
+          throw WorkspaceServiceException(
+            'Could not reach the file server (${ApiConfig.storageBridgeHost}:${uri.port}).',
+          );
+        } on HttpException {
+          throw WorkspaceServiceException(
+            'The download was interrupted. Please try again.',
+          );
+        } finally {
+          watchdog.cancel();
+          client.close(force: true);
+        }
+      } else {
+        final abort = Completer<void>();
+        final watchdog = Timer(timeout, () {
+          if (!abort.isCompleted) abort.complete();
+        });
+        try {
+          final request = http.AbortableRequest(
+            'GET',
+            uri,
+            abortTrigger: abort.future,
+          );
+          final response = await _client.send(request);
+          await save(response.stream, response.statusCode);
+        } on http.RequestAbortedException {
+          throw WorkspaceServiceException(
+            'The download took too long and was stopped.',
+          );
+        } finally {
+          watchdog.cancel();
+        }
+      }
+    } catch (_) {
+      if (await partial.exists()) await partial.delete();
+      rethrow;
+    }
+    debugPrint('FETCH PRESIGNED STATUS: 200 ($written bytes, streamed)');
+    return written;
+  }
+
   /// PUT raw bytes to a MinIO/S3 presigned upload URL.
   /// Chat uses the same transport as workspace/avatar uploads.
   Future<void> putPresignedBytes({
@@ -2433,46 +2637,42 @@ class WorkspaceService {
     return info?.url;
   }
 
-  /// Photo bytes for any user: GET /users/{id} → profile_image_id →
-  /// GET /users/avatar/url/{asset_id} → MinIO bytes.
-  /// Returns null when they have no photo (caller shows the default image).
-  Future<Uint8List?> fetchUserAvatarBytes(String userId) async {
-    if (userId.trim().isEmpty) return null;
-    try {
-      final headers = await _authHeaders();
-      final response = await _client
-          .get(
-            Uri.parse('$baseUrl/api/v1/users/${userId.trim()}'),
-            headers: headers,
-          )
-          .timeout(const Duration(seconds: 15));
+  /// Photo bytes for any user, or null when they have no photo (the caller
+  /// shows the default image). Served by the shared [UserAvatarCache]:
+  /// memory and disk first, one network fetch per photo, shared by
+  /// concurrent callers.
+  Future<Uint8List?> fetchUserAvatarBytes(String userId) =>
+      UserAvatarCache.instance.photoFor(userId);
 
-      _debugResponse('GET USER AVATAR $userId', response);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return null;
-      }
+  /// The user's current profile photo id ('' when they have none), from
+  /// GET /users/{id}. Throws when the server can't be reached or refuses, so
+  /// callers can fall back to a cached id instead of assuming "no photo".
+  Future<String> fetchProfileImageId(String userId) async {
+    final headers = await _authHeaders();
+    final response = await _client
+        .get(
+          Uri.parse('$baseUrl/api/v1/users/${userId.trim()}'),
+          headers: headers,
+        )
+        .timeout(const Duration(seconds: 15));
 
-      final decoded = _decodeMap(response);
-      final nested = decoded['user'];
-      final map = nested is Map
-          ? Map<String, dynamic>.from(nested)
-          : decoded;
-
-      final assetId = normalizeAssetId(
-        map['profile_image_id'] ??
-            map['profileImageId'] ??
-            map['avatar_id'] ??
-            map['avatarId'],
+    _debugResponse('GET USER AVATAR $userId', response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw WorkspaceServiceException(
+        'Could not load the profile (${response.statusCode}).',
       );
-      if (assetId.isEmpty) return null;
-
-      final url = await getAvatarDownloadUrl(assetId);
-      if (url == null || url.isEmpty) return null;
-      return await fetchPresignedBytes(url);
-    } catch (e) {
-      debugPrint('FETCH USER AVATAR ERROR: $e');
-      return null;
     }
+
+    final decoded = _decodeMap(response);
+    final nested = decoded['user'];
+    final map = nested is Map ? Map<String, dynamic>.from(nested) : decoded;
+
+    return normalizeAssetId(
+      map['profile_image_id'] ??
+          map['profileImageId'] ??
+          map['avatar_id'] ??
+          map['avatarId'],
+    );
   }
 
   Future<String?> getWorkspaceAssetDownloadUrl({
@@ -2957,6 +3157,26 @@ class WorkspaceService {
 
   void dispose() {
     _client.close();
+  }
+}
+
+/// One HTTP connection pool for every default [WorkspaceService]: each
+/// screen creates (and on dispose closes) its own service, which used to
+/// mean new TCP + TLS connections on every screen visit. Closing a service
+/// leaves this shared pool open; requests behave exactly as before.
+class _SharedHttpClient extends http.BaseClient {
+  _SharedHttpClient._();
+
+  static final _SharedHttpClient instance = _SharedHttpClient._();
+  final http.Client _pool = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _pool.send(request);
+
+  @override
+  void close() {
+    // Shared across services: never closed by one of them.
   }
 }
 

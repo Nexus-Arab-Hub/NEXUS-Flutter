@@ -87,10 +87,14 @@ void main() {
           ),
         ),
       ));
-      final menu = find.byTooltip('More');
+      final menu = find.byTooltip('More actions');
       if (menu.evaluate().isEmpty) return const [];
       await tester.tap(menu);
-      await tester.pumpAndSettle();
+      // The NEXUS menu keeps animating while open, so pumpAndSettle would
+      // never settle: pump bounded frames instead.
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
       return [
         for (final label in ['Edit', 'Pin', 'Unpin', 'Delete'])
           if (find.text(label).evaluate().isNotEmpty) label,
@@ -155,7 +159,7 @@ void main() {
         canPin: false,
       );
       expect(entries, isEmpty);
-      expect(find.byTooltip('More'), findsNothing);
+      expect(find.byTooltip('More actions'), findsNothing);
     });
   });
 }

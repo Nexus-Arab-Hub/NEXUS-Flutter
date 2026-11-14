@@ -79,6 +79,14 @@ CREATE TABLE asset_cache (
 CREATE INDEX idx_messages_conv_seq ON messages(conversation_id, seq_id)
 ''';
 
+  /// Reconnect outbox (getAllPendingMessages): PENDING rows of one sender
+  /// across all conversations, oldest first. Without it every flush scans
+  /// the whole messages table.
+  static const String indexMessagesPending = '''
+CREATE INDEX IF NOT EXISTS idx_messages_pending
+ON messages(status, sender_id, created_at)
+''';
+
   static const String workspaceAssetCache = '''
 CREATE TABLE workspace_asset_cache (
   workspace_id TEXT NOT NULL,
@@ -163,5 +171,6 @@ CREATE TABLE locally_deleted_messages (
     messageReceipts,
     privacySettings,
     locallyDeletedMessages,
+    indexMessagesPending,
   ];
 }

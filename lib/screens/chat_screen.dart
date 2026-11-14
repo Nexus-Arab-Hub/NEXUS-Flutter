@@ -5,28 +5,38 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/user_avatar_cache.dart';
 import '../widgets/chat_list_item.dart';
 import '../widgets/conversation_avatar.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import 'notifications_screen.dart';
 import 'chat_detail_screen.dart';
 import 'new_conversation_screen.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key});
+  const ChatScreen({super.key, this.service});
+
+  /// Defaults to [ChatService.shared].
+  final ChatService? service;
+
+  /// A server refresh on returning to the list is skipped while the last
+  /// one is younger than this: live frames keep the list current meanwhile.
+  static const Duration refreshAfter = Duration(seconds: 60);
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final ChatService _service = ChatService.shared;
+  late final ChatService _service = widget.service ?? ChatService.shared;
   late Future<ChatData> _chatDataFuture;
   final Map<String, Uint8List> _photos = {};
   final Set<String> _shownChatIds = {};
 
   List<ChatConversation>? _liveConversations;
   StreamSubscription<Map<String, dynamic>>? _frameSubscription;
+  StreamSubscription<String>? _avatarChangeSubscription;
 
   int _selectedFilter = 0;
   final List<String> _filters = ['All', 'Unread', 'Group'];
@@ -43,13 +53,36 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _chatDataFuture = _loadChats();
     _connectForLiveUpdates();
+    _avatarChangeSubscription =
+        UserAvatarCache.instance.changes.listen(_onAvatarChanged);
   }
 
   @override
   void dispose() {
     _frameSubscription?.cancel();
+    _avatarChangeSubscription?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// A peer's profile photo changed or was removed: show the new one.
+  Future<void> _onAvatarChanged(String userId) async {
+    final shown = _photos.containsKey(userId) ||
+        (_liveConversations ?? const <ChatConversation>[]).any(
+          (c) =>
+              c.type == ChatType.direct &&
+              c.members.any((m) => m.userId == userId),
+        );
+    if (!shown) return;
+    final photo = await _service.fetchUserAvatarBytes(userId);
+    if (!mounted) return;
+    setState(() {
+      if (photo == null || photo.isEmpty) {
+        _photos.remove(userId);
+      } else {
+        _photos[userId] = photo;
+      }
+    });
   }
 
   Future<void> _connectForLiveUpdates() async {
@@ -61,15 +94,36 @@ class _ChatScreenState extends State<ChatScreen> {
     await _service.ensureConnected();
   }
 
-  Future<ChatData> _loadChats() async {
+  /// [force]: always ask the server (Retry, pull-to-refresh, new chat).
+  Future<ChatData> _loadChats({bool force = false}) async {
     // Render the local cache immediately (instant start, works offline),
     // then refresh from the server. If the server fetch fails while a
     // cache exists, the cached list itself is the result and no error UI
     // is shown.
     final cached = await _service.getCachedConversations();
     if (cached.isNotEmpty) {
-      _liveConversations = List<ChatConversation>.from(cached);
+      // Paint the cached list now: the builder would otherwise keep its
+      // spinner until the server answers.
+      if (mounted) {
+        setState(() {
+          _liveConversations = List<ChatConversation>.from(cached);
+        });
+      } else {
+        _liveConversations = List<ChatConversation>.from(cached);
+      }
       _publishUnreadIndicator();
+      // Cached photos show with the cached list, also when offline.
+      unawaited(_prefetchPhotos(cached));
+
+      // The app shell refreshed the list moments ago (e.g. at start-up):
+      // what SQLite holds is that answer, so don't ask again.
+      final last = _service.lastChatsFetchAt;
+      if (!force &&
+          last != null &&
+          DateTime.now().difference(last) < ChatScreen.refreshAfter) {
+        _offline = false;
+        return ChatData(conversations: cached);
+      }
     }
 
     try {
@@ -78,7 +132,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _liveConversations = List<ChatConversation>.from(data.conversations);
       _publishUnreadIndicator();
       _prefetchPhotos(data.conversations);
-      unawaited(_service.syncActiveConversations());
+      // Missed messages are caught up by the connection itself (on every
+      // connect and on resume); the user can force it with pull-to-refresh.
       return data;
     } catch (e) {
       if (cached.isNotEmpty) {
@@ -201,12 +256,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _refreshSingleConversationPreview(String conversationId) async {
-    final rows =
-        await _service.messagesDao.getLatestMessagesForConversations([
-      conversationId,
-    ]);
-
-    final row = rows[conversationId];
+    // Indexed newest-row lookup: runs on every incoming message while the
+    // list is open, so it must not read the conversation's whole history.
+    final row = await _service.messagesDao
+        .getLatestMessageForConversation(conversationId);
     final unreadCounts = await _service.getUnreadCounts([conversationId]);
 
     if (!mounted) return;
@@ -289,33 +342,75 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _prefetchPhotos(List<ChatConversation> conversations) async {
     final currentUserId = await _service.getCurrentUserId() ?? '';
 
-    for (final chat in conversations) {
-      // A group's avatar is a placeholder, never a member photo, so its
-      // members' photos are not needed here.
-      if (chat.type != ChatType.direct) continue;
+    final userIds = <String>{
+      for (final chat in conversations)
+        // A group's avatar is a placeholder, never a member photo, so its
+        // members' photos are not needed here.
+        if (chat.type == ChatType.direct)
+          for (final member in chat.members)
+            if (member.userId.isNotEmpty &&
+                member.userId != currentUserId &&
+                !_photos.containsKey(member.userId))
+              member.userId,
+    };
 
-      for (final member in chat.members) {
-        if (member.userId.isEmpty) continue;
-
-        if (member.userId == currentUserId) continue;
-
-        if (_photos.containsKey(member.userId)) continue;
-
-        final bytes = await _service.fetchUserAvatarBytes(member.userId);
-
-        if (!mounted || bytes == null || bytes.isEmpty) continue;
-
-        setState(() => _photos[member.userId] = bytes);
-      }
+    // Photos already in memory show in this frame, not after a round trip.
+    final inMemory = <String, Uint8List>{
+      for (final id in userIds)
+        id: ?UserAvatarCache.instance.cachedPhotoFor(id),
+    };
+    if (inMemory.isNotEmpty && mounted) {
+      setState(() => _photos.addAll(inMemory));
     }
+
+    // All at once: the shared cache answers from memory/disk without the
+    // network, and concurrent requests for one user share one call.
+    await Future.wait(userIds.map((userId) async {
+      final bytes = await _service.fetchUserAvatarBytes(userId);
+      if (!mounted || bytes == null || bytes.isEmpty) return;
+      if (identical(_photos[userId], bytes)) return;
+      setState(() => _photos[userId] = bytes);
+    }));
   }
 
   Uint8List? _photoFor(ChatConversation chat) => directChatPhoto(chat, _photos);
 
   void _retryLoad() {
     setState(() {
-      _chatDataFuture = _loadChats();
+      _chatDataFuture = _loadChats(force: true);
     });
+  }
+
+  /// Pull-to-refresh: the user asked for everything to be checked, so the
+  /// list is refetched and every conversation caught up.
+  Future<void> _pullToRefresh() async {
+    _retryLoad();
+    try {
+      await _chatDataFuture;
+    } catch (_) {}
+    unawaited(_service.syncActiveConversations());
+  }
+
+  /// Back from a conversation: the list stays on screen (no spinner, same
+  /// scroll position) and is redrawn from SQLite, which already holds what
+  /// happened there (messages, reads, deletions). The server is asked again
+  /// only when the last refresh is old.
+  Future<void> _refreshAfterReturn() async {
+    try {
+      final local = await _service.getCachedConversations();
+      if (!mounted) return;
+      if (local.isNotEmpty || _liveConversations != null) {
+        setState(() => _liveConversations = List<ChatConversation>.from(local));
+        _publishUnreadIndicator();
+      }
+    } catch (e) {
+      debugPrint('CHAT_DIAG: local chat list refresh failed: $e');
+    }
+
+    final last = _service.lastChatsFetchAt;
+    final stale = last == null ||
+        DateTime.now().difference(last) >= ChatScreen.refreshAfter;
+    if (stale && mounted) unawaited(_refreshUnreadIndicatorFromServer());
   }
 
   Future<void> _openChatDetails(ChatConversation chat) async {
@@ -329,7 +424,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (!mounted) return;
 
-    _retryLoad();
+    unawaited(_refreshAfterReturn());
   }
 
   Future<void> _openNewConversation() async {
@@ -396,13 +491,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
                 return RefreshIndicator(
                   color: p.primary,
-                  onRefresh: () async {
-                    _retryLoad();
-                    try {
-                      await _chatDataFuture;
-                    } catch (_) {}
-                  },
-                  child: ListView(
+                  onRefresh: _pullToRefresh,
+                  // The conversation rows' glass shares one blur pass.
+                  child: BackdropGroup(
+                    child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 110),
                     children: [
@@ -453,10 +545,16 @@ class _ChatScreenState extends State<ChatScreen> {
                         GlassSurface(
                           radius: 24,
                           padding: const EdgeInsets.all(24),
-                          child: Column(
+                          // Full width so the text sits in the middle.
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
                               Text(
                                 'No conversations found.',
+                                textAlign: TextAlign.center,
                                 style: NexusText.title(p),
                               ),
                               const SizedBox(height: 6),
@@ -466,6 +564,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 style: NexusText.small(p),
                               ),
                             ],
+                          ),
                           ),
                         )
                       else
@@ -486,6 +585,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             ),
                           ),
                     ],
+                  ),
                   ),
                 );
               },
@@ -536,7 +636,10 @@ class _ChatScreenState extends State<ChatScreen> {
         NexusBadgeIconButton(
           icon: Icons.notifications_none_rounded,
           tooltip: 'Notifications',
-          onPressed: () {},
+          onPressed: () => Navigator.push(
+            context,
+            nexusPushRoute((context) => const NotificationsScreen()),
+          ),
         ),
         const SizedBox(width: 10),
         const CurrentUserAvatar(radius: 22),

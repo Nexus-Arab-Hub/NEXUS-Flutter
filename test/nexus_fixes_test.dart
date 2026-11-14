@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/models/workspace_model.dart';
 import 'package:nexus/services/chat_service.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Issue 1: Task Deadline Persistence & Deserialization', () {
@@ -367,6 +369,11 @@ void main() {
     });
 
     test('ChatService.isUnsentMessageDeleted tracks deleted local IDs', () async {
+      // In-memory storage stand-ins: unmocked platform calls never answer
+      // once widget tests have run in this file. No session is stored, so
+      // the local row delete fails fast (and is caught) by design.
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
       expect(ChatService.isUnsentMessageDeleted('test-del-123'), isFalse);
       await ChatService.shared.deleteUnsentMessage('test-del-123');
       expect(ChatService.isUnsentMessageDeleted('test-del-123'), isTrue);

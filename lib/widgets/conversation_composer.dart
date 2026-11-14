@@ -16,6 +16,9 @@ class ConversationComposer extends StatefulWidget {
   final VoidCallback onCancelReply;
   final VoidCallback onRetryAll;
   final VoidCallback? onAttachmentPressed;
+
+  /// Opens the sticker panel (smiley button inside the text field).
+  final VoidCallback? onStickerPressed;
   final Future<void> Function()? onStartVoiceRecording;
   final Future<void> Function()? onCancelVoiceRecording;
   final Future<void> Function()? onSendVoiceRecording;
@@ -32,6 +35,7 @@ class ConversationComposer extends StatefulWidget {
     required this.onCancelReply,
     required this.onRetryAll,
     this.onAttachmentPressed,
+    this.onStickerPressed,
     this.onStartVoiceRecording,
     this.onCancelVoiceRecording,
     this.onSendVoiceRecording,
@@ -214,6 +218,21 @@ class _ConversationComposerState extends State<ConversationComposer> {
               ),
             ),
           ),
+          if (widget.onStickerPressed != null)
+            SizedBox(
+              width: 40,
+              height: 48,
+              child: IconButton(
+                tooltip: 'Stickers',
+                padding: EdgeInsets.zero,
+                onPressed: widget.onStickerPressed,
+                icon: Icon(
+                  Icons.emoji_emotions_outlined,
+                  color: p.ink2,
+                  size: 24,
+                ),
+              ),
+            ),
           const SizedBox(width: 8),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 200),

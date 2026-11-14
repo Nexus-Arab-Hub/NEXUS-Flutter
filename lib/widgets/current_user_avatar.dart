@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../screens/profile_screen.dart';
-import '../services/avatar_service.dart';
+import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 
 /// Shared in-memory photo for every app-bar avatar.
@@ -18,32 +18,27 @@ class CurrentUserAvatarStore {
     _loading = true;
 
     final users = UserService();
-    final avatars = AvatarService();
     try {
+      // Fresh profile, so a changed or removed photo shows at once; the
+      // bytes come from the shared cache (memory / disk / one download).
       final user = await users.getCurrentUser();
-      final assetId = user.profileImageId.trim();
-      if (assetId.isEmpty) {
-        photo.value = null;
-        _loaded = true;
-        return;
-      }
-
-      final info = await avatars.getDownloadUrl(assetId);
-      if (info.downloadUrl.isEmpty) {
-        photo.value = null;
-        _loaded = true;
-        return;
-      }
-
-      photo.value = await avatars.downloadAssetBytes(info.downloadUrl);
+      photo.value = await UserAvatarCache.instance
+          .photoForKnownId(user.id, user.profileImageId);
       _loaded = true;
     } catch (_) {
-      photo.value = null;
+      // Offline or the server is down: show the last cached photo.
+      try {
+        final userId = await users.getCurrentUserId();
+        photo.value = userId == null
+            ? null
+            : await UserAvatarCache.instance.photoFor(userId);
+      } catch (_) {
+        photo.value = null;
+      }
       _loaded = true;
     } finally {
       _loading = false;
       users.dispose();
-      avatars.dispose();
     }
   }
 

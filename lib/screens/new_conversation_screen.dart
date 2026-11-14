@@ -176,24 +176,32 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     }
   }
 
-  /// Fetches photos only for rows on screen, once per user.
+  /// Fetches photos only for rows on screen, once per user, all at once
+  /// (the shared cache serves known photos without the network).
   Future<void> _loadSearchPhotos(List<_ConversationUser> users) async {
     final loadPhoto = widget.loadUserPhoto ?? _service.fetchUserAvatarBytes;
-    for (final user in users) {
-      if (!_photoRequested.add(user.id)) continue;
-      final bytes = await loadPhoto(user.id);
-      if (!mounted || bytes == null || bytes.isEmpty) continue;
+    await Future.wait([
+      for (final user in users)
+        if (_photoRequested.add(user.id)) _loadSearchPhoto(user.id, loadPhoto),
+    ]);
+  }
 
-      _photoCache[user.id] = bytes;
-      setState(() {
-        _searchResults = _searchResults
-            .map((item) => item.id == user.id ? item.copyWith(photo: bytes) : item)
-            .toList();
-        _selectedMembers = _selectedMembers
-            .map((item) => item.id == user.id ? item.copyWith(photo: bytes) : item)
-            .toList();
-      });
-    }
+  Future<void> _loadSearchPhoto(
+    String userId,
+    Future<Uint8List?> Function(String userId) loadPhoto,
+  ) async {
+    final bytes = await loadPhoto(userId);
+    if (!mounted || bytes == null || bytes.isEmpty) return;
+
+    _photoCache[userId] = bytes;
+    setState(() {
+      _searchResults = _searchResults
+          .map((item) => item.id == userId ? item.copyWith(photo: bytes) : item)
+          .toList();
+      _selectedMembers = _selectedMembers
+          .map((item) => item.id == userId ? item.copyWith(photo: bytes) : item)
+          .toList();
+    });
   }
 
   void _selectMember(_ConversationUser user) {

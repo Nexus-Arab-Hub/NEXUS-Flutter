@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/workspace_model.dart';
 import '../navigation/task_navigation.dart';
 import '../services/workspace_service.dart';
+import '../utils/bounded_concurrency.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/edit_task_sheet.dart';
 import '../widgets/new_task_sheet.dart';
@@ -92,6 +93,7 @@ class _TasksScreenState extends State<TasksScreen> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _hydrationRefresh.dispose();
     _service.dispose();
     super.dispose();
   }
@@ -223,25 +225,24 @@ class _TasksScreenState extends State<TasksScreen> {
   /// Submitted filter — correct without having to open every task.
   Future<void> _hydrateSubmissionStates(List<WorkspaceTask> tasks) async {
     if (_isStaff) return;
-    await Future.wait(tasks.map((task) async {
+    await mapWithConcurrency(tasks, (WorkspaceTask task) async {
       if (task.id.isEmpty || !task.isDelivered) return;
       try {
         final mine = await _service.getMySubmission(task.id);
         if (!mounted || mine == null) return;
         final status = mine.status.trim();
         if (status.isEmpty) return;
-        setState(() {
-          final index = _tasks.indexWhere((t) => t.id == task.id);
-          if (index == -1) return;
-          _tasks[index] = _tasks[index].copyWith(
-            submitted: mine.isSubmitted || mine.isGraded || mine.isReturned,
-            submissionStatus: status,
-          );
-        });
+        final index = _tasks.indexWhere((t) => t.id == task.id);
+        if (index == -1) return;
+        _tasks[index] = _tasks[index].copyWith(
+          submitted: mine.isSubmitted || mine.isGraded || mine.isReturned,
+          submissionStatus: status,
+        );
+        _refreshSoon();
       } catch (_) {
         // Best effort — the badge stays as the list reported it.
       }
-    }));
+    });
   }
 
   /// DEADLINE TRUTH: the tasks list endpoint may omit each task's `deadline`,
@@ -249,7 +250,7 @@ class _TasksScreenState extends State<TasksScreen> {
   /// without one (GET /tasks/{id}, best-effort). Both staff and members need
   /// deadlines, and delivered tasks must retain their deadlines.
   Future<void> _hydrateDeadlines(List<WorkspaceTask> tasks) async {
-    await Future.wait(tasks.map((task) async {
+    await mapWithConcurrency(tasks, (WorkspaceTask task) async {
       if (task.id.isEmpty) return;
       if (task.deadline != null) {
         WorkspaceTask.cacheDeadline(task.id, task.deadline);
@@ -259,14 +260,13 @@ class _TasksScreenState extends State<TasksScreen> {
         final fresh = await _service.getTask(task.id);
         if (!mounted || fresh.deadline == null) return;
         WorkspaceTask.cacheDeadline(task.id, fresh.deadline);
-        setState(() {
-          final index = _tasks.indexWhere((t) => t.id == task.id);
-          if (index == -1) return;
-          if (_tasks[index].deadline != null) return;
-          _tasks[index] = _tasks[index].copyWith(deadline: fresh.deadline);
-        });
+        final index = _tasks.indexWhere((t) => t.id == task.id);
+        if (index == -1) return;
+        if (_tasks[index].deadline != null) return;
+        _tasks[index] = _tasks[index].copyWith(deadline: fresh.deadline);
+        _refreshSoon();
       } catch (_) {}
-    }));
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -730,21 +730,30 @@ class _TasksScreenState extends State<TasksScreen> {
       _commentCounts[task.id] ?? task.commentsCount;
 
   Future<void> _hydrateCommentCounts(List<WorkspaceTask> tasks) async {
-    await Future.wait(tasks.map((task) async {
+    await mapWithConcurrency(tasks, (WorkspaceTask task) async {
       if (task.id.isEmpty) return;
       try {
         final items = await _service.listTaskComments(task.id);
         if (!mounted) return;
         final count = items.length;
-        setState(() {
-          _commentCounts[task.id] = count;
-          final index = _tasks.indexWhere((t) => t.id == task.id);
-          if (index != -1) {
-            _tasks[index] = _tasks[index].copyWith(commentsCount: count);
-          }
-        });
+        _commentCounts[task.id] = count;
+        final index = _tasks.indexWhere((t) => t.id == task.id);
+        if (index != -1) {
+          _tasks[index] = _tasks[index].copyWith(commentsCount: count);
+        }
+        _refreshSoon();
       } catch (_) {}
-    }));
+    });
+  }
+
+  /// Per-task results (badges, deadlines, comment counts) arrive one by
+  /// one: they are redrawn together, not one full rebuild each.
+  final CoalescedUpdate _hydrationRefresh = CoalescedUpdate();
+
+  void _refreshSoon() {
+    _hydrationRefresh.schedule(() {
+      if (mounted) setState(() {});
+    });
   }
 
   Future<void> _openComments(WorkspaceTask task) async {
@@ -1323,6 +1332,8 @@ class _CommentsSheet extends StatefulWidget {
 }
 
 class _CommentsSheetState extends State<_CommentsSheet> {
+  /// Photos arriving together cause one rebuild.
+  final CoalescedUpdate _photoRefresh = CoalescedUpdate();
   final TextEditingController _controller = TextEditingController();
   final TextEditingController _editController = TextEditingController();
   bool _loading = true;
@@ -1343,6 +1354,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
   void dispose() {
     _controller.dispose();
     _editController.dispose();
+    _photoRefresh.dispose();
     super.dispose();
   }
 
@@ -1398,13 +1410,16 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       if (id.isEmpty || _photos.containsKey(id)) continue;
       ids.add(id);
     }
-    await Future.wait(ids.map((id) async {
+    await mapWithConcurrency(ids, (String id) async {
       try {
         final bytes = await widget.service.fetchUserAvatarBytes(id);
         if (!mounted || bytes == null || bytes.isEmpty) return;
-        setState(() => _photos[id] = bytes);
+        _photos[id] = bytes;
+        _photoRefresh.schedule(() {
+          if (mounted) setState(() {});
+        });
       } catch (_) {}
-    }));
+    });
   }
 
   Future<void> _load() async {

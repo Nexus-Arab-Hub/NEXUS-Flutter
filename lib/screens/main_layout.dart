@@ -59,21 +59,7 @@ class _MainLayoutState extends State<MainLayout> {
         NotificationService.pendingLaunchConversationId = null;
         NotificationService.navigateToConversation(pending);
       }
-      unawaited(_requestNotificationPermission());
     });
-  }
-
-  /// Android 13+ silently drops every notification until the user grants
-  /// POST_NOTIFICATIONS, and nothing else asks for it. The system shows the
-  /// prompt only while the permission is undecided, so this is a no-op once
-  /// the user has answered (or on Android 12 and older).
-  Future<void> _requestNotificationPermission() async {
-    try {
-      final granted = await NotificationService.instance.requestPermissions();
-      debugPrint('NOTIFICATION_SERVICE: permission granted=$granted');
-    } catch (e) {
-      debugPrint('NOTIFICATION_SERVICE: permission request failed: $e');
-    }
   }
 
   @override
@@ -193,15 +179,24 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   void _onTabTapped(int index) {
+    final alreadyShown = index == _currentIndex;
     setState(() => _currentIndex = index);
 
-    _pageController.animateToPage(
-      index,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    );
+    // Jump straight to the tab (no sliding through the pages in between).
+    if (_pageController.hasClients) _pageController.jumpToPage(index);
+
+    // Changing tab fires onPageChanged, which refreshes the dot itself;
+    // only a tap on the tab already shown needs to do it here (it used to
+    // run twice on every switch to Chats).
+    if (index == 2 && alreadyShown) {
+      // SQLite only: the dot is kept current by live frames; a full server
+      // refresh on every tap only repeated the same request.
+      unawaited(_chatIndicatorService.refreshUnreadIndicator());
+    }
   }
 
+  @override
+  Widget build(BuildContext context) {
   @override
   Widget build(BuildContext context) {
     return NexusThemeScope(
@@ -218,10 +213,17 @@ class _MainLayoutState extends State<MainLayout> {
             if (index == 0) _homeShown.value++;
 
             if (index == 2) {
-              unawaited(_refreshChatUnreadIndicator());
+              unawaited(_chatIndicatorService.refreshUnreadIndicator());
             }
           },
-          children: _screens,
+          // Tabs stay alive when hidden (state and scroll position kept),
+          // but their animations, backdrop and tickers pause: they used to
+          // keep running offscreen and requesting frames behind the
+          // visible tab. Nothing visible changes.
+          children: [
+            for (var i = 0; i < _screens.length; i++)
+              TickerMode(enabled: i == _currentIndex, child: _screens[i]),
+          ],
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(
@@ -260,8 +262,8 @@ class _GlassNavBar extends StatelessWidget {
     ),
   ];
 
-  static const Duration _move = Duration(milliseconds: 240);
-  static const Curve _curve = Curves.easeInOutCubic;
+  static const Duration _move = Duration(milliseconds: 200);
+  static const Curve _curve = Cubic(.3, 1.3, .5, 1); // gentle spring
 
   @override
   Widget build(BuildContext context) {
@@ -384,19 +386,6 @@ class _GlassNavBar extends StatelessWidget {
                 ),
                 child: content,
               ),
-              if (selected)
-                // light caught on the capsule's top edge
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  top: 0,
-                  height: 1.5,
-                  child: IgnorePointer(
-                    child: ColoredBox(
-                      color: Colors.white.withValues(alpha: .42),
-                    ),
-                  ),
-                ),
               if (i == 2)
                 Positioned(
                   top: 11,

@@ -24,6 +24,7 @@ import '../models/workspace_model.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../config/api_config.dart';
+import '../utils/bounded_concurrency.dart';
 import 'auth_service.dart';
 import 'asset_ids.dart';
 import 'auth_session.dart';
@@ -31,6 +32,7 @@ import 'user_search_ranking.dart';
 import 'chat_connection_manager.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
+import 'user_avatar_cache.dart';
 import 'workspace_service.dart';
 
 const String frameTypeSendMessage = 'SEND_MESSAGE';
@@ -176,12 +178,55 @@ class ChatService {
     'audio/flac',
   };
 
+  /// Videos the assets service accepts (assets-service validation.go
+  /// allowedMIMETypes). They were missing here, so every video was refused
+  /// on the phone before any request was made, although
+  /// [WorkspaceService.mimeFor] already maps mp4/m4v/mov/webm/avi to them.
+  static const Set<String> allowedChatVideoMimeTypes = {
+    'video/mp4',
+    'video/webm',
+    'video/quicktime',
+    'video/x-msvideo',
+  };
+
   static const int maxChatAssetBytes = 1 << 30; // 1 GiB
+
+  /// The type actually sent to the server for [mimeType]. Platforms and
+  /// older app versions use aliases the assets service does not list
+  /// (validation.go accepts audio/mp4 and audio/wav only): those are sent
+  /// as the listed type of the same format. Anything else is unchanged.
+  static String serverMimeTypeFor(String mimeType) {
+    final mime = mimeType.trim();
+    switch (mime.toLowerCase()) {
+      case 'audio/m4a':
+      case 'audio/x-m4a':
+        return 'audio/mp4';
+      case 'audio/x-wav':
+        return 'audio/wav';
+      default:
+        return mime;
+    }
+  }
 
   static bool isAllowedChatAssetMimeType(String mimeType) {
     final mime = mimeType.toLowerCase().trim();
     return WorkspaceService.allowedWorkspaceMimeTypes.contains(mime) ||
-        allowedChatAudioMimeTypes.contains(mime);
+        allowedChatAudioMimeTypes.contains(mime) ||
+        allowedChatVideoMimeTypes.contains(mime);
+  }
+
+  /// Attachments sent (and fetched) as files instead of from memory:
+  /// videos, and any other non-image, non-audio file above 20 MB. Images
+  /// keep the in-memory path (their bytes are the inline preview) and so
+  /// does audio (its bytes give the voice duration).
+  static bool sendsFromFile({
+    required String mimeType,
+    required int sizeBytes,
+  }) {
+    final mime = mimeType.toLowerCase().trim();
+    if (mime.startsWith('video/')) return true;
+    if (mime.startsWith('image/') || mime.startsWith('audio/')) return false;
+    return sizeBytes > 20 * 1024 * 1024;
   }
 
   /// Shared unread-dot state for the app shell / bottom navigation.
@@ -688,6 +733,8 @@ class ChatService {
               .trim();
           final email = (item['email'] ?? '').toString().trim();
           final phone = (item['phone'] ?? '').toString().trim();
+          final hasPhotoId = item.containsKey('profile_image_id') ||
+              item.containsKey('profileImageId');
           final profileImageId = normalizeAssetId(
             item['profile_image_id'] ?? item['profileImageId'],
           );
@@ -700,13 +747,17 @@ class ChatService {
                 displayName: displayName.isNotEmpty ? displayName : null,
                 email: email.isNotEmpty ? email : null,
                 phone: phone.isNotEmpty ? phone : null,
-                profileImageId:
-                    profileImageId.isNotEmpty ? profileImageId : null,
+                // '' (not null) so a removed photo overwrites the old id.
+                profileImageId: hasPhotoId ? profileImageId : null,
                 fetchedAt: DateTime.now().toUtc().toIso8601String(),
               ),
             );
           } catch (e) {
             debugPrint('USERS DAO UPSERT BATCH ERROR: $e');
+          }
+          if (hasPhotoId) {
+            UserAvatarCache.instance
+                .rememberPhotoId(id, profileImageId, persist: false);
           }
         }
       }
@@ -725,10 +776,21 @@ class ChatService {
     return _workspace.fetchUserAvatarBytes(userId);
   }
 
-  Future<List<ChatMember>> enrichMembers(List<ChatMember> members) async {
-    final result = <ChatMember>[];
+  /// How long a cached full profile (bio, email, phone) is trusted without
+  /// asking the server again; shared by [enrichMembers] and
+  /// [getCachedConversationDetails] so both apply the same privacy window.
+  static const Duration profileFreshFor = Duration(minutes: 30);
 
-    for (final member in members) {
+  /// Members with their profiles: the cached one while fresh, else fetched.
+  /// Up to 4 profiles are fetched at once (one by one made a large group's
+  /// info wait for every member in turn); order and results are unchanged.
+  Future<List<ChatMember>> enrichMembers(List<ChatMember> members) {
+    return mapWithConcurrency(members, _enrichMember);
+  }
+
+  Future<ChatMember> _enrichMember(ChatMember member) async {
+    final result = <ChatMember>[];
+    for (final _ in const [0]) {
       if (member.userId.trim().isEmpty) {
         result.add(member);
         continue;
@@ -737,20 +799,25 @@ class ChatService {
       final cachedUser = await _usersDao.getUserById(member.userId.trim());
       final isStale = await _usersDao.isProfileStale(
         member.userId.trim(),
-        const Duration(minutes: 30),
+        profileFreshFor,
       );
 
-      if (cachedUser != null && !isStale) {
+      // A row written only from a user *summary* has no bio (null) yet a
+      // fresh fetched_at, so it must not stop the full profile fetch below;
+      // a full fetch always stores bio (possibly '').
+      if (cachedUser != null && !isStale && cachedUser.bio != null) {
         final username = cachedUser.username ?? member.username;
         final display = cachedUser.displayName ?? member.displayName;
         final email = cachedUser.email ?? member.email;
         final bio = cachedUser.bio ?? member.bio;
+        final phone = cachedUser.phone ?? member.phoneNumber;
 
         result.add(
           member.copyWith(
             username: username.isEmpty ? member.username : username,
             displayName: display.isEmpty ? member.displayName : display,
             email: email,
+            phoneNumber: phone,
             bio: bio,
           ),
         );
@@ -776,6 +843,7 @@ class ChatService {
                 username: cachedUser.username ?? member.username,
                 displayName: cachedUser.displayName ?? member.displayName,
                 email: cachedUser.email ?? member.email,
+                phoneNumber: cachedUser.phone ?? member.phoneNumber,
                 bio: cachedUser.bio ?? member.bio,
               ),
             );
@@ -803,12 +871,18 @@ class ChatService {
                 .toString()
                 .trim();
 
+        final phone =
+            (map['phone'] ?? map['phone_number'] ?? member.phoneNumber)
+                .toString()
+                .trim();
+
         await _usersDao.upsertUser(
           UserRow(
             id: member.userId.trim(),
             username: username,
             displayName: display,
             email: email,
+            phone: phone,
             bio: bio,
             fetchedAt: DateTime.now().toUtc().toIso8601String(),
           ),
@@ -819,6 +893,7 @@ class ChatService {
             username: username.isEmpty ? member.username : username,
             displayName: display.isEmpty ? member.displayName : display,
             email: email,
+            phoneNumber: phone,
             bio: bio,
           ),
         );
@@ -831,6 +906,7 @@ class ChatService {
               username: cachedUser.username ?? member.username,
               displayName: cachedUser.displayName ?? member.displayName,
               email: cachedUser.email ?? member.email,
+              phoneNumber: cachedUser.phone ?? member.phoneNumber,
               bio: cachedUser.bio ?? member.bio,
             ),
           );
@@ -840,7 +916,9 @@ class ChatService {
       }
     }
 
-    return result;
+    // The body above is the former per-member loop body, unchanged (run
+    // once, so its `continue`s still end it): exactly one result.
+    return result.single;
   }
 
   String frameType(Map<String, dynamic> frame) => _wsType(frame);
@@ -1005,20 +1083,72 @@ class ChatService {
     required String fileName,
     required String mimeType,
     required List<int> bytes,
+  }) {
+    return _uploadConversationAsset(
+      conversationId: conversationId,
+      ownerId: ownerId,
+      fileName: fileName,
+      mimeType: mimeType,
+      sizeBytes: bytes.length,
+      put: (uploadUrl, mime) => _workspace.putPresignedBytes(
+        uploadUrl: uploadUrl,
+        mimeType: mime,
+        bytes: bytes,
+      ),
+    );
+  }
+
+  /// Same upload as [uploadConversationAsset] (same permission request,
+  /// checks and errors), but the file is streamed from disk instead of
+  /// being held in memory: used for videos and other large files.
+  Future<ChatAttachment> uploadConversationAssetFile({
+    required String conversationId,
+    required String ownerId,
+    required String fileName,
+    required String mimeType,
+    required File file,
+  }) async {
+    final int size;
+    try {
+      size = await file.length();
+    } on FileSystemException {
+      throw ChatServiceException('Could not read the file.');
+    }
+    return _uploadConversationAsset(
+      conversationId: conversationId,
+      ownerId: ownerId,
+      fileName: fileName,
+      mimeType: mimeType,
+      sizeBytes: size,
+      put: (uploadUrl, mime) => _workspace.putPresignedFile(
+        uploadUrl: uploadUrl,
+        mimeType: mime,
+        file: file,
+      ),
+    );
+  }
+
+  Future<ChatAttachment> _uploadConversationAsset({
+    required String conversationId,
+    required String ownerId,
+    required String fileName,
+    required String mimeType,
+    required int sizeBytes,
+    required Future<void> Function(String uploadUrl, String mime) put,
   }) async {
     if (conversationId.trim().isEmpty) {
       throw ChatServiceException('Conversation id is missing.');
     }
 
-    if (bytes.isEmpty) {
+    if (sizeBytes <= 0) {
       throw ChatServiceException('The file is empty.');
     }
 
-    if (bytes.length > maxChatAssetBytes) {
+    if (sizeBytes > maxChatAssetBytes) {
       throw ChatServiceException('Files larger than 1 GB cannot be sent.');
     }
 
-    final mime = mimeType.trim();
+    final mime = serverMimeTypeFor(mimeType);
 
     if (mime.isEmpty || !isAllowedChatAssetMimeType(mime)) {
       // The assets service rejects MIME types outside its allow-list with a
@@ -1042,7 +1172,7 @@ class ChatService {
                 'owner_id': ownerId.trim(),
                 'file_name': name,
                 'mime_type': mime,
-                'size_bytes': bytes.length,
+                'size_bytes': sizeBytes,
               }),
             )
             .timeout(const Duration(seconds: 15)),
@@ -1075,24 +1205,20 @@ class ChatService {
         throw ChatServiceException('The server did not return an upload URL.');
       }
 
-      await _workspace.putPresignedBytes(
-        uploadUrl: uploadUrl,
-        mimeType: mime,
-        bytes: bytes,
-      );
+      await put(uploadUrl, mime);
 
       await _cacheAssetMetadata(
         assetId: assetId,
         fileName: name,
         mimeType: mime,
-        sizeBytes: bytes.length,
+        sizeBytes: sizeBytes,
       );
 
       return ChatAttachment(
         assetId: assetId,
         fileName: name,
         mimeType: mime,
-        sizeBytes: bytes.length,
+        sizeBytes: sizeBytes,
         uploadProgress: 1,
         uploadState: ChatUploadState.uploaded,
       );
@@ -1224,6 +1350,20 @@ class ChatService {
     return _workspace.fetchPresignedBytes(url);
   }
 
+  /// Streams a presigned download into [target]; see
+  /// [WorkspaceService.downloadPresignedToFile].
+  Future<int> downloadPresignedToFile({
+    required String url,
+    required File target,
+    int expectedBytes = 0,
+  }) {
+    return _workspace.downloadPresignedToFile(
+      presignedUrl: url,
+      target: target,
+      expectedBytes: expectedBytes,
+    );
+  }
+
   /// Downloads an attachment via presigned URL if not already cached, saves
   /// it to the local app documents directory under chat_assets, records it
   /// in AssetCacheDao, and returns the local File.
@@ -1255,13 +1395,7 @@ class ChatService {
       seqId: seqId,
     );
 
-    // 3. Fetch bytes from storage
-    final bytes = await fetchPresignedBytes(info.url);
-    if (bytes.isEmpty) {
-      throw ChatServiceException('Downloaded file is empty.');
-    }
-
-    // 4. Ensure local storage directory exists
+    // 3. Ensure local storage directory exists
     final dir = await getApplicationDocumentsDirectory();
     final assetDir = Directory('${dir.path}/chat_assets');
     if (!await assetDir.exists()) {
@@ -1280,8 +1414,6 @@ class ChatService {
             ? fallbackMimeType.trim()
             : '';
 
-    final resolvedSize = info.sizeBytes > 0 ? info.sizeBytes : bytes.length;
-
     final safeName = _safeStoredFileName(
       assetId: cleanAssetId,
       fileName: resolvedName,
@@ -1289,7 +1421,31 @@ class ChatService {
     );
 
     final file = File('${assetDir.path}/$safeName');
-    await file.writeAsBytes(bytes, flush: true);
+
+    // 4. Fetch from storage. Videos and other large files stream straight
+    // to disk (no full copy in memory, size-aware timeout); everything else
+    // is fetched as before.
+    final int written;
+    if (sendsFromFile(mimeType: resolvedMime, sizeBytes: info.sizeBytes)) {
+      try {
+        written = await _workspace.downloadPresignedToFile(
+          presignedUrl: info.url,
+          target: file,
+          expectedBytes: info.sizeBytes,
+        );
+      } on WorkspaceServiceException catch (e) {
+        throw ChatServiceException(e.message);
+      }
+    } else {
+      final bytes = await fetchPresignedBytes(info.url);
+      if (bytes.isEmpty) {
+        throw ChatServiceException('Downloaded file is empty.');
+      }
+      await file.writeAsBytes(bytes, flush: true);
+      written = bytes.length;
+    }
+
+    final resolvedSize = info.sizeBytes > 0 ? info.sizeBytes : written;
 
     await _assetCacheDao.upsertAssetMetadata(
       AssetCacheRow(
@@ -1389,6 +1545,10 @@ class ChatService {
         return 'mp4';
       case 'video/quicktime':
         return 'mov';
+      case 'video/webm':
+        return 'webm';
+      case 'video/x-msvideo':
+        return 'avi';
       default:
         return '';
     }
@@ -1438,13 +1598,19 @@ class ChatService {
       }
       if (raw is! List) return const [];
 
-      return rankUserMatches(
-        q,
-        raw
-            .whereType<Map>()
-            .map((e) => ChatUserSummary.fromJson(Map<String, dynamic>.from(e)))
-            .where((u) => u.id.isNotEmpty),
-      );
+      final users = raw
+          .whereType<Map>()
+          .map((e) => ChatUserSummary.fromJson(Map<String, dynamic>.from(e)))
+          .where((u) => u.id.isNotEmpty)
+          .toList();
+      // Each result names the user's current photo: their avatar loads
+      // without a profile lookup per row.
+      for (final user in users) {
+        if (user.profileImageId != null) {
+          UserAvatarCache.instance.rememberPhotoId(user.id, user.profileImageId);
+        }
+      }
+      return rankUserMatches(q, users);
     } on ChatServiceException {
       rethrow;
     } on WorkspaceServiceException catch (e) {
@@ -1594,12 +1760,23 @@ class ChatService {
 
       final conversations = <ChatConversation>[];
 
+      // Two batched queries instead of one per conversation + one per member.
+      final membersByConversation =
+          await _membersDao.getMembersForConversations(
+        [for (final row in rows) row.id],
+      );
+      final usersById = await _usersDao.getUsersByIds([
+        for (final members in membersByConversation.values)
+          for (final m in members) m.userId,
+      ]);
+
       for (final row in rows) {
-        final memberRows = await _membersDao.getMembers(row.id);
+        final memberRows =
+            membersByConversation[row.id] ?? const <ConversationMemberRow>[];
         final names = <String, String>{};
 
         for (final m in memberRows) {
-          final cachedUser = await _usersDao.getUserById(m.userId);
+          final cachedUser = usersById[m.userId];
           if (cachedUser != null) {
             final display = (cachedUser.displayName ?? '').trim();
             final username = (cachedUser.username ?? '').trim();
@@ -1700,6 +1877,7 @@ class ChatService {
         return await getCachedConversations();
       }
 
+      _lastChatsFetchAt = DateTime.now();
       final conversations = <ChatConversation>[];
 
       final currentUserId = await getCurrentUserId() ?? '';
@@ -1746,7 +1924,26 @@ class ChatService {
     }
   }
 
-  Future<ChatData> fetchChats() async {
+  /// The chat-list refresh in progress, shared by every caller (chat list,
+  /// tab bar dot, frame handlers) so overlapping triggers cost one fetch.
+  Future<ChatData>? _chatsInFlight;
+
+  /// When the server last answered GET /conversations successfully (null:
+  /// not this session). Lets screens skip a refresh while the list is fresh.
+  DateTime? get lastChatsFetchAt => _lastChatsFetchAt;
+  DateTime? _lastChatsFetchAt;
+
+  /// Server-refreshed conversation list (falls back to the local cache when
+  /// the server can't be reached). Concurrent calls share one refresh.
+  Future<ChatData> fetchChats() {
+    // The callback must return nothing: returning the removed future (this
+    // very future) would make whenComplete wait on itself forever.
+    return _chatsInFlight ??= _fetchChatsOnce().whenComplete(() {
+      _chatsInFlight = null;
+    });
+  }
+
+  Future<ChatData> _fetchChatsOnce() async {
     final currentUserId = await getCurrentUserId() ?? '';
     var conversations = await getConversations();
 
@@ -1824,7 +2021,22 @@ class ChatService {
     return (await fetchChats()).conversations;
   }
 
-  Future<ChatConversation> getConversation(String id) async {
+  /// The conversation from the server, or its cached copy when the server
+  /// can't be reached (403/404 prune the cache and throw).
+  Future<ChatConversation> getConversation(String id) =>
+      _getConversation(id, fallbackToCache: true);
+
+  /// Like [getConversation] but never answers from the cache: it throws
+  /// when the server can't be reached. Screens that already show the
+  /// cached copy use it to know whether what they got is the server's
+  /// (authoritative, e.g. about what a profile now shares) or nothing new.
+  Future<ChatConversation> getConversationFromServer(String id) =>
+      _getConversation(id, fallbackToCache: false);
+
+  Future<ChatConversation> _getConversation(
+    String id, {
+    required bool fallbackToCache,
+  }) async {
     try {
       final response = await _withAuthRefresh(
         () async => await _client
@@ -1913,6 +2125,11 @@ class ChatService {
         rethrow;
       }
 
+      if (!fallbackToCache) {
+        if (e is ChatServiceException) rethrow;
+        throw ChatServiceException('Could not load the conversation.');
+      }
+
       debugPrint('GET CONVERSATION ERROR (falling back to cache): $e');
 
       final cachedRow = await _conversationsDao.getConversationById(id);
@@ -1940,6 +2157,91 @@ class ChatService {
       if (e is ChatServiceException) rethrow;
 
       throw ChatServiceException('Could not load the conversation.');
+    }
+  }
+
+  /// This account's local copy of conversation [id] for an instant first
+  /// frame (no network): title, members and their cached profiles. Names,
+  /// usernames and roles always come from the cache; bio, email and phone
+  /// only from a full profile fetched within [profileFreshFor] (the same
+  /// window [enrichMembers] trusts), and [freshProfileIds] lists whose
+  /// they are. Anything older stays empty until the server answers, so a
+  /// detail someone has since hidden is never shown from an old copy.
+  /// Null when nothing is cached (or no session).
+  Future<({ChatConversation conversation, Set<String> freshProfileIds})?>
+      getCachedConversationDetails(String id) async {
+    try {
+      final row = await _conversationsDao.getConversationById(id);
+      if (row == null) return null;
+      final currentUserId = await getCurrentUserId() ?? '';
+      final memberRows = await _membersDao.getMembers(id);
+      final users = await _usersDao.getUsersByIds([
+        for (final m in memberRows) m.userId,
+      ]);
+
+      final names = <String, String>{};
+      for (final m in memberRows) {
+        final user = users[m.userId];
+        if (user == null) continue;
+        final display = (user.displayName ?? '').trim();
+        names[m.userId] =
+            display.isNotEmpty ? display : (user.username ?? '').trim();
+      }
+
+      final conv = ChatConversation.fromRow(
+        row,
+        memberRows: memberRows,
+        names: names,
+        currentUserId: currentUserId,
+      );
+
+      final now = DateTime.now().toUtc();
+      final fresh = <String>{};
+      final members = conv.members.map((member) {
+        final user = users[member.userId];
+        if (user == null) {
+          return member.copyWith(email: '', phoneNumber: '', bio: '');
+        }
+        final fetchedAt = DateTime.tryParse(user.fetchedAt)?.toUtc();
+        // A summary-only row has no bio: not a full profile (as in
+        // enrichMembers).
+        final isFresh = fetchedAt != null &&
+            now.difference(fetchedAt) <= profileFreshFor &&
+            user.bio != null;
+        if (isFresh) fresh.add(member.userId);
+        final username = (user.username ?? '').trim();
+        final display = (user.displayName ?? '').trim();
+        return member.copyWith(
+          username: username.isNotEmpty ? username : member.username,
+          displayName: display.isNotEmpty ? display : member.displayName,
+          email: isFresh ? (user.email ?? '') : '',
+          phoneNumber: isFresh ? (user.phone ?? '') : '',
+          bio: isFresh ? (user.bio ?? '') : '',
+        );
+      }).toList();
+
+      var name = conv.name.trim();
+      if (conv.type == ChatType.direct) {
+        for (final m in members) {
+          if (m.userId == currentUserId) continue;
+          final personName = m.displayName.trim();
+          if (personName.isNotEmpty) {
+            name = personName;
+            break;
+          }
+        }
+      }
+
+      return (
+        conversation: conv.copyWith(
+          name: name.isEmpty ? conv.name : name,
+          members: members,
+        ),
+        freshProfileIds: fresh,
+      );
+    } catch (e) {
+      debugPrint('CACHED CONVERSATION DETAILS UNAVAILABLE: $e');
+      return null;
     }
   }
 
@@ -3351,6 +3653,12 @@ class ChatService {
     return max;
   }
 
+
+  /// The whole cached history of [conversationId]. With
+  /// [resolveMissingMetadata], attachments whose name or type isn't cached
+  /// are looked up on the server one by one (slow, network); without it
+  /// only local metadata is used.
+
   Future<List<ChatMessage>> loadCachedMessages(
     String conversationId, {
     bool resolveMissingMetadata = true,
@@ -3389,8 +3697,9 @@ class ChatService {
 
     final names = <String, String>{};
 
+    final senders = await _usersDao.getUsersByIds(senderIds);
     for (final id in senderIds) {
-      final cached = await _usersDao.getUserById(id);
+      final cached = senders[id];
       if (cached != null) {
         final display = (cached.displayName ?? '').trim();
         final username = (cached.username ?? '').trim();
@@ -3425,6 +3734,107 @@ class ChatService {
       messages,
       resolveMissingMetadata: resolveMissingMetadata,
     );
+
+  }
+
+  /// One page of cached history for paged display: like [loadCachedMessages]
+  /// (same filtering, names and attachment metadata) but limited to
+  /// sequenced messages below [beforeSeqId] and at or above [fromSeqId], the
+  /// newest [limit] of them. Pending sends are included only on the newest
+  /// page ([beforeSeqId] null). Reply quotes whose original lies outside the
+  /// page are resolved here from SQLite, since the screen can only resolve
+  /// quotes against what it has loaded. No network.
+  /// [floorSeqId] is the lowest seq_id the page covered (hidden rows
+  /// included), the cursor for the next older page; null for an empty page.
+  Future<({List<ChatMessage> messages, bool hasOlder, int? floorSeqId})>
+      loadCachedMessagesPage(
+    String conversationId, {
+    int? limit,
+    int? beforeSeqId,
+    int? fromSeqId,
+  }) async {
+    await _ensureDeletedUnsentIdsLoaded();
+    final currentUserId = await getCurrentUserId() ?? '';
+    final page = await _messagesDao.getMessagesPage(
+      conversationId,
+      limit: limit,
+      beforeSeqId: beforeSeqId,
+      fromSeqId: fromSeqId,
+      includeUnsequenced: beforeSeqId == null,
+    );
+    final hiddenSeqIds = await _messagesDao.getLocallyDeletedSeqIds(
+      conversationId,
+    );
+
+    final activeRows = page.rows
+        .where((r) => r.seqId == null || !hiddenSeqIds.contains(r.seqId))
+        .where((r) => !_deletedUnsentLocalIds.contains(r.localId))
+        .toList();
+
+    final pageSeqIds = {
+      for (final r in page.rows)
+        if (r.seqId != null) r.seqId!,
+    };
+    final outsideQuoted = {
+      for (final r in activeRows)
+        if (r.replyToSeqId != null && !pageSeqIds.contains(r.replyToSeqId))
+          r.replyToSeqId!,
+    };
+    final quoteRows = [
+      for (final r in page.rows)
+        if (r.seqId != null && hiddenSeqIds.contains(r.seqId)) r,
+      ...await _messagesDao.getMessagesBySeqIds(conversationId, outsideQuoted),
+    ];
+
+    final floorSeqId = pageSeqIds.isEmpty ? null : pageSeqIds.reduce(math.min);
+
+    if (activeRows.isEmpty) {
+      return (
+        messages: const <ChatMessage>[],
+        hasOlder: page.hasOlder,
+        floorSeqId: floorSeqId,
+      );
+    }
+
+    final senderIds = {
+      for (final r in [...activeRows, ...quoteRows])
+        if (r.senderId.isNotEmpty) r.senderId,
+    }.toList();
+    final names = <String, String>{};
+    final senders = await _usersDao.getUsersByIds(senderIds);
+    for (final id in senderIds) {
+      final cached = senders[id];
+      if (cached != null) {
+        final display = (cached.displayName ?? '').trim();
+        final username = (cached.username ?? '').trim();
+        names[id] = display.isNotEmpty ? display : username;
+      }
+    }
+
+    ChatMessage fromRow(MessageRow r) =>
+        ChatMessage.fromRow(r, currentUserId: currentUserId, names: names);
+
+    var messages = activeRows.map(fromRow).toList();
+    if (quoteRows.isNotEmpty) {
+      messages = _keepQuotesOfLocallyDeleted(
+        messages,
+        quoteRows.map(fromRow).toList(),
+      );
+    }
+
+    return (
+      // Local metadata only: this page is what a chat shows the moment it
+      // opens, so it must never wait on the network. Attachments whose name
+      // or type isn't cached yet are resolved (and cached) by the chat
+      // screen after its sync, in the background.
+      messages: await hydrateMessagesWithAttachmentMetadata(
+        messages,
+        resolveMissingMetadata: false,
+      ),
+      hasOlder: page.hasOlder,
+      floorSeqId: floorSeqId,
+    );
+
   }
 
   /// A visible reply to a message the user deleted "for me" keeps showing
@@ -3507,7 +3917,7 @@ class ChatService {
         'empty, cannot classify senders or resolve the sync cursor safely '
         '(conversationId=$conversationId)',
       );
-      return loadCachedMessages(conversationId);
+      return loadCachedMessages(conversationId, resolveMissingMetadata: false);
     }
 
     var cursor = lastSeqId;
@@ -3681,6 +4091,49 @@ class ChatService {
           }
         }
 
+        // messages_delivered: [{user_id, last_synced_seq_id}] — the highest
+        // seq each member's device has received (backend PR #94). Recovers
+        // double ticks missed while this device was offline. Our own entry
+        // is skipped: receipts only count OTHER members.
+        final delivers = payload['messages_delivered'] ??
+            payload['messagesDelivered'] ??
+            batch['messages_delivered'] ??
+            batch['messagesDelivered'];
+
+        final messagesDelivered = <({String userId, int lastSyncedSeqId})>[];
+
+        if (delivers is List) {
+          for (final item in delivers.whereType<Map>()) {
+            final uid = (item['user_id'] ?? item['userId'] ?? '')
+                .toString()
+                .trim();
+            final seq = parseSeqId(
+              item['last_synced_seq_id'] ?? item['lastSyncedSeqId'],
+            );
+            if (uid.isNotEmpty &&
+                uid != currentUserId &&
+                seq != null &&
+                seq > 0) {
+              messagesDelivered.add((userId: uid, lastSyncedSeqId: seq));
+            }
+          }
+        }
+
+        // Same forward-only per-member cursor a live MESSAGE_DELIVERED frame
+        // advances, so a later SEND_ACK is boosted consistently.
+        if (messagesDelivered.isNotEmpty) {
+          final cursors = _deliveredCursorByMember.putIfAbsent(
+            conversationId,
+            () => <String, int>{},
+          );
+          for (final delivered in messagesDelivered) {
+            cursors[delivered.userId] = math.max(
+              cursors[delivered.userId] ?? 0,
+              delivered.lastSyncedSeqId,
+            );
+          }
+        }
+
         var maxSeq = cursor;
 
         for (final message in pageItems) {
@@ -3691,7 +4144,8 @@ class ChatService {
         if (ownRows.isNotEmpty ||
             incomingRows.isNotEmpty ||
             deletedIds.isNotEmpty ||
-            messagesReads.isNotEmpty) {
+            messagesReads.isNotEmpty ||
+            messagesDelivered.isNotEmpty) {
           anyRowsMutated = true;
         }
 
@@ -3705,6 +4159,7 @@ class ChatService {
           incomingMessages: incomingRows,
           deletedSeqIds: deletedIds,
           messagesReads: messagesReads,
+          messagesDelivered: messagesDelivered,
           newCursorSeqId: maxSeq > cursor ? maxSeq : null,
           deliveredWatermark: await getDeliveredWatermark(conversationId),
           readWatermark: await getReadWatermark(conversationId),
@@ -3801,7 +4256,14 @@ class ChatService {
     }
 
     if (_disposed) return const [];
-    final allCached = await loadCachedMessages(conversationId);
+    // Local metadata only: a sync's result used to look up every attachment
+    // of the whole history on the server, one by one, after every sync. The
+    // chat screen resolves (and caches) the attachments of the messages it
+    // shows; other callers reload from the cache themselves.
+    final allCached = await loadCachedMessages(
+      conversationId,
+      resolveMissingMetadata: false,
+    );
     return _withSenderNames(allCached);
   }
 
@@ -3903,30 +4365,29 @@ class ChatService {
 
     if (currentUserId.isEmpty || ids.isEmpty) return {};
 
-    final lastReadSeqIds = <String, int>{};
-
-    for (final id in ids) {
-      final member = await _membersDao.getMember(id, currentUserId);
-      lastReadSeqIds[id] = member?.lastReadSeqId ?? 0;
-    }
+    final memberships = await _membersDao.getMembershipsOf(currentUserId, ids);
+    final lastReadSeqIds = <String, int>{
+      for (final id in ids) id: memberships[id]?.lastReadSeqId ?? 0,
+    };
 
     return _messagesDao.getUnreadCounts(lastReadSeqIds, currentUserId);
   }
 
+  /// Recomputes the Chats-tab unread dot.
+  ///
+  /// [conversationIds] names the conversations that just changed; the dot
+  /// itself is "any conversation has unread messages", so it is always
+  /// decided over every conversation. (Deciding it from the changed ones
+  /// alone cleared the dot whenever a read conversation synced or received
+  /// a frame while another one still had unread messages.) The counts are
+  /// one batched statement per 100 conversations, so this stays cheap.
   Future<void> refreshUnreadIndicator({List<String>? conversationIds}) async {
     try {
-      var ids = conversationIds
-          ?.map((id) => id.trim())
+      final rows = await _conversationsDao.getAllConversations();
+      final ids = rows
+          .map((row) => row.id.trim())
           .where((id) => id.isNotEmpty)
           .toList();
-
-      if (ids == null || ids.isEmpty) {
-        final rows = await _conversationsDao.getAllConversations();
-        ids = rows
-            .map((row) => row.id.trim())
-            .where((id) => id.isNotEmpty)
-            .toList();
-      }
 
       if (ids.isEmpty) {
         _setUnreadIndicator(false);

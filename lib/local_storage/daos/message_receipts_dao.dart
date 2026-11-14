@@ -35,24 +35,50 @@ class MessageReceiptsDao {
     }
 
     final db = await AppDatabase.instance.database;
-    final now = _now();
 
-    await db.transaction((txn) async {
-      await txn.rawInsert(
-        'INSERT OR IGNORE INTO message_receipts '
-        '(conversation_id, seq_id, user_id, delivered_at) '
-        'SELECT conversation_id, seq_id, ?, ? FROM messages '
-        'WHERE conversation_id = ? AND sender_id = ? '
-        'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
-        [memberId, now, conversationId, ownSenderId, upToSeqId, 'DELETED'],
-      );
-      await txn.rawUpdate(
-        'UPDATE message_receipts SET delivered_at = ? '
-        'WHERE conversation_id = ? AND user_id = ? '
-        'AND seq_id <= ? AND delivered_at IS NULL',
-        [now, conversationId, memberId, upToSeqId],
-      );
-    });
+    await db.transaction((txn) => markDeliveredByMemberTx(
+          executor: txn,
+          conversationId: conversationId,
+          upToSeqId: upToSeqId,
+          memberId: memberId,
+          ownSenderId: ownSenderId,
+        ));
+  }
+
+  /// [markDeliveredByMember] inside the caller's transaction (e.g. a whole
+  /// sync page). Forward-only: rows are inserted with INSERT OR IGNORE and
+  /// only a missing delivered_at is filled, so a delayed or duplicate cursor
+  /// can never clear or move back a receipt, and read_at is never touched.
+  Future<void> markDeliveredByMemberTx({
+    required DatabaseExecutor executor,
+    required String conversationId,
+    required int upToSeqId,
+    required String memberId,
+    required String ownSenderId,
+  }) async {
+    if (conversationId.trim().isEmpty ||
+        upToSeqId <= 0 ||
+        memberId.trim().isEmpty ||
+        ownSenderId.trim().isEmpty ||
+        memberId == ownSenderId) {
+      return;
+    }
+
+    final now = _now();
+    await executor.rawInsert(
+      'INSERT OR IGNORE INTO message_receipts '
+      '(conversation_id, seq_id, user_id, delivered_at) '
+      'SELECT conversation_id, seq_id, ?, ? FROM messages '
+      'WHERE conversation_id = ? AND sender_id = ? '
+      'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
+      [memberId, now, conversationId, ownSenderId, upToSeqId, 'DELETED'],
+    );
+    await executor.rawUpdate(
+      'UPDATE message_receipts SET delivered_at = ? '
+      'WHERE conversation_id = ? AND user_id = ? '
+      'AND seq_id <= ? AND delivered_at IS NULL',
+      [now, conversationId, memberId, upToSeqId],
+    );
   }
 
   /// Records that [memberId] has READ every message the current user sent up

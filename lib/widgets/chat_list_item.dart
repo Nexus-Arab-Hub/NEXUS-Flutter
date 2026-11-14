@@ -35,6 +35,8 @@ class ChatListItem extends StatelessWidget {
           radius: 22,
           padding: EdgeInsets.zero,
           interactive: true,
+          // Rows share one blur pass (see the BackdropGroup in ChatScreen).
+          groupedBackdrop: true,
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
@@ -76,9 +78,10 @@ class ChatListItem extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            chat.lastMessage.isEmpty
+                            chat.lastMessage.trim().isEmpty
                                 ? 'No messages yet'
-                                : chat.lastMessage,
+                                : chatMediaPreviewLabel(chat.lastMessage) ??
+                                    chat.lastMessage,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: unread

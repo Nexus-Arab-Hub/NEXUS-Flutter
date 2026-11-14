@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +25,15 @@ class Fakes {
   final List<ChatUserSummary> added = [];
   Completer<void>? addGate;
   Object? addError;
+
+  /// Stand-in for the shared avatar cache.
+  final Map<String, Uint8List> photos = {};
+  final List<String> photoRequests = [];
+
+  Future<Uint8List?> loadPhoto(String userId) async {
+    photoRequests.add(userId);
+    return photos[userId];
+  }
 
   Future<List<ChatUserSummary>> search(String query) {
     queries.add(query);
@@ -73,6 +83,7 @@ void main() {
                     onAdd: fakes.add,
                     existingMemberIds: existing,
                     currentUserId: currentUserId,
+                    loadUserPhoto: fakes.loadPhoto,
                   ),
                 );
                 sheetClosed = true;
@@ -110,6 +121,44 @@ void main() {
 
   final sara = user('11111111-aaaa', 'Sara Ahmed', 'sara');
   final saraB = user('22222222-bbbb', 'Sara Bakr', 'sara_b');
+
+  group('photos', () {
+    testWidgets("results show the user's photo, or initials when they have "
+        'none; each user is loaded once', (tester) async {
+      // 1x1 transparent PNG.
+      fakes.photos[sara.id] = Uint8List.fromList(const [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00,
+        0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63,
+        0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60,
+        0x82,
+      ]);
+      await openSheet(tester);
+
+      await type(tester, 'sara');
+      await completeSearch(tester, 'sara', [sara, saraB]);
+
+      final saraRow = find.byKey(ValueKey('add-member-${sara.id}'));
+      final saraBRow = find.byKey(ValueKey('add-member-${saraB.id}'));
+      expect(
+        find.descendant(of: saraRow, matching: find.byType(Image)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: saraBRow, matching: find.byType(Image)),
+        findsNothing,
+      );
+      expect(find.descendant(of: saraBRow, matching: find.text('SB')),
+          findsOneWidget);
+
+      // A new query with the same people does not load them again.
+      await type(tester, 'sar');
+      await completeSearch(tester, 'sar', [sara, saraB]);
+      expect(fakes.photoRequests, [sara.id, saraB.id]);
+    });
+  });
 
   group('search', () {
     testWidgets('by username shows the matching people', (tester) async {

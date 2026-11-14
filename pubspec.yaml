@@ -20,6 +20,10 @@ version: 1.0.0+1
 
 environment:
   sdk: ^3.12.2
+  # Team-standard Flutter is 3.47.2 (Dart 3.13.2). An older Flutter cannot
+  # resolve pubspec.lock without downgrading SDK-pinned packages, so it is
+  # refused here instead of silently rewriting the lockfile.
+  flutter: ">=3.47.2"
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -55,6 +59,7 @@ dependencies:
   crypto: ^3.0.3         # MD5 checksum for the upload request
   mime: ^1.0.5           # detect mime type from the picked file name
   open_filex: ^4.7.0
+  video_player: ^2.9.2   # in-app player for chat videos
   connectivity_plus: ^7.3.1
 
   # The following adds the Cupertino Icons font to your application.
@@ -95,6 +100,10 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/stickers/nexi/
+    - assets/stickers/study_life/
+    - assets/stickers/reactions/
+    - assets/stickers/cat_memes/
    
     
      

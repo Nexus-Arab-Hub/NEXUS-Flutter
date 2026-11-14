@@ -137,6 +137,50 @@ void main() {
       expect(controller.offset, before);
     });
 
+    testWidgets('3000 messages: reaches both ends within the step budget', (
+      tester,
+    ) async {
+      const longCount = 3000;
+      final longController = ScrollController();
+      final longKeys = <int, GlobalKey>{};
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: ListView.builder(
+            controller: longController,
+            itemCount: longCount,
+            itemBuilder: (context, i) => SizedBox(
+              key: longKeys.putIfAbsent(i, () => GlobalKey()),
+              height: heightOf(i),
+              child: Text('long $i'),
+            ),
+          ),
+        ),
+      ));
+      longController.jumpTo(longController.position.maxScrollExtent);
+      await tester.pump();
+
+      Future<bool> go(int index) async {
+        final done = revealListItem(
+          controller: longController,
+          index: index,
+          itemCount: longCount,
+          contextOf: (i) => longKeys[i]?.currentContext,
+        );
+        for (var i = 0; i < 80; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        return done;
+      }
+
+      for (final target in [0, 2999, 1500]) {
+        expect(await go(target), isTrue, reason: 'message $target');
+        expect(find.text('long $target'), findsOneWidget);
+        final rect = tester.getRect(find.byKey(longKeys[target]!));
+        expect(rect.top >= -0.5 && rect.bottom <= 600.5, isTrue,
+            reason: 'message $target on screen');
+      }
+    });
+
     testWidgets('an index outside the list is ignored', (tester) async {
       await pumpList(tester);
       expect(await reveal(tester, itemCount), isFalse);

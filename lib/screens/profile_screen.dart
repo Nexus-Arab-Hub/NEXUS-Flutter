@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
-import '../services/avatar_service.dart';
+import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'edit_profile_screen.dart';
@@ -24,7 +24,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   final UserService _userService = UserService();
   final AuthService _authService = AuthService();
-  final AvatarService _avatarService = AvatarService();
 
   // ============================================================
   // STATE
@@ -38,16 +37,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ------------------------------------------------------------
   // AVATAR STATE
   //
-  // profileImageId on the user is an asset_id, not a URL.
-  // We resolve it to a signed MinIO download URL and then
-  // fetch the bytes through AvatarService.downloadAssetBytes()
-  // so the TCP connection is redirected to 10.0.2.2 while the
-  // signed Host (minio-service) is left untouched.
+  // profileImageId on the user is an asset_id, not a URL. The
+  // bytes come from the shared UserAvatarCache (memory, disk,
+  // then one download through the MinIO-aware transport), the
+  // same photo every other screen shows for this user.
   //
   // Image.network is never used: Flutter's default HttpClient
-  // would try to DNS-resolve minio-service from the emulator
-  // and fail, which is why the placeholder icon was showing
-  // even after a successful 200 from the backend.
+  // would try to DNS-resolve minio-service from the emulator.
   // ------------------------------------------------------------
 
   Uint8List? _avatarBytes;
@@ -71,7 +67,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void dispose() {
     _userService.dispose();
     _authService.dispose();
-    _avatarService.dispose();
     super.dispose();
   }
 
@@ -96,14 +91,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _user = user;
         _isLoading = false;
         _errorMessage = null;
-        _avatarBytes = null;
+        // Keep the photo on screen while refreshing; show a cached one
+        // immediately on first open.
+        _avatarBytes ??= UserAvatarCache.instance.cachedPhotoFor(user.id);
       });
 
-      final assetId = user.profileImageId.trim();
-
-      if (assetId.isNotEmpty) {
-        _loadAvatarBytes(assetId);
-      }
+      _loadAvatarBytes(user.id, user.profileImageId.trim());
     } catch (e) {
       debugPrint('PROFILE ERROR: $e');
 
@@ -120,45 +113,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // LOAD AVATAR BYTES
   // ============================================================
 
-  Future<void> _loadAvatarBytes(String assetId) async {
-    setState(() {
-      _isResolvingAvatar = true;
-    });
+  Future<void> _loadAvatarBytes(String userId, String assetId) async {
+    // A spinner only when there is nothing to show yet.
+    if (_avatarBytes == null && assetId.isNotEmpty) {
+      setState(() {
+        _isResolvingAvatar = true;
+      });
+    }
 
     try {
-      final info = await _avatarService.getDownloadUrl(assetId);
-
-      if (info.downloadUrl.isEmpty) {
-        if (!mounted) return;
-
-        setState(() {
-          _avatarBytes = null;
-        });
-        return;
-      }
-
-      final bytes = await _avatarService.downloadAssetBytes(
-        info.downloadUrl,
-      );
+      final bytes =
+          await UserAvatarCache.instance.photoForKnownId(userId, assetId);
 
       if (!mounted) return;
 
       setState(() {
-        _avatarBytes = bytes;
-      });
-    } on AvatarServiceException {
-      if (!mounted) return;
-
-      setState(() {
-        _avatarBytes = null;
-      });
-    } catch (e) {
-      debugPrint('AVATAR LOAD ERROR: $e');
-
-      if (!mounted) return;
-
-      setState(() {
-        _avatarBytes = null;
+        // An unavailable photo keeps the one already shown; a removed
+        // photo (no asset id) clears it.
+        if (bytes != null || assetId.isEmpty) _avatarBytes = bytes;
       });
     } finally {
       if (mounted) {
