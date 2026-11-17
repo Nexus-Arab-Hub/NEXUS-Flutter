@@ -531,7 +531,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       if (loading)
                         const Padding(
                           padding: EdgeInsets.only(top: 60),
-                          child: NexusLoader(),
+                          child: NexusListSkeleton(),
                         )
                       else if (failed)
                         NexusErrorCard(

@@ -427,3 +427,25 @@ class _ShakeOnChangeState extends State<ShakeOnChange>
     return x < 1 ? (x * 2 - 1) : (3 - x * 2);
   }
 }
+
+/// Static placeholders avoid scheduling frames while waiting for data.
+class NexusListSkeleton extends StatelessWidget {
+  const NexusListSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Semantics(
+      label: 'Loading',
+      child: Column(children: List.generate(5, (_) => Container(
+        height: 76,
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(
+          color: p.glassMid,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: p.glassBorder),
+        ),
+      ))),
+    );
+  }
+}

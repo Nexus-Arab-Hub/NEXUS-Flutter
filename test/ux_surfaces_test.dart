@@ -16,4 +16,13 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
+  testWidgets('initial placeholders have no spinner or recurring animation',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(home: NexusThemeScope(
+      builder: (_, palette) => const Scaffold(body: NexusListSkeleton()),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
 }
