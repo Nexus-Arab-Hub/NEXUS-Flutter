@@ -32,11 +32,11 @@ class ChatListItem extends StatelessWidget {
       child: PressScale(
         pressedScale: .97,
         child: GlassSurface(
+          backdropEnabled: false,
+          shadow: false,
           radius: 22,
           padding: EdgeInsets.zero,
           interactive: true,
-          // Rows share one blur pass (see the BackdropGroup in ChatScreen).
-          groupedBackdrop: true,
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(

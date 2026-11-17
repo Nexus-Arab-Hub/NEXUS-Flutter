@@ -281,7 +281,7 @@ class _GlassNavBar extends StatelessWidget {
           radius: 999,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           blurSigma: 22,
-          sheen: true,
+          sheen: false,
           sheenForce: true,
           sheenDelay: const Duration(milliseconds: 1500),
           child: SizedBox(

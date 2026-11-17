@@ -37,6 +37,7 @@ class GlassSurface extends StatefulWidget {
     this.sheenForce = false,
     this.interactive = false,
     this.groupedBackdrop = false,
+    this.backdropEnabled = true,
   });
 
   /// Share the blur pass with sibling surfaces under the nearest
@@ -44,6 +45,7 @@ class GlassSurface extends StatefulWidget {
   /// background separately for each one. Same look; without a group
   /// above, it is an ordinary backdrop blur.
   final bool groupedBackdrop;
+  final bool backdropEnabled;
 
   final Widget child;
   final double radius;
@@ -71,6 +73,7 @@ class GlassSurface extends StatefulWidget {
 
 class _GlassSurfaceState extends State<GlassSurface> {
   Widget _backdrop({required ui.ImageFilter filter, required Widget child}) {
+    if (!widget.backdropEnabled) return child;
     return widget.groupedBackdrop
         ? BackdropFilter.grouped(filter: filter, child: child)
         : BackdropFilter(filter: filter, child: child);
