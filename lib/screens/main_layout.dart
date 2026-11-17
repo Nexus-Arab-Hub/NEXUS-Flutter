@@ -180,10 +180,15 @@ class _MainLayoutState extends State<MainLayout> {
 
   void _onTabTapped(int index) {
     final alreadyShown = index == _currentIndex;
-    setState(() => _currentIndex = index);
-
-    // Jump straight to the tab (no sliding through the pages in between).
-    if (_pageController.hasClients) _pageController.jumpToPage(index);
+    if (_pageController.hasClients) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _pageController.jumpToPage(index);
+      } else {
+        unawaited(_pageController.animateToPage(index,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic));
+      }
+    }
 
     // Changing tab fires onPageChanged, which refreshes the dot itself;
     // only a tap on the tab already shown needs to do it here (it used to
@@ -204,7 +209,7 @@ class _MainLayoutState extends State<MainLayout> {
         backgroundColor: palette.ground,
         body: PageView(
           controller: _pageController,
-          physics: const NeverScrollableScrollPhysics(),
+          physics: const PageScrollPhysics(),
           onPageChanged: (index) {
             setState(() => _currentIndex = index);
 
