@@ -197,6 +197,14 @@ void main() {
       service = serviceWith(hanging);
     });
 
+    await tester.runAsync(() async {
+      for (var i = 0; i < 200; i++) {
+        await db.insert('conversations', {
+          'id': 'extra-$i', 'type': 'DIRECT', 'title': 'Extra $i',
+          'created_at': '2020-01-01T00:00:00Z',
+        });
+      }
+    });
     await tester.pumpWidget(MaterialApp(home: ChatScreen(service: service)));
 
     for (var i = 0; i < 10; i++) {
@@ -207,6 +215,8 @@ void main() {
       if (find.text('Sara Cached').evaluate().isNotEmpty) break;
     }
 
+    expect(find.text('Extra 199'), findsNothing,
+        reason: 'offscreen rows should not be built eagerly');
     final shownName = find.text('Sara Cached').evaluate().length;
     final shownPreview =
         find.textContaining('see you tomorrow').evaluate().length;

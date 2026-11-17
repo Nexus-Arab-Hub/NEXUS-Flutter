@@ -32,7 +32,7 @@ class _ChatScreenState extends State<ChatScreen> {
   late final ChatService _service = widget.service ?? ChatService.shared;
   late Future<ChatData> _chatDataFuture;
   final Map<String, Uint8List> _photos = {};
-  final Set<String> _shownChatIds = {};
+  final Set<String> _requestedPhotoChats = {};
 
   List<ChatConversation>? _liveConversations;
   StreamSubscription<Map<String, dynamic>>? _frameSubscription;
@@ -112,8 +112,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _liveConversations = List<ChatConversation>.from(cached);
       }
       _publishUnreadIndicator();
-      // Cached photos show with the cached list, also when offline.
-      unawaited(_prefetchPhotos(cached));
+
 
       // The app shell refreshed the list moments ago (e.g. at start-up):
       // what SQLite holds is that answer, so don't ask again.
@@ -131,7 +130,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _offline = false;
       _liveConversations = List<ChatConversation>.from(data.conversations);
       _publishUnreadIndicator();
-      _prefetchPhotos(data.conversations);
+
       // Missed messages are caught up by the connection itself (on every
       // connect and on resume); the user can force it with pull-to-refresh.
       return data;
@@ -222,7 +221,7 @@ class _ChatScreenState extends State<ChatScreen> {
       });
 
       _publishUnreadIndicator();
-      _prefetchPhotos(data.conversations);
+
     } catch (e) {
       debugPrint('CHAT_DIAG: unread indicator refresh failed: $e');
     }
@@ -492,12 +491,14 @@ class _ChatScreenState extends State<ChatScreen> {
                 return RefreshIndicator(
                   color: p.primary,
                   onRefresh: _pullToRefresh,
-                  // The conversation rows' glass shares one blur pass.
                   child: BackdropGroup(
-                    child: ListView(
+                    child: CustomScrollView(
+                    cacheExtent: 250,
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 110),
-                    children: [
+                    slivers: [
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                        sliver: SliverToBoxAdapter(child: Column(children: [
                       RiseIn(offsetY: 8, child: _header(p, unreadTotal)),
                       if (_offline && !failed) ...[
                         const SizedBox(height: 12),
@@ -567,23 +568,34 @@ class _ChatScreenState extends State<ChatScreen> {
                           ),
                           ),
                         )
-                      else
-                        for (var i = 0; i < filtered.length; i++)
-                          RiseIn(
-                            key: ValueKey('chat-${filtered[i].id}'),
-                            shouldAnimate: () =>
-                                _shownChatIds.add(filtered[i].id),
-                            duration: const Duration(milliseconds: 240),
-                            delay: Duration(
-                              milliseconds: (60 + i * 30).clamp(0, 180),
-                            ),
-                            offsetY: 10,
-                            child: ChatListItem(
-                              chat: filtered[i],
-                              photo: _photoFor(filtered[i]),
-                              onTap: () => _openChatDetails(filtered[i]),
-                            ),
-                          ),
+                    ])),
+                    ),
+                    if (!loading && !failed && filtered.isNotEmpty)
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        sliver: SliverList.builder(
+                          itemCount: filtered.length,
+                          findChildIndexCallback: (key) {
+                            final index = filtered.indexWhere((c) => ValueKey(c.id) == key);
+                            return index < 0 ? null : index;
+                          },
+                          itemBuilder: (context, index) {
+                            final chat = filtered[index];
+                            if (_requestedPhotoChats.add(chat.id)) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) unawaited(_prefetchPhotos([chat]));
+                              });
+                            }
+                            return ChatListItem(
+                              key: ValueKey(chat.id),
+                              chat: chat,
+                              photo: _photoFor(chat),
+                              onTap: () => _openChatDetails(chat),
+                            );
+                          },
+                        ),
+                      ),
+                    const SliverToBoxAdapter(child: SizedBox(height: 110)),
                     ],
                   ),
                   ),

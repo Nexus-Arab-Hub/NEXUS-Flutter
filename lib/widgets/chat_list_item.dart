@@ -191,6 +191,8 @@ class _ChatAvatar extends StatelessWidget {
           photo!,
           width: size,
           height: size,
+          cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         );
@@ -201,6 +203,8 @@ class _ChatAvatar extends StatelessWidget {
           url,
           width: size,
           height: size,
+          cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         );
