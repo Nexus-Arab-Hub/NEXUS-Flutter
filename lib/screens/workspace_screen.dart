@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
@@ -49,7 +51,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     super.dispose();
   }
 
+  int _loadGeneration = 0;
+
   Future<void> _loadWorkspaces() async {
+    final generation = ++_loadGeneration;
     // Don't setState during initState — _isLoading starts true.
     if (mounted && !_isLoading) {
       setState(() {
@@ -61,40 +66,45 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     try {
       final data = await _service.loadWorkspaces();
       await ClassroomColors.prepare(data.workspaces);
-      final withCounts = await Future.wait(
-        data.workspaces.map((workspace) async {
-          if (workspace.studentsCount > 0) return workspace;
-          try {
-            final listed =
-                await _service.listMembers(workspace.id, pageSize: 100);
-            return workspace.copyWith(studentsCount: listed.members.length);
-          } catch (_) {
-            return workspace;
-          }
-        }),
-      );
-
-      if (!mounted) return;
-
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
-        _workspaces = withCounts;
+        _workspaces = data.workspaces;
         _isLoading = false;
       });
+      unawaited(_loadCounts(data.workspaces, generation));
     } on WorkspaceServiceException catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       setState(() {
         _isLoading = false;
         _errorMessage = e.message;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       setState(() {
         _isLoading = false;
         _errorMessage = 'Could not load workspaces.';
       });
     }
+  }
+
+  Future<void> _loadCounts(List<WorkspaceModel> workspaces, int generation) async {
+    final pending = workspaces.where((w) => w.studentsCount == 0).iterator;
+    Future<void> worker() async {
+      while (mounted && generation == _loadGeneration && pending.moveNext()) {
+        final workspace = pending.current;
+        try {
+          final result = await _service.listMembers(workspace.id, pageSize: 100);
+          if (!mounted || generation != _loadGeneration) return;
+          setState(() {
+            _workspaces = [for (final w in _workspaces)
+              if (w.id == workspace.id) w.copyWith(studentsCount: result.members.length) else w];
+          });
+        } catch (_) { /* Counts are optional; retain the loaded cards. */ }
+      }
+    }
+    await Future.wait(List.generate(4, (_) => worker()));
   }
 
   List<WorkspaceModel> get _visibleWorkspaces {
@@ -321,13 +331,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   Widget _buildBody(BuildContext context) {
     final p = NexusScope.of(context);
 
-    if (_isLoading) {
-      return Center(
-        child: CircularProgressIndicator(color: p.primary),
+    if (_isLoading && _workspaces.isEmpty) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        children: const [NexusListSkeleton()],
       );
     }
 
-    if (_errorMessage != null) {
+    if (_errorMessage != null && _workspaces.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -372,6 +384,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        if (_errorMessage != null)
+          SliverToBoxAdapter(child: NexusErrorCard(
+            title: 'Could not refresh workspaces', message: _errorMessage!,
+            onRetry: _loadWorkspaces,
+          )),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
@@ -474,13 +491,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               itemCount: workspaces.length,
               itemBuilder: (context, index) {
                 final workspace = workspaces[index];
-                return RiseIn(
-                  key: ValueKey('ws-${workspace.id}-$_selectedFilter'),
-                  delay: Duration(milliseconds: 150 + (index.clamp(0, 6)) * 60),
-                  child: DetailedWorkspaceCard(
-                    workspace: workspace,
-                    onTap: () => _openOverview(workspace),
-                  ),
+                return DetailedWorkspaceCard(
+                  key: ValueKey(workspace.id),
+                  workspace: workspace,
+                  onTap: () => _openOverview(workspace),
                 );
               },
             ),

@@ -40,6 +40,8 @@ class DetailedWorkspaceCard extends StatelessWidget {
         enabled: onTap != null,
         pressedScale: .97,
         child: GlassSurface(
+          backdropEnabled: false,
+          shadow: false,
           radius: 24,
           padding: EdgeInsets.zero,
           interactive: true,

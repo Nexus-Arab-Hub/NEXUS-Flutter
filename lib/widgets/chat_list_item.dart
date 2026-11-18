@@ -32,11 +32,11 @@ class ChatListItem extends StatelessWidget {
       child: PressScale(
         pressedScale: .97,
         child: GlassSurface(
+          backdropEnabled: false,
+          shadow: false,
           radius: 22,
           padding: EdgeInsets.zero,
           interactive: true,
-          // Rows share one blur pass (see the BackdropGroup in ChatScreen).
-          groupedBackdrop: true,
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
@@ -191,6 +191,8 @@ class _ChatAvatar extends StatelessWidget {
           photo!,
           width: size,
           height: size,
+          cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         );
@@ -201,6 +203,8 @@ class _ChatAvatar extends StatelessWidget {
           url,
           width: size,
           height: size,
+          cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         );
