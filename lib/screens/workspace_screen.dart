@@ -486,7 +486,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 110),
             sliver: SliverList.builder(
               itemCount: workspaces.length,
               itemBuilder: (context, index) {
