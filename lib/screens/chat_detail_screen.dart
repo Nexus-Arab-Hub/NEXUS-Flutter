@@ -90,11 +90,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// Lowest seq_id loaded; null until the first page is known.
   int? _windowFloorSeq;
 
-  /// Lowest seq_id of the first page shown. Messages at or above it sit in
-  /// the list's center sliver; older pages go in the sliver above it, which
-  /// grows upward, so loading them never moves what is on screen.
-  int? _anchorSeq;
-
   /// Whether SQLite holds sequenced messages below [_windowFloorSeq].
   bool _hasOlder = false;
   bool _loadingOlder = false;
@@ -108,8 +103,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// Dates of synced messages below the loaded window, so the chat streak is
   /// still computed from the whole history.
   List<DateTime> _unloadedHistoryDates = const [];
-
-  final Key _newestPageKey = const ValueKey('chat-newest-page');
 
   String _currentUserId = '';
   final String _currentUsername = '';
@@ -394,7 +387,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         initialCached = page.messages;
         if (_windowFloorSeq == null && page.floorSeqId != null) {
           _windowFloorSeq = page.floorSeqId;
-          _anchorSeq = page.floorSeqId;
           _hasOlder = page.hasOlder;
         }
       }
@@ -428,7 +420,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         // about to be): see _requestInlineImage.
         _preloadVoiceAttachments(hydratedCached, allowDownload: false);
         _rescheduleRetryTimer();
-        _scrollToBottomUnlessSearching();
       }
 
       // My own name and photo, after the messages are already showing.
@@ -474,7 +465,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           _windowFloorSeq = floor;
           _hasOlder = window.hasOlder;
         }
-        _anchorSeq ??= floor;
         _unloadedHistoryDates = window.unloadedDates;
         _syncedOnce = true;
         _initialSyncRunning = false;
@@ -526,11 +516,42 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     // Every list update funnels through here, so hidden ("Delete for me")
     // messages are dropped for live frames and sync results alike.
     final visible =
-        ChatService.excludeLocallyDeleted(messages, _locallyDeletedSeqIds);
+        ChatService.excludeLocallyDeleted(messages, _locallyDeletedSeqIds,
+    );
     final sorted = List<ChatMessage>.from(visible)..sort(_compareMessages);
     final prepared = _withResolvedReplyPreviews(sorted);
+    _preserveReadingPosition(prepared);
     _syncMessageKeys(prepared);
     return prepared;
+  }
+
+  void _preserveReadingPosition(List<ChatMessage> next) {
+    if (_isNearBottom || _messages.isEmpty || next.isEmpty ||
+        next.last.localId == _messages.last.localId) return;
+    final viewport = _listAreaKey.currentContext?.findRenderObject();
+    if (viewport is! RenderBox || !viewport.hasSize) return;
+    final top = viewport.localToGlobal(Offset.zero).dy;
+    final bottom = top + viewport.size.height;
+    for (final message in _messages.reversed) {
+      final key = _messageKeys[message.localId];
+      final box = key?.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      final y = box.localToGlobal(Offset.zero).dy;
+      if (y >= bottom || y + box.size.height <= top) continue;
+      final oldPixels = _scrollController.position.pixels;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) return;
+        final current = key?.currentContext?.findRenderObject();
+        if (current is! RenderBox || !current.attached) return;
+        final position = _scrollController.position;
+        // Do not undo a user gesture that happened while the frame was pending.
+        if ((position.pixels - oldPixels).abs() > 1) return;
+        final delta = y - current.localToGlobal(Offset.zero).dy;
+        if (delta.abs() > .5) _scrollController.jumpTo(
+          (position.pixels + delta).clamp(position.minScrollExtent, position.maxScrollExtent));
+      });
+      break;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -613,15 +634,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           m,
       ...rest,
     ];
-  }
-
-  /// Index in [_messages] of the first message of the center sliver.
-  int get _centerIndex {
-    final anchor = _anchorSeq;
-    if (anchor == null) return 0;
-    final index =
-        _messages.indexWhere((m) => m.seqId == null || m.seqId! >= anchor);
-    return index == -1 ? _messages.length : index;
   }
 
   /// Loads the next older page (all remaining history down to [fromSeqId]
@@ -2138,6 +2150,7 @@ final assetId = attachment.assetId.trim();
   final Map<String, String> _deferredInlineImages = {};
 
   void _scrollToBottom() {
+    if (_scrollController.hasClients && _scrollController.position.pixels == 0) return;
     _autoScrolls++;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) {
@@ -2147,7 +2160,7 @@ final assetId = attachment.assetId.trim();
 
       _scrollController
           .animateTo(
-            _scrollController.position.maxScrollExtent,
+            0,
             duration: const Duration(milliseconds: 280),
             curve: Curves.easeOutCubic,
           )
@@ -2261,13 +2274,14 @@ final assetId = attachment.assetId.trim();
       // The match may be far off-screen and not built yet.
       unawaited(revealListItem(
         controller: _scrollController,
-        index: index,
+        index: _messages.length - 1 - index,
         itemCount: _messages.length,
         contextOf: (i) => i < _messages.length
-            ? _messageKeys[_messages[i].localId]?.currentContext
+            ? _messageKeys[_messages[_messages.length - 1 - i].localId]?.currentContext
             : null,
         isCurrent: () => mounted && request == _searchRevealSeq,
-      ));
+      ),
+      );
     });
   }
 
@@ -2337,19 +2351,19 @@ final assetId = attachment.assetId.trim();
     if (_ensureMessageVisibleByKey(localId)) return;
     if (!_scrollController.hasClients) return;
 
-    // The list starts above offset 0 once older pages are loaded, so the
-    // offset is found from the rows actually built, not estimated from 0.
+    // Translate chronological indexes to the reversed visual order.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(revealListItem(
         controller: _scrollController,
-        index: index,
+        index: _messages.length - 1 - index,
         itemCount: _messages.length,
         contextOf: (i) => i < _messages.length
-            ? _messageKeys[_messages[i].localId]?.currentContext
+            ? _messageKeys[_messages[_messages.length - 1 - i].localId]?.currentContext
             : null,
         alignment: 0.28,
-      ));
+      ),
+      );
     });
   }
 
@@ -3300,13 +3314,13 @@ final assetId = attachment.assetId.trim();
   bool get _isNearBottom {
     if (!_scrollController.hasClients) return true;
     final position = _scrollController.position;
-    return position.maxScrollExtent - position.pixels < 160;
+    return position.pixels - position.minScrollExtent < 160;
   }
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
-    final distance = position.maxScrollExtent - position.pixels;
+    final distance = position.pixels - position.minScrollExtent;
     final nearBottom = distance < 160;
     final showJump = distance > 320;
 
@@ -3314,7 +3328,7 @@ final assetId = attachment.assetId.trim();
     // user reaches it.
     if (_hasOlder &&
         _olderInFlight == null &&
-        position.pixels - position.minScrollExtent <
+        position.maxScrollExtent - position.pixels <
             position.viewportDimension) {
       unawaited(_loadOlderPage());
     }
@@ -4068,13 +4082,17 @@ final assetId = attachment.assetId.trim();
                   ),
                 );
 
-                if (!showLeadingDay && !showTrailingDay) return bubble;
+                if (!showLeadingDay && !showTrailingDay) return KeyedSubtree(
+                  key: ValueKey(message.localId),
+                  child: bubble,
+                );
                 Widget pill(DateTime day) => Padding(
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       child: Center(child: _dayPill(p, _dayLabel(day))),
                     );
                 return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                key: ValueKey(message.localId),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (showLeadingDay) pill(message.createdAt),
                     bubble,
@@ -4083,56 +4101,35 @@ final assetId = attachment.assetId.trim();
                 );
             }
 
-            // Two slivers around a fixed center: the first page shown (and
-            // everything newer) below it, older pages above it. The upper
-            // sliver grows upward, so loading older history never moves the
-            // messages on screen; offsets above the center are negative.
-            final center = _centerIndex;
-            final olderCount = center;
-            final newerCount = _messages.length - center;
-            final showTop = olderCount > 0 || _loadingOlder;
             return CustomScrollView(
               controller: _scrollController,
-              center: _newestPageKey,
+              reverse: true,
               slivers: [
-                if (showTop)
-                  SliverToBoxAdapter(
-                    child: SizedBox(
-                      height: _loadingOlder ? 44 : 12,
-                      child: _loadingOlder
-                          ? const Center(
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            )
-                          : null,
-                    ),
-                  ),
-                if (olderCount > 0)
-                  SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        // Child 0 sits right above the center, so the
-                        // newest older message comes first.
-                        (context, i) => messageAt(context, center - 1 - i),
-                        childCount: olderCount,
-                      ),
-                    ),
-                  ),
                 SliverPadding(
-                  key: _newestPageKey,
-                  // Constant, so nothing below shifts when the first
-                  // older page (or its spinner) appears above.
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
-                      (context, i) => messageAt(context, center + i),
-                      childCount: newerCount,
+                      (context, i) => messageAt(context, _messages.length - 1 - i),
+                      childCount: _messages.length,
+                      findChildIndexCallback: (key) {
+                        final index = _messages.indexWhere(
+                          (m) => ValueKey(m.localId) == key,
+                        );
+                        return index < 0 ? null : _messages.length - 1 - index;
+                      },
+                    ),
+                  ),
+                ),
+                if (_loadingOlder)
+                  const SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 44,
+                      child: Center(
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2.5),
+                        ),
                     ),
                   ),
                 ),

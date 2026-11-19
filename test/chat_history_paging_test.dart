@@ -239,44 +239,62 @@ void main() {
     bool shows(String text) =>
         textOf(text, skipOffstage: false).evaluate().isNotEmpty;
 
-    await settle(() => shows('not sent yet'));
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    final openedWithNewest = shows('not sent yet');
     final scrollable = find.descendant(
       of: find.byType(CustomScrollView),
       matching: find.byType(Scrollable),
     );
+    final sliverList = find.descendant(
+      of: scrollable,
+      matching: find.byType(SliverList),
+    );
+    int? loadedRows() =>
+        tester.widget<SliverList>(sliverList).delegate.estimatedChildCount;
+
+    await settle(() => shows('not sent yet'));
     final state = tester.state<ScrollableState>(scrollable);
     final position = state.position;
-    final olderLoadedAtOpen = position.minScrollExtent < 0;
+    final firstPopulatedOffset = position.pixels;
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final openedWithNewest = shows('not sent yet');
+    final rowsAtOpen = loadedRows();
+
+    tester.view.viewInsets = FakeViewPadding(
+      bottom: 200.0 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    final offsetWithKeyboard = position.pixels;
+    final newestWithKeyboard = shows('not sent yet');
+    tester.view.resetViewInsets();
+    await tester.pump();
 
     // Scroll to the top of the first page: the next page loads above it.
     // A message that is on screen must stay where it is when it arrives.
     var probe = '';
     double? probeTop;
     for (var step = 0; step < 5; step++) {
-      position.jumpTo(position.minScrollExtent);
+      position.jumpTo(position.maxScrollExtent);
       await tester.pump();
       if (probe.isEmpty) {
+        final viewport = tester.getRect(scrollable);
         for (var s = 151; s <= 200; s++) {
           final f = textOf('message number $s');
-          if (f.evaluate().isNotEmpty) {
+          if (f.evaluate().isNotEmpty && viewport.contains(tester.getCenter(f))) {
             probe = 'message number $s';
             probeTop = tester.getTopLeft(f).dy;
             break;
           }
         }
       }
-      await settle(() => shows('message number 150'));
-      if (shows('message number 150')) break;
+      await settle(() => loadedRows() != rowsAtOpen);
+      if (loadedRows() != rowsAtOpen) break;
     }
     final probeTopAfter = probe.isEmpty || textOf(probe).evaluate().isEmpty
         ? null
         : tester.getTopLeft(textOf(probe)).dy;
-    final loadedOlder = shows('message number 150') ||
-        position.minScrollExtent < 0;
+    final loadedOlder = (loadedRows() ?? 0) > (rowsAtOpen ?? 0);
 
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() async {
@@ -287,7 +305,11 @@ void main() {
     FlutterError.onError = originalOnError;
 
     expect(openedWithNewest, isTrue, reason: 'newest messages on screen');
-    expect(olderLoadedAtOpen, isFalse,
+    expect(firstPopulatedOffset, 0, reason: 'first populated frame is newest');
+    expect(offsetWithKeyboard, 0,
+        reason: 'opening the keyboard keeps the anchor');
+    expect(newestWithKeyboard, isTrue);
+    expect(rowsAtOpen, 51,
         reason: 'only the newest page is loaded at open');
     expect(loadedOlder, isTrue, reason: 'scrolling up loads older history');
     expect(probe, isNotEmpty);
