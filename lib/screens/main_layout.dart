@@ -22,6 +22,9 @@ class MainLayout extends StatefulWidget {
 
 class _MainLayoutState extends State<MainLayout> {
   int _currentIndex = 0;
+  int? _tapTarget;
+  double _tapFrom = 0;
+  int _transitionSerial = 0;
   late final PageController _pageController;
 
   /// The application-scoped service/socket: the bottom-nav dot used to
@@ -48,8 +51,9 @@ class _MainLayoutState extends State<MainLayout> {
   void initState() {
     super.initState();
     _pageController = PageController(initialPage: _currentIndex);
-    _sessionExpiredSubscription =
-        AuthSession.instance.onSessionExpired.listen((_) {
+    _sessionExpiredSubscription = AuthSession.instance.onSessionExpired.listen((
+      _,
+    ) {
       unawaited(_onSessionExpired());
     });
     unawaited(_bootstrapChatUnreadIndicator());
@@ -66,8 +70,7 @@ class _MainLayoutState extends State<MainLayout> {
   void dispose() {
     final listener = _unreadDotListener;
     if (listener != null) {
-      _chatIndicatorService.unreadIndicatorListenable
-          .removeListener(listener);
+      _chatIndicatorService.unreadIndicatorListenable.removeListener(listener);
     }
     _chatIndicatorSubscription?.cancel();
     _sessionExpiredSubscription?.cancel();
@@ -150,8 +153,7 @@ class _MainLayoutState extends State<MainLayout> {
       // without a listener for the rest of the session.
       await _chatIndicatorSubscription?.cancel();
 
-      _chatIndicatorSubscription =
-          _chatIndicatorService.frames.listen((frame) {
+      _chatIndicatorSubscription = _chatIndicatorService.frames.listen((frame) {
         // PUSH_MESSAGE is fully covered by the service-driven notifier —
         // no repaint needed. MESSAGE_READ / MESSAGE_DELETED can clear the
         // dot: recompute it from SQLite (offline-proof, no REST storm per
@@ -178,64 +180,81 @@ class _MainLayoutState extends State<MainLayout> {
     }
   }
 
-  void _onTabTapped(int index) {
-    final alreadyShown = index == _currentIndex;
-    if (_pageController.hasClients) {
-      if (MediaQuery.disableAnimationsOf(context)) {
-        _pageController.jumpToPage(index);
-      } else {
-        unawaited(_pageController.animateToPage(index,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic));
-      }
-    }
-
-    // Changing tab fires onPageChanged, which refreshes the dot itself;
-    // only a tap on the tab already shown needs to do it here (it used to
-    // run twice on every switch to Chats).
-    if (index == 2 && alreadyShown) {
-      // SQLite only: the dot is kept current by live frames; a full server
-      // refresh on every tap only repeated the same request.
-      unawaited(_chatIndicatorService.refreshUnreadIndicator());
-    }
+  void _activateTab(int index) {
+    if (_currentIndex == index) return;
+    setState(() => _currentIndex = index);
+    if (index == 0) _homeShown.value++;
+    if (index == 2) unawaited(_chatIndicatorService.refreshUnreadIndicator());
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Future<void> _onTabTapped(int index) async {
+    if (!_pageController.hasClients) return;
+    final serial = ++_transitionSerial;
+    _tapFrom = _pageController.page ?? _currentIndex.toDouble();
+    setState(() => _tapTarget = index);
+    if (index == 2 && index == _currentIndex) {
+      unawaited(_chatIndicatorService.refreshUnreadIndicator());
+    }
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pageController.jumpToPage(index);
+    } else {
+      await _pageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    if (!mounted || serial != _transitionSerial) return;
+    setState(() => _tapTarget = null);
+    _activateTab((_pageController.page ?? index.toDouble()).round());
+  }
+
   @override
   Widget build(BuildContext context) {
     return NexusThemeScope(
       builder: (context, palette) => Scaffold(
         backgroundColor: palette.ground,
-        body: PageView(
-          controller: _pageController,
-          physics: const PageScrollPhysics(),
-          onPageChanged: (index) {
-            setState(() => _currentIndex = index);
-
-            // Home is kept alive: tell it it is visible again (it re-fetches
-            // only when its data is stale).
-            if (index == 0) _homeShown.value++;
-
-            if (index == 2) {
-              unawaited(_chatIndicatorService.refreshUnreadIndicator());
+        body: NotificationListener<ScrollStartNotification>(
+          onNotification: (notification) {
+            if (notification.depth == 0 &&
+                notification.dragDetails != null &&
+                _tapTarget != null) {
+              _transitionSerial++;
+              setState(() => _tapTarget = null);
+              _activateTab((_pageController.page ?? 0).round());
             }
+            return false;
           },
-          // Tabs stay alive when hidden (state and scroll position kept),
-          // but their animations, backdrop and tickers pause: they used to
-          // keep running offscreen and requesting frames behind the
-          // visible tab. Nothing visible changes.
-          children: [
-            for (var i = 0; i < _screens.length; i++)
-              TickerMode(enabled: i == _currentIndex, child: _screens[i]),
-          ],
+          child: PageView(
+            controller: _pageController,
+            physics: const PageScrollPhysics(),
+            onPageChanged: (index) {
+              if (_tapTarget == null) _activateTab(index);
+            },
+            // Tabs stay alive when hidden (state and scroll position kept),
+            // but their animations, backdrop and tickers pause: they used to
+            // keep running offscreen and requesting frames behind the
+            // visible tab. Nothing visible changes.
+            children: [
+              for (var i = 0; i < _screens.length; i++)
+                TickerMode(enabled: i == _currentIndex, child: _screens[i]),
+            ],
+          ),
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
-            child: _GlassNavBar(
-              currentIndex: _currentIndex,
-              onTap: _onTabTapped,
+            child: AnimatedBuilder(
+              animation: _pageController,
+              builder: (context, _) => ChatTabBar(
+                page: _pageController.hasClients
+                    ? (_pageController.page ?? 0)
+                    : 0,
+                selectedIndex: _tapTarget ?? _currentIndex,
+                tapTarget: _tapTarget,
+                tapFrom: _tapFrom,
+                onTap: _onTabTapped,
+              ),
             ),
           ),
         ),
@@ -247,28 +266,45 @@ class _MainLayoutState extends State<MainLayout> {
 /// Floating liquid-glass pill bar (design `.nav`): 70 px glass pill, the
 /// active tab is a maroon capsule with icon + label, the others are round
 /// icon buttons. A soft shine crosses the bar every few seconds.
-class _GlassNavBar extends StatelessWidget {
-  final int currentIndex;
+class ChatTabBar extends StatelessWidget {
+  final double page;
+  final int selectedIndex;
+  final int? tapTarget;
+  final double tapFrom;
   final ValueChanged<int> onTap;
-
-  const _GlassNavBar({required this.currentIndex, required this.onTap});
+  const ChatTabBar({
+    super.key,
+    required this.page,
+    required this.selectedIndex,
+    required this.onTap,
+    this.tapTarget,
+    this.tapFrom = 0,
+  });
 
   static const _items = [
     (label: 'Home', icon: Icons.home_outlined, active: Icons.home_rounded),
     (
       label: 'Workspaces',
       icon: Icons.layers_outlined,
-      active: Icons.layers_rounded
+      active: Icons.layers_rounded,
     ),
     (
       label: 'Chats',
       icon: Icons.chat_bubble_outline_rounded,
-      active: Icons.chat_bubble_rounded
+      active: Icons.chat_bubble_rounded,
     ),
   ];
 
-  static const Duration _move = Duration(milliseconds: 200);
-  static const Curve _curve = Cubic(.3, 1.3, .5, 1); // gentle spring
+  double _weight(int index) {
+    final target = tapTarget;
+    if (target == null) return (1 - (page - index).abs()).clamp(0.0, 1.0);
+    final distance = target - tapFrom;
+    final t = distance.abs() < .001
+        ? 1.0
+        : ((page - tapFrom) / distance).clamp(0.0, 1.0);
+    final sourceWeight = (1 - (tapFrom - index).abs()).clamp(0.0, 1.0);
+    return sourceWeight * (1 - t) + (index == target ? t : 0);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -281,16 +317,27 @@ class _GlassNavBar extends StatelessWidget {
           radius: 999,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           blurSigma: 22,
-          sheen: false,
+          sheen: true,
           sheenForce: true,
           sheenDelay: const Duration(milliseconds: 1500),
           child: SizedBox(
             height: 70,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                for (var i = 0; i < _items.length; i++) _tab(context, p, i),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // Equal base hit targets plus one shared expansion budget. Text keeps
+                // its natural width, including at large text scales, under a clip.
+                final expansion = (constraints.maxWidth - 150).clamp(
+                  0.0,
+                  170.0,
+                );
+                final base = (constraints.maxWidth - expansion) / 3;
+                return Row(
+                  children: [
+                    for (var i = 0; i < _items.length; i++)
+                      _tab(context, p, i, base, expansion),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -298,118 +345,108 @@ class _GlassNavBar extends StatelessWidget {
     );
   }
 
-  Widget _tab(BuildContext context, NexusPalette p, int i) {
-    final item = _items[i];
-    final selected = i == currentIndex;
-    final fg = selected ? Colors.white : p.ink3;
-
-    Widget content = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 220),
-          child: Icon(
-            selected ? item.active : item.icon,
-            key: ValueKey(selected),
-            size: 22,
-            color: fg,
-          ),
-        ),
-        AnimatedSize(
-          duration: _move,
-          curve: _curve,
-          child: selected
-              ? Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    softWrap: false,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-      ],
-    );
-
+  Widget _tab(
+    BuildContext context,
+    NexusPalette p,
+    int index,
+    double base,
+    double expansion,
+  ) {
+    final item = _items[index];
+    final weight = _weight(index);
+    final width = base + expansion * weight;
+    final foreground = Color.lerp(p.ink3, Colors.white, weight)!;
     return Semantics(
       button: true,
-      selected: selected,
+      selected: selectedIndex == index,
       label: item.label,
-      child: PressScale(
-        pressedScale: .97,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => onTap(i),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onTap(index),
+        child: SizedBox(
+          width: width,
+          height: 50,
           child: Stack(
-            clipBehavior: Clip.none,
             children: [
-              AnimatedContainer(
-                duration: _move,
-                curve: Curves.easeOutCubic,
-                height: 50,
-                constraints: const BoxConstraints(minWidth: 50),
-                padding: EdgeInsets.symmetric(horizontal: selected ? 18 : 14),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(999),
-                  gradient: selected
-                      ? LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: p.isDark
-                              ? const [
-                                  Color(0xFFCF4561),
-                                  Color(0xFFB8304A),
-                                  Color(0xFF962239),
-                                ]
-                              : const [
-                                  Color(0xF2A3283D),
-                                  Color(0xF27A1426),
-                                  Color(0xF25C0F1D),
-                                ],
-                          stops: const [0, .6, 1],
-                        )
-                      : null,
-                  boxShadow: selected
-                      ? [
-                          BoxShadow(
-                            color: (p.isDark
-                                    ? const Color(0xFFB8304A)
-                                    : const Color(0xFF7A1426))
-                                .withValues(alpha: .3),
-                            blurRadius: 24,
-                            offset: const Offset(0, 10),
-                          ),
-                        ]
-                      : const [],
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    color: p.primary.withValues(alpha: weight),
+                  ),
                 ),
-                child: content,
               ),
-              if (i == 2)
+              Positioned.fill(
+                child: ClipRect(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 22,
+                          child: Stack(
+                            children: [
+                              Opacity(
+                                opacity: 1 - weight,
+                                child: Icon(
+                                  item.icon,
+                                  size: 22,
+                                  color: foreground,
+                                ),
+                              ),
+                              Opacity(
+                                opacity: weight,
+                                child: Icon(
+                                  item.active,
+                                  size: 22,
+                                  color: foreground,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Expanded(
+                          child: ClipRect(
+                            child: OverflowBox(
+                              alignment: AlignmentDirectional.centerStart,
+                              maxWidth: double.infinity,
+                              child: Opacity(
+                                opacity: weight,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: Text(
+                                    item.label,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: foreground,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (index == 2)
                 Positioned(
-                  top: 11,
-                  right: selected ? 10 : 13,
+                  top: 7,
+                  right: 8,
                   child: ValueListenableBuilder<bool>(
                     valueListenable: ChatUnreadIndicator.hasUnreadChats,
-                    builder: (context, hasUnread, _) => hasUnread
+                    builder: (_, unread, _) => unread
                         ? Container(
                             width: 9,
                             height: 9,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFE0466A),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFE0466A),
                               shape: BoxShape.circle,
-                              border: Border.all(
-                                color: p.isDark
-                                    ? const Color(0xFF1E121A)
-                                    : Colors.white,
-                                width: 2,
-                              ),
                             ),
                           )
                         : const SizedBox.shrink(),
