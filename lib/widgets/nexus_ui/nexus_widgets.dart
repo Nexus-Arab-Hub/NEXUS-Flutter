@@ -386,8 +386,7 @@ class NexusSwitch extends StatelessWidget {
       label: semanticLabel,
       child: GestureDetector(
         onTap: onChanged == null ? null : () => onChanged!(!value),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
+        child: Container(
           width: 52,
           height: 32,
           padding: const EdgeInsets.all(3),
@@ -1023,8 +1022,7 @@ class _NexusTextAreaState extends State<NexusTextArea> {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     final focused = _focus.hasFocus;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 240),
+    return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: focused ? p.inputFocusFill : p.inputFill,

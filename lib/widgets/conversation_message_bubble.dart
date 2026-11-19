@@ -159,9 +159,8 @@ class ConversationMessageBubble extends StatelessWidget {
                     behavior: HitTestBehavior.opaque,
                     onDoubleTap: message.isDeleted ? null : onDoubleTap,
                     onLongPress: () => _showMessageActions(context),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      padding: _isSticker
+                    child: Container(
+                        padding: _isSticker
                           ? EdgeInsets.zero
                           : EdgeInsets.symmetric(
                               horizontal: _isDeletedMessage ? 12 : 14,
@@ -226,7 +225,7 @@ class ConversationMessageBubble extends StatelessWidget {
         inlineImageBytes!.isNotEmpty;
   }
 
-  /// Glass bubble for others, maroon glass for mine (design `.b-them` /
+  /// Tinted bubble for others, maroon for mine (design `.b-them` /
   /// `.b-me`), a soft pill for deleted messages.
   BoxDecoration _bubbleDecoration(NexusPalette p) {
     final highlightBorder = isHighlighted
@@ -282,8 +281,7 @@ class ConversationMessageBubble extends StatelessWidget {
     return BoxDecoration(
       borderRadius: _bubbleRadius,
       color: p.isDark
-          ? Colors.white.withValues(alpha: .08)
-          : Colors.white.withValues(alpha: .72),
+          ? const Color(0xFF30242C) : const Color(0xFFFAF7F8),
       border: highlightBorder ??
           Border.all(
             color: p.isDark

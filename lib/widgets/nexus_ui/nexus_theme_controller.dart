@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Light / dark choice for the redesigned screens, remembered on device.
 ///
 /// `value == true` means dark mode. Screens listen to it through
-/// [NexusBackdrop] so a switch animates every colour at once.
+/// [NexusBackdrop] so a switch updates every colour at once.
 class NexusThemeController extends ValueNotifier<bool> {
   NexusThemeController._() : super(false) {
     _restore();

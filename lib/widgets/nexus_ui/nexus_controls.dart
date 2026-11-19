@@ -396,9 +396,7 @@ class _NexusTextFieldState extends State<NexusTextField> {
           borderRadius: BorderRadius.circular(18),
           child: BackdropFilter(
             filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
+            child: Container(
               height: 54,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               decoration: BoxDecoration(
@@ -420,12 +418,7 @@ class _NexusTextFieldState extends State<NexusTextField> {
               ),
               child: Row(
                 children: [
-                  TweenAnimationBuilder<Color?>(
-                    tween: ColorTween(end: iconColor),
-                    duration: const Duration(milliseconds: 240),
-                    builder: (context, c, _) =>
-                        Icon(widget.icon, size: 20, color: c),
-                  ),
+                  Icon(widget.icon, size: 20, color: iconColor),
                   const SizedBox(width: 10),
                   Expanded(
                     child: TextField(
