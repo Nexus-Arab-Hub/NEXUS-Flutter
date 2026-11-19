@@ -54,7 +54,7 @@ class NoStore implements AvatarCacheStore {
 
 const total = 200;
 
-Future<Database> openSeededDb() async {
+Future<Database> openSeededDb({int replySeq = 190}) async {
   final db = await databaseFactoryFfi.openDatabase(
     inMemoryDatabasePath,
     options: OpenDatabaseOptions(
@@ -80,8 +80,8 @@ Future<Database> openSeededDb() async {
       'sender_id': seq.isEven ? 'me' : 'sara',
       'seq_id': seq,
       'text': 'message number $seq',
-      // m190 replies to m3, far outside the newest page.
-      if (seq == 190) 'reply_to_seq_id': 3,
+      // The seeded reply points far outside the newest page.
+      if (seq == replySeq) 'reply_to_seq_id': 3,
       'status': 'DELIVERED',
       'created_at': at.toIso8601String(),
       'updated_at': at.toIso8601String(),
@@ -275,7 +275,8 @@ void main() {
     var probe = '';
     double? probeTop;
     for (var step = 0; step < 5; step++) {
-      position.jumpTo(position.maxScrollExtent);
+      // Enter the prefetch zone without jumping to the lazily estimated edge.
+      position.jumpTo(position.maxScrollExtent - position.viewportDimension / 2);
       await tester.pump();
       if (probe.isEmpty) {
         final viewport = tester.getRect(scrollable);
@@ -338,7 +339,7 @@ void main() {
     late Database db;
     late ChatService service;
     await tester.runAsync(() async {
-      db = await openSeededDb();
+      db = await openSeededDb(replySeq: 199);
       service = offlineService(
         MockClient((_) => Completer<http.Response>().future),
       );
@@ -371,8 +372,8 @@ void main() {
       }
     }
 
-    // The quote of m190 shows the text of m3, though m3 is not loaded.
-    await settle(() => textOf('message number 190').evaluate().isNotEmpty);
+    // The quote of m199 shows the text of m3, though m3 is not loaded.
+    await settle(() => textOf('message number 199').evaluate().isNotEmpty);
     final quote = textOf('message number 3');
     await settle(() => quote.evaluate().isNotEmpty);
     final quoteShown = quote.evaluate().isNotEmpty;
@@ -393,11 +394,11 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 100));
     }
-    // The quote in m190 plus the original m3 itself.
+    // The quote in m199 plus the original m3 itself.
     final builtWithText3 =
         textOf('message number 3', skipOffstage: false).evaluate().length;
     final quoteStillBuilt =
-        textOf('message number 190', skipOffstage: false).evaluate().isNotEmpty;
+        textOf('message number 199', skipOffstage: false).evaluate().isNotEmpty;
     final m4LoadedAfter =
         textOf('message number 4', skipOffstage: false).evaluate().isNotEmpty;
 
