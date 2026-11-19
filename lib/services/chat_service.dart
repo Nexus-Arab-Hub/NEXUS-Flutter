@@ -30,6 +30,7 @@ import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'user_search_ranking.dart';
 import 'chat_connection_manager.dart';
+import 'chat_media_memory.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
 import 'user_avatar_cache.dart';
@@ -104,6 +105,7 @@ class ChatService {
   /// unhandled exceptions, closes streams and clients, and clears all
   /// in-memory caching/state so nothing survives into the next session.
   static Future<void> resetShared() async {
+    ChatMediaMemory.clear();
     final instance = _sharedInstance;
     _sharedInstance = null;
     if (instance == null) return;
@@ -520,6 +522,7 @@ class ChatService {
   static String? _cachedUserId;
 
   static void clearAllCachedIdentities() {
+    ChatMediaMemory.clear();
     _cachedUserId = null;
     _deliveredCursorByMember.clear();
     _readCursorByMember.clear();
@@ -1048,7 +1051,8 @@ class ChatService {
     }
 
     final hydratedAttachment = attachment.copyWith(
-      fileName: fileName,
+      pixelWidth: cached?.pixelWidth,
+      pixelHeight: cached?.pixelHeight,      fileName: fileName,
       mimeType: mimeType,
       sizeBytes: sizeBytes,
       uploadState: attachment.uploadState == ChatUploadState.uploading

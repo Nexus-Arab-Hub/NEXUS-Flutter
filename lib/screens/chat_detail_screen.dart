@@ -18,6 +18,7 @@ import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/chat_media_memory.dart';
 import '../services/sticker_store.dart';
 import '../services/notification_service.dart';
 import '../services/user_avatar_cache.dart';
@@ -45,8 +46,7 @@ class ChatDetailScreen extends StatefulWidget {
   const ChatDetailScreen({
     super.key,
     required this.chat,
-    this.service,
-  });
+    this.service});
 
   @override
   State<ChatDetailScreen> createState() => _ChatDetailScreenState();
@@ -205,7 +205,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     PrivacySettingsStore.notifier.addListener(_onPrivacyChanged);
 
     _avatarChangeSubscription =
-        UserAvatarCache.instance.changes.listen(_onAvatarChanged);
+        UserAvatarCache.instance.changes.listen(_onAvatarChanged,
+    );
 
     _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((_) {
       _voicePositionNotifier.value = Duration.zero;
@@ -322,7 +323,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       );
       await _audioPlayer.setReleaseMode(ReleaseMode.stop);
       await _audioPlayer.setVolume(1.0);
-      debugPrint('CHAT_DIAG: audio playback configured with AudioContextAndroid (media/speaker)');
+      debugPrint('CHAT_DIAG: audio playback configured with AudioContextAndroid (media/speaker)',
+      );
     } catch (e) {
       debugPrint('CHAT_DIAG: audio playback configuration failed: $e');
     }
@@ -370,7 +372,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
       try {
         _locallyDeletedSeqIds =
-            await _service.getLocallyDeletedSeqIds(widget.chat.id);
+            await _service.getLocallyDeletedSeqIds(widget.chat.id,
+        );
       } catch (e) {
         debugPrint('CHAT_DIAG: loading locally deleted ids failed: $e');
       }
@@ -569,7 +572,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     List<DateTime> unloadedDates,
   }) _windowOf(List<ChatMessage> full) {
     final visible =
-        ChatService.excludeLocallyDeleted(full, _locallyDeletedSeqIds);
+        ChatService.excludeLocallyDeleted(full, _locallyDeletedSeqIds,
+    );
     final sorted = List<ChatMessage>.from(visible)..sort(_compareMessages);
     final resolved = _withResolvedReplyPreviews(sorted);
 
@@ -782,8 +786,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       }
 
       return message.copyWith(
-        replyTo: ChatReplyPreview.fromMessage(original),
-      );
+        replyTo: ChatReplyPreview.fromMessage(original));
     }).toList();
   }
 
@@ -839,7 +842,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     if (!mounted) return;
     final shownAsSender = _senderPhotos.containsKey(userId);
     final isHeaderPeer = _chat.type == ChatType.direct &&
-        _chat.members.any((m) => m.userId == userId && userId != _currentUserId);
+        _chat.members.any((m) => m.userId == userId && userId != _currentUserId,
+        );
     if (!shownAsSender && !isHeaderPeer) return;
 
     final photo = await _service.fetchUserAvatarBytes(userId);
@@ -909,7 +913,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       if (!mounted || bytes == null || bytes.isEmpty) return;
 
       setState(() => _senderPhotos[userId] = bytes);
-    }));
+    }),
+    );
   }
 
   Future<List<ChatMessage>> _hydrateMessageAttachments(
@@ -936,8 +941,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       messages,
       (ChatMessage message) => _hydrateMessageAttachment(
         message,
-        resolveMissingMetadata: true,
-      ),
+        resolveMissingMetadata: true),
     );
   }
 
@@ -1067,6 +1071,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       fileName: cachedFileName.isNotEmpty ? cachedFileName : attachment.fileName,
       mimeType: cachedMime.isNotEmpty ? cachedMime : attachment.mimeType,
       sizeBytes: cachedSize > 0 ? cachedSize : attachment.sizeBytes,
+      pixelWidth: cached.pixelWidth,
+      pixelHeight: cached.pixelHeight,
     );
   }
 
@@ -1094,6 +1100,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       await _service.assetCacheDao.upsertAssetMetadata(
         AssetCacheRow(
           assetId: assetId,
+          pixelWidth: attachment.pixelWidth,
+          pixelHeight: attachment.pixelHeight,
           fileName:
               attachment.fileName.trim().isEmpty ? null : attachment.fileName,
           mimeType:
@@ -1135,10 +1143,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         final cached = await _service.assetCacheDao.getAssetCache(assetId);
         final localPath = cached?.localPath;
 
-        if (localPath != null && localPath.trim().isNotEmpty) {
+        if (cached?.downloadState != 'FAILED' && localPath != null && localPath.trim().isNotEmpty) {
           final file = File(localPath);
           if (await file.exists() && await file.length() > 0) {
             final bytes = await file.readAsBytes();
+            if (!mounted) return;
+            await _rememberImageDimensions(assetId, bytes);
             if (!mounted) return;
             setState(() => _keepInlineImage(assetId, bytes));
             continue;
@@ -1152,17 +1162,32 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
         final downloaded = await _downloadAttachmentFile(message);
         if (!mounted) return;
+        await _rememberImageDimensions(assetId, downloaded.bytes);
+        if (!mounted) return;
         setState(() => _keepInlineImage(assetId, downloaded.bytes));
       } catch (e) {
         debugPrint('CHAT_DIAG: inline image preload failed: $e');
-        _inlineImageFailedAt[assetId] = DateTime.now();
+        if (mounted) setState(() => _inlineImageFailedAt[assetId] = DateTime.now());
+        try { await _service.assetCacheDao.markFailed(assetId); } catch (_) {}
       } finally {
         _inlineImageLoading.remove(assetId);
       }
     }
   }
 
+  Future<void> _rememberImageDimensions(String assetId, Uint8List bytes) async {
+    final dimensions = await readImageDimensions(bytes);
+    if (dimensions == null) throw const FormatException('Invalid image data');
+    await _service.assetCacheDao.saveDimensions(
+      assetId,
+      dimensions.width,
+      dimensions.height,
+    );
+    // Current placeholders retain their frame; saved dimensions apply on reopen.
+  }
+
   void _keepInlineImage(String assetId, Uint8List bytes) {
+    ChatMediaMemory.put(_currentUserId, assetId, bytes);
     _inlineImageFailedAt.remove(assetId);
     _inlineImageBytes[assetId] = bytes;
     _inlineImageOrder
@@ -1179,6 +1204,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// shown so it is not the next one dropped from memory.
   void _requestInlineImage(ChatMessage message, String assetId) {
     if (assetId.isEmpty || assetId.startsWith('local_file:')) return;
+    final warm = ChatMediaMemory.get(_currentUserId, assetId);
+    if (warm != null) _keepInlineImage(assetId, warm);
     if (_inlineImageBytes.containsKey(assetId)) {
       if (_inlineImageOrder.remove(assetId)) _inlineImageOrder.add(assetId);
       return;
@@ -1401,7 +1428,8 @@ final assetId = attachment.assetId.trim();
 
         if (mounted) {
           final index =
-              _messages.indexWhere((item) => item.localId == message.localId);
+              _messages.indexWhere((item) => item.localId == message.localId,
+          );
 
           if (index != -1) {
             final current = _messages[index];
@@ -1488,11 +1516,7 @@ final assetId = attachment.assetId.trim();
       await assetDir.create(recursive: true);
     }
     final file = File(
-      '${assetDir.path}/${_safeStoredFileName(
-        assetId: assetId,
-        fileName: fileName,
-        mimeType: mimeType,
-      )}',
+      '${assetDir.path}/${_safeStoredFileName(assetId: assetId, fileName: fileName, mimeType: mimeType)}',
     );
     final int written;
     try {
@@ -1780,9 +1804,8 @@ final assetId = attachment.assetId.trim();
     }
 
     final hydratedList = await _hydrateMessageAttachments(
-      [rawIncoming],
-      resolveMissingMetadata: true,
-    );
+      [rawIncoming,
+    ], resolveMissingMetadata: true);
 
     if (!mounted || hydratedList.isEmpty) return;
 
@@ -1991,8 +2014,7 @@ final assetId = attachment.assetId.trim();
     try {
       await _service.deleteMessage(
         conversationId: _chat.id,
-        seqId: seqId,
-      );
+        seqId: seqId);
 
       _markMessageDeletedInMemory(seqId);
 
@@ -2046,7 +2068,8 @@ final assetId = attachment.assetId.trim();
     if (currentUserId.isEmpty) return;
 
     final statuses =
-        await _service.messagesDao.getOwnSeqStatusMap(_chat.id, currentUserId);
+        await _service.messagesDao.getOwnSeqStatusMap(_chat.id, currentUserId,
+    );
 
     if (!mounted || statuses.isEmpty) return;
 
@@ -2094,7 +2117,8 @@ final assetId = attachment.assetId.trim();
     // Hidden messages were still received: the read cursor must cover them,
     // or the sender would never see them as read.
     final maxSeq =
-        ChatService.highestReceivedSeqId(_messages, _locallyDeletedSeqIds);
+        ChatService.highestReceivedSeqId(_messages, _locallyDeletedSeqIds,
+    );
 
     if (maxSeq == 0) return;
 
@@ -2676,7 +2700,17 @@ final assetId = attachment.assetId.trim();
     );
     await _service.messagesDao.insertPendingMessage(pendingRow);
 
+    final imageDimensions = mime.startsWith('image/')
+        ? await readImageDimensions(
+            bytes != null
+                ? Uint8List.fromList(bytes)
+                : await persistentFile.readAsBytes(),
+          )
+        : null;
+    if (!mounted) return;
     final pendingAttachment = ChatAttachment(
+      pixelWidth: imageDimensions?.width,
+      pixelHeight: imageDimensions?.height,
       assetId: localMarker,
       fileName: fileName,
       mimeType: mime,
@@ -2736,6 +2770,8 @@ final assetId = attachment.assetId.trim();
             );
 
       final uploadedAttachment = uploaded.copyWith(
+        pixelWidth: imageDimensions?.width,
+        pixelHeight: imageDimensions?.height,
         fileName: fileName,
         mimeType: mime,
         sizeBytes: sizeBytes,
@@ -2771,8 +2807,7 @@ final assetId = attachment.assetId.trim();
       }
 
       if (bytes != null && _attachmentLooksImage(uploadedAttachment)) {
-        _inlineImageBytes[uploadedAttachment.assetId] =
-            Uint8List.fromList(bytes);
+        _keepInlineImage(uploadedAttachment.assetId, Uint8List.fromList(bytes));
       }
 
       // Update SAME SQLite row with server asset_id
@@ -2946,7 +2981,9 @@ final assetId = attachment.assetId.trim();
               !_inlineImageBytes.containsKey(assetId)) {
             final bytes = await localFile.readAsBytes();
             if (mounted) {
-              setState(() => _inlineImageBytes[assetId] = bytes);
+              await _rememberImageDimensions(assetId, bytes);
+              if (!mounted) return;
+              setState(() => _keepInlineImage(assetId, bytes));
             }
           }
 
@@ -2958,7 +2995,9 @@ final assetId = attachment.assetId.trim();
       final downloaded = await _downloadAttachmentFile(message);
 
       if (_attachmentLooksImage(attachment) && mounted) {
-        setState(() => _inlineImageBytes[assetId] = downloaded.bytes);
+        await _rememberImageDimensions(assetId, downloaded.bytes);
+        if (!mounted) return;
+        setState(() => _keepInlineImage(assetId, downloaded.bytes));
       }
 
       await OpenFilex.open(downloaded.localPath);
@@ -3218,14 +3257,16 @@ final assetId = attachment.assetId.trim();
                 );
                 if (mounted) {
                   final index = _messages
-                      .indexWhere((item) => item.localId == message.localId);
+                      .indexWhere((item) => item.localId == message.localId,
+                  );
                   if (index != -1) {
                     final current = _messages[index];
                     final currentAttachment = current.attachment;
                     if (currentAttachment != null) {
                       setState(() {
                         final updatedMessages =
-                            List<ChatMessage>.from(_messages);
+                            List<ChatMessage>.from(_messages,
+                        );
                         updatedMessages[index] = current.copyWith(
                           attachment: currentAttachment.copyWith(
                             duration: computed,
@@ -3451,17 +3492,18 @@ final assetId = attachment.assetId.trim();
       final mime = message.attachment?.mimeType.trim().isNotEmpty == true
           ? message.attachment!.mimeType.trim()
           : (message.kind == ChatMessageKind.voice
-              // Voice notes are recorded as AAC in an MP4 container and sent
-              // as audio/mp4; "audio/m4a" is not a type the server accepts.
-              ? 'audio/mp4'
-              // From the extension (e.g. .mp4 → video/mp4) rather than
-              // octet-stream, which the upload always refuses.
-              : WorkspaceService.mimeFor(fileName, null));
+                // Voice notes are recorded as AAC in an MP4 container and sent
+                // as audio/mp4; "audio/m4a" is not a type the server accepts.
+                ? 'audio/mp4'
+                // From the extension (e.g. .mp4 → video/mp4) rather than
+                // octet-stream, which the upload always refuses.
+                : WorkspaceService.mimeFor(fileName, null));
 
       setState(() {
         final updatedMessages = List<ChatMessage>.from(_messages);
-        final curIdx =
-            updatedMessages.indexWhere((m) => m.localId == message.localId);
+        final curIdx = updatedMessages.indexWhere(
+          (m) => m.localId == message.localId,
+        );
         if (curIdx != -1) {
           updatedMessages[curIdx] = message.copyWith(
             status: ChatMessageStatus.pending,
@@ -3477,8 +3519,10 @@ final assetId = attachment.assetId.trim();
         // Videos and large files are re-sent from their local copy without
         // loading it into memory, exactly like the first attempt.
         final fileSize = await file.length();
-        final fromFile =
-            ChatService.sendsFromFile(mimeType: mime, sizeBytes: fileSize);
+        final fromFile = ChatService.sendsFromFile(
+          mimeType: mime,
+          sizeBytes: fileSize,
+        );
         final bytes = fromFile ? null : await file.readAsBytes();
         final uploaded = bytes != null
             ? await _service.uploadConversationAsset(
@@ -3496,7 +3540,11 @@ final assetId = attachment.assetId.trim();
                 file: file,
               );
 
+        final imageDimensions = mime.startsWith('image/') && bytes != null
+            ? await readImageDimensions(bytes) : null;
         final uploadedAttachment = uploaded.copyWith(
+          pixelWidth: imageDimensions?.width ?? message.attachment?.pixelWidth,
+          pixelHeight: imageDimensions?.height ?? message.attachment?.pixelHeight,
           fileName: fileName,
           mimeType: mime,
           sizeBytes: bytes?.length ?? fileSize,
@@ -3537,8 +3585,9 @@ final assetId = attachment.assetId.trim();
         assetId = uploadedAttachment.assetId;
 
         if (mounted) {
-          final curIndex =
-              _messages.indexWhere((m) => m.localId == message.localId);
+          final curIndex = _messages.indexWhere(
+            (m) => m.localId == message.localId,
+          );
           if (curIndex != -1) {
             setState(() {
               final updated = List<ChatMessage>.from(_messages);
@@ -3558,8 +3607,9 @@ final assetId = attachment.assetId.trim();
 
         setState(() {
           final updatedMessages = List<ChatMessage>.from(_messages);
-          final curIdx =
-              updatedMessages.indexWhere((m) => m.localId == message.localId);
+          final curIdx = updatedMessages.indexWhere(
+            (m) => m.localId == message.localId,
+          );
           if (curIdx != -1) {
             updatedMessages[curIdx] = message.copyWith(
               status: ChatMessageStatus.failed,
@@ -3581,8 +3631,9 @@ final assetId = attachment.assetId.trim();
     final now = DateTime.now();
     setState(() {
       final updatedMessages = List<ChatMessage>.from(_messages);
-      final curIdx =
-          updatedMessages.indexWhere((m) => m.localId == message.localId);
+      final curIdx = updatedMessages.indexWhere(
+        (m) => m.localId == message.localId,
+      );
       if (curIdx != -1) {
         updatedMessages[curIdx] = message.copyWith(
           status: ChatMessageStatus.pending,
@@ -3606,8 +3657,9 @@ final assetId = attachment.assetId.trim();
         text: message.text?.trim().isNotEmpty == true
             ? message.text!
             : message.attachment?.fileName ?? '',
-        assetId:
-            assetId.isEmpty || assetId.startsWith('local_file:') ? null : assetId,
+        assetId: assetId.isEmpty || assetId.startsWith('local_file:')
+            ? null
+            : assetId,
         repliedToSeqId: message.replyTo?.seqId,
         durationMs: message.attachment?.duration?.inMilliseconds,
       );
@@ -3619,8 +3671,9 @@ final assetId = attachment.assetId.trim();
       if (e is ChatTransportException) {
         setState(() {
           final updatedMessages = List<ChatMessage>.from(_messages);
-          final curIdx =
-              updatedMessages.indexWhere((m) => m.localId == message.localId);
+          final curIdx = updatedMessages.indexWhere(
+            (m) => m.localId == message.localId,
+          );
           if (curIdx != -1) {
             updatedMessages[curIdx] = updatedMessages[curIdx].copyWith(
               status: ChatMessageStatus.pending,
@@ -3635,8 +3688,9 @@ final assetId = attachment.assetId.trim();
 
       setState(() {
         final updatedMessages = List<ChatMessage>.from(_messages);
-        final curIdx =
-            updatedMessages.indexWhere((m) => m.localId == message.localId);
+        final curIdx = updatedMessages.indexWhere(
+          (m) => m.localId == message.localId,
+        );
         if (curIdx != -1) {
           updatedMessages[curIdx] = updatedMessages[curIdx].copyWith(
             status: ChatMessageStatus.failed,
@@ -3681,7 +3735,9 @@ final assetId = attachment.assetId.trim();
     });
 
     for (final message in pendingOrFailed) {
-      unawaited(_service.messagesDao.updateMessageAttempt(message.localId, now));
+      unawaited(
+        _service.messagesDao.updateMessageAttempt(message.localId, now),
+      );
       final assetId = message.attachment?.assetId.trim() ?? '';
       if (message.kind != ChatMessageKind.text &&
           (assetId.isEmpty || assetId.startsWith('local_file:'))) {
@@ -3709,7 +3765,9 @@ final assetId = attachment.assetId.trim();
           repliedToSeqId: message.replyTo?.seqId,
         );
       } catch (e) {
-        debugPrint('[CHAT_DIAG] Retry failed for local_id=${message.localId}: $e');
+        debugPrint(
+          '[CHAT_DIAG] Retry failed for local_id=${message.localId}: $e',
+        );
         if (mounted) {
           setState(() {
             final updatedMessages = List<ChatMessage>.from(_messages);
@@ -3811,56 +3869,56 @@ final assetId = attachment.assetId.trim();
       resizeToAvoidBottomInset: true,
       body: NexusBackdrop(
         child: SafeArea(
-          child: Builder(builder: (context) {
-            return Column(
-              children: [
-                _buildHeader(context),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
-                  child: _isSearchActive
-                      ? ConversationSearchBar(
-                          key: const ValueKey('conversation-search'),
-                          controller: _searchController,
-                          focusNode: _searchFocusNode,
-                          onChanged: _onSearchChanged,
-                          onClose: _closeSearch,
-                          // Disabled at either end: no wrap-around.
-                          onPrevious: _search.canStepOlder(_messages)
-                              ? () => _moveSearchResult(-1)
-                              : null,
-                          onNext: _search.canStepNewer(_messages)
-                              ? () => _moveSearchResult(1)
-                              : null,
-                          matchCount: matches.length,
-                          currentMatchIndex: safeMatchIndex,
-                        )
-                      : const SizedBox(
-                          key: ValueKey('conversation-search-empty'),
-                          height: 0,
-                        ),
-                ),
-                Expanded(
-                  child: _buildMessagesArea(),
-                ),
-                ConversationComposer(
-                  controller: _messageController,
-                  focusNode: _messageFocusNode,
-                  replyingTo: _replyingTo,
-                  pendingOfflineCount: _pendingOfflineCount,
-                  isRecording: _isRecording,
-                  recordingDuration: _recordingDuration,
-                  onSendText: _sendTextMessage,
-                  onCancelReply: _cancelReply,
-                  onRetryAll: _retryAllPending,
-                  onAttachmentPressed: _pickAndSendAttachment,
-                  onStickerPressed: _openStickers,
-                  onStartVoiceRecording: _startRecording,
-                  onCancelVoiceRecording: _cancelVoiceRecording,
-                  onSendVoiceRecording: _sendVoiceRecording,
-                ),
-              ],
-            );
-          }),
+          child: Builder(
+            builder: (context) {
+              return Column(
+                children: [
+                  _buildHeader(context),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: _isSearchActive
+                        ? ConversationSearchBar(
+                            key: const ValueKey('conversation-search'),
+                            controller: _searchController,
+                            focusNode: _searchFocusNode,
+                            onChanged: _onSearchChanged,
+                            onClose: _closeSearch,
+                            // Disabled at either end: no wrap-around.
+                            onPrevious: _search.canStepOlder(_messages)
+                                ? () => _moveSearchResult(-1)
+                                : null,
+                            onNext: _search.canStepNewer(_messages)
+                                ? () => _moveSearchResult(1)
+                                : null,
+                            matchCount: matches.length,
+                            currentMatchIndex: safeMatchIndex,
+                          )
+                        : const SizedBox(
+                            key: ValueKey('conversation-search-empty'),
+                            height: 0,
+                          ),
+                  ),
+                  Expanded(child: _buildMessagesArea()),
+                  ConversationComposer(
+                    controller: _messageController,
+                    focusNode: _messageFocusNode,
+                    replyingTo: _replyingTo,
+                    pendingOfflineCount: _pendingOfflineCount,
+                    isRecording: _isRecording,
+                    recordingDuration: _recordingDuration,
+                    onSendText: _sendTextMessage,
+                    onCancelReply: _cancelReply,
+                    onRetryAll: _retryAllPending,
+                    onAttachmentPressed: _pickAndSendAttachment,
+                    onStickerPressed: _openStickers,
+                    onStartVoiceRecording: _startRecording,
+                    onCancelVoiceRecording: _cancelVoiceRecording,
+                    onSendVoiceRecording: _sendVoiceRecording,
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -3932,9 +3990,7 @@ final assetId = attachment.assetId.trim();
                 borderRadius: BorderRadius.circular(13),
                 onTap: onTap,
                 child: SizedBox.expand(
-                  child: Center(
-                    child: Icon(icon, size: 19, color: p.ink),
-                  ),
+                  child: Center(child: Icon(icon, size: 19, color: p.ink)),
                 ),
               ),
             ),
@@ -4022,6 +4078,7 @@ final assetId = attachment.assetId.trim();
 
                 final inlineImageBytes = assetId.isNotEmpty
                     ? _inlineImageBytes[assetId] ??
+                        ChatMediaMemory.get(_currentUserId, assetId) ??
                         _inlineImageBytes[message.localId]
                     : _inlineImageBytes[message.localId];
                 if (assetId.isNotEmpty &&
@@ -4088,6 +4145,7 @@ final assetId = attachment.assetId.trim();
                   showSenderHeader: !grouped,
                   groupedWithPrevious: grouped,
                   inlineImageBytes: inlineImageBytes,
+                  inlineImageFailed: _inlineImageFailedAt.containsKey(assetId),
                     themeColors: themeColors,
                     voiceSpeed: _voiceSpeed,
                     onVoiceSpeed:
@@ -4309,7 +4367,8 @@ final assetId = attachment.assetId.trim();
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: ChatThemeStore.themeFor(_chat.id)
+                              color: ChatThemeStore.themeFor(_chat.id,
+                              )
                                   .main
                                   .withValues(alpha: .35),
                               blurRadius: 30,
@@ -4522,8 +4581,7 @@ bool _attachmentLooksImage(ChatAttachment attachment) {
     'png',
     'gif',
     'webp',
-    'bmp',
-  }.contains(ext);
+    'bmp'}.contains(ext);
 }
 
 String _extensionOf(String fileName) {

@@ -62,6 +62,7 @@ class ConversationMessageBubble extends StatelessWidget {
   /// This is supplied by the screen after resolving the persisted asset_id
   /// through the documented conversation download flow/cache.
   final Uint8List? inlineImageBytes;
+  final bool inlineImageFailed;
 
   /// Chat theme gradient for MY bubbles (light → deep). Null = maroon.
   final List<Color>? themeColors;
@@ -100,6 +101,7 @@ class ConversationMessageBubble extends StatelessWidget {
     this.showSenderHeader = true,
     this.groupedWithPrevious = false,
     this.inlineImageBytes,
+    this.inlineImageFailed = false,
     this.themeColors,
     this.voiceSpeed = 1.0,
     this.onVoiceSpeed,
@@ -268,7 +270,8 @@ class ConversationMessageBubble extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: (themeColors?.last ?? const Color(0xFF7A1426))
-                .withValues(alpha: .22),
+                .withValues(alpha: .22,
+            ),
             blurRadius: 24,
             offset: const Offset(0, 10),
           ),
@@ -565,7 +568,8 @@ class ConversationMessageBubble extends StatelessWidget {
                   ),
                   title: const Text(
                     'Delete for everyone',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+                        ),
                   ),
                   subtitle: Text(
                     everyoneAvailable
@@ -592,7 +596,8 @@ class ConversationMessageBubble extends StatelessWidget {
                   ),
                   title: const Text(
                     'Delete for me',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+                        ),
                   ),
                   subtitle: const Text(
                     'Removes it from your chat history on this device only. '
@@ -702,6 +707,7 @@ class ConversationMessageBubble extends StatelessWidget {
         _ImageAttachmentContent(
           attachment: attachment,
           imageBytes: inlineImageBytes,
+          loadFailed: inlineImageFailed,
           isMe: message.isMe,
           onTap: onDownloadAttachment,
         ),
@@ -830,8 +836,7 @@ class _SenderMetaLine extends StatelessWidget {
   final ChatMessage message;
 
   const _SenderMetaLine({
-    required this.message,
-  });
+    required this.message});
 
   @override
   Widget build(BuildContext context) {
@@ -999,13 +1004,13 @@ class _MessageStatusIndicator extends StatelessWidget {
           // NEXUS maroon: read, and the user shares read receipts.
           tickColor = const Color(0xFF8F2030);
         } else {
-          tickColor = const Color(0xFF6C7378); // Grey double checkmarks when read receipts disabled
+          tickColor = const Color(0xFF6C7378,
+          ); // Grey double checkmarks when read receipts disabled
         }
         return Icon(
           Icons.done_all_rounded,
           color: tickColor,
-          size: 14,
-        );
+          size: 14);
 
       case ChatMessageStatus.failed:
         return const Icon(
@@ -1299,138 +1304,111 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   }
 }
 
-class _ImageAttachmentContent extends StatelessWidget {
+/// Same frame for placeholder and photo, even when an old asset has no dimensions.
+Size chatPhotoFrameSize(double availableWidth, int? width, int? height) {
+  final maxWidth = availableWidth.clamp(1.0, 360.0).toDouble();
+  final ratio = width != null && height != null && width > 0 && height > 0
+      ? width / height
+      : 220 / 145;
+  return Size(maxWidth, (maxWidth / ratio).clamp(120.0, 360.0).toDouble());
+}
+
+class _ImageAttachmentContent extends StatefulWidget {
   final ChatAttachment attachment;
   final Uint8List? imageBytes;
   final bool isMe;
+  final bool loadFailed;
   final VoidCallback? onTap;
 
   const _ImageAttachmentContent({
     required this.attachment,
     required this.imageBytes,
     required this.isMe,
+    this.loadFailed = false,
     this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final isUploading = attachment.uploadState == ChatUploadState.uploading;
-    final isFailed = attachment.uploadState == ChatUploadState.failed;
+  State<_ImageAttachmentContent> createState() => _ImageAttachmentContentState();
+}
 
+class _ImageAttachmentContentState extends State<_ImageAttachmentContent> {
+  late final int? _width = widget.attachment.pixelWidth;
+  late final int? _height = widget.attachment.pixelHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final attachment = widget.attachment;
+    final imageBytes = widget.imageBytes;
+    final onTap = widget.onTap;
+    final uploading = attachment.uploadState == ChatUploadState.uploading;
+    final failed = widget.loadFailed || attachment.uploadState == ChatUploadState.failed;
+    final viewport = MediaQuery.sizeOf(context).width;
+    // Bubble padding and the group-avatar gutter are accounted for by its parent.
+    final frame = chatPhotoFrameSize(
+      viewport * .68 - 28,
+      _width,
+      _height,
+    );
+    Widget placeholder({bool corrupt = false}) => ColoredBox(
+      color: NexusScope.of(context).glassMid,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(failed ? Icons.broken_image_outlined : Icons.image_outlined),
+            const SizedBox(height: 8),
+            Text(
+              (failed || corrupt)
+                  ? 'Photo unavailable · Tap to retry'
+                  : uploading
+                  ? 'Preparing photo…'
+                  : 'Loading photo…',
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
-        child: Container(
-          constraints: const BoxConstraints(
-            minWidth: 170,
-            maxWidth: 240,
-            minHeight: 120,
-            maxHeight: 300,
-          ),
-          color: Colors.white.withValues(alpha: isMe ? .92 : .85),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        child: SizedBox(
+          width: frame.width,
+          height: frame.height,
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              if (imageBytes != null && imageBytes!.isNotEmpty)
-                Flexible(
-                  child: Image.memory(
-                    imageBytes!,
-                    // Decoded at the box's largest width, not the photo's
-                    // full resolution (a camera photo is ~12 MP).
-                    cacheWidth: (240 *
+              if (imageBytes != null && imageBytes.isNotEmpty)
+                Image.memory(
+                  imageBytes,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  cacheWidth:
+                      (frame.width *
                             MediaQuery.devicePixelRatioOf(context))
                         .round(),
-                    fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) {
-                      return _ImagePlaceholder(
-                        isUploading: isUploading,
-                        isFailed: isFailed,
-                        fileName: attachment.fileName,
-                      );
-                    },
-                  ),
+                  errorBuilder: (_, _, _) => placeholder(corrupt: true),
                 )
               else
-                _ImagePlaceholder(
-                  isUploading: isUploading,
-                  isFailed: isFailed,
-                  fileName: attachment.fileName,
-                ),
-              if (isUploading || isFailed)
-                _AttachmentProgressLine(
-                  isUploading: isUploading,
-                  isFailed: isFailed,
+                placeholder(),
+              if (uploading || failed)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _AttachmentProgressLine(
+                    isUploading: uploading,
+                    isFailed: failed,
                   progress: attachment.uploadProgress,
-                  failedLabel: 'Image upload failed',
-                  uploadingLabel: 'Uploading image...',
+                  failedLabel: 'Photo upload failed',
+                    uploadingLabel: 'Uploading photo…',
+                  ),
                 ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ImagePlaceholder extends StatelessWidget {
-  final bool isUploading;
-  final bool isFailed;
-  final String fileName;
-
-  const _ImagePlaceholder({
-    required this.isUploading,
-    required this.isFailed,
-    required this.fileName,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final label = isFailed
-        ? 'Image unavailable'
-        : isUploading
-            ? 'Preparing image...'
-            : 'Tap to load image';
-
-    return SizedBox(
-      width: 220,
-      height: 145,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            isFailed ? Icons.broken_image_outlined : Icons.image_outlined,
-            color: isFailed ? kChatAccentColor : const Color(0xFF5E6970),
-            size: 34,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: isFailed ? kChatAccentColor : const Color(0xFF4E5960),
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          if (fileName.trim().isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                fileName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF68737A),
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }
@@ -1544,8 +1522,7 @@ class _AssetInlineChip extends StatelessWidget {
 
   const _AssetInlineChip({
     required this.attachment,
-    this.onDownload,
-  });
+    this.onDownload});
 
   @override
   Widget build(BuildContext context) {
@@ -1920,25 +1897,29 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: (details) {
-        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0);
+        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0,
+        );
         final targetMs = (fraction * totalMs).round();
         widget.onSeek?.call(Duration(milliseconds: targetMs));
       },
       onHorizontalDragStart: (details) {
-        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0);
+        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0,
+        );
         setState(() {
           _dragMilliseconds = fraction * totalMs;
         });
       },
       onHorizontalDragUpdate: (details) {
-        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0);
+        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0,
+        );
         setState(() {
           _dragMilliseconds = fraction * totalMs;
         });
       },
       onHorizontalDragEnd: (details) {
         if (_dragMilliseconds != null) {
-          widget.onSeek?.call(Duration(milliseconds: _dragMilliseconds!.round()));
+          widget.onSeek?.call(Duration(milliseconds: _dragMilliseconds!.round()),
+          );
         }
         setState(() {
           _dragMilliseconds = null;
@@ -2189,7 +2170,8 @@ List<InlineSpan> _buildMessageSpans({
   final urlMatches = _findUrlMatches(text);
 
   if (urlMatches.isEmpty) {
-    return _highlightedRange(text, 0, text.length, matches, baseStyle, highlight);
+    return _highlightedRange(text, 0, text.length, matches, baseStyle, highlight,
+    );
   }
 
   final spans = <InlineSpan>[];
@@ -2288,13 +2270,15 @@ List<InlineSpan> _highlightedRange(
         text: text.substring(cursor, start),
         style: recognizer == null ? null : style,
         recognizer: recognizer,
-      ));
+      ),
+      );
     }
     spans.add(TextSpan(
       text: text.substring(start, end),
       style: style.merge(highlight),
       recognizer: recognizer,
-    ));
+    ),
+    );
     cursor = end;
   }
 
@@ -2303,7 +2287,8 @@ List<InlineSpan> _highlightedRange(
       text: text.substring(cursor, to),
       style: recognizer == null ? null : style,
       recognizer: recognizer,
-    ));
+    ),
+    );
   }
 
   return spans;
@@ -2321,8 +2306,7 @@ bool _isImageAttachment(ChatAttachment attachment) {
     'png',
     'gif',
     'webp',
-    'bmp',
-  }.contains(ext);
+    'bmp'}.contains(ext);
 }
 
 bool _isPdfAttachment(ChatAttachment attachment) {
@@ -2512,7 +2496,8 @@ class _VideoAttachmentCard extends StatelessWidget {
                           height: 90,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: const Color(0xFFE0466A)
+                            color: const Color(0xFFE0466A,
+                            )
                                 .withValues(alpha: .18),
                           ),
                         ),

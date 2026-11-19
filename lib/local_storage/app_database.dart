@@ -125,7 +125,7 @@ class AppDatabase {
   }
 
   /// Current schema version. Bump together with [upgradeSchema].
-  static const int schemaVersion = 6;
+  static const int schemaVersion = 7;
 
   static Future<void> configureConnection(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -148,8 +148,7 @@ class AppDatabase {
     // duration until it is recomputed from locally cached audio.
     if (oldVersion < 2) {
       await db.execute(
-        'ALTER TABLE messages ADD COLUMN duration_ms INTEGER',
-      );
+        'ALTER TABLE messages ADD COLUMN duration_ms INTEGER');
     }
     // v2 → v3: message_receipts — per-member delivery/read receipts
     // (backend MESSAGE_DELIVERED/MESSAGE_READ frames carry the acking
@@ -172,6 +171,14 @@ class AppDatabase {
     // v5 → v6: idx_messages_pending — an index only (IF NOT EXISTS), no
     // table or row is touched. An older app version opening this file just
     // resets the version number; the extra index is harmless to it.
+    if (oldVersion < 7) {
+      await db.execute(
+        'ALTER TABLE asset_cache ADD COLUMN pixel_width INTEGER',
+      );
+      await db.execute(
+        'ALTER TABLE asset_cache ADD COLUMN pixel_height INTEGER',
+      );
+    }
     if (oldVersion < 6) {
       await db.execute(Tables.indexMessagesPending);
     }

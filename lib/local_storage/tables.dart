@@ -66,6 +66,8 @@ CREATE TABLE messages (
   static const String assetCache = '''
 CREATE TABLE asset_cache (
   asset_id TEXT PRIMARY KEY,
+  pixel_width INTEGER,
+  pixel_height INTEGER,
   file_name TEXT,
   mime_type TEXT,
   size_bytes INTEGER,
