@@ -4000,7 +4000,20 @@ final assetId = attachment.assetId.trim();
             Widget messageAt(BuildContext context, int index) {
                 final message = _messages[index];
 
-                final key = _messageKeys.putIfAbsent(
+                final previous = index > 0 ? _messages[index - 1] : null;
+              final grouped =
+                  previous != null &&
+                  previous.senderId == message.senderId &&
+                  !previous.isDeleted &&
+                  !message.isDeleted &&
+                  previous.senderId.isNotEmpty &&
+                  _sameDay(previous.createdAt, message.createdAt) &&
+                  message.createdAt.difference(previous.createdAt).inSeconds >=
+                      0 &&
+                  message.createdAt.difference(previous.createdAt) <=
+                      const Duration(minutes: 5);
+
+              final key = _messageKeys.putIfAbsent(
                   message.localId,
                   () => GlobalKey(),
                 );
@@ -4072,7 +4085,9 @@ final assetId = attachment.assetId.trim();
                     readReceiptsEnabled:
                         PrivacySettingsStore.readReceiptsEnabled,
                     isGroup: _chat.isGroup,
-                    inlineImageBytes: inlineImageBytes,
+                  showSenderHeader: !grouped,
+                  groupedWithPrevious: grouped,
+                  inlineImageBytes: inlineImageBytes,
                     themeColors: themeColors,
                     voiceSpeed: _voiceSpeed,
                     onVoiceSpeed:

@@ -54,6 +54,8 @@ class ConversationMessageBubble extends StatelessWidget {
   final bool readReceiptsEnabled;
   final bool hideAvatar;
   final bool isGroup;
+  final bool showSenderHeader;
+  final bool groupedWithPrevious;
 
   /// Actual image bytes for inline image rendering.
   ///
@@ -95,6 +97,8 @@ class ConversationMessageBubble extends StatelessWidget {
     this.readReceiptsEnabled = true,
     this.hideAvatar = false,
     this.isGroup = false,
+    this.showSenderHeader = true,
+    this.groupedWithPrevious = false,
     this.inlineImageBytes,
     this.themeColors,
     this.voiceSpeed = 1.0,
@@ -115,14 +119,17 @@ class ConversationMessageBubble extends StatelessWidget {
       enabled: !(message.isDeleted || message.kind == ChatMessageKind.deleted),
       onReply: onReply,
       child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
+      padding: EdgeInsets.only(top: groupedWithPrevious ? 1 : 5, bottom: 5),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisAlignment:
             isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
         children: [
-          if (!isMe) ...[
-            Padding(
+          if (!isMe && isGroup) ...[
+              if (!showSenderHeader)
+                const SizedBox(width: 28)
+              else
+                Padding(
               padding: const EdgeInsets.only(bottom: 18),
               child: _MessageAvatar(
                 path: message.senderAvatar,
@@ -142,7 +149,7 @@ class ConversationMessageBubble extends StatelessWidget {
                     isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (!isMe) ...[
+                  if (!isMe && isGroup && showSenderHeader) ...[
                     _SenderMetaLine(message: message),
                     const SizedBox(height: 4),
                   ],
