@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import '../navigation/chat_route.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
@@ -417,7 +418,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     await Navigator.push(
       context,
-      nexusPushRoute((context) => ChatDetailScreen(chat: chat),
+      ChatRoute(builder: (context) => ChatDetailScreen(chat: chat),
       ),
     );
 
