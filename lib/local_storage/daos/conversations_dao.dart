@@ -1,3 +1,5 @@
+import 'package:sqflite/sqflite.dart';
+
 import '../app_database.dart';
 import '../models/conversation_row.dart';
 import 'asset_cache_dao.dart';
@@ -13,23 +15,24 @@ class ConversationsDao {
   /// existing row in place if it exists, or insert if it doesn't.
   Future<void> upsertConversation(ConversationRow conversation) async {
     final db = await AppDatabase.instance.database;
-    final existing = await db.query(
-      'conversations',
-      where: 'id = ?',
-      whereArgs: [conversation.id],
-      limit: 1,
-    );
-
-    if (existing.isEmpty) {
-      await db.insert('conversations', conversation.toMap());
-    } else {
-      await db.update(
+    await db.transaction((txn) async {
+      final updated = await txn.update(
         'conversations',
         conversation.toMap(),
         where: 'id = ?',
         whereArgs: [conversation.id],
       );
-    }
+      if (updated == 0) await txn.insert('conversations', conversation.toMap());
+    });
+  }
+
+  Future<void> insertConversationIfAbsent(ConversationRow conversation) async {
+    final db = await AppDatabase.instance.database;
+    await db.insert(
+      'conversations',
+      conversation.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
   }
 
   Future<ConversationRow?> getConversationById(String id) async {

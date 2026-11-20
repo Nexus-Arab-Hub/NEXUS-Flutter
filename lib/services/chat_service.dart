@@ -314,6 +314,9 @@ class ChatService {
   /// never sent twice concurrently as SEND_BATCH + SEND_MESSAGE sharing
   /// one local_id.
   final Set<String> _inFlightSends = {};
+  static const _sendAckTimeout = Duration(seconds: 15);
+  final Map<String, Timer> _sendAckTimers = {};
+  final Set<String> _syncAfterConversationUpdate = {};
 
   /// Local IDs of failed/unsent messages explicitly deleted by the user.
   /// Prevents delayed server ACKs or reconnect syncs from restoring them.
@@ -1680,7 +1683,22 @@ class ChatService {
       _debugResponse('CREATE CONVERSATION', response);
 
       final id = _conversationIdFromResponse(response);
-      if (id.isNotEmpty) return id;
+      if (id.isNotEmpty) {
+        try {
+          await _conversationsDao.insertConversationIfAbsent(ConversationRow(
+            id: id,
+            type: chatTypeToApi(type),
+            title: trimmedTitle,
+            description: trimmedDescription,
+            createdAt: DateTime.now().toUtc().toIso8601String(),
+          ));
+        } catch (error) {
+          // The server already created the chat. Its details/update can
+          // repair the local cache without repeating the non-idempotent POST.
+          debugPrint('CREATE CONVERSATION CACHE ERROR: $error');
+        }
+        return id;
+      }
 
       _ensureSuccess(response);
       throw ChatServiceException('Could not create the conversation.');
@@ -2040,6 +2058,7 @@ class ChatService {
   Future<ChatConversation> _getConversation(
     String id, {
     required bool fallbackToCache,
+    bool enrich = true,
   }) async {
     try {
       final response = await _withAuthRefresh(
@@ -2055,6 +2074,9 @@ class ChatService {
       _ensureSuccess(response);
 
       final conversation = ChatConversation.fromJson(_decodeMap(response));
+      if (conversation.id != id) {
+        throw ChatServiceException('The server returned different chat details.');
+      }
       await _conversationsDao.upsertConversation(conversation.toRow());
 
       final currentUserId = await getCurrentUserId() ?? '';
@@ -2066,6 +2088,7 @@ class ChatService {
         ],
         currentUserId,
       );
+      if (!enrich) return conversation;
       final ids = conversation.members
           .map((m) => m.userId)
           .where((userId) => userId.isNotEmpty)
@@ -2542,6 +2565,7 @@ class ChatService {
       cancelOnError: false,
     );
 
+    _clearSendAckTimers();
     _flushPendingAcks();
 
     // Contract §14.6: on (re)connect — after the ack backlog flush — send
@@ -2599,6 +2623,7 @@ class ChatService {
   /// schedules a jittered backoff reconnect.
   void _onSocketLost(WebSocket socket, String reason) {
     if (_disposed || !identical(_socket, socket)) return;
+    _clearSendAckTimers();
     _connectionManager.handleConnectionLost(reason);
   }
 
@@ -2687,6 +2712,7 @@ class ChatService {
           // putting them into a SEND_BATCH now would duplicate the
           // local_id on the wire concurrently.
           if (!_inFlightSends.contains(row.localId) &&
+              !_sendAckTimers.containsKey(row.localId) &&
               !_deletedUnsentLocalIds.contains(row.localId))
             row,
       ];
@@ -2840,6 +2866,26 @@ class ChatService {
     }
   }
 
+  void _clearSendAckTimers() {
+    for (final timer in _sendAckTimers.values) {
+      timer.cancel();
+    }
+    _sendAckTimers.clear();
+  }
+
+  void _watchForSendAck(String localId) {
+    _sendAckTimers.remove(localId)?.cancel();
+    final socket = _socket;
+    _sendAckTimers[localId] = Timer(_sendAckTimeout, () async {
+      _sendAckTimers.remove(localId);
+      // A running flush may already have taken its snapshot.
+      await _outboxFlushInFlight;
+      if (!_disposed && identical(_socket, socket) && isConnected) {
+        await _flushPendingOutbox();
+      }
+    });
+  }
+
   Future<void> _handleIncomingFrame(
     Map<String, dynamic> frame,
     String type,
@@ -2940,6 +2986,9 @@ class ChatService {
             await _applyAggregatedReceipts(convId, currentUserId);
           }
         }
+        if (status.contains('FAILED') || seqId != null) {
+          _sendAckTimers.remove(localId)?.cancel();
+        }
       } else if (type == 'PUSH_MESSAGE') {
         if (currentUserId.isEmpty) {
           debugPrint(
@@ -2959,6 +3008,24 @@ class ChatService {
         }
 
         if (msg.localId.isNotEmpty) {
+          if (msg.conversationId.isEmpty) return;
+          // The gateway can deliver the first push before the roster event.
+          final conversation =
+              await _conversationsDao.getConversationById(msg.conversationId);
+          if (conversation == null) {
+            try {
+              await _getConversation(
+                msg.conversationId,
+                fallbackToCache: false,
+                enrich: false,
+              );
+            } on ChatServiceException catch (error) {
+              if (error.statusCode != 403 && error.statusCode != 404) {
+                _syncAfterConversationUpdate.add(msg.conversationId);
+              }
+              return;
+            }
+          }
           if (msg.isMe) {
             await _messagesDao.upsertOwnSyncedMessage(
               msg.toRow(),
@@ -3400,6 +3467,14 @@ class ChatService {
     );
 
     ackConversationUpdate(convId);
+    if (_syncAfterConversationUpdate.remove(convId)) {
+      unawaited(syncConversation(convId).then<void>(
+        (_) {},
+        onError: (Object error) {
+          debugPrint('FIRST MESSAGE RECOVERY SYNC ERROR: $error');
+        },
+      ));
+    }
   }
 
   /// CONVERSATION_DELETED: {type, conversation_id}.
@@ -3522,10 +3597,12 @@ class ChatService {
       updatedAt: DateTime.now().toUtc().toIso8601String(),
     );
 
+    if (!_inFlightSends.add(localId)) return;
     try {
       await _messagesDao.insertPendingMessage(pendingRow);
       debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT SUCCESS');
     } catch (e) {
+      _inFlightSends.remove(localId);
       debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT FAILED');
       debugPrint('CHAT_DIAG: SQLITE ERROR TYPE = ${e.runtimeType}');
       debugPrint('CHAT_DIAG: SQLITE ERROR MESSAGE = $e');
@@ -3536,8 +3613,6 @@ class ChatService {
     // can NEVER pick the same row for a SEND_BATCH while its SEND_MESSAGE
     // is still on the wire (that would send the same local_id twice
     // concurrently).
-    _inFlightSends.add(localId);
-
     try {
       await connect();
 
@@ -3571,6 +3646,7 @@ class ChatService {
       );
 
       sendFrame(frame);
+      _watchForSendAck(localId);
 
       debugPrint('CHAT_DIAG: WS SEND SUCCESS');
     } catch (e) {
@@ -4506,6 +4582,7 @@ class ChatService {
     // Cancel any pending auto-reconnect first so a scheduled retry cannot
     // fire after an intentional close.
     _connectionManager.cancelPendingRetry();
+    _clearSendAckTimers();
 
     // Detach before closing: an intentional close must not be reported as
     // a connection loss (which would schedule a reconnect).

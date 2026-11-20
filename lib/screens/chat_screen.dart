@@ -234,6 +234,20 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (incoming.conversationId.isEmpty) return;
 
+    final list = _liveConversations;
+    if (list != null && !list.any((chat) => chat.id == incoming.conversationId)) {
+      final cached = await _service.getCachedConversations();
+      final conversation =
+          cached.where((chat) => chat.id == incoming.conversationId).firstOrNull;
+      if (!mounted || conversation == null) return;
+      final current = _liveConversations;
+      if (current != null && !current.any((chat) => chat.id == conversation.id)) {
+        setState(() => _liveConversations = [conversation, ...current]);
+        _publishUnreadIndicator();
+      }
+      return;
+    }
+
     _patchConversationPreview(
       incoming.conversationId,
       previewText: incoming.previewText,
