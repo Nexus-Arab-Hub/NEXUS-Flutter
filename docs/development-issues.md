@@ -26,14 +26,11 @@ Updated 20 November 2026. This log records reported issues, the work on `codex/m
 
 **Development work.** Add an in-app permission request at an appropriate signed-in entry point and a way to recover from denial through system settings. Verify allowed and denied states on Android 13 or later. Enabling **Settings → Apps → NEXUS → Notifications** allows the current build's eligible local notifications while its message handler is running. [Permission helper](../lib/services/notification_service.dart#L350) · [Android notification permission](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
 
-### Legacy SQLite upgrade tests
-
-The v4 and v5 migration fixtures fail on duplicate `pixel_width` columns. Both failures also reproduce on baseline commit `459dba2`. Check the fixtures against the actual historical schema and verify older on-device data upgrades with messages intact. [v4 test](../test/delete_for_me_storage_test.dart) · [v5 test](../test/stage2_performance_test.dart)
-
 ## Implemented issues and verification
 
 | Issue | Change and evidence | Remaining check |
 | --- | --- | --- |
+| Legacy SQLite upgrades could try to recreate existing schema objects | The v4/v5 fixtures now use the SQL from the corresponding historical commits. Sqflite can also lower the reported version during a rollback while retaining newer tables and columns. Upgrades now add only missing objects. Real SQLite tests cover v4, v5, v6, and downgrade/re-upgrade with data retained. | Device upgrade from an older app installation. |
 | Received messages offered a server deletion the backend would reject | The confirmation offers only **Delete for me** to regular recipients. Senders and authorized group admins or owners can still choose **Delete for everyone**. | Confirm the received-message menu on the next Android build. |
 | First message stuck in a new direct chat | `a69a447` caches a newly created conversation for the sender, resolves missing conversation details for the first recipient push, and retries a missing acknowledgement using the original message ID. On Android, the first send after chat creation received `SENT`. The other account later synced the conversation and acknowledged delivery. | Verify live push with both accounts online on separate devices. |
 | Offline messages waited for an app restart after airplane mode | `bcdc7ca` discards the closed socket before scheduling reconnect and replays the pending queue on its replacement. On Android, two queued messages replayed with their original IDs and each received one `SENT` acknowledgement after Wi-Fi returned. All 23 focused tests passed. | Covered for the reported airplane-mode sequence. |

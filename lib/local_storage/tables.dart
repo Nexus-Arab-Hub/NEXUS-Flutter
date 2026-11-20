@@ -56,6 +56,7 @@ CREATE TABLE messages (
   asset_id TEXT,
   reply_to_seq_id INTEGER,
   duration_ms INTEGER,
+  voice_waveform BLOB,
   status TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,

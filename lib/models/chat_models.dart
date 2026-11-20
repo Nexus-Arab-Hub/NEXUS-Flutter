@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../local_storage/models/conversation_member_row.dart';
@@ -947,6 +949,7 @@ class ChatMessage {
   final ChatMessageKind kind;
   final String? text;
   final ChatAttachment? attachment;
+  final Uint8List? voiceWaveform;
   final ChatReplyPreview? replyTo;
   final ChatMessageStatus status;
   final int? seqId;
@@ -967,6 +970,7 @@ class ChatMessage {
     required this.kind,
     this.text,
     this.attachment,
+    this.voiceWaveform,
     this.replyTo,
     required this.status,
     this.seqId,
@@ -1109,6 +1113,7 @@ class ChatMessage {
     ChatMessageKind? kind,
     String? text,
     ChatAttachment? attachment,
+    Uint8List? voiceWaveform,
     ChatReplyPreview? replyTo,
     ChatMessageStatus? status,
     int? seqId,
@@ -1129,6 +1134,7 @@ class ChatMessage {
       kind: kind ?? this.kind,
       text: text ?? this.text,
       attachment: attachment ?? this.attachment,
+      voiceWaveform: voiceWaveform ?? this.voiceWaveform,
       replyTo: replyTo ?? this.replyTo,
       status: status ?? this.status,
       seqId: seqId ?? this.seqId,
@@ -1295,6 +1301,7 @@ class ChatMessage {
       assetId: attachment?.assetId,
       replyToSeqId: replyTo?.seqId,
       durationMs: attachment?.duration?.inMilliseconds,
+      voiceWaveform: voiceWaveform,
       status: isDeleted ? 'DELETED' : status.backendValue,
       createdAt: createdAt.toUtc().toIso8601String(),
       updatedAt: (lastAttemptAt ?? createdAt).toUtc().toIso8601String(),
@@ -1347,9 +1354,12 @@ class ChatMessage {
       isMe: row.senderId == currentUserId,
       kind: isDeleted
           ? ChatMessageKind.deleted
+          : attachment != null && (row.voiceWaveform?.isNotEmpty ?? false)
+          ? ChatMessageKind.voice
           : parseChatMessageKind(null, attachment: attachment),
       text: row.text,
       attachment: attachment,
+      voiceWaveform: isDeleted ? null : row.voiceWaveform,
       replyTo: repliedTo == null
           ? null
           : ChatReplyPreview(

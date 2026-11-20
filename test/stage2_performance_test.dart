@@ -9,10 +9,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/local_storage/app_database.dart';
 import 'package:nexus/local_storage/daos/messages_dao.dart';
 import 'package:nexus/local_storage/models/message_row.dart';
-import 'package:nexus/local_storage/tables.dart';
 import 'package:nexus/widgets/nexus_ui/nexus_backdrop.dart';
 import 'package:nexus/widgets/nexus_ui/nexus_glass.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'fixtures/chat_schema_v4_v5.dart';
 
 String jwtFor(String sub) {
   String part(Map<String, Object> m) =>
@@ -172,19 +173,12 @@ void main() {
         () async {
       final dir = await Directory.systemTemp.createTemp('nexus_v6_');
       final path = '${dir.path}/chat.db';
-      final v5 = Tables.createStatements
-          .where((s) => s != Tables.indexMessagesPending)
-          .toList();
       final old = await databaseFactoryFfi.openDatabase(
         path,
         options: OpenDatabaseOptions(
           version: 5,
           onConfigure: AppDatabase.configureConnection,
-          onCreate: (db, v) async {
-            for (final s in v5) {
-              await db.execute(s);
-            }
-          },
+          onCreate: (db, _) => createChatSchemaV5(db),
         ),
       );
       await old.insert('conversations', {
