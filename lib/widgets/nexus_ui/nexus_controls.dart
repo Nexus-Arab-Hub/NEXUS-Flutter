@@ -235,6 +235,7 @@ class GlassIconButton extends StatelessWidget {
               radius: 16,
               padding: EdgeInsets.zero,
               blurSigma: 10,
+              shadow: false,
               child: Material(
                 type: MaterialType.transparency,
                 child: InkWell(

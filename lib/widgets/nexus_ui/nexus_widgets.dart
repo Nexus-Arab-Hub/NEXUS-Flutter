@@ -568,6 +568,7 @@ class NexusSegmentedTabs extends StatelessWidget {
     required this.selected,
     required this.onChanged,
     this.counts,
+    this.indicatorPosition,
   });
 
   final List<String> labels;
@@ -575,46 +576,58 @@ class NexusSegmentedTabs extends StatelessWidget {
   final ValueChanged<int> onChanged;
   final List<int>? counts;
 
+  /// The viewport's current page, including fractional swipe progress.
+  final double? indicatorPosition;
+
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
+    final followsViewport = indicatorPosition != null;
+    final labelDuration = followsViewport
+        ? Duration.zero
+        : const Duration(milliseconds: 250);
     return GlassSurface(
       radius: 18,
+      backdropEnabled: !followsViewport,
       padding: const EdgeInsets.all(5),
       blurSigma: 12,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final w = constraints.maxWidth / labels.length;
+          final indicator = DecoratedBox(
+            key: const ValueKey('segmented-tabs-indicator'),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [p.primaryTop, p.primary, p.primaryBottom],
+                stops: const [0, .6, 1],
+              ),
+            ),
+          );
           return SizedBox(
-            height: 42,
+            height: followsViewport ? 48 : 42,
             child: Stack(
               children: [
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 420),
-                  curve: Curves.easeOutBack,
-                  left: w * selected,
-                  top: 0,
-                  bottom: 0,
-                  width: w,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(14),
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [p.primaryTop, p.primary, p.primaryBottom],
-                        stops: const [0, .6, 1],
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: p.primary.withValues(alpha: .25),
-                          blurRadius: 18,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
-                    ),
+                if (followsViewport)
+                  PositionedDirectional(
+                    start: w * indicatorPosition!.clamp(0, labels.length - 1),
+                    top: 0,
+                    bottom: 0,
+                    width: w,
+                    child: indicator,
+                  )
+                else
+                  AnimatedPositionedDirectional(
+                    duration: const Duration(milliseconds: 420),
+                    curve: Curves.easeOutBack,
+                    start: w * selected,
+                    top: 0,
+                    bottom: 0,
+                    width: w,
+                    child: indicator,
                   ),
-                ),
                 Row(
                   children: [
                     for (var i = 0; i < labels.length; i++)
@@ -622,58 +635,68 @@ class NexusSegmentedTabs extends StatelessWidget {
                         child: Semantics(
                           button: true,
                           selected: i == selected,
+                          label: labels[i],
+                          value: counts != null && i < counts!.length
+                              ? '${counts![i]} items'
+                              : null,
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () => onChanged(i),
-                            child: Center(
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Flexible(
-                                    child: AnimatedDefaultTextStyle(
-                                      duration:
-                                          const Duration(milliseconds: 250),
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: i == selected
-                                            ? Colors.white
-                                            : p.ink2,
-                                      ),
-                                      child: Text(
-                                        labels[i],
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ),
-                                  if (counts != null && i < counts!.length) ...[
-                                    const SizedBox(width: 6),
-                                    AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 250),
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 6, vertical: 1),
-                                      decoration: BoxDecoration(
-                                        color: i == selected
-                                            ? Colors.white
-                                                .withValues(alpha: .22)
-                                            : p.soft,
-                                        borderRadius: BorderRadius.circular(7),
-                                      ),
-                                      child: Text(
-                                        '${counts![i]}',
+                            child: ExcludeSemantics(
+                              child: Center(
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: AnimatedDefaultTextStyle(
+                                        duration: labelDuration,
                                         style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
                                           color: i == selected
                                               ? Colors.white
-                                              : p.softInk,
+                                              : p.ink2,
+                                        ),
+                                        child: Text(
+                                          labels[i],
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
                                     ),
+                                    if (counts != null &&
+                                        i < counts!.length) ...[
+                                      const SizedBox(width: 6),
+                                      AnimatedContainer(
+                                        duration: labelDuration,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 1,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: i == selected
+                                              ? Colors.white.withValues(
+                                                  alpha: .22,
+                                                )
+                                              : p.soft,
+                                          borderRadius: BorderRadius.circular(
+                                            7,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '${counts![i]}',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: i == selected
+                                                ? Colors.white
+                                                : p.softInk,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             ),
                           ),

@@ -12,12 +12,14 @@ import 'nexus_theme_controller.dart';
 /// Page shell of the redesign: animated colour blobs on the ground colour,
 /// the light/dark palette (updated atomically) and the status-bar style.
 class NexusBackdrop extends StatelessWidget {
-  const NexusBackdrop({super.key, required this.child});
+  const NexusBackdrop({super.key, required this.child, this.enabled = true});
 
   final Widget child;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
+    if (!enabled) return child;
     return ValueListenableBuilder<bool>(
       valueListenable: NexusThemeController.instance,
       builder: (context, isDark, _) {

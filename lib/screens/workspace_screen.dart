@@ -16,7 +16,9 @@ import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 
 class WorkspaceScreen extends StatefulWidget {
-  const WorkspaceScreen({super.key});
+  const WorkspaceScreen({super.key, this.useParentBackdrop = false});
+
+  final bool useParentBackdrop;
 
   @override
   State<WorkspaceScreen> createState() => _WorkspaceScreenState();
@@ -278,6 +280,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
+        enabled: !widget.useParentBackdrop,
         child: SafeArea(
           bottom: false,
           child: Builder(builder: (context) {
@@ -498,7 +501,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 110),
+            padding: EdgeInsets.fromLTRB(
+              20, 0, 20, 16 + MediaQuery.paddingOf(context).bottom,
+            ),
             sliver: SliverList.builder(
               itemCount: workspaces.length,
               itemBuilder: (context, index) {

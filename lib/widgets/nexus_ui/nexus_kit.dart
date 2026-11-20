@@ -675,13 +675,6 @@ class NexusBrandIconButton extends StatelessWidget {
                     colors: [p.primaryTop, p.primary, p.primaryBottom],
                     stops: const [0, .6, 1],
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: p.primary.withValues(alpha: .35),
-                      blurRadius: 20,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
                 ),
                 alignment: Alignment.center,
                 child: loading

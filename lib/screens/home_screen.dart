@@ -33,12 +33,15 @@ class HomeScreen extends StatefulWidget {
   /// Clock for staleness checks (tests inject a controllable one).
   final DateTime Function()? clock;
 
+  final bool useParentBackdrop;
+
   const HomeScreen({
     super.key,
     this.service,
     this.workspaceService,
     this.shownSignal,
     this.clock,
+    this.useParentBackdrop = false,
   });
 
   /// Data older than this is re-fetched when Home is shown again or the
@@ -252,6 +255,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
+        enabled: !widget.useParentBackdrop,
         child: SafeArea(
           bottom: false,
           child: Builder(builder: (context) {
@@ -262,7 +266,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onRefresh: _pullToRefresh,
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+                padding: EdgeInsets.fromLTRB(
+                  20, 12, 20, 28 + MediaQuery.paddingOf(context).bottom,
+                ),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 560),

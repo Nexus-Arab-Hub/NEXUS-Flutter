@@ -5,6 +5,7 @@ library;
 export 'nexus_auth_layout.dart';
 export 'nexus_backdrop.dart';
 export 'nexus_controls.dart';
+export 'nexus_floating_chrome.dart';
 export 'nexus_glass.dart';
 export 'nexus_otp_field.dart';
 export 'nexus_palette.dart';

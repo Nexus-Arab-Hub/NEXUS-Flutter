@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import '../navigation/chat_route.dart';
 
 import '../models/chat_models.dart';
@@ -16,7 +17,9 @@ import 'chat_detail_screen.dart';
 import 'new_conversation_screen.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, this.service});
+  const ChatScreen({super.key, this.service, this.useParentBackdrop = false});
+
+  final bool useParentBackdrop;
 
   /// Defaults to [ChatService.shared].
   final ChatService? service;
@@ -484,6 +487,7 @@ class _ChatScreenState extends State<ChatScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
+        enabled: !widget.useParentBackdrop,
         child: SafeArea(
           bottom: false,
           child: Builder(builder: (context) {
@@ -508,7 +512,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   onRefresh: _pullToRefresh,
                   child: BackdropGroup(
                     child: CustomScrollView(
-                    cacheExtent: 250,
+                    scrollCacheExtent: const ScrollCacheExtent.pixels(250),
                     physics: const AlwaysScrollableScrollPhysics(),
                     slivers: [
                       SliverPadding(
@@ -610,7 +614,9 @@ class _ChatScreenState extends State<ChatScreen> {
                           },
                         ),
                       ),
-                    const SliverToBoxAdapter(child: SizedBox(height: 110)),
+                    SliverToBoxAdapter(
+                      child: SizedBox(height: 16 + MediaQuery.paddingOf(context).bottom),
+                    ),
                     ],
                   ),
                   ),

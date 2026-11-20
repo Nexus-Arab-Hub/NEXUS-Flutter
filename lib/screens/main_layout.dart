@@ -23,7 +23,6 @@ class MainLayout extends StatefulWidget {
 class _MainLayoutState extends State<MainLayout> {
   int _currentIndex = 0;
   int? _tapTarget;
-  double _tapFrom = 0;
   int _transitionSerial = 0;
   late final PageController _pageController;
 
@@ -42,9 +41,11 @@ class _MainLayoutState extends State<MainLayout> {
   final ValueNotifier<int> _homeShown = ValueNotifier<int>(0);
 
   late final List<Widget> _screens = [
-    _KeepAlive(child: HomeScreen(shownSignal: _homeShown)),
-    const _KeepAlive(child: WorkspaceScreen()),
-    const _KeepAlive(child: ChatScreen()),
+    _KeepAlive(
+      child: HomeScreen(shownSignal: _homeShown, useParentBackdrop: true),
+    ),
+    const _KeepAlive(child: WorkspaceScreen(useParentBackdrop: true)),
+    const _KeepAlive(child: ChatScreen(useParentBackdrop: true)),
   ];
 
   @override
@@ -190,7 +191,6 @@ class _MainLayoutState extends State<MainLayout> {
   Future<void> _onTabTapped(int index) async {
     if (!_pageController.hasClients) return;
     final serial = ++_transitionSerial;
-    _tapFrom = _pageController.page ?? _currentIndex.toDouble();
     setState(() => _tapTarget = index);
     if (index == 2 && index == _currentIndex) {
       unawaited(_chatIndicatorService.refreshUnreadIndicator());
@@ -211,9 +211,10 @@ class _MainLayoutState extends State<MainLayout> {
 
   @override
   Widget build(BuildContext context) {
-    return NexusThemeScope(
-      builder: (context, palette) => Scaffold(
-        backgroundColor: palette.ground,
+    return NexusBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        extendBody: true,
         body: NotificationListener<ScrollStartNotification>(
           onNotification: (notification) {
             if (notification.depth == 0 &&
@@ -231,54 +232,52 @@ class _MainLayoutState extends State<MainLayout> {
             onPageChanged: (index) {
               if (_tapTarget == null) _activateTab(index);
             },
-            // Tabs stay alive when hidden (state and scroll position kept),
-            // but their animations, backdrop and tickers pause: they used to
-            // keep running offscreen and requesting frames behind the
-            // visible tab. Nothing visible changes.
+            // Keep scroll and view state while pausing hidden-tab animations.
             children: [
               for (var i = 0; i < _screens.length; i++)
                 TickerMode(enabled: i == _currentIndex, child: _screens[i]),
             ],
           ),
         ),
-        bottomNavigationBar: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
-            child: AnimatedBuilder(
-              animation: _pageController,
-              builder: (context, _) => ChatTabBar(
-                page: _pageController.hasClients
-                    ? (_pageController.page ?? 0)
-                    : 0,
-                selectedIndex: _tapTarget ?? _currentIndex,
-                tapTarget: _tapTarget,
-                tapFrom: _tapFrom,
-                onTap: _onTabTapped,
+        bottomNavigationBar: Stack(
+          children: [
+            const Positioned.fill(
+              child: NexusEdgeFade(alignment: Alignment.bottomCenter),
+            ),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
+                child: AnimatedBuilder(
+                  animation: _pageController,
+                  builder: (context, _) => ChatTabBar(
+                    page: _pageController.hasClients
+                        ? (_pageController.page ?? 0)
+                        : 0,
+                    selectedIndex: _tapTarget ?? _currentIndex,
+                    onTap: _onTabTapped,
+                  ),
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// Floating liquid-glass pill bar (design `.nav`): 70 px glass pill, the
-/// active tab is a maroon capsule with icon + label, the others are round
-/// icon buttons. A soft shine crosses the bar every few seconds.
+/// Fixed tab destinations with an indicator that follows the page viewport.
 class ChatTabBar extends StatelessWidget {
   final double page;
   final int selectedIndex;
-  final int? tapTarget;
-  final double tapFrom;
   final ValueChanged<int> onTap;
+
   const ChatTabBar({
     super.key,
     required this.page,
     required this.selectedIndex,
     required this.onTap,
-    this.tapTarget,
-    this.tapFrom = 0,
   });
 
   static const _items = [
@@ -295,164 +294,120 @@ class ChatTabBar extends StatelessWidget {
     ),
   ];
 
-  double _weight(int index) {
-    final target = tapTarget;
-    if (target == null) return (1 - (page - index).abs()).clamp(0.0, 1.0);
-    final distance = target - tapFrom;
-    final t = distance.abs() < .001
-        ? 1.0
-        : ((page - tapFrom) / distance).clamp(0.0, 1.0);
-    final sourceWeight = (1 - (tapFrom - index).abs()).clamp(0.0, 1.0);
-    return sourceWeight * (1 - t) + (index == target ? t : 0);
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
+    final pagePosition = page.clamp(0.0, (_items.length - 1).toDouble());
     return Center(
       heightFactor: 1,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 350),
-        child: GlassSurface(
-          radius: 999,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          blurSigma: 22,
-          sheen: true,
-          sheenForce: true,
-          sheenDelay: const Duration(milliseconds: 1500),
-          child: SizedBox(
-            height: 70,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                // Equal base hit targets plus one shared expansion budget. Text keeps
-                // its natural width, including at large text scales, under a clip.
-                final expansion = (constraints.maxWidth - 150).clamp(
-                  0.0,
-                  170.0,
-                );
-                final base = (constraints.maxWidth - expansion) / 3;
-                return Row(
+        child: NexusFloatingSurface(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Align(
+                  alignment: AlignmentDirectional(pagePosition - 1, 0),
+                  child: FractionallySizedBox(
+                    widthFactor: 1 / _items.length,
+                    heightFactor: 1,
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: DecoratedBox(
+                        key: const ValueKey('shell-tab-indicator'),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(21),
+                          color: p.accent.withValues(alpha: .15),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     for (var i = 0; i < _items.length; i++)
-                      _tab(context, p, i, base, expansion),
+                      Expanded(child: _tab(p, i)),
                   ],
-                );
-              },
-            ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _tab(
-    BuildContext context,
-    NexusPalette p,
-    int index,
-    double base,
-    double expansion,
-  ) {
+  Widget _tab(NexusPalette p, int index) {
     final item = _items[index];
-    final weight = _weight(index);
-    final width = base + expansion * weight;
-    final foreground = Color.lerp(p.ink3, Colors.white, weight)!;
-    return Semantics(
-      button: true,
-      selected: selectedIndex == index,
-      label: item.label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => onTap(index),
-        child: SizedBox(
-          width: width,
-          height: 50,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
-                    color: p.primary.withValues(alpha: weight),
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: ClipRect(
+    final selected = selectedIndex == index;
+    final foreground = selected ? p.accent : p.ink2;
+    return ValueListenableBuilder<bool>(
+      valueListenable: index == 2
+          ? ChatUnreadIndicator.hasUnreadChats
+          : const AlwaysStoppedAnimation(false),
+      builder: (context, unread, _) => Semantics(
+        button: true,
+        selected: selected,
+        label: item.label,
+        value: unread ? 'Unread messages' : null,
+        child: InkWell(
+          customBorder: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(21),
+          ),
+          overlayColor: WidgetStateProperty.fromMap({
+            WidgetState.pressed: p.accent.withValues(alpha: .16),
+            WidgetState.focused: p.accent.withValues(alpha: .14),
+            WidgetState.hovered: p.accent.withValues(alpha: .08),
+            WidgetState.any: Colors.transparent,
+          }),
+          onTap: () => onTap(index),
+          child: ExcludeSemantics(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 58),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 7,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        SizedBox(
-                          width: 22,
-                          child: Stack(
-                            children: [
-                              Opacity(
-                                opacity: 1 - weight,
-                                child: Icon(
-                                  item.icon,
-                                  size: 22,
-                                  color: foreground,
-                                ),
-                              ),
-                              Opacity(
-                                opacity: weight,
-                                child: Icon(
-                                  item.active,
-                                  size: 22,
-                                  color: foreground,
-                                ),
-                              ),
-                            ],
-                          ),
+                        Icon(
+                          selected ? item.active : item.icon,
+                          size: 22,
+                          color: foreground,
                         ),
-                        Expanded(
-                          child: ClipRect(
-                            child: OverflowBox(
-                              alignment: AlignmentDirectional.centerStart,
-                              maxWidth: double.infinity,
-                              child: Opacity(
-                                opacity: weight,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(left: 8),
-                                  child: Text(
-                                    item.label,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: foreground,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
+                        const SizedBox(height: 3),
+                        Text(
+                          item.label,
+                          textAlign: TextAlign.center,
+                          style: NexusText.cap(p).copyWith(color: foreground),
                         ),
                       ],
                     ),
                   ),
                 ),
-              ),
-              if (index == 2)
-                Positioned(
-                  top: 7,
-                  right: 8,
-                  child: ValueListenableBuilder<bool>(
-                    valueListenable: ChatUnreadIndicator.hasUnreadChats,
-                    builder: (_, unread, _) => unread
-                        ? Container(
-                            width: 9,
-                            height: 9,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFE0466A),
-                              shape: BoxShape.circle,
-                            ),
-                          )
-                        : const SizedBox.shrink(),
+                if (unread)
+                  PositionedDirectional(
+                    top: 8,
+                    end: 10,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const SizedBox.square(dimension: 8),
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
