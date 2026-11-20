@@ -6,6 +6,7 @@ import '../models/workspace_model.dart';
 import '../widgets/classroom_theme.dart';
 import '../widgets/detailed_workspace_card.dart';
 import '../widgets/create_workspace_sheet.dart';
+import '../widgets/edit_workspace_sheet.dart';
 import '../widgets/join_workspace_sheet.dart';
 import '../services/workspace_service.dart';
 import '../search/workspace_search_screen.dart';
@@ -187,11 +188,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
   }
 
-  Future<void> _openOverview(WorkspaceModel workspace) async {
+  Future<void> _openOverview(WorkspaceModel workspace, {
+    EditWorkspaceResult? initialEdit,
+  }) async {
     final result = await Navigator.push<WorkspaceOverviewResult>(
       context,
       nexusPushRoute(
-        (context) => WorkspaceOverviewScreen(workspace: workspace),
+        (context) => WorkspaceOverviewScreen(workspace: workspace, initialEdit: initialEdit),
       ),
     );
 
@@ -236,7 +239,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       });
 
       _showMessage('Workspace created.');
-      await _openOverview(created);
+      await _openOverview(
+        created,
+        initialEdit: result.coverFile == null
+            ? null
+            : EditWorkspaceResult(
+                name: result.name,
+                description: result.description,
+                coverFile: result.coverFile,
+              ),
+      );
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);

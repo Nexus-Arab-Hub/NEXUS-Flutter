@@ -370,13 +370,16 @@ class WorkspaceModel {
       status: archivedFlag
           ? TaskStatus.archived
           : _parseTaskStatus(json['status']?.toString()),
-      imageUrl: (json['cover_url'] ??
-              json['coverUrl'] ??
-              json['imageUrl'] ??
-              json['cover_image_id'] ??
-              json['coverImageId'] ??
-              '')
-          .toString(),
+      imageUrl: [
+        json['cover_url'],
+        json['coverUrl'],
+        json['imageUrl'],
+        json['cover_image_id'],
+        json['coverImageId'],
+      ].map((value) => value?.toString().trim() ?? '').firstWhere(
+            (value) => value.isNotEmpty,
+            orElse: () => '',
+          ),
       instructor: instructorJson != null
           ? Instructor.fromJson(instructorJson)
           : Instructor(

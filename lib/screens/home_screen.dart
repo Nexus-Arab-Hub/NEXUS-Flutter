@@ -13,6 +13,7 @@ import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../utils/date_formatting.dart';
 import '../widgets/classroom_theme.dart';
+import '../widgets/workspace_cover_image.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
@@ -837,11 +838,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       width: 60,
                       child: Column(
                         children: [
-                          ClassroomTile(
-                            workspace: w,
-                            size: 58,
-                            circle: true,
-                            shineDelay: Duration(milliseconds: 600 * i),
+                          ClipOval(
+                            child: SizedBox.square(
+                              dimension: 58,
+                              child: WorkspaceCoverImage(
+                                workspace: w,
+                                fallback: ClassroomTile(
+                                  workspace: w,
+                                  size: 58,
+                                  circle: true,
+                                  shineDelay: Duration(milliseconds: 600 * i),
+                                ),
+                              ),
+                            ),
                           ),
                           const SizedBox(height: 6),
                           Text(
