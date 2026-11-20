@@ -2571,7 +2571,7 @@ class ChatService {
     // Contract §14.6: on (re)connect — after the ack backlog flush — send
     // everything still PENDING via SEND_BATCH with the original local_ids.
     // Runs in the background so callers of connect() are not delayed.
-    unawaited(_flushPendingOutbox());
+    unawaited(_flushOutboxOnConnect(socket));
 
     // Recover messages missed while disconnected across all locally cached conversations.
     unawaited(syncActiveConversations());
@@ -2623,7 +2623,8 @@ class ChatService {
   /// schedules a jittered backoff reconnect.
   void _onSocketLost(WebSocket socket, String reason) {
     if (_disposed || !identical(_socket, socket)) return;
-    _clearSendAckTimers();
+    // The stream can end before dart:io updates the socket's readyState.
+    unawaited(_detachSocket());
     _connectionManager.handleConnectionLost(reason);
   }
 
@@ -2676,6 +2677,16 @@ class ChatService {
   /// STORAGE_FAILED / ENCRYPTION_FAILED); only the indeterminate
   /// INTERNAL_ERROR case needs the post-failure repair sync.
   static const int _sendBatchChunkSize = 50;
+
+  Future<void> _flushOutboxOnConnect(WebSocket socket) async {
+    // A previous socket's flush may still be unwinding. Its snapshot
+    // cannot replace this socket's replay of all unconfirmed rows.
+    final previous = _outboxFlushInFlight;
+    if (previous != null) await previous;
+    if (!_disposed && identical(_socket, socket) && isConnected) {
+      await _flushPendingOutbox();
+    }
+  }
 
   Future<void> _flushPendingOutbox() {
     final inFlight = _outboxFlushInFlight;
@@ -4030,15 +4041,14 @@ class ChatService {
 
         debugPrint('CHAT_DIAG: PENDING SYNC CREATED');
 
-        sendFrame({
-          'type': 'SYNC_CONVERSATION',
-          'conversation_id': conversationId,
-          'last_seq_id': cursor,
-        });
-
         Map<String, dynamic> batch;
 
         try {
+          sendFrame({
+            'type': 'SYNC_CONVERSATION',
+            'conversation_id': conversationId,
+            'last_seq_id': cursor,
+          });
           batch = await completer.future.timeout(
             const Duration(seconds: 12),
           );
@@ -4578,20 +4588,27 @@ class ChatService {
     });
   }
 
-  Future<void> disconnect() async {
-    // Cancel any pending auto-reconnect first so a scheduled retry cannot
-    // fire after an intentional close.
+  Future<void> disconnect() {
     _connectionManager.cancelPendingRetry();
+    return _detachSocket();
+  }
+
+  Future<void> _detachSocket() async {
+    final socket = _socket;
+    final subscription = _socketSub;
+    _socket = null;
+    _socketSub = null;
     _clearSendAckTimers();
 
-    // Detach before closing: an intentional close must not be reported as
-    // a connection loss (which would schedule a reconnect).
-    final socket = _socket;
-    _socket = null;
+    final pendingSync = _pendingSync;
+    _pendingSync = null;
+    if (pendingSync != null && !pendingSync.isCompleted) {
+      pendingSync.completeError(ChatTransportException('Chat socket closed.'));
+    }
 
-    await _socketSub?.cancel();
-    _socketSub = null;
-
+    try {
+      await subscription?.cancel();
+    } catch (_) {}
     try {
       await socket?.close();
     } catch (_) {}
