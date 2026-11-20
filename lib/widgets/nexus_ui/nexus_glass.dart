@@ -106,9 +106,9 @@ class _GlassSurfaceState extends State<GlassSurface> {
         boxShadow: widget.shadow
             ? [
                 BoxShadow(
-                  color: p.shadow,
-                  blurRadius: 34,
-                  offset: const Offset(0, 14),
+                  color: p.shadow.withValues(alpha: p.isDark ? .18 : .06),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
                   blurStyle: BlurStyle.outer,
                 ),
               ]

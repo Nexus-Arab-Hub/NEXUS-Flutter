@@ -13,6 +13,7 @@ import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../utils/date_formatting.dart';
 import '../widgets/classroom_theme.dart';
+import '../widgets/workspace_cover_image.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
@@ -32,12 +33,15 @@ class HomeScreen extends StatefulWidget {
   /// Clock for staleness checks (tests inject a controllable one).
   final DateTime Function()? clock;
 
+  final bool useParentBackdrop;
+
   const HomeScreen({
     super.key,
     this.service,
     this.workspaceService,
     this.shownSignal,
     this.clock,
+    this.useParentBackdrop = false,
   });
 
   /// Data older than this is re-fetched when Home is shown again or the
@@ -251,6 +255,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
+        enabled: !widget.useParentBackdrop,
         child: SafeArea(
           bottom: false,
           child: Builder(builder: (context) {
@@ -261,7 +266,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onRefresh: _pullToRefresh,
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+                padding: EdgeInsets.fromLTRB(
+                  20, 12, 20, 28 + MediaQuery.paddingOf(context).bottom,
+                ),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 560),
@@ -837,11 +844,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       width: 60,
                       child: Column(
                         children: [
-                          ClassroomTile(
-                            workspace: w,
-                            size: 58,
-                            circle: true,
-                            shineDelay: Duration(milliseconds: 600 * i),
+                          ClipOval(
+                            child: SizedBox.square(
+                              dimension: 58,
+                              child: WorkspaceCoverImage(
+                                workspace: w,
+                                fallback: ClassroomTile(
+                                  workspace: w,
+                                  size: 58,
+                                  circle: true,
+                                  shineDelay: Duration(milliseconds: 600 * i),
+                                ),
+                              ),
+                            ),
                           ),
                           const SizedBox(height: 6),
                           Text(

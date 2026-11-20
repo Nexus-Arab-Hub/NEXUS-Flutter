@@ -1,13 +1,14 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:mime/mime.dart';
 
 import '../services/auth_service.dart';
 import '../services/avatar_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
+import '../widgets/image_framing.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'delete_account_otp_screen.dart';
 
@@ -220,146 +221,54 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Future<void> _onChangeAvatar() async {
     if (_isUploadingAvatar || _isLoading || _isSaving || _isDeleting) return;
-
-    final XFile? picked = await _imagePicker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 90,
-    );
-
-    if (picked == null || !mounted) return;
-
-    setState(() {
-      _isUploadingAvatar = true;
-    });
-
+    setState(() => _isUploadingAvatar = true);
     try {
-      // --------------------------------------------------------
-      // 1. Read the file's raw bytes.
-      // --------------------------------------------------------
+      final picked = await _imagePicker.pickImage(source: ImageSource.gallery);
+      if (picked == null || !mounted) return;
+      final image = await decodeFramingImage(await picked.readAsBytes());
+      try {
+        if (!mounted) return;
+        Uint8List? uploadedBytes;
+        String? uploadedId;
+        final saved = await Navigator.of(context).push<ImageFraming>(
+          MaterialPageRoute(
+            builder: (_) => ImageFramingScreen(
+              title: 'Frame your profile photo',
+              saveLabel: 'Save photo',
+              image: image,
+              fit: BoxFit.cover,
+              circularPreview: true,
+              onSave: (bytes) async {
+                if (!listEquals(uploadedBytes, bytes)) {
+                  uploadedId = await _avatarService.uploadProfileImage(
+                    bytes: bytes,
+                    fileName: 'avatar_${DateTime.now().millisecondsSinceEpoch}.png',
+                    mimeType: 'image/png',
+                  );
+                  uploadedBytes = bytes;
+                }
 
-      final bytes = await picked.readAsBytes();
-
-      // --------------------------------------------------------
-      // 2. Figure out its mime type. image_picker sometimes
-      //    knows it directly (mostly on web); otherwise fall
-      //    back to guessing from the file name/extension.
-      // --------------------------------------------------------
-
-      final mimeType = picked.mimeType ??
-          lookupMimeType(picked.name) ??
-          'image/jpeg';
-
-      // --------------------------------------------------------
-      // 2b. Make sure we always have a non-empty file name.
-      //
-      // picked.name can come back empty for images that reached
-      // the device via drag & drop or `adb push` on an emulator,
-      // since they sometimes don't carry a proper display name.
-      // The backend requires original_filename, so we generate a
-      // safe fallback here rather than letting the request fail.
-      // --------------------------------------------------------
-
-      final safeFileName = _safeFileName(picked.name, mimeType);
-
-      // --------------------------------------------------------
-      // 3. Upload: request presigned URL + PUT bytes to MinIO.
-      //    Returns the new asset_id (NOT yet linked to the user).
-      // --------------------------------------------------------
-
-      final assetId = await _avatarService.uploadProfileImage(
-        bytes: bytes,
-        fileName: safeFileName,
-        mimeType: mimeType,
-      );
-
-      // --------------------------------------------------------
-      // 4. Link the asset to the user profile. This is the step
-      //    that's easy to forget — without it the image is
-      //    uploaded but orphaned.
-      // --------------------------------------------------------
-
-      final me = await _userService.updateCurrentUser(profileImageId: assetId);
-
-      // Every avatar in the app shows the new photo now, with no download.
-      await UserAvatarCache.instance.updateUserPhoto(me.id, assetId, bytes);
-
-      if (!mounted) return;
-
-      // Show the just-picked bytes immediately. They already
-      // live in memory, so there is no need to round-trip
-      // through MinIO (and its internal hostname) just to
-      // display the photo we just uploaded.
-      setState(() {
-        _profileImageId = assetId;
-        _avatarBytes = bytes;
-        _avatarChanged = true;
-      });
-
-      if (!mounted) return;
-
-      _showMessage('Profile photo updated.');
-    } on AvatarServiceException catch (e) {
-      if (!mounted) return;
-
-      _showMessage(e.message);
-    } on UserServiceException catch (e) {
-      if (!mounted) return;
-
-      // The image uploaded successfully to storage, but linking it
-      // to the profile failed. Surface this distinctly so it's
-      // clear the photo isn't actually orphaned by design — the
-      // user can just retry.
-      _showMessage(
-        'Image uploaded, but could not be linked to your profile: '
-        '${e.message}',
-      );
-    } catch (_) {
-      if (!mounted) return;
-
-      _showMessage('Could not update your profile photo.');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isUploadingAvatar = false;
-        });
+                final assetId = uploadedId!;
+                final me = await _userService.updateCurrentUser(profileImageId: assetId);
+                await UserAvatarCache.instance.updateUserPhoto(me.id, assetId, bytes);
+                if (!mounted) return;
+                setState(() {
+                  _profileImageId = assetId;
+                  _avatarBytes = bytes;
+                  _avatarChanged = true;
+                });
+              },
+            ),
+          ),
+        );
+        if (saved != null && mounted) _showMessage('Profile photo updated.');
+      } finally {
+        image.dispose();
       }
-    }
-  }
-
-  // ============================================================
-  // SAFE FILE NAME
-  //
-  // Returns picked.name if it's usable, otherwise generates one
-  // like "avatar_1735232000000.jpg" using the mime type to pick
-  // the right extension.
-  // ============================================================
-
-  String _safeFileName(String rawName, String mimeType) {
-    final trimmed = rawName.trim();
-
-    if (trimmed.isNotEmpty) {
-      return trimmed;
-    }
-
-    final extension = _extensionForMimeType(mimeType);
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
-
-    return 'avatar_$timestamp.$extension';
-  }
-
-  String _extensionForMimeType(String mimeType) {
-    switch (mimeType.toLowerCase()) {
-      case 'image/png':
-        return 'png';
-      case 'image/webp':
-        return 'webp';
-      case 'image/heic':
-        return 'heic';
-      case 'image/gif':
-        return 'gif';
-      case 'image/jpeg':
-      default:
-        return 'jpg';
+    } catch (_) {
+      if (mounted) _showMessage('Could not open this photo.');
+    } finally {
+      if (mounted) setState(() => _isUploadingAvatar = false);
     }
   }
 

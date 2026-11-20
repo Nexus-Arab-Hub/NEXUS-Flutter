@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import '../navigation/chat_route.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -944,7 +945,7 @@ class NotificationService {
       final nav = appNavigatorKey.currentState;
       if (nav != null) {
         nav.push(
-          MaterialPageRoute(
+          ChatRoute(
             builder: (context) => ChatDetailScreen(chat: chat),
           ),
         );

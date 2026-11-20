@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../local_storage/models/conversation_member_row.dart';
@@ -160,6 +162,11 @@ String? chatMediaPreviewLabel(
   bool hasAttachment = false,
 }) {
   final name = (raw ?? '').trim();
+  final storageName = name.split(RegExp(r'[/\\]')).last;
+  if (RegExp(r'^(IMG[-_]|Screenshot[_-]).*\.(jpe?g|png|webp|gif)$', caseSensitive: false).hasMatch(storageName)) {
+    return '📷 Photo';
+  }
+  if (storageName.toLowerCase().startsWith('sticker_')) return '🏷️ Sticker';
   final match = _kFileLikeName.firstMatch(name);
   final ext = match?.group(1)?.toLowerCase() ?? '';
   final durationPart = duration != null && duration > Duration.zero
@@ -252,8 +259,7 @@ class ChatConversation {
         'Thu',
         'Fri',
         'Sat',
-        'Sun',
-      ];
+        'Sun'];
 
       return weekdays[localTimestamp.weekday - 1];
     } else {
@@ -308,8 +314,7 @@ class ChatConversation {
         ? rawMembers
             .whereType<Map>()
             .map(
-              (e) => ChatMember.fromJson(Map<String, dynamic>.from(e)),
-            )
+              (e) => ChatMember.fromJson(Map<String, dynamic>.from(e)))
             .toList()
         : <ChatMember>[];
 
@@ -406,8 +411,7 @@ class ChatConversation {
 enum ConversationRole {
   owner,
   admin,
-  member,
-}
+  member }
 
 /// The backend Postgres enum `conversation_role` only has the lowercase
 /// values 'member' | 'admin' | 'owner' — there is no 'moderator' value on
@@ -602,8 +606,7 @@ class ChatUserSummary {
       roleHint: badge,
       profileImageId: hasPhotoId
           ? normalizeAssetId(
-              json['profile_image_id'] ?? json['profileImageId'],
-            )
+              json['profile_image_id'] ?? json['profileImageId'])
           : null,
     );
   }
@@ -614,8 +617,7 @@ enum ChatMessageStatus {
   sent,
   delivered,
   read,
-  failed,
-}
+  failed }
 
 ChatMessageStatus parseChatMessageStatus(String? raw) {
   final value = (raw ?? '').toUpperCase();
@@ -667,8 +669,7 @@ enum ChatMessageKind {
   text,
   attachment,
   voice,
-  deleted,
-}
+  deleted }
 
 ChatMessageKind parseChatMessageKind(
   String? raw, {
@@ -706,8 +707,7 @@ enum ChatUploadState {
   none,
   uploading,
   uploaded,
-  failed,
-}
+  failed }
 
 ChatUploadState parseChatUploadState(String? raw) {
   switch ((raw ?? '').toUpperCase()) {
@@ -731,6 +731,8 @@ class ChatAttachment {
   final double uploadProgress;
   final ChatUploadState uploadState;
   final Duration? duration;
+  final int? pixelWidth;
+  final int? pixelHeight;
 
   const ChatAttachment({
     required this.assetId,
@@ -740,6 +742,8 @@ class ChatAttachment {
     this.uploadProgress = 0,
     this.uploadState = ChatUploadState.none,
     this.duration,
+    this.pixelWidth,
+    this.pixelHeight,
   });
 
   bool get isVoice => mimeType.toLowerCase().startsWith('audio/');
@@ -780,6 +784,8 @@ class ChatAttachment {
     double? uploadProgress,
     ChatUploadState? uploadState,
     Duration? duration,
+    int? pixelWidth,
+    int? pixelHeight,
   }) {
     return ChatAttachment(
       assetId: assetId ?? this.assetId,
@@ -789,6 +795,8 @@ class ChatAttachment {
       uploadProgress: uploadProgress ?? this.uploadProgress,
       uploadState: uploadState ?? this.uploadState,
       duration: duration ?? this.duration,
+      pixelWidth: pixelWidth ?? this.pixelWidth,
+      pixelHeight: pixelHeight ?? this.pixelHeight,
     );
   }
 
@@ -799,6 +807,8 @@ class ChatAttachment {
 
     return ChatAttachment(
       assetId: _asString(json['asset_id'] ?? json['assetId']),
+      pixelWidth: _asInt(json['pixel_width']),
+      pixelHeight: _asInt(json['pixel_height']),
       fileName: _asString(
         json['file_name'] ??
             json['fileName'] ??
@@ -827,6 +837,8 @@ class ChatAttachment {
   Map<String, dynamic> toJson() {
     return {
       'asset_id': assetId,
+      if (pixelWidth != null) 'pixel_width': pixelWidth,
+      if (pixelHeight != null) 'pixel_height': pixelHeight,
       'file_name': fileName,
       'mime_type': mimeType,
       'size_bytes': sizeBytes,
@@ -937,6 +949,7 @@ class ChatMessage {
   final ChatMessageKind kind;
   final String? text;
   final ChatAttachment? attachment;
+  final Uint8List? voiceWaveform;
   final ChatReplyPreview? replyTo;
   final ChatMessageStatus status;
   final int? seqId;
@@ -957,6 +970,7 @@ class ChatMessage {
     required this.kind,
     this.text,
     this.attachment,
+    this.voiceWaveform,
     this.replyTo,
     required this.status,
     this.seqId,
@@ -1099,6 +1113,7 @@ class ChatMessage {
     ChatMessageKind? kind,
     String? text,
     ChatAttachment? attachment,
+    Uint8List? voiceWaveform,
     ChatReplyPreview? replyTo,
     ChatMessageStatus? status,
     int? seqId,
@@ -1119,6 +1134,7 @@ class ChatMessage {
       kind: kind ?? this.kind,
       text: text ?? this.text,
       attachment: attachment ?? this.attachment,
+      voiceWaveform: voiceWaveform ?? this.voiceWaveform,
       replyTo: replyTo ?? this.replyTo,
       status: status ?? this.status,
       seqId: seqId ?? this.seqId,
@@ -1142,8 +1158,7 @@ class ChatMessage {
     final attachmentId = _asString(map['asset_id'] ?? map['assetId']);
     final senderId = _asString(map['sender_id'] ?? map['senderId']);
     final repliedTo = _asInt(
-      map['replied_to_seq_id'] ?? map['repliedToSeqId'],
-    );
+      map['replied_to_seq_id'] ?? map['repliedToSeqId']);
 
     final attachment = attachmentId.isEmpty
         ? null
@@ -1286,6 +1301,7 @@ class ChatMessage {
       assetId: attachment?.assetId,
       replyToSeqId: replyTo?.seqId,
       durationMs: attachment?.duration?.inMilliseconds,
+      voiceWaveform: voiceWaveform,
       status: isDeleted ? 'DELETED' : status.backendValue,
       createdAt: createdAt.toUtc().toIso8601String(),
       updatedAt: (lastAttemptAt ?? createdAt).toUtc().toIso8601String(),
@@ -1338,9 +1354,12 @@ class ChatMessage {
       isMe: row.senderId == currentUserId,
       kind: isDeleted
           ? ChatMessageKind.deleted
+          : attachment != null && (row.voiceWaveform?.isNotEmpty ?? false)
+          ? ChatMessageKind.voice
           : parseChatMessageKind(null, attachment: attachment),
       text: row.text,
       attachment: attachment,
+      voiceWaveform: isDeleted ? null : row.voiceWaveform,
       replyTo: repliedTo == null
           ? null
           : ChatReplyPreview(
@@ -1443,7 +1462,8 @@ Duration? parseM4aDuration(List<int> bytes) {
       while (child + 8 <= moovEnd) {
         final childSize = readU32(child);
         final childType =
-            String.fromCharCodes(bytes.sublist(child + 4, child + 8));
+            String.fromCharCodes(bytes.sublist(child + 4, child + 8),
+        );
 
         if (childSize < 8 || child + childSize > moovEnd) return null;
 

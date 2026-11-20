@@ -90,7 +90,7 @@ void main() {
     }
   }
 
-  testWidgets('cached messages show while every network call hangs', (
+  testWidgets('cached messages stay selectable while every network call hangs', (
     tester,
   ) async {
     mockPlugins();
@@ -181,7 +181,71 @@ void main() {
     ];
     final pendingRequests = List<String>.of(requests);
 
-    // Close the screen and the service, and let their timers (sync and
+    String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copiedText = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          });
+
+      final composer = find.byType(TextField);
+      await tester.enterText(composer, 'unsent draft');
+      final received = find.text('cached message 3', findRichText: true);
+      await tester.longPress(received);
+      await tester.pump(const Duration(milliseconds: 300));
+      final enteredSelection = find.text('1 selected').evaluate().isNotEmpty;
+      if (enteredSelection) {
+        await tester.tapAt(tester.getCenter(
+          find.text('cached message 2', findRichText: true),
+        ));
+        await tester.pump();
+        expect(find.text('2 selected'), findsOneWidget);
+        expect(find.byTooltip('Delete message'), findsNothing);
+        await tester.tapAt(tester.getCenter(
+          find.text('cached message 2', findRichText: true),
+        ));
+        await tester.pump();
+        await tester.tap(find.byTooltip('Delete message'));
+        await tester.pumpAndSettle();
+        expect(find.text('Delete for me'), findsOneWidget);
+        expect(find.text('Delete for everyone'), findsNothing);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(find.text('Delete message?'), findsNothing);
+        await tester.binding.handlePopRoute();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('1 selected'), findsNothing);
+        expect(
+          tester.widget<TextField>(composer).controller!.text,
+          'unsent draft',
+        );
+
+        await tester.longPress(received);
+        await tester.pump();
+        await tester.tap(find.byTooltip('More message actions'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Copy text'));
+        await tester.pumpAndSettle();
+        expect(copiedText, 'cached message 3');
+        expect(find.text('1 selected'), findsNothing);
+
+        await tester.longPress(received);
+        await tester.pump();
+        await tester.tap(find.byTooltip('Reply'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Replying to'), findsOneWidget);
+        expect(find.text('cached message 3'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(composer).controller!.text,
+          'unsent draft',
+        );
+        expect(tester.widget<TextField>(composer).focusNode!.hasFocus, isTrue);
+      }
+
+      // Close the screen and the service, and let their timers (sync and
     // retry timeouts) run out; the hanging requests are simply abandoned.
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() async {
@@ -191,6 +255,7 @@ void main() {
     await tester.pump(const Duration(minutes: 2));
     FlutterError.onError = originalOnError;
 
+    expect(enteredSelection, isTrue);
     expect(shown, [1, 1, 1],
         reason: 'all cached messages shown although the server never answered');
     expect(pendingRequests, isNotEmpty,

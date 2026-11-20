@@ -56,6 +56,7 @@ CREATE TABLE messages (
   asset_id TEXT,
   reply_to_seq_id INTEGER,
   duration_ms INTEGER,
+  voice_waveform BLOB,
   status TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -66,6 +67,8 @@ CREATE TABLE messages (
   static const String assetCache = '''
 CREATE TABLE asset_cache (
   asset_id TEXT PRIMARY KEY,
+  pixel_width INTEGER,
+  pixel_height INTEGER,
   file_name TEXT,
   mime_type TEXT,
   size_bytes INTEGER,

@@ -8,12 +8,12 @@ import 'nexus_ui/nexus_ui.dart';
 class CreateWorkspaceResult {
   final String name;
   final String description;
-  final String? coverPath;
+  final XFile? coverFile;
 
   const CreateWorkspaceResult({
     required this.name,
     required this.description,
-    this.coverPath,
+    this.coverFile,
   });
 }
 
@@ -29,7 +29,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
   final TextEditingController _descriptionController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
 
-  String? _coverPath;
+  XFile? _coverFile;
   bool _isPicking = false;
 
   @override
@@ -55,8 +55,14 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
       if (picked == null || !mounted) return;
 
       setState(() {
-        _coverPath = picked.path;
+        _coverFile = picked;
       });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the cover image.')),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -78,7 +84,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
       CreateWorkspaceResult(
         name: name,
         description: _descriptionController.text.trim(),
-        coverPath: _coverPath,
+        coverFile: _coverFile,
       ),
     );
   }
@@ -163,7 +169,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                       borderRadius: BorderRadius.circular(20),
                     ),
                     alignment: Alignment.center,
-                    child: _coverPath == null
+                    child: _coverFile == null
                         ? Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
@@ -197,7 +203,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                         : ClipRRect(
                             borderRadius: BorderRadius.circular(18),
                             child: Image.file(
-                              File(_coverPath!),
+                              File(_coverFile!.path),
                               width: double.infinity,
                               height: 112,
                               fit: BoxFit.cover,

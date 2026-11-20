@@ -6,6 +6,7 @@ import '../models/workspace_model.dart';
 import '../widgets/classroom_theme.dart';
 import '../widgets/detailed_workspace_card.dart';
 import '../widgets/create_workspace_sheet.dart';
+import '../widgets/edit_workspace_sheet.dart';
 import '../widgets/join_workspace_sheet.dart';
 import '../services/workspace_service.dart';
 import '../search/workspace_search_screen.dart';
@@ -15,7 +16,9 @@ import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 
 class WorkspaceScreen extends StatefulWidget {
-  const WorkspaceScreen({super.key});
+  const WorkspaceScreen({super.key, this.useParentBackdrop = false});
+
+  final bool useParentBackdrop;
 
   @override
   State<WorkspaceScreen> createState() => _WorkspaceScreenState();
@@ -187,11 +190,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
   }
 
-  Future<void> _openOverview(WorkspaceModel workspace) async {
+  Future<void> _openOverview(WorkspaceModel workspace, {
+    EditWorkspaceResult? initialEdit,
+  }) async {
     final result = await Navigator.push<WorkspaceOverviewResult>(
       context,
       nexusPushRoute(
-        (context) => WorkspaceOverviewScreen(workspace: workspace),
+        (context) => WorkspaceOverviewScreen(workspace: workspace, initialEdit: initialEdit),
       ),
     );
 
@@ -236,7 +241,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       });
 
       _showMessage('Workspace created.');
-      await _openOverview(created);
+      await _openOverview(
+        created,
+        initialEdit: result.coverFile == null
+            ? null
+            : EditWorkspaceResult(
+                name: result.name,
+                description: result.description,
+                coverFile: result.coverFile,
+              ),
+      );
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
@@ -266,6 +280,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
+        enabled: !widget.useParentBackdrop,
         child: SafeArea(
           bottom: false,
           child: Builder(builder: (context) {
@@ -486,7 +501,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+            padding: EdgeInsets.fromLTRB(
+              20, 0, 20, 16 + MediaQuery.paddingOf(context).bottom,
+            ),
             sliver: SliverList.builder(
               itemCount: workspaces.length,
               itemBuilder: (context, index) {

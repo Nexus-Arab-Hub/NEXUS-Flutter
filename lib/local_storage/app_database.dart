@@ -99,6 +99,11 @@ class AppDatabase {
     }
   }
 
+  Future<Database?> databaseForAccount(String accountId) async {
+    final db = await database;
+    return identical(_db, db) && _currentUserId == accountId ? db : null;
+  }
+
   Future<Database> _open(String userId) async {
     final appDir = await getApplicationDocumentsDirectory();
     final targetPath = join(appDir.path, 'nexus_chat_$userId.db');
@@ -125,7 +130,7 @@ class AppDatabase {
   }
 
   /// Current schema version. Bump together with [upgradeSchema].
-  static const int schemaVersion = 6;
+  static const int schemaVersion = 8;
 
   static Future<void> configureConnection(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -142,38 +147,62 @@ class AppDatabase {
   /// schema. Exposed statically so the exact migration code can be tested
   /// against a real SQLite database.
   static Future<void> upgradeSchema(Database db, int oldVersion) async {
+    // Sqflite can lower user_version on an app rollback while keeping later
+    // tables and columns. Replay additive upgrades against the actual schema.
     // v1 → v2: messages.duration_ms — client-owned voice duration
     // (the backend contract has no duration field). Non-destructive:
     // existing rows keep everything; old messages simply have a NULL
     // duration until it is recomputed from locally cached audio.
     if (oldVersion < 2) {
-      await db.execute(
-        'ALTER TABLE messages ADD COLUMN duration_ms INTEGER',
-      );
+      await _addColumns(db, 'messages', ['duration_ms']);
     }
     // v2 → v3: message_receipts — per-member delivery/read receipts
     // (backend MESSAGE_DELIVERED/MESSAGE_READ frames carry the acking
     // member in sender_id). Pure additive table: all existing
     // conversations/messages/members are preserved untouched.
     if (oldVersion < 3) {
-      await db.execute(Tables.messageReceipts);
+      await _ensureTable(db, Tables.messageReceipts);
     }
     // v3 → v4: privacy_settings — local offline cache of user privacy choices.
     // Pure additive table: existing conversations/messages are untouched.
     if (oldVersion < 4) {
-      await db.execute(Tables.privacySettings);
+      await _ensureTable(db, Tables.privacySettings);
     }
     // v4 → v5: locally_deleted_messages — "Delete for me". Pure additive
     // table: no message row is modified, so every existing message stays
     // visible until the user hides it.
     if (oldVersion < 5) {
-      await db.execute(Tables.locallyDeletedMessages);
+      await _ensureTable(db, Tables.locallyDeletedMessages);
     }
     // v5 → v6: idx_messages_pending — an index only (IF NOT EXISTS), no
-    // table or row is touched. An older app version opening this file just
-    // resets the version number; the extra index is harmless to it.
+    // table or row is touched.
     if (oldVersion < 6) {
       await db.execute(Tables.indexMessagesPending);
+    }
+    // v6 → v7: cache image dimensions when known.
+    if (oldVersion < 7) {
+      await _addColumns(db, 'asset_cache', ['pixel_width', 'pixel_height']);
+    }
+    if (oldVersion < 8) {
+      await _addColumns(db, 'messages', ['voice_waveform'], type: 'BLOB');
+    }
+  }
+
+  static Future<void> _ensureTable(Database db, String statement) =>
+      db.execute(statement.replaceFirst('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
+
+  static Future<void> _addColumns(
+    Database db,
+    String table,
+    List<String> columns, {
+    String type = 'INTEGER',
+  }) async {
+    final info = await db.rawQuery('PRAGMA table_info($table)');
+    final existing = info.map((column) => column['name']).toSet();
+    for (final column in columns) {
+      if (!existing.contains(column)) {
+        await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+      }
     }
   }
 

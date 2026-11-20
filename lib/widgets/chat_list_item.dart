@@ -81,7 +81,7 @@ class ChatListItem extends StatelessWidget {
                             chat.lastMessage.trim().isEmpty
                                 ? 'No messages yet'
                                 : chatMediaPreviewLabel(chat.lastMessage) ??
-                                    chat.lastMessage,
+                                      chat.lastMessage,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: unread
@@ -95,51 +95,73 @@ class ChatListItem extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(chat.timeLabel, style: NexusText.cap(p)),
-                        const SizedBox(height: 6),
-                        if (unread)
-                          Container(
-                            constraints: const BoxConstraints(minWidth: 22),
-                            height: 22,
-                            padding: const EdgeInsets.symmetric(horizontal: 7),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(999),
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  p.primaryTop,
-                                  p.primary,
-                                  p.primaryBottom,
-                                ],
-                                stops: const [0, .6, 1],
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * .30,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            chat.timeLabel,
+                            textAlign: TextAlign.end,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: NexusText.cap(p),
+                          ),
+                          const SizedBox(height: 6),
+                          if (unread)
+                            Container(
+                              constraints: const BoxConstraints(
+                                minWidth: 22,
+                                minHeight: 22,
                               ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: p.primary.withValues(alpha: .3),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 5),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(999),
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    p.primaryTop,
+                                    p.primary,
+                                    p.primaryBottom,
+                                  ],
+                                  stops: const [0, .6, 1],
                                 ),
-                              ],
-                            ),
-                            child: Text(
-                              chat.unreadCount > 99
-                                  ? '99+'
-                                  : '${chat.unreadCount}',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: p.primary.withValues(alpha: .3),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 5),
+                                  ),
+                                ],
                               ),
+                              child: Text(
+                                chat.unreadCount > 99
+                                    ? '99+'
+                                    : '${chat.unreadCount}',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            )
+                          else
+                            SizedBox(
+                              height:
+                                  (MediaQuery.textScalerOf(context).scale(11) *
+                                              1.2 +
+                                          4)
+                                      .clamp(22.0, double.infinity),
                             ),
-                          )
-                        else
-                          const SizedBox(height: 22),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -172,19 +194,19 @@ class _ChatAvatar extends StatelessWidget {
       }
 
       Widget fallback() => Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            color: colors.bg,
-            child: Text(
-              nexusInitials(name),
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                color: colors.fg,
-              ),
-            ),
-          );
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        color: colors.bg,
+        child: Text(
+          nexusInitials(name),
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w800,
+            color: colors.fg,
+          ),
+        ),
+      );
 
       if (photo != null && photo!.isNotEmpty) {
         return Image.memory(
@@ -213,7 +235,7 @@ class _ChatAvatar extends StatelessWidget {
     }
 
     // Unread chats get the animated colour ring from the design.
-    final avatar = chat.hasUnread
+    return chat.hasUnread
         ? NexusAvatarRing(size: 52, ringWidth: 3, child: face(42))
         : Container(
             width: 52,
@@ -227,29 +249,5 @@ class _ChatAvatar extends StatelessWidget {
             ),
             child: ClipOval(child: face(48)),
           );
-
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        avatar,
-        if (chat.type != ChatType.group && chat.isOnline)
-          Positioned(
-            right: 1,
-            bottom: 1,
-            child: Container(
-              width: 12,
-              height: 12,
-              decoration: BoxDecoration(
-                color: const Color(0xFF2F9E6B),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: p.isDark ? const Color(0xFF120A10) : Colors.white,
-                  width: 2,
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
   }
 }

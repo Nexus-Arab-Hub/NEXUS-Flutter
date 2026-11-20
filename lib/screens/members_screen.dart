@@ -453,8 +453,7 @@ class _MemberCard extends StatelessWidget {
         !PrivacySettingsStore.isEmailNobody;
     return GlassSurface(
       radius: 22,
-      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-      interactive: true,
+      padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 6, 12),
       child: Row(
         children: [
           NexusPersonAvatar(

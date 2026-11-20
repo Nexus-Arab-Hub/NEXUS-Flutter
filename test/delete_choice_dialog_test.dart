@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/models/chat_models.dart';
+import 'package:nexus/services/chat_service.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
+import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
 
 ChatMessage message({
   int? seqId = 7,
@@ -63,6 +66,31 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('delete action and confirmation have readable text in dark mode',
+      (tester) async {
+    final theme = NexusThemeController.instance;
+    final wasDark = theme.value;
+    theme.value = true;
+    addTearDown(() => theme.value = wasDark);
+    await pump(tester, message());
+
+    void expectReadable(String label) {
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
+      final ink = paragraph.text.style!.color!;
+      const surface = Color(0xFF1C1018);
+      final contrast =
+          (ink.computeLuminance() + .05) / (surface.computeLuminance() + .05);
+      expect(contrast, greaterThanOrEqualTo(4.5), reason: label);
+    }
+
+    await tester.longPress(find.textContaining('hello', findRichText: true));
+    await tester.pumpAndSettle();
+    expectReadable('Delete Message');
+    await tester.tap(find.text('Delete Message'));
+    await tester.pumpAndSettle();
+    expectReadable('Delete message?');
+  });
+
   group('Delete confirmation offers two clearly different options', () {
     testWidgets('both options are shown and nothing is deleted yet',
         (tester) async {
@@ -117,31 +145,37 @@ void main() {
       expect(find.text('Delete message?'), findsNothing);
     });
 
-    testWidgets("works for someone else's message in a group too", (tester) async {
-      final calls = await pump(tester, message(isMe: false));
-      await openDeleteChoice(tester);
+    testWidgets(
+      'a received message offers only Delete for me for a regular member',
+      (tester) async {
+        final received = message(isMe: false);
+        final calls = await pump(tester, received, withEveryone: false);
+        await openDeleteChoice(tester);
 
-      await tester.tap(find.byKey(const ValueKey('delete-for-me')));
-      await tester.pumpAndSettle();
+        expect(find.text('Delete for everyone'), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('delete-for-me')));
+        await tester.pumpAndSettle();
 
-      expect(calls.forMe, hasLength(1));
-      expect(calls.everyone, isEmpty);
-    });
+        expect(calls.forMe, [received]);
+        expect(calls.everyone, isEmpty);
+      },
+    );
 
-    testWidgets('if delete-for-everyone is unavailable, "for me" still works',
-        (tester) async {
-      final calls = await pump(tester, message(), withEveryone: false);
-      await openDeleteChoice(tester);
+    testWidgets(
+      'a group administrator can delete a received message for everyone',
+      (tester) async {
+        final received = message(isMe: false);
+        final calls = await pump(tester, received);
+        await openDeleteChoice(tester);
 
-      final everyone = tester.widget<ListTile>(
-        find.byKey(const ValueKey('delete-for-everyone')),
-      );
-      expect(everyone.enabled, isFalse);
+        expect(find.text('Delete for me'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('delete-for-everyone')));
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const ValueKey('delete-for-me')));
-      await tester.pumpAndSettle();
-      expect(calls.forMe, hasLength(1));
-    });
+        expect(calls.everyone, [received]);
+        expect(calls.forMe, isEmpty);
+      },
+    );
 
     testWidgets('if "for me" is not wired, only delete-for-everyone is offered',
         (tester) async {
@@ -158,6 +192,34 @@ void main() {
       expect(calls.everyone, hasLength(1));
     });
   });
+
+  test(
+    'a regular member cannot request server deletion of a received message',
+    () {
+      final received = message(isMe: false);
+      expect(
+        ChatService.canRequestMessageDeletionFromClient(received),
+        isFalse,
+      );
+      expect(
+        ChatService.canRequestMessageDeletionFromClient(message()),
+        isTrue,
+      );
+      for (final role in [ConversationRole.admin, ConversationRole.owner]) {
+        expect(
+          ChatService.canRequestMessageDeletionFromClient(received, role: role),
+          isTrue,
+        );
+        expect(
+          ChatService.canRequestMessageDeletionFromClient(
+            message(seqId: null),
+            role: role,
+          ),
+          isFalse,
+        );
+      }
+    },
+  );
 
   group('eligibility rules are preserved', () {
     testWidgets('an unsent message keeps the existing direct delete (no sheet)',

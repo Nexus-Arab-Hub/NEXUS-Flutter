@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/chat_media_preview.dart';
+import '../services/sticker_store.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 
 // URL regex matching web links
@@ -35,6 +38,9 @@ class ConversationMediaItem {
       message.senderName.trim().isNotEmpty ? message.senderName : 'Member';
   bool get isMe => message.isMe;
   Duration? get duration => attachment.duration;
+
+  bool get isSticker =>
+      isStickerName(message.text) || isStickerName(attachment.fileName);
 
   bool get isVideo {
     final mime = mimeType.toLowerCase();
@@ -87,7 +93,6 @@ class ConversationDocItem {
     if (name.isNotEmpty && name != assetId) return name;
     final text = (message.text ?? '').trim();
     if (text.isNotEmpty && text != assetId) return text;
-    if (name.isNotEmpty) return name;
     return 'Document';
   }
 
@@ -200,35 +205,166 @@ String _extensionOf(String fileName) {
   return ext;
 }
 
-bool _isAudioOrVoice(ChatMessage message, ChatAttachment attachment) {
-  if (message.kind == ChatMessageKind.voice) return true;
+enum ConversationMediaTab {
+  media('Media'),
+  docs('Docs'),
+  links('Links'),
+  stickers('Stickers');
 
-  final mime = attachment.mimeType.trim().toLowerCase();
-  if (mime.startsWith('audio/') || mime.contains('voice')) return true;
+  const ConversationMediaTab(this.label);
+  final String label;
+}
 
-  var ext = _extensionOf(attachment.fileName);
-  if (ext.isEmpty && message.text != null) {
-    ext = _extensionOf(message.text!);
+class ConversationMediaIndex {
+  final List<ConversationMediaItem> media;
+  final List<ConversationDocItem> documents;
+  final List<ConversationLinkItem> links;
+  final List<ConversationMediaItem> stickers;
+
+  const ConversationMediaIndex._(
+    this.media,
+    this.documents,
+    this.links,
+    this.stickers,
+  );
+
+  int get count =>
+      media.length + documents.length + links.length + stickers.length;
+
+  factory ConversationMediaIndex.fromMessages(List<ChatMessage> messages) {
+    final media = <ConversationMediaItem>[];
+    final docs = <ConversationDocItem>[];
+    final links = <ConversationLinkItem>[];
+    final stickers = <ConversationMediaItem>[];
+
+    for (final message in messages) {
+      if (message.isDeleted ||
+          message.kind == ChatMessageKind.deleted ||
+          message.kind == ChatMessageKind.voice) {
+        continue;
+      }
+
+      final attachment = message.attachment;
+      if (attachment != null && attachment.assetId.trim().isNotEmpty) {
+        final item = ConversationMediaItem(
+          message: message,
+          attachment: attachment,
+        );
+        if (item.isSticker) {
+          stickers.add(item);
+        } else if (item.isImage || item.isVideo) {
+          media.add(item);
+        } else {
+          docs.add(
+            ConversationDocItem(message: message, attachment: attachment),
+          );
+        }
+      }
+
+      // Check text for URLs
+      final text = message.text?.trim() ?? '';
+      if (text.isNotEmpty) {
+        final matches = _findUrlsInText(text);
+        for (final m in matches) {
+          links.add(
+            ConversationLinkItem(
+              message: message,
+              url: m.url,
+              launchUrl: m.launchUrl,
+              domain: m.domain,
+              contextText: text,
+            ),
+          );
+        }
+      }
+    }
+
+    // Sort descending by creation date (newest first)
+    media.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    docs.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    links.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    stickers.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return ConversationMediaIndex._(media, docs, links, stickers);
   }
+}
 
-  return const {
-    'm4a',
-    'mp3',
-    'wav',
-    'aac',
-    'ogg',
-    'opus',
-    'flac',
-    'amr',
-  }.contains(ext);
+List<_ExtractedUrl> _findUrlsInText(String text) {
+  final results = <_ExtractedUrl>[];
+  for (final match in _urlRegex.allMatches(text)) {
+    var raw = text.substring(match.start, match.end);
+    const trailingChars = '.,!?;:\'"“”‘’)]}>';
+    while (raw.isNotEmpty && trailingChars.contains(raw[raw.length - 1])) {
+      if (raw[raw.length - 1] == ')') {
+        final opens = '('.allMatches(raw).length;
+        final closes = ')'.allMatches(raw).length;
+        if (opens >= closes) break;
+      }
+      raw = raw.substring(0, raw.length - 1);
+    }
+    if (raw.isEmpty) continue;
+
+    final launch =
+        raw.toLowerCase().startsWith('www.') ? 'https://$raw' : raw;
+
+    String domain = raw;
+    try {
+      final uri = Uri.parse(launch);
+      domain = uri.host.isNotEmpty ? uri.host : raw;
+    } catch (_) {}
+
+    results.add(_ExtractedUrl(url: raw, launchUrl: launch, domain: domain));
+  }
+  return results;
+}
+
+
+Future<Uint8List?> loadConversationThumbnail(
+  ChatService service,
+  ConversationMediaItem item,
+) async {
+  const maxAutomaticVideoBytes = 12 * 1024 * 1024;
+  const maxImageBytes = 32 * 1024 * 1024;
+  try {
+    File? file;
+    if (item.assetId.startsWith('local_file:')) {
+      file = File(item.assetId.substring('local_file:'.length));
+    } else {
+      file = await service.getCachedAttachmentFile(item.assetId);
+      final seqId = item.message.seqId;
+      final mayDownload = item.isVideo
+          ? supportsLocalChatMediaPreview && item.sizeBytes > 0 &&
+              item.sizeBytes <= maxAutomaticVideoBytes
+          : item.sizeBytes <= maxImageBytes;
+      if (file == null && seqId != null && seqId > 0 && mayDownload) {
+        file = await service.downloadAndCacheAttachmentFile(
+          conversationId: item.message.conversationId,
+          assetId: item.assetId,
+          seqId: seqId,
+          fallbackFileName: item.fileName,
+          fallbackMimeType: item.mimeType,
+        );
+      }
+    }
+    if (file == null) return null;
+    if (item.isVideo) return await localChatVideoThumbnail(file.path);
+    if (await file.length() > maxImageBytes) return null;
+    return await file.readAsBytes();
+  } catch (_) {
+    return null;
+  }
 }
 
 class ConversationMediaScreen extends StatefulWidget {
   final ChatConversation chat;
+  final ConversationMediaTab initialTab;
+  final ChatService? service;
 
   const ConversationMediaScreen({
     super.key,
     required this.chat,
+    this.initialTab = ConversationMediaTab.media,
+    this.service,
   });
 
   @override
@@ -239,7 +375,7 @@ class ConversationMediaScreen extends StatefulWidget {
 class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     with SingleTickerProviderStateMixin {
 
-  final ChatService _service = ChatService.shared;
+  late final ChatService _service = widget.service ?? ChatService.shared;
 
   late final TabController _tabController;
   final TextEditingController _searchController = TextEditingController();
@@ -250,6 +386,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   String _searchQuery = '';
 
   List<ConversationMediaItem> _mediaItems = [];
+  List<ConversationMediaItem> _stickerItems = [];
   List<ConversationDocItem> _docItems = [];
   List<ConversationLinkItem> _linkItems = [];
 
@@ -267,7 +404,12 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(
+      length: ConversationMediaTab.values.length,
+      vsync: this,
+      initialIndex: widget.initialTab.index,
+      animationDuration: const Duration(milliseconds: 220),
+    );
     _loadItems();
     _listenToLiveUpdates();
   }
@@ -294,21 +436,23 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   Future<void> _loadItems() async {
     setState(() => _isLoading = true);
     await _reloadFromCache();
+    if (!mounted) return;
+    setState(() => _isLoading = false);
 
-    // Trigger sync in background to fetch any newer items
+    // Refresh the cached list without blocking its first render.
     try {
       await _service.syncConversation(widget.chat.id);
       await _reloadFromCache();
     } catch (_) {}
 
-    if (mounted) {
-      setState(() => _isLoading = false);
-    }
   }
 
   Future<void> _reloadFromCache() async {
     try {
-      final messages = await _service.loadCachedMessages(widget.chat.id);
+      final messages = await _service.loadCachedMessages(
+        widget.chat.id,
+        resolveMissingMetadata: false,
+      );
       _processMessages(messages);
       // Thumbnails load as their tiles are built (see _thumbnailFor), not
       // every cached file up front on each reload.
@@ -318,91 +462,14 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   }
 
   void _processMessages(List<ChatMessage> messages) {
-    final media = <ConversationMediaItem>[];
-    final docs = <ConversationDocItem>[];
-    final links = <ConversationLinkItem>[];
-
-    for (final message in messages) {
-      if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-        continue;
-      }
-
-      final attachment = message.attachment;
-      if (attachment != null && attachment.assetId.trim().isNotEmpty) {
-        if (!_isAudioOrVoice(message, attachment)) {
-          final mediaItem = ConversationMediaItem(
-            message: message,
-            attachment: attachment,
-          );
-
-          if (mediaItem.isImage || mediaItem.isVideo) {
-            media.add(mediaItem);
-          } else {
-            docs.add(ConversationDocItem(
-              message: message,
-              attachment: attachment,
-            ));
-          }
-        }
-      }
-
-      // Check text for URLs
-      final text = message.text?.trim() ?? '';
-      if (text.isNotEmpty) {
-        final matches = _findUrlsInText(text);
-        for (final m in matches) {
-          links.add(ConversationLinkItem(
-            message: message,
-            url: m.url,
-            launchUrl: m.launchUrl,
-            domain: m.domain,
-            contextText: text,
-          ));
-        }
-      }
-    }
-
-    // Sort descending by creation date (newest first)
-    media.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    docs.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    links.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-    if (mounted) {
-      setState(() {
-        _mediaItems = media;
-        _docItems = docs;
-        _linkItems = links;
-      });
-    }
-  }
-
-  List<_ExtractedUrl> _findUrlsInText(String text) {
-    final results = <_ExtractedUrl>[];
-    for (final match in _urlRegex.allMatches(text)) {
-      var raw = text.substring(match.start, match.end);
-      const trailingChars = '.,!?;:\'"“”‘’)]}>';
-      while (raw.isNotEmpty && trailingChars.contains(raw[raw.length - 1])) {
-        if (raw[raw.length - 1] == ')') {
-          final opens = '('.allMatches(raw).length;
-          final closes = ')'.allMatches(raw).length;
-          if (opens >= closes) break;
-        }
-        raw = raw.substring(0, raw.length - 1);
-      }
-      if (raw.isEmpty) continue;
-
-      final launch =
-          raw.toLowerCase().startsWith('www.') ? 'https://$raw' : raw;
-
-      String domain = raw;
-      try {
-        final uri = Uri.parse(launch);
-        domain = uri.host.isNotEmpty ? uri.host : raw;
-      } catch (_) {}
-
-      results.add(_ExtractedUrl(url: raw, launchUrl: launch, domain: domain));
-    }
-    return results;
+    final index = ConversationMediaIndex.fromMessages(messages);
+    if (!mounted) return;
+    setState(() {
+      _mediaItems = index.media;
+      _stickerItems = index.stickers;
+      _docItems = index.documents;
+      _linkItems = index.links;
+    });
   }
 
   void _keepThumbnail(String assetId, Uint8List bytes) {
@@ -433,49 +500,17 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   }
 
   Future<Uint8List?> _loadOrDownloadThumbnail(
-      ConversationMediaItem item) async {
-    final assetId = item.assetId;
-    final cached = _cachedThumbnail(assetId);
+    ConversationMediaItem item,
+  ) async {
+    final cached = _cachedThumbnail(item.assetId);
     if (cached != null) return cached;
-
-    // A video file is not an image: decoding it always fell back to the
-    // placeholder tile. It is still fetched and cached as before, but no
-    // longer read into memory.
-    final readBytes = item.isImage;
-
-    try {
-      // 1. Check local file
-      final localFile = await _service.getCachedAttachmentFile(assetId);
-      if (localFile != null) {
-        if (!readBytes) return null;
-        final bytes = await localFile.readAsBytes();
-        if (mounted) setState(() => _keepThumbnail(assetId, bytes));
-        return bytes;
-      }
-
-      // 2. Download via ChatService if seqId exists
-      final seqId = item.message.seqId;
-      if (seqId != null && seqId > 0) {
-        final file = await _service.downloadAndCacheAttachmentFile(
-          conversationId: widget.chat.id,
-          assetId: assetId,
-          seqId: seqId,
-          fallbackFileName: item.fileName,
-          fallbackMimeType: item.mimeType,
-        );
-        if (!readBytes) return null;
-        final bytes = await file.readAsBytes();
-        if (mounted) setState(() => _keepThumbnail(assetId, bytes));
-        return bytes;
-      }
-    } catch (e) {
-      debugPrint('MEDIA_SCREEN: Thumbnail load error: $e');
-    }
-    return null;
+    final bytes = await loadConversationThumbnail(_service, item);
+    if (bytes != null && mounted) _keepThumbnail(item.assetId, bytes);
+    return bytes;
   }
 
   Future<void> _openMediaItem(ConversationMediaItem item) async {
-    if (item.isImage) {
+    if (item.isImage || item.isSticker) {
       _openImageViewer(item);
       return;
     }
@@ -567,10 +602,10 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   }
 
   // --- Filtering based on search query ---
-  List<ConversationMediaItem> get _filteredMedia {
-    if (_searchQuery.isEmpty) return _mediaItems;
+  List<ConversationMediaItem> _filterMedia(List<ConversationMediaItem> items) {
+    if (_searchQuery.isEmpty) return items;
     final q = _searchQuery.toLowerCase();
-    return _mediaItems.where((item) {
+    return items.where((item) {
       return item.fileName.toLowerCase().contains(q) ||
           item.senderName.toLowerCase().contains(q);
     }).toList();
@@ -600,7 +635,10 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   @override
   Widget build(BuildContext context) {
     final totalItems =
-        _mediaItems.length + _docItems.length + _linkItems.length;
+        _mediaItems.length + _docItems.length + _linkItems.length + _stickerItems.length;
+    final media = _filterMedia(_mediaItems);
+    final stickers = _filterMedia(_stickerItems);
+    final tabCounts = [media.length, _filteredDocs.length, _filteredLinks.length, stickers.length];
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -644,7 +682,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                               cursorColor: p.focusBorder,
                               style: TextStyle(fontSize: 14, color: p.ink),
                               decoration: InputDecoration(
-                                hintText: 'Search media, docs, links...',
+                                hintText: 'Search shared content…',
                                 hintStyle:
                                     TextStyle(fontSize: 14, color: p.ink3),
                                 border: InputBorder.none,
@@ -676,17 +714,19 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: AnimatedBuilder(
-                    animation: _tabController,
-                    builder: (context, _) => NexusSegmentedTabs(
-                      labels: const ['Media', 'Docs', 'Links'],
-                      counts: [
-                        _filteredMedia.length,
-                        _filteredDocs.length,
-                        _filteredLinks.length,
-                      ],
-                      selected: _tabController.index,
-                      onChanged: (i) => _tabController.animateTo(i),
-                    ),
+                    animation: _tabController.animation!,
+                    builder: (context, _) {
+                      final position = _tabController.animation!.value;
+                      return NexusSegmentedTabs(
+                        labels: [for (final tab in ConversationMediaTab.values) tab.label],
+                        counts: MediaQuery.textScalerOf(context).scale(13) > 17
+                            ? null
+                            : tabCounts,
+                        selected: position.round(),
+                        indicatorPosition: position,
+                        onChanged: _tabController.animateTo,
+                      );
+                    },
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -696,9 +736,10 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                       : TabBarView(
                           controller: _tabController,
                           children: [
-                            _buildMediaTab(),
+                            _buildMediaTab(media),
                             _buildDocsTab(),
                             _buildLinksTab(),
+                            _buildMediaTab(stickers, isStickers: true),
                           ],
                         ),
                 ),
@@ -720,17 +761,24 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   // ==========================================
   // MEDIA TAB (Photos & Videos)
   // ==========================================
-  Widget _buildMediaTab() {
+  Widget _buildMediaTab(
+    List<ConversationMediaItem> items, {
+    bool isStickers = false,
+  }) {
     final p = NexusScope.of(context);
-    final items = _filteredMedia;
     if (items.isEmpty) {
+      final type = isStickers ? 'stickers' : 'media';
       return _buildEmptyState(
-        icon: Icons.photo_library_outlined,
+        icon: isStickers
+            ? Icons.emoji_emotions_outlined
+            : Icons.photo_library_outlined,
         title: _searchQuery.isNotEmpty
-            ? 'No matching media'
-            : 'No media shared yet',
+            ? 'No matching $type'
+            : 'No $type shared yet',
         subtitle: _searchQuery.isNotEmpty
             ? 'Try searching with a different term'
+            : isStickers
+            ? 'Stickers sent in this chat will appear here.'
             : 'Photos and videos sent in this chat will appear here.',
       );
     }
@@ -789,48 +837,22 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
         child: Material(
-          color: const Color(0xFFE7DFE3),
+          color: item.isSticker
+              ? NexusScope.of(context).glassTop
+              : const Color(0xFFE7DFE3),
           child: InkWell(
             onTap: () => _openMediaItem(item),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (cachedBytes != null)
-                  Image.memory(
-                    cachedBytes,
-                    cacheWidth: decodeWidth > 0 ? decodeWidth : null,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => _buildMediaFallback(item),
-                  )
-                else
-                  FutureBuilder<Uint8List?>(
-                    future: _thumbnailFor(item),
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState ==
-                          ConnectionState.waiting) {
-                        return const Center(
-                          child: SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          ),
-                        );
-                      }
-                      if (snapshot.hasData && snapshot.data != null) {
-                        return Image.memory(
-                          snapshot.data!,
-                          cacheWidth: decodeWidth > 0 ? decodeWidth : null,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) =>
-                              _buildMediaFallback(item),
-                        );
-                      }
-                      return _buildMediaFallback(item);
-                    },
-                  ),
+                _MediaGridThumbnail(
+                  key: ValueKey((assetId, item.fileName, item.sizeBytes)),
+                  load: () => _thumbnailFor(item),
+                  cachedBytes: cachedBytes,
+                  decodeWidth: decodeWidth,
+                  fit: item.isSticker ? BoxFit.contain : BoxFit.cover,
+                  fallback: _buildMediaFallback(item),
+                ),
 
                 // Video indicator overlay
                 if (item.isVideo)
@@ -1322,6 +1344,54 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
       'Dec'
     ];
     return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
+  }
+}
+
+class _MediaGridThumbnail extends StatefulWidget {
+  final Future<Uint8List?> Function() load;
+  final Uint8List? cachedBytes;
+  final int decodeWidth;
+  final BoxFit fit;
+  final Widget fallback;
+
+  const _MediaGridThumbnail({
+    super.key,
+    required this.load,
+    required this.cachedBytes,
+    required this.decodeWidth,
+    required this.fit,
+    required this.fallback,
+  });
+
+  @override
+  State<_MediaGridThumbnail> createState() => _MediaGridThumbnailState();
+}
+
+class _MediaGridThumbnailState extends State<_MediaGridThumbnail> {
+  late final Future<Uint8List?>? _preview;
+
+  @override
+  void initState() {
+    super.initState();
+    _preview = widget.cachedBytes == null ? widget.load() : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: _preview,
+      initialData: widget.cachedBytes,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        return bytes == null
+            ? widget.fallback
+            : Image.memory(
+                bytes, fit: widget.fit,
+                cacheWidth: widget.decodeWidth > 0 ? widget.decodeWidth : null,
+                errorBuilder: (_, _, _) => widget.fallback,
+              );
+      },
+    );
   }
 }
 

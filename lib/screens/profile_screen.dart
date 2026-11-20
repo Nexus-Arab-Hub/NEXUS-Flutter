@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
+import '../widgets/chat_theme.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'edit_profile_screen.dart';
 import 'login_screen.dart';
@@ -266,24 +267,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // BUILD
   // ============================================================
 
+  double _headerHeight = 68;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
-        child: SafeArea(
-          child: Builder(builder: (context) {
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                  child: _buildTopBar(context),
+        child: Builder(builder: (context) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              SafeArea(top: false, child: _buildBody(context)),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: _headerHeight + 14,
+                child: const NexusEdgeFade(alignment: Alignment.topCenter),
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: NexusChromeSize(
+                  onHeightChanged: (height) {
+                    if (_headerHeight != height) {
+                      setState(() => _headerHeight = height);
+                    }
+                  },
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                      child: _buildTopBar(context),
+                    ),
+                  ),
                 ),
-                Expanded(child: _buildBody(context)),
-              ],
-            );
-          }),
-        ),
+              ),
+            ],
+          );
+        }),
       ),
     );
   }
@@ -292,14 +316,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final p = NexusScope.of(context);
     return Row(
       children: [
-        NexusBackButton(
-          onPressed: () {
-            Navigator.pop(context);
-          },
+        NexusFloatingSurface(
+          child: IconButton(
+            style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+            tooltip: 'Back',
+            onPressed: () => Navigator.maybePop(context),
+            icon: const BackButtonIcon(),
+          ),
         ),
         const SizedBox(width: 12),
         Expanded(child: Text('Profile', style: NexusText.title(p))),
-        const NexusThemeToggle(),
+        const NexusFloatingSurface(child: NexusThemeToggle()),
       ],
     );
   }
@@ -372,7 +399,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       onRefresh: _loadProfile,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        padding: EdgeInsets.fromLTRB(20, _headerHeight + 12, 20, 32),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
@@ -516,6 +543,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const NexusDarkModeRow(),
+        const SizedBox(height: 10),
+        const ChatThemePicker(),
         const SizedBox(height: 10),
         NexusActionRow(
           icon: Icons.shield_outlined,

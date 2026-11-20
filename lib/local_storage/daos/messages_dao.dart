@@ -1,4 +1,5 @@
 import 'dart:math' show min;
+import 'dart:typed_data';
 
 import 'package:sqflite/sqflite.dart';
 
@@ -74,7 +75,7 @@ class MessagesDao {
     final db = await AppDatabase.instance.database;
     final existing = await db.query(
       'messages',
-      columns: ['status', 'duration_ms'],
+      columns: ['status', 'duration_ms', 'voice_waveform'],
       where: 'local_id = ?',
       whereArgs: [message.localId],
       limit: 1,
@@ -97,6 +98,10 @@ class MessagesDao {
         existing.isNotEmpty &&
         existing.first['duration_ms'] != null) {
       map['duration_ms'] = existing.first['duration_ms'];
+    }
+    final previousWaveform = existing.firstOrNull?['voice_waveform'];
+    if (message.voiceWaveform == null && previousWaveform != null) {
+      map['voice_waveform'] = previousWaveform;
     }
     await db.insert(
       'messages',
@@ -364,6 +369,22 @@ class MessagesDao {
       {'duration_ms': durationMs},
       where: 'local_id = ?',
       whereArgs: [localId],
+    );
+  }
+
+  Future<void> saveVoiceWaveform({
+    required String accountId,
+    required String conversationId,
+    required String localId,
+    required Uint8List waveform,
+  }) async {
+    final db = await AppDatabase.instance.databaseForAccount(accountId);
+    await db?.update(
+      'messages',
+      {'voice_waveform': waveform},
+      where: "local_id = ? AND conversation_id = ? AND status != 'DELETED' "
+          'AND voice_waveform IS NULL',
+      whereArgs: [localId, conversationId],
     );
   }
 
@@ -1004,6 +1025,7 @@ class MessagesDao {
       {
         'text': '',
         'asset_id': null,
+        'voice_waveform': null,
         'reply_to_seq_id': null,
         'status': 'DELETED',
         'updated_at': now,

@@ -1,13 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/local_storage/app_database.dart';
 import 'package:nexus/local_storage/daos/messages_dao.dart';
 import 'package:nexus/local_storage/models/message_row.dart';
-import 'package:nexus/local_storage/tables.dart';
+import 'package:nexus/models/chat_models.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'fixtures/chat_schema_v4_v5.dart';
 
 /// Real SQLite (in-memory or temp files) — these tests prove the persistence
 /// and synchronization guarantees of "Delete for me" against the actual
@@ -381,24 +384,53 @@ void main() {
       await file.close();
     });
 
+    test('a pending waveform survives reopen, retry and server acknowledgement',
+        () async {
+      final path = '${dir.path}/voice.db';
+      final waveform = Uint8List.fromList([0, 35, 220, 80]);
+      var file = await openFresh(path);
+      AppDatabase.instance.attachDatabaseForTesting(file, me);
+      await seedConversation(file, 'c1');
+      await dao.insertPendingMessage(MessageRow(
+        localId: 'voice',
+        conversationId: 'c1',
+        senderId: me,
+        assetId: 'local_file:/voice.m4a',
+        voiceWaveform: waveform,
+        status: 'PENDING',
+        createdAt: '2026-11-21T10:00:00Z',
+        updatedAt: '2026-11-21T10:00:00Z',
+      ));
+      await file.close();
+
+      file = await openFresh(path);
+      addTearDown(file.close);
+      AppDatabase.instance.attachDatabaseForTesting(file, me);
+      final pending = (await dao.getMessageByLocalId('voice'))!;
+      final message = ChatMessage.fromRow(pending, currentUserId: me);
+      expect(message.voiceWaveform, waveform);
+      expect(message.kind, ChatMessageKind.voice);
+
+      await dao.markMessageFailed('voice');
+      await dao.insertPendingMessage(row('voice', sender: me, asset: pending.assetId));
+      await dao.markMessageSent('voice', 8);
+      await dao.upsertIncomingMessage(row('voice', sender: me, seq: 8, asset: 'asset-voice'));
+      expect((await dao.getMessageByLocalId('voice'))!.voiceWaveform, waveform);
+
+      await dao.deleteMessagesBySeqIds('c1', [8]);
+      expect((await dao.getMessageByLocalId('voice'))!.voiceWaveform, isNull);
+    });
+
     test('upgrading a v4 database adds the table and keeps every message',
         () async {
       final path = '${dir.path}${Platform.pathSeparator}old.db';
 
-      // A database exactly as shipped before this feature (schema v4).
-      final v4Statements = Tables.createStatements
-          .where((s) => s != Tables.locallyDeletedMessages)
-          .toList();
-      var old = await databaseFactoryFfi.openDatabase(
+      final old = await databaseFactoryFfi.openDatabase(
         path,
         options: OpenDatabaseOptions(
           version: 4,
           onConfigure: AppDatabase.configureConnection,
-          onCreate: (db, v) async {
-            for (final s in v4Statements) {
-              await db.execute(s);
-            }
-          },
+          onCreate: (db, _) => createChatSchemaV4(db),
         ),
       );
       await seedConversation(old, 'c1');

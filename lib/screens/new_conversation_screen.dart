@@ -308,7 +308,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
 
       ChatConversation conversation;
       try {
-        conversation = await _service.getConversation(id);
+        conversation = await _service.getConversationFromServer(id);
       } catch (_) {
         conversation = ChatConversation(
           id: id,

@@ -2,6 +2,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/models/workspace_model.dart';
 
 void main() {
+  test('an empty cover URL falls back to the saved workspace asset', () {
+    const asset = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+    final workspace = WorkspaceModel.fromJson({
+      'id': 'ws1',
+      'cover_url': '',
+      'cover_image_id': asset,
+    });
+    expect(workspace.imageUrl, asset);
+    expect(workspace.hasAssetCover, isTrue);
+  });
+
   group('Workspace ownership for Delete (F-8)', () {
     // Shape of GetWorkspaceResponse.workspace (protojson, proto names).
     Map<String, dynamic> workspaceJson({String? ownerId, String? role}) => {

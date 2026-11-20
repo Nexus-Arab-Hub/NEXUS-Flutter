@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nexus/local_storage/app_database.dart';
+import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/services/auth_session.dart';
 import 'package:nexus/services/chat_connection_manager.dart';
 import 'package:nexus/services/chat_service.dart';
@@ -32,6 +33,12 @@ class SyncGateway {
   late HttpServer _server;
   final Map<String, Map<String, dynamic>> batchFor = {};
   final List<Map<String, dynamic>> frames = [];
+  final connected = Completer<WebSocket>();
+  bool dropNextSendAck = false;
+
+  Future<void> push(Map<String, dynamic> frame) async {
+    (await connected.future).add(jsonEncode(frame));
+  }
 
   String get url => 'ws://127.0.0.1:${_server.port}/ws';
 
@@ -39,15 +46,35 @@ class SyncGateway {
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server.listen((request) async {
       final socket = await WebSocketTransformer.upgrade(request);
+      if (!connected.isCompleted) connected.complete(socket);
       socket.listen((data) {
         final frame = jsonDecode(data as String) as Map<String, dynamic>;
         frames.add(frame);
         if (frame['type'] == 'SYNC_CONVERSATION') {
           final conv = frame['conversation_id'] as String;
           socket.add(jsonEncode(batchFor[conv] ?? batch()));
+        } else if (frame['type'] == 'SEND_MESSAGE') {
+          if (dropNextSendAck) {
+            dropNextSendAck = false;
+          } else {
+            _ack(socket, frame);
+          }
+        } else if (frame['type'] == 'SEND_BATCH') {
+          for (final message in frame['messages'] as List) {
+            _ack(socket, message as Map<String, dynamic>);
+          }
         }
       });
     });
+  }
+
+  void _ack(WebSocket socket, Map<String, dynamic> message) {
+    socket.add(jsonEncode({
+      'type': 'SEND_ACK',
+      'local_id': message['local_id'],
+      'seq_id': 1,
+      'status': 'SENT',
+    }));
   }
 
   Future<void> stop() => _server.close(force: true);
@@ -83,8 +110,8 @@ void main() {
   late SyncGateway gateway;
   late ChatService chat;
 
-  ChatService newService() => ChatService(
-        client: MockClient((_) async => http.Response('{}', 200)),
+  ChatService newService({http.Client? client}) => ChatService(
+        client: client ?? MockClient((_) async => http.Response('{}', 200)),
         authSession: AuthSession(() async {}),
         connectivityFactory: () => OnlineConnectivity(),
         webSocketConnector: (url, headers) =>
@@ -166,6 +193,80 @@ void main() {
     await chat.dispose();
     await gateway.stop();
     await db.close();
+  });
+
+  test('first send works before the conversation details or update arrive', () async {
+    await chat.dispose();
+    var creates = 0;
+    chat = newService(client: MockClient((request) async {
+      if (request.method == 'POST') {
+        creates++;
+        return http.Response('{"conversation_id":"new-direct"}', 201);
+      }
+      return http.Response('{}', 503);
+    }));
+    await chat.ensureConnected();
+
+    final id = await chat.createConversation(
+      type: ChatType.direct,
+      title: 'Peer',
+      memberIds: ['peer'],
+    );
+    final ack = chat.frames.firstWhere((frame) => frame['type'] == 'SEND_ACK');
+    await chat.sendTextMessage(localId: 'first', conversationId: id, text: 'Hi');
+    await ack.timeout(const Duration(seconds: 4));
+
+    expect(creates, 1);
+    expect(await statuses(id), {1: 'SENT'});
+    expect(gateway.frames.where((frame) => frame['type'] == 'SEND_MESSAGE')
+        .single['local_id'], 'first');
+  });
+
+  test('a first incoming message can precede the conversation update', () async {
+    await chat.dispose();
+    chat = newService(client: MockClient((request) async {
+      if (request.url.path.endsWith('/conversations/new-direct')) {
+        return http.Response(
+          '{"conversation":{"conversation_id":"new-direct","type":"DIRECT","title":"Peer"}}',
+          200,
+        );
+      }
+      return http.Response('{}', 200);
+    }));
+    await chat.ensureConnected();
+    final received = chat.frames.firstWhere((frame) => frame['type'] == 'PUSH_MESSAGE');
+    await gateway.push({
+      'type': 'PUSH_MESSAGE',
+      'message': {
+        'local_id': 'first-incoming',
+        'conversation_id': 'new-direct',
+        'sender_id': 'peer',
+        'seq_id': 1,
+        'text': 'Hi',
+      },
+    });
+    await received.timeout(const Duration(seconds: 4));
+
+    expect(await statuses('new-direct'), {1: 'DELIVERED'});
+    expect((await chat.loadCachedMessages('new-direct')).single.text, 'Hi');
+  });
+
+  test('a missing send acknowledgement retries the same message on the open socket', () async {
+    await seedConversation('d1', ['peer'], mySeqs: [2]);
+    await chat.ensureConnected();
+    gateway.dropNextSendAck = true;
+    final ack = chat.frames.firstWhere((frame) =>
+        frame['type'] == 'SEND_ACK' && frame['local_id'] == 'missing-ack');
+    await chat.sendTextMessage(
+      localId: 'missing-ack',
+      conversationId: 'd1',
+      text: 'Hi',
+    );
+    await ack.timeout(const Duration(seconds: 18));
+
+    expect(await statuses('d1'), {1: 'SENT', 2: 'SENT'});
+    final retry = gateway.frames.singleWhere((frame) => frame['type'] == 'SEND_BATCH');
+    expect((retry['messages'] as List).single['local_id'], 'missing-ack');
   });
 
   test('sender offline while delivered: the sync restores the double ticks',

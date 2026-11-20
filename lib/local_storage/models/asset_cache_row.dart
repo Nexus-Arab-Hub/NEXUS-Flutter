@@ -1,5 +1,7 @@
 class AssetCacheRow {
   final String assetId;
+  final int? pixelWidth;
+  final int? pixelHeight;
   final String? fileName;
   final String? mimeType;
   final int? sizeBytes;
@@ -9,6 +11,8 @@ class AssetCacheRow {
 
   const AssetCacheRow({
     required this.assetId,
+    this.pixelWidth,
+    this.pixelHeight,
     this.fileName,
     this.mimeType,
     this.sizeBytes,
@@ -19,6 +23,8 @@ class AssetCacheRow {
 
   Map<String, Object?> toMap() => {
         'asset_id': assetId,
+    'pixel_width': pixelWidth,
+    'pixel_height': pixelHeight,
         'file_name': fileName,
         'mime_type': mimeType,
         'size_bytes': sizeBytes,
@@ -29,6 +35,8 @@ class AssetCacheRow {
 
   factory AssetCacheRow.fromMap(Map<String, Object?> map) => AssetCacheRow(
         assetId: map['asset_id'] as String,
+    pixelWidth: map['pixel_width'] as int?,
+    pixelHeight: map['pixel_height'] as int?,
         fileName: map['file_name'] as String?,
         mimeType: map['mime_type'] as String?,
         sizeBytes: map['size_bytes'] as int?,

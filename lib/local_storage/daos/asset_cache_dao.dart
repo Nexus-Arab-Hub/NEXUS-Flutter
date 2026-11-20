@@ -30,6 +30,8 @@ class AssetCacheDao {
           'mime_type': asset.mimeType,
           'size_bytes': asset.sizeBytes,
           'fetched_at': asset.fetchedAt,
+          if (asset.pixelWidth != null) 'pixel_width': asset.pixelWidth,
+          if (asset.pixelHeight != null) 'pixel_height': asset.pixelHeight,
         },
         where: 'asset_id = ?',
         whereArgs: [asset.assetId],
@@ -39,9 +41,25 @@ class AssetCacheDao {
 
   Future<AssetCacheRow?> getAssetCache(String assetId) async {
     final db = await AppDatabase.instance.database;
-    final rows = await db.query('asset_cache', where: 'asset_id = ?', whereArgs: [assetId], limit: 1);
+    final rows = await db.query(
+      'asset_cache',
+      where: 'asset_id = ?',
+      whereArgs: [assetId],
+      limit: 1,
+    );
     if (rows.isEmpty) return null;
     return AssetCacheRow.fromMap(rows.first);
+  }
+
+  Future<void> saveDimensions(String assetId, int width, int height) async {
+    if (width <= 0 || height <= 0) return;
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      'asset_cache',
+      {'pixel_width': width, 'pixel_height': height},
+      where: 'asset_id = ?',
+      whereArgs: [assetId],
+    );
   }
 
   Future<void> markDownloading(String assetId) async {
@@ -96,7 +114,12 @@ class AssetCacheDao {
     );
     if (stillReferencedByWorkspace.isNotEmpty) return;
 
-    final rows = await db.query('asset_cache', where: 'asset_id = ?', whereArgs: [assetId], limit: 1);
+    final rows = await db.query(
+      'asset_cache',
+      where: 'asset_id = ?',
+      whereArgs: [assetId],
+      limit: 1,
+    );
     if (rows.isEmpty) return;
 
     final localPath = rows.first['local_path'] as String?;

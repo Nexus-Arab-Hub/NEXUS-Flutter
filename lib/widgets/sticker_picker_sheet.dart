@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../screens/sticker_creator_screen.dart';
+import '../screens/sticker_pack_import_screen.dart';
 import '../services/sticker_store.dart';
 import 'nexus_ui/nexus_ui.dart';
 
@@ -31,7 +33,8 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
   bool _loading = true;
 
   /// -1 = Recent, otherwise index into [_packs].
-  int _tab = 1;
+  String? _selectedPackId;
+  int _reloadGeneration = 0;
 
   @override
   void initState() {
@@ -47,19 +50,24 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
   }
 
   Future<void> _reload({bool first = false}) async {
+    final generation = ++_reloadGeneration;
     final packs = await _store.loadPacks();
     final recents = await _store.recents();
-    if (!mounted) return;
+    if (!mounted || generation != _reloadGeneration) return;
     setState(() {
+      if ((first || _loading) && _selectedPackId == null && recents.isEmpty) {
+        final firstBundled = packs.indexWhere((pack) => pack.builtIn);
+        _selectedPackId = packs.isEmpty
+            ? null
+            : packs[firstBundled < 0 ? 0 : firstBundled].id;
+      }
+      if (_selectedPackId != null &&
+          !packs.any((pack) => pack.id == _selectedPackId)) {
+        _selectedPackId = packs.firstOrNull?.id;
+      }
       _packs = packs;
       _recents = recents;
       _loading = false;
-      if (first) {
-        // Open on Recent when there is history, else the first bundled pack.
-        final firstBundled = packs.indexWhere((p) => p.builtIn);
-        _tab = recents.isNotEmpty ? -1 : (firstBundled < 0 ? 0 : firstBundled);
-      }
-      if (_tab >= _packs.length) _tab = _packs.isEmpty ? -1 : 0;
     });
   }
 
@@ -71,67 +79,39 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
   Future<void> _create() async {
     final result = await StickerCreatorScreen.open(context);
     if (result == null || !mounted) return;
-    final mine = _packs.indexWhere((p) => p.id == 'mine');
-    setState(() => _tab = mine < 0 ? _tab : mine);
-    if (result.send) _send(result.item);
+    if (result.send) {
+      _send(result.item);
+      return;
+    }
+    await _reload();
+    if (mounted) setState(() => _selectedPackId = 'mine');
   }
 
   Future<void> _import() async {
-    final picked = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['png', 'webp', 'jpg', 'jpeg', 'gif'],
-      allowMultiple: true,
-      withData: true,
-    );
-    if (picked == null || picked.files.isEmpty || !mounted) return;
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['png', 'webp', 'jpg', 'jpeg', 'gif'],
+        allowMultiple: true,
+        withData: kIsWeb,
+      );
+      if (picked == null || picked.files.isEmpty || !mounted) return;
 
-    final name = await _askPackName();
-    if (name == null || !mounted) return;
-
-    final images = <Uint8List>[
-      for (final f in picked.files)
-        if (f.bytes != null && f.bytes!.isNotEmpty) f.bytes!,
-    ];
-    final count = await _store.importPack(name, images);
-    if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          count == 0
-              ? 'Those files could not be used as stickers.'
-              : 'Imported $count sticker${count == 1 ? '' : 's'}.',
+      final id = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => StickerPackImportScreen(files: picked.files),
         ),
-      ),
-    );
-    await _reload();
-    if (!mounted) return;
-    setState(() => _tab = _packs.length - 1);
-  }
-
-  Future<String?> _askPackName() {
-    final controller = TextEditingController(text: 'My pack');
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Name this pack'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 30,
-          decoration: const InputDecoration(hintText: 'Pack name'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Import'),
-          ),
-        ],
-      ),
-    );
+      );
+      if (id == null || !mounted) return;
+      await _reload();
+      if (mounted) setState(() => _selectedPackId = id);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Could not open those files.')),
+        );
+      }
+    }
   }
 
   Future<void> _confirmDelete(StickerItem item) async {
@@ -159,8 +139,10 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     final height = MediaQuery.sizeOf(context).height * .56;
-    final pack = _tab >= 0 && _tab < _packs.length ? _packs[_tab] : null;
-    final items = _tab == -1 ? _recents : (pack?.stickers ?? const []);
+    final pack = _packs.where((pack) => pack.id == _selectedPackId).firstOrNull;
+    final items = _selectedPackId == null
+        ? _recents
+        : (pack?.stickers ?? const []);
     final isMine = pack?.id == 'mine';
 
     return SafeArea(
@@ -194,32 +176,34 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                     children: [
                       if (_recents.isNotEmpty)
                         _TabChip(
-                          selected: _tab == -1,
+                          selected: _selectedPackId == null,
                           tooltip: 'Recent',
-                          onTap: () => setState(() => _tab = -1),
+                          onTap: () => setState(() => _selectedPackId = null),
                           child: Icon(Icons.history_rounded, color: p.ink2),
                         ),
                       for (var i = 0; i < _packs.length; i++)
                         _TabChip(
-                          selected: _tab == i,
+                          selected: _selectedPackId == _packs[i].id,
                           tooltip: _packs[i].name,
-                          onTap: () => setState(() => _tab = i),
+                          onTap: () =>
+                              setState(() => _selectedPackId = _packs[i].id),
                           child: _packs[i].id == 'mine'
-                              ? Icon(Icons.face_retouching_natural_rounded,
-                                  color: p.ink2)
+                              ? Icon(
+                                  Icons.face_retouching_natural_rounded,
+                                  color: p.ink2,
+                                )
                               : _packs[i].stickers.isEmpty
-                                  ? Icon(Icons.collections_outlined,
-                                      color: p.ink2)
-                                  : _StickerImage(
-                                      item: _packs[i].stickers.first,
-                                    ),
+                              ? Icon(Icons.collections_outlined, color: p.ink2)
+                              : _StickerImage(item: _packs[i].stickers.first),
                         ),
                       _TabChip(
                         selected: false,
                         tooltip: 'Import pack',
                         onTap: _import,
-                        child: Icon(Icons.file_download_outlined,
-                            color: p.primary),
+                        child: Icon(
+                          Icons.file_download_outlined,
+                          color: p.primary,
+                        ),
                       ),
                     ],
                   ),
@@ -230,15 +214,19 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                     children: [
                       Expanded(
                         child: Text(
-                          _tab == -1 ? 'Recent' : (pack?.name ?? ''),
+                          _selectedPackId == null
+                              ? 'Recent'
+                              : (pack?.name ?? ''),
                           style: NexusText.strong(p),
                         ),
                       ),
                       if (pack != null && pack.id.startsWith('pack:'))
                         IconButton(
                           tooltip: 'Delete pack',
-                          icon: Icon(Icons.delete_outline_rounded,
-                              color: p.ink3),
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            color: p.ink3,
+                          ),
                           onPressed: () => _store.deletePack(pack),
                         ),
                       TextButton.icon(
@@ -259,42 +247,41 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                   child: _loading
                       ? const Center(child: NexusLoader())
                       : items.isEmpty && !isMine
-                          ? Center(
-                              child: Text(
-                                'No stickers here yet.',
-                                style: NexusText.small(p),
-                              ),
-                            )
-                          : GridView.builder(
-                              padding:
-                                  const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                      ? Center(
+                          child: Text(
+                            'No stickers here yet.',
+                            style: NexusText.small(p),
+                          ),
+                        )
+                      : GridView.builder(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount: 4,
                                 mainAxisSpacing: 8,
                                 crossAxisSpacing: 8,
                               ),
-                              itemCount: items.length + (isMine ? 1 : 0),
-                              itemBuilder: (context, i) {
-                                if (isMine && i == 0) {
-                                  return _CreateTile(onTap: _create);
-                                }
-                                final item = items[isMine ? i - 1 : i];
-                                return PressScale(
-                                  pressedScale: .88,
-                                  child: GestureDetector(
-                                    onTap: () => _send(item),
-                                    onLongPress: item.isFile
-                                        ? () => _confirmDelete(item)
-                                        : null,
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(4),
-                                      child: _StickerImage(item: item),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
+                          itemCount: items.length + (isMine ? 1 : 0),
+                          itemBuilder: (context, i) {
+                            if (isMine && i == 0) {
+                              return _CreateTile(onTap: _create);
+                            }
+                            final item = items[isMine ? i - 1 : i];
+                            return PressScale(
+                              pressedScale: .88,
+                              child: GestureDetector(
+                                onTap: () => _send(item),
+                                onLongPress: item.isFile
+                                    ? () => _confirmDelete(item)
+                                    : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: _StickerImage(item: item),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                 ),
               ],
             ),
@@ -364,7 +351,10 @@ class _CreateTile extends StatelessWidget {
         margin: const EdgeInsets.all(4),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: p.primary.withValues(alpha: .5), width: 1.5),
+          border: Border.all(
+            color: p.primary.withValues(alpha: .5),
+            width: 1.5,
+          ),
           color: p.primary.withValues(alpha: .08),
         ),
         child: Column(
