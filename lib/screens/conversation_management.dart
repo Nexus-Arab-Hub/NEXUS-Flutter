@@ -54,23 +54,8 @@ class ConversationManagementScreen extends StatefulWidget {
   final ChatService? service;
 
   @visibleForTesting
-  static int calculateMediaCount(List<ChatMessage> messages) {
-    var count = 0;
-    final urlRegex =
-        RegExp(r'((https?:\/\/)|(www\.))[^\s]+', caseSensitive: false);
-    for (final m in messages) {
-      if (m.isDeleted || m.kind == ChatMessageKind.deleted) continue;
-      if (m.kind == ChatMessageKind.voice) continue;
-      if (m.attachment != null && m.attachment!.assetId.trim().isNotEmpty) {
-        count++;
-      }
-      final text = m.text?.trim() ?? '';
-      if (text.isNotEmpty) {
-        count += urlRegex.allMatches(text).length;
-      }
-    }
-    return count;
-  }
+  static int calculateMediaCount(List<ChatMessage> messages) =>
+      ConversationMediaIndex.fromMessages(messages).count;
 
   @override
   State<ConversationManagementScreen> createState() =>
@@ -93,6 +78,9 @@ class _ConversationManagementScreenState
   bool _isSavingInfo = false;
   bool _isDeleting = false;
   int _mediaCount = 0;
+  bool _onlySharedStickers = false;
+  List<_SharedItemPreview> _sharedItems = const [];
+  int _mediaLoadGeneration = 0;
 
   /// The screen draws at once from what the phone has; these say how far
   /// the private profile fields (bio, email, phone) can be trusted:
@@ -340,15 +328,61 @@ class _ConversationManagementScreenState
   }
 
   Future<void> _loadMediaCount() async {
+    final generation = ++_mediaLoadGeneration;
     try {
-      // Local data only: this used to look up every attachment of the whole
-      // history on the server, one by one, before the count could show.
       final messages = await _service.loadCachedMessages(
         _conversationId,
         resolveMissingMetadata: false,
       );
-      final count = ConversationManagementScreen.calculateMediaCount(messages);
-      if (mounted) setState(() => _mediaCount = count);
+      if (!mounted || generation != _mediaLoadGeneration) return;
+
+      final index = ConversationMediaIndex.fromMessages(messages);
+      final entries = [
+        for (final item in index.media.take(3))
+          (
+            at: item.createdAt,
+            tab: ConversationMediaTab.media,
+            label: item.fileName,
+            media: item,
+          ),
+        for (final item in index.links.take(3))
+          (
+            at: item.createdAt,
+            tab: ConversationMediaTab.links,
+            label: item.domain,
+            media: null,
+          ),
+        for (final item in index.documents.take(3))
+          (
+            at: item.createdAt,
+            tab: ConversationMediaTab.docs,
+            label: item.fileName,
+            media: null,
+          ),
+        for (final item in index.stickers.take(3))
+          (
+            at: item.createdAt,
+            tab: ConversationMediaTab.stickers,
+            label: 'Sticker',
+            media: item,
+          ),
+      ]..sort((a, b) => b.at.compareTo(a.at));
+      final previews = [
+        for (final entry in entries.take(3))
+          _SharedItemPreview(
+            tab: entry.tab,
+            label: entry.label.isNotEmpty ? entry.label : 'Shared media',
+            isVideo: entry.media?.isVideo ?? false,
+            thumbnail: entry.media == null
+                ? null
+                : loadConversationThumbnail(_service, entry.media!),
+          ),
+      ];
+      setState(() {
+        _mediaCount = index.count;
+        _onlySharedStickers = index.count == index.stickers.length;
+        _sharedItems = previews;
+      });
     } catch (_) {}
   }
 
@@ -581,10 +615,12 @@ class _ConversationManagementScreenState
     }
   }
 
-  void _openMediaDocs() {
+  void _openMediaDocs(ConversationMediaTab tab) {
     Navigator.of(context)
         .push(
-      nexusPushRoute((context) => ConversationMediaScreen(chat: _chat)),
+      nexusPushRoute((context) => ConversationMediaScreen(
+        chat: _chat, initialTab: tab, service: _service,
+      )),
     )
         .then((_) {
       if (mounted) _loadMediaCount();
@@ -652,19 +688,6 @@ class _ConversationManagementScreenState
                         refreshFailed: _refreshFailed,
                       ),
                     ),
-                  const SizedBox(height: 14),
-                  RiseIn(
-                    delay: const Duration(milliseconds: 160),
-                    child: _MediaLinksDocsSection(
-                      count: _mediaCount,
-                      onTap: _openMediaDocs,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  RiseIn(
-                    delay: const Duration(milliseconds: 185),
-                    child: ChatThemePicker(conversationId: _chat.id),
-                  ),
                   if (_isGroup) ...[
                     const SizedBox(height: 18),
                     RiseIn(
@@ -683,6 +706,23 @@ class _ConversationManagementScreenState
                       ),
                     ),
                   ],
+                  if (_sharedItems.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    RiseIn(
+                      delay: const Duration(milliseconds: 160),
+                      child: _MediaLinksDocsSection(
+                        count: _mediaCount,
+                        onlyStickers: _onlySharedStickers,
+                        previews: _sharedItems,
+                        onTap: _openMediaDocs,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  RiseIn(
+                    delay: const Duration(milliseconds: 185),
+                    child: ChatThemePicker(conversationId: _chat.id),
+                  ),
                   if (_canDeleteConversation) ...[
                     const SizedBox(height: 18),
                     RiseIn(
@@ -773,7 +813,7 @@ class _ConversationManagementScreenState
           runSpacing: 6,
           children: [
             NexusToneChip(
-              label: _isGroup ? 'Group conversation' : 'Direct conversation',
+              label: _isGroup ? '${_members.length} members' : 'Direct conversation',
               tone: NexusTone.neutral,
             ),
             NexusToneChip(
@@ -968,80 +1008,133 @@ class _ConversationInformationSection extends StatelessWidget {
   }
 }
 
+class _SharedItemPreview {
+  final ConversationMediaTab tab;
+  final String label;
+  final bool isVideo;
+  final Future<Uint8List?>? thumbnail;
+
+  const _SharedItemPreview({
+    required this.tab,
+    required this.label,
+    required this.isVideo,
+    this.thumbnail,
+  });
+}
+
 class _MediaLinksDocsSection extends StatelessWidget {
   final int count;
-  final VoidCallback onTap;
+  final bool onlyStickers;
+  final List<_SharedItemPreview> previews;
+  final ValueChanged<ConversationMediaTab> onTap;
 
-  const _MediaLinksDocsSection({required this.count, required this.onTap});
+  const _MediaLinksDocsSection({
+    required this.count,
+    required this.onlyStickers,
+    required this.previews,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    Widget thumb(IconData icon, List<Color> colors) => Expanded(
-          child: AspectRatio(
-            aspectRatio: 1,
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: colors,
+    return GlassSurface(
+      radius: 24,
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        children: [
+          Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              onTap: () => onTap(previews.first.tab),
+              title: Text(
+                onlyStickers ? 'Shared stickers' : 'Media, links and docs',
+                style: NexusText.strong(p),
+              ),
+              trailing: NexusToneChip(label: '$count', tone: NexusTone.maroon),
+            ),
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final preview in previews)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: _tile(context, preview),
+                  ),
                 ),
-              ),
-              child: Icon(icon, color: Colors.white, size: 22),
-            ),
+              for (var i = previews.length; i < 3; i++) const Spacer(),
+            ],
           ),
-        );
-    return PressScale(
-      pressedScale: .98,
-      child: GlassSurface(
-        radius: 24,
-        padding: EdgeInsets.zero,
-        interactive: true,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(24),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Media, links and docs',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: p.ink,
-                          ),
-                        ),
-                      ),
-                      NexusToneChip(label: '$count', tone: NexusTone.maroon),
-                      const SizedBox(width: 4),
-                      Icon(Icons.chevron_right_rounded, color: p.ink3),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      thumb(Icons.image_outlined,
-                          const [Color(0xFFFF7A59), Color(0xFFF2A93B)]),
-                      const SizedBox(width: 8),
-                      thumb(Icons.link_rounded,
-                          const [Color(0xFF5B8DEF), Color(0xFF4F6D8F)]),
-                      const SizedBox(width: 8),
-                      thumb(Icons.description_outlined,
-                          const [Color(0xFFE0466A), Color(0xFF7A1426)]),
-                    ],
-                  ),
-                ],
+        ],
+      ),
+    );
+  }
+
+  Widget _tile(BuildContext context, _SharedItemPreview preview) {
+    final p = NexusScope.of(context);
+    final icon = switch (preview.tab) {
+      ConversationMediaTab.docs => Icons.description_outlined,
+      ConversationMediaTab.links => Icons.link_rounded,
+      ConversationMediaTab.stickers => Icons.emoji_emotions_outlined,
+      ConversationMediaTab.media =>
+        preview.isVideo ? Icons.play_circle_outline : Icons.image_outlined,
+    };
+    final fallback = Center(child: Icon(icon, color: p.accent));
+    return Material(
+      color: Color.alphaBlend(p.glassTop, p.ground),
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => onTap(preview.tab),
+        child: Column(
+          children: [
+            AspectRatio(
+              aspectRatio: 1.25,
+              child: preview.thumbnail == null
+                  ? fallback
+                  : FutureBuilder<Uint8List?>(
+                      future: preview.thumbnail,
+                      builder: (context, snapshot) {
+                        final image = snapshot.data;
+                        if (image == null) return fallback;
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image.memory(
+                              image,
+                              cacheWidth: 360,
+                              fit: preview.tab == ConversationMediaTab.stickers
+                                  ? BoxFit.contain
+                                  : BoxFit.cover,
+                              excludeFromSemantics: true,
+                              errorBuilder: (_, _, _) => fallback,
+                            ),
+                            if (preview.isVideo)
+                              const Center(
+                                child: Icon(
+                                  Icons.play_circle_fill,
+                                  color: Colors.white,
+                                  shadows: [Shadow(blurRadius: 5)],
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(6),
+              child: Text(
+                preview.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: NexusText.cap(p),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );
