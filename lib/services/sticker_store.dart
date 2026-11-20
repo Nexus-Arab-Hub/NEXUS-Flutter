@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -227,32 +226,31 @@ class StickerStore {
     return StickerItem.file(file.path);
   }
 
-  /// Creates a new pack from picked images (each fitted into 512×512 PNG).
-  /// Returns how many stickers were imported.
-  Future<int> importPack(String name, List<Uint8List> images) async {
-    final dir = Directory(
-      '${(await _packsDir()).path}/${DateTime.now().millisecondsSinceEpoch}',
-    );
-    await dir.create(recursive: true);
-    var count = 0;
-    for (var i = 0; i < images.length; i++) {
-      final png = await fitToStickerPng(images[i]);
-      if (png == null) continue;
-      await File('${dir.path}/${i.toString().padLeft(3, '0')}.png')
-          .writeAsBytes(png, flush: true);
-      count++;
-    }
-    if (count == 0) {
-      try {
-        await dir.delete(recursive: true);
-      } catch (_) {}
-    } else {
-      await File('${dir.path}/pack.json').writeAsString(
-        jsonEncode({'name': name.trim().isEmpty ? 'Imported pack' : name}),
+  /// Publishes the pack only after the full stream and metadata are saved.
+  Future<String> importPack(String name, Stream<Uint8List> stickers) async {
+    final packs = await _packsDir();
+    final draft = await packs.parent.createTemp('sticker-pack-');
+    try {
+      var count = 0;
+      await for (final png in stickers) {
+        final index = count.toString().padLeft(6, '0');
+        await File('${draft.path}/$index.png').writeAsBytes(png, flush: true);
+        count++;
+      }
+      if (count == 0) throw StateError('A pack needs at least one sticker.');
+      await File('${draft.path}/pack.json').writeAsString(
+        jsonEncode({'name': name.trim().isEmpty ? 'Imported pack' : name.trim()}),
+        flush: true,
       );
+      final draftName = draft.uri.pathSegments.where((part) => part.isNotEmpty).last;
+      final directory = await draft.rename(
+        '${packs.path}/${DateTime.now().microsecondsSinceEpoch}-$draftName',
+      );
+      version.value++;
+      return 'pack:${directory.path}';
+    } finally {
+      if (await draft.exists()) await draft.delete(recursive: true);
     }
-    version.value++;
-    return count;
   }
 
   Future<void> delete(StickerItem item) async {
@@ -282,37 +280,5 @@ class StickerStore {
       await Directory(pack.id.substring(5)).delete(recursive: true);
     } catch (_) {}
     version.value++;
-  }
-}
-
-/// Decodes any image and draws it centred ("contain") on a transparent
-/// 512×512 canvas, returning PNG bytes (null if it can't be decoded).
-Future<Uint8List?> fitToStickerPng(Uint8List bytes, {int size = 512}) async {
-  try {
-    final codec = await ui.instantiateImageCodec(bytes);
-    final frame = await codec.getNextFrame();
-    final image = frame.image;
-    final w = image.width.toDouble();
-    final h = image.height.toDouble();
-    final scale = size / (w > h ? w : h);
-    final dw = w * scale;
-    final dh = h * scale;
-
-    final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(recorder);
-    canvas.drawImageRect(
-      image,
-      ui.Rect.fromLTWH(0, 0, w, h),
-      ui.Rect.fromLTWH((size - dw) / 2, (size - dh) / 2, dw, dh),
-      ui.Paint()..filterQuality = ui.FilterQuality.high,
-    );
-    final out = await recorder.endRecording().toImage(size, size);
-    final data = await out.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    out.dispose();
-    return data?.buffer.asUint8List();
-  } catch (e) {
-    debugPrint('STICKERS: could not convert image: $e');
-    return null;
   }
 }

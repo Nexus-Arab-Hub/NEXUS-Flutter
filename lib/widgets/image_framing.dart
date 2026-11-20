@@ -84,8 +84,11 @@ class ImageFraming {
     canvas.restore();
   }
 
-  Future<Uint8List> exportPng(ui.Image image, BoxFit fit) async {
-    const side = 512;
+  Future<Uint8List> exportPng(
+    ui.Image image,
+    BoxFit fit, {
+    int side = 512,
+  }) async {
     final recorder = ui.PictureRecorder();
     _draw(Canvas(recorder), side.toDouble(), image, fit);
     final picture = recorder.endRecording();
@@ -211,11 +214,13 @@ class FramingControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = NexusScope.of(context);
     return Wrap(
       alignment: WrapAlignment.center,
       children: [
         IconButton(
           tooltip: 'Zoom out',
+          color: palette.ink,
           onPressed: onChanged != null && framing.zoom > 1
               ? () => _zoom(-.5)
               : null,
@@ -223,6 +228,7 @@ class FramingControls extends StatelessWidget {
         ),
         IconButton(
           tooltip: 'Zoom in',
+          color: palette.ink,
           onPressed: onChanged != null && framing.zoom < 5
               ? () => _zoom(.5)
               : null,
@@ -232,6 +238,7 @@ class FramingControls extends StatelessWidget {
           onPressed: onChanged == null
               ? null
               : () => onChanged!(const ImageFraming()),
+          style: TextButton.styleFrom(foregroundColor: palette.ink),
           child: const Text('Reset'),
         ),
       ],
@@ -347,7 +354,15 @@ class _ImageFramingScreenState extends State<ImageFramingScreen> {
                 ),
                 if (_saving) const LinearProgressIndicator(),
                 if (_error != null)
-                  Semantics(liveRegion: true, child: Text(_error!)),
+                  Builder(
+                    builder: (context) => Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _error!,
+                        style: TextStyle(color: NexusScope.of(context).danger),
+                      ),
+                    ),
+                  ),
                 Center(
                   child: Wrap(
                     alignment: WrapAlignment.center,
@@ -359,9 +374,9 @@ class _ImageFramingScreenState extends State<ImageFramingScreen> {
                             : () => Navigator.pop(context),
                         child: const Text('Cancel'),
                       ),
-                      FilledButton(
+                      NexusButton(
+                        label: widget.saveLabel,
                         onPressed: _saving ? null : _save,
-                        child: Text(widget.saveLabel),
                       ),
                     ],
                   ),

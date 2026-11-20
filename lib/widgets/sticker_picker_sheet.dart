@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../screens/sticker_creator_screen.dart';
+import '../screens/sticker_pack_import_screen.dart';
 import '../services/sticker_store.dart';
 import 'nexus_ui/nexus_ui.dart';
 
@@ -86,61 +88,30 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
   }
 
   Future<void> _import() async {
-    final picked = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['png', 'webp', 'jpg', 'jpeg', 'gif'],
-      allowMultiple: true,
-      withData: true,
-    );
-    if (picked == null || picked.files.isEmpty || !mounted) return;
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['png', 'webp', 'jpg', 'jpeg', 'gif'],
+        allowMultiple: true,
+        withData: kIsWeb,
+      );
+      if (picked == null || picked.files.isEmpty || !mounted) return;
 
-    final name = await _askPackName();
-    if (name == null || !mounted) return;
-
-    final images = <Uint8List>[
-      for (final f in picked.files)
-        if (f.bytes != null && f.bytes!.isNotEmpty) f.bytes!,
-    ];
-    final count = await _store.importPack(name, images);
-    if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          count == 0
-              ? 'Those files could not be used as stickers.'
-              : 'Imported $count sticker${count == 1 ? '' : 's'}.',
+      final id = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => StickerPackImportScreen(files: picked.files),
         ),
-      ),
-    );
-    await _reload();
-    if (!mounted) return;
-    setState(() => _selectedPackId = _packs.lastOrNull?.id);
-  }
-
-  Future<String?> _askPackName() {
-    final controller = TextEditingController(text: 'My pack');
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Name this pack'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 30,
-          decoration: const InputDecoration(hintText: 'Pack name'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Import'),
-          ),
-        ],
-      ),
-    );
+      );
+      if (id == null || !mounted) return;
+      await _reload();
+      if (mounted) setState(() => _selectedPackId = id);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Could not open those files.')),
+        );
+      }
+    }
   }
 
   Future<void> _confirmDelete(StickerItem item) async {
