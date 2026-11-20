@@ -8,7 +8,6 @@ import '../services/chat_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../widgets/add_conversation_member_sheet.dart';
-import '../widgets/chat_theme.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'conversation_media_screen.dart';
 
@@ -718,11 +717,6 @@ class _ConversationManagementScreenState
                       ),
                     ),
                   ],
-                  const SizedBox(height: 14),
-                  RiseIn(
-                    delay: const Duration(milliseconds: 185),
-                    child: ChatThemePicker(conversationId: _chat.id),
-                  ),
                   if (_canDeleteConversation) ...[
                     const SizedBox(height: 18),
                     RiseIn(

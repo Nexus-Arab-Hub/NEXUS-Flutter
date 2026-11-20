@@ -3,12 +3,12 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
-import 'dart:ui' show ImageFilter;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -17,8 +17,10 @@ import 'package:record/record.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
+import '../models/voice_waveform.dart';
 import '../services/chat_service.dart';
 import '../services/chat_media_memory.dart';
+import '../services/chat_media_preview.dart';
 import '../services/sticker_store.dart';
 import '../services/notification_service.dart';
 import '../services/user_avatar_cache.dart';
@@ -27,6 +29,7 @@ import '../services/workspace_service.dart';
 import '../utils/bounded_concurrency.dart';
 import '../widgets/chat_theme.dart';
 import '../widgets/chat_search_navigation.dart';
+import '../widgets/conversation_attachment_preview.dart';
 import '../widgets/conversation_avatar.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
@@ -66,6 +69,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   final Map<String, GlobalKey> _messageKeys = {};
 
   final AudioRecorder _audioRecorder = AudioRecorder();
+  final _recordingLevels = ValueNotifier<List<double>>(const []);
+  VoiceWaveformCapture? _recordingWaveform;
+  StreamSubscription<Amplitude>? _recordingAmplitude;
+  bool _finishingRecording = false;
   final AudioPlayer _audioPlayer = AudioPlayer();
 
   StreamSubscription<void>? _playerCompleteSubscription;
@@ -83,6 +90,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// SQLite until the user scrolls up, searches or jumps to a reply there.
   List<ChatMessage> _messages = [];
   late ChatConversation _chat;
+  final Set<String> _selectedMessageIds = {};
 
   /// Messages per page of history.
   static const int pageSize = 50;
@@ -136,6 +144,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// Asset IDs currently being downloaded by [_preloadVoiceAttachments]
   /// to guard against duplicate concurrent downloads.
   final Set<String> _preloadingVoiceAssetIds = {};
+  final Map<String, Uint8List> _videoThumbnails = {};
+  final Set<String> _requestedMediaPreviews = {};
+  final Set<String> _decodingMediaPreviews = {};
+
 
   bool _isLoading = true;
   String? _errorMessage;
@@ -160,6 +172,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   Set<int> _locallyDeletedSeqIds = {};
 
   bool _isRecording = false;
+  bool _startingRecording = false;
   Duration _recordingDuration = Duration.zero;
   String? _recordingPath;
 
@@ -188,6 +201,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   bool _stickyVisible = false;
   Timer? _stickyTimer;
   final GlobalKey _listAreaKey = GlobalKey();
+
+  @override
+  void didUpdateWidget(covariant ChatDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.chat.id != widget.chat.id) _selectedMessageIds.clear();
+  }
 
   @override
   void initState() {
@@ -288,6 +307,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _scrollController.dispose();
     _avatarChangeSubscription?.cancel();
 
+    unawaited(_recordingAmplitude?.cancel());
+    _recordingLevels.dispose();
     _recordingTimer?.cancel();
     _replyJumpHighlightTimer?.cancel();
     _searchDebounce?.cancel();
@@ -296,7 +317,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _voicePositionNotifier.dispose();
     _frameSubscription?.cancel();
 
-    if (_isRecording) {
+    if (_isRecording && !_finishingRecording) {
       unawaited(_audioRecorder.stop());
     }
 
@@ -525,16 +546,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final prepared = _withResolvedReplyPreviews(sorted);
     _preserveReadingPosition(prepared);
     _syncMessageKeys(prepared);
+    if (_selectedMessageIds.isNotEmpty) {
+      _selectedMessageIds.retainAll(
+        prepared.where(_canSelectMessage).map((message) => message.localId),
+      );
+    }
     return prepared;
   }
 
   void _preserveReadingPosition(List<ChatMessage> next) {
     if (_isNearBottom || _messages.isEmpty || next.isEmpty ||
-        next.last.localId == _messages.last.localId) return;
+        next.last.localId == _messages.last.localId) {
+      return;
+    }
     final viewport = _listAreaKey.currentContext?.findRenderObject();
     if (viewport is! RenderBox || !viewport.hasSize) return;
-    final top = viewport.localToGlobal(Offset.zero).dy;
-    final bottom = top + viewport.size.height;
+    final origin = viewport.localToGlobal(Offset.zero).dy;
+    final top = origin + _headerHeight;
+    final bottom = origin + viewport.size.height - _composerHeight;
     for (final message in _messages.reversed) {
       final key = _messageKeys[message.localId];
       final box = key?.currentContext?.findRenderObject();
@@ -550,8 +579,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         // Do not undo a user gesture that happened while the frame was pending.
         if ((position.pixels - oldPixels).abs() > 1) return;
         final delta = y - current.localToGlobal(Offset.zero).dy;
-        if (delta.abs() > .5) _scrollController.jumpTo(
-          (position.pixels + delta).clamp(position.minScrollExtent, position.maxScrollExtent));
+        if (delta.abs() > .5) {
+          _scrollController.jumpTo(
+            (position.pixels + delta).clamp(position.minScrollExtent, position.maxScrollExtent),
+          );
+        }
       });
       break;
     }
@@ -1228,6 +1260,94 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     unawaited(_preloadInlineImages([message], allowDownload: true));
   }
 
+  void _requestLocalMediaPreview(ChatMessage message) {
+    if (!supportsLocalChatMediaPreview || !_canSelectMessage(message)) return;
+    final attachment = message.attachment;
+    if (attachment == null || attachment.assetId.trim().isEmpty) return;
+    final isVideo = hasVideoMessageAttachment(message);
+    if (!isVideo &&
+        message.kind != ChatMessageKind.voice &&
+        !_attachmentLooksAudio(attachment)) {
+      return;
+    }
+    if (!isVideo && _cachedVoiceWaveform(message) != null) return;
+    if (!_requestedMediaPreviews.add(message.localId)) return;
+    unawaited(_loadCachedMediaPreview(message, isVideo: isVideo));
+  }
+
+  Future<void> _loadCachedMediaPreview(
+    ChatMessage message, {
+    required bool isVideo,
+  }) async {
+    const localPrefix = 'local_file:';
+    final assetId = message.attachment!.assetId.trim();
+    final path = assetId.startsWith(localPrefix)
+        ? assetId.substring(localPrefix.length)
+        : (await _service.getCachedAttachmentFile(assetId))?.path;
+    if (mounted && path != null) {
+      await _decodeLocalPreview(message, path, isVideo: isVideo);
+    }
+  }
+
+  Future<void> _decodeLocalPreview(
+    ChatMessage message,
+    String path, {
+    required bool isVideo,
+  }) async {
+    if (!supportsLocalChatMediaPreview || !mounted) return;
+    final id = message.localId;
+    if (_cachedVoiceWaveform(message) != null ||
+        _videoThumbnails.containsKey(id) ||
+        !_decodingMediaPreviews.add(id)) {
+      return;
+    }
+    try {
+      if (isVideo) {
+        final thumbnail = await localChatVideoThumbnail(path);
+        if (mounted && thumbnail != null) {
+          setState(() {
+            _videoThumbnails[id] = thumbnail;
+            if (_videoThumbnails.length > 24) {
+              final oldest = _videoThumbnails.keys.first;
+              _videoThumbnails.remove(oldest);
+              _requestedMediaPreviews.remove(oldest);
+            }
+          });
+        }
+      } else {
+        final account = _currentUserId;
+        final waveform = await ChatMediaMemory.loadWaveform(
+          account,
+          message.conversationId,
+          id,
+          path,
+        );
+        if (mounted && waveform != null) setState(() {});
+        final stored = encodeVoiceWaveform(waveform);
+        if (stored != null) {
+          await _service.messagesDao.saveVoiceWaveform(
+            accountId: account,
+            conversationId: message.conversationId,
+            localId: id,
+            waveform: stored,
+          );
+        }
+      }
+    } catch (error) {
+      debugPrint('CHAT: Could not save the media preview: ${error.runtimeType}');
+    } finally {
+      _decodingMediaPreviews.remove(id);
+    }
+  }
+
+  List<double>? _cachedVoiceWaveform(ChatMessage message) =>
+      decodeVoiceWaveform(message.voiceWaveform) ??
+      ChatMediaMemory.waveform(
+        _currentUserId,
+        message.conversationId,
+        message.localId,
+      );
+
   Future<void> _preloadVoiceAttachments(
     List<ChatMessage> messages, {
     required bool allowDownload,
@@ -1302,7 +1422,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           continue;
         }
 
-        await _downloadAttachmentFile(message);
+        final downloaded = await _downloadAttachmentFile(message);
+        if (_requestedMediaPreviews.contains(message.localId)) {
+          unawaited(_decodeLocalPreview(message, downloaded.localPath, isVideo: false));
+        }
       } catch (e) {
         debugPrint('CHAT_DIAG: voice preload failed: $e');
       } finally {
@@ -2219,7 +2342,9 @@ final assetId = attachment.assetId.trim();
   /// pull the user away from a search result they are looking at. The user's
   /// own sends still scroll down.
   void _scrollToBottomUnlessSearching() {
-    if (_isSearchActive && _search.hasQuery) return;
+    if (_selectedMessageIds.isNotEmpty || (_isSearchActive && _search.hasQuery)) {
+      return;
+    }
     _scrollToBottom();
   }
 
@@ -2309,6 +2434,7 @@ final assetId = attachment.assetId.trim();
         contextOf: (i) => i < _messages.length
             ? _messageKeys[_messages[_messages.length - 1 - i].localId]?.currentContext
             : null,
+        alignment: _messageRevealAlignment(.35),
         isCurrent: () => mounted && request == _searchRevealSeq,
       ),
       );
@@ -2324,7 +2450,11 @@ final assetId = attachment.assetId.trim();
       _replyingTo = ChatReplyPreview.fromMessage(message);
     });
 
-    _messageFocusNode.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _selectedMessageIds.isEmpty && _replyingTo != null) {
+        _messageFocusNode.requestFocus();
+      }
+    });
   }
 
   void _cancelReply() {
@@ -2377,6 +2507,15 @@ final assetId = attachment.assetId.trim();
     });
   }
 
+  double _messageRevealAlignment(double fraction) {
+    if (!_scrollController.hasClients) return fraction;
+    final viewport = _scrollController.position.viewportDimension;
+    if (viewport <= _headerHeight + _composerHeight) return fraction;
+    // Alignment is measured from the bottom of the reversed viewport.
+    final usableHeight = viewport - _headerHeight - _composerHeight;
+    return (_composerHeight + usableHeight * fraction) / viewport;
+  }
+
   Future<void> _revealMessage(String localId, int index) async {
     if (_ensureMessageVisibleByKey(localId)) return;
     if (!_scrollController.hasClients) return;
@@ -2391,7 +2530,7 @@ final assetId = attachment.assetId.trim();
         contextOf: (i) => i < _messages.length
             ? _messageKeys[_messages[_messages.length - 1 - i].localId]?.currentContext
             : null,
-        alignment: 0.28,
+        alignment: _messageRevealAlignment(.28),
       ),
       );
     });
@@ -2407,7 +2546,7 @@ final assetId = attachment.assetId.trim();
       context,
       duration: const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
-      alignment: 0.28,
+      alignment: _messageRevealAlignment(.28),
     );
 
     return true;
@@ -2507,6 +2646,7 @@ final assetId = attachment.assetId.trim();
       if (bytes.isEmpty) throw StateError('empty sticker');
       await _sendAssetMessage(
         bytes: bytes,
+        reply: _replyingTo,
         fileName: newStickerFileName(),
         mimeType: 'image/png',
         kind: ChatMessageKind.attachment,
@@ -2519,9 +2659,7 @@ final assetId = attachment.assetId.trim();
 
   /// "Make sticker" on a photo message: opens the editor with that photo.
   Future<void> _makeStickerFrom(ChatMessage message) async {
-    final assetId = message.attachment?.assetId.trim() ?? '';
-    final bytes = (assetId.isNotEmpty ? _inlineImageBytes[assetId] : null) ??
-        _inlineImageBytes[message.localId];
+    final bytes = _inlineImageFor(message);
     if (bytes == null || bytes.isEmpty) {
       _showSnackBar('Open the photo first, then try again.');
       return;
@@ -2538,51 +2676,65 @@ final assetId = attachment.assetId.trim();
     }
   }
 
+  bool _pickingAttachment = false;
+
   Future<void> _pickAndSendAttachment() async {
-    if (_isRecording) return;
+    if (_isRecording || _pickingAttachment) return;
+    _pickingAttachment = true;
 
-    // No `withData`: it made the picker read the whole file into memory
-    // before returning (a video can be up to 1 GB). The picked file's path
-    // is used instead; bytes are read only for what is sent from memory.
-    final result = await FilePicker.platform.pickFiles(withData: kIsWeb);
-    if (result == null || result.files.isEmpty) return;
-
-    final file = result.files.first;
-    final mimeType = _mimeForChatFile(file);
-    final kind = _metadataLooksAudio(mimeType, file.name)
-        ? ChatMessageKind.voice
-        : ChatMessageKind.attachment;
-
-    final path = file.path;
-    if (path != null &&
-        path.isNotEmpty &&
-        ChatService.sendsFromFile(mimeType: mimeType, sizeBytes: file.size)) {
-      await _sendAssetMessage(
-        sourceFile: File(path),
-        fileName: file.name,
+    PlatformFile? picked;
+    File? source;
+    List<int>? bytes;
+    ChatReplyPreview? reply;
+    late String mimeType;
+    try {
+      final result = await FilePicker.platform.pickFiles(withData: kIsWeb);
+      if (!mounted || result == null || result.files.isEmpty) return;
+      picked = result.files.first;
+      mimeType = _mimeForChatFile(picked);
+      final path = kIsWeb ? null : picked.path;
+      source = path == null || path.isEmpty ? null : File(path);
+      final size = source == null ? picked.bytes?.length ?? 0 : await source.length();
+      if (!mounted) return;
+      if (size <= 0) {
+        _showSnackBar('Could not read the file.');
+        return;
+      }
+      FocusManager.instance.primaryFocus?.unfocus();
+      final confirmed = await confirmConversationAttachment(
+        context,
+        name: picked.name,
         mimeType: mimeType,
-        kind: kind,
-        localPreviewPath: path,
+        size: size,
+        source: source,
+        bytes: picked.bytes,
       );
-      return;
-    }
+      if (!mounted || !confirmed || _isRecording) return;
 
-    List<int>? bytes = file.bytes;
-    if ((bytes == null || bytes.isEmpty) && path != null) {
-      bytes = await File(path).readAsBytes();
-    }
-
-    if (bytes == null || bytes.isEmpty) {
-      _showSnackBar('Could not read the file.');
+      reply = _replyingTo;
+      if (source == null ||
+          !ChatService.sendsFromFile(mimeType: mimeType, sizeBytes: size)) {
+        bytes = picked.bytes ?? await source!.readAsBytes();
+        if (!mounted) return;
+      }
+    } catch (error) {
+      debugPrint('CHAT: Could not prepare attachment: ${error.runtimeType}');
+      if (mounted) _showSnackBar('Could not read the file.');
       return;
+    } finally {
+      _pickingAttachment = false;
     }
 
     await _sendAssetMessage(
       bytes: bytes,
-      fileName: file.name,
+      sourceFile: bytes == null ? source : null,
+      fileName: picked.name,
       mimeType: mimeType,
-      kind: kind,
-      localPreviewPath: file.path,
+      kind: _metadataLooksAudio(mimeType, picked.name)
+          ? ChatMessageKind.voice
+          : ChatMessageKind.attachment,
+      localPreviewPath: source?.path,
+      reply: reply,
     );
   }
 
@@ -2627,11 +2779,12 @@ final assetId = attachment.assetId.trim();
     required String fileName,
     required String mimeType,
     required ChatMessageKind kind,
+    required ChatReplyPreview? reply,
     Duration? duration,
+    Uint8List? voiceWaveform,
     String? localPreviewPath,
   }) async {
     assert((bytes == null) != (sourceFile == null));
-    final reply = _replyingTo;
     final localId = _newLocalUuid();
 
     final mime = mimeType.trim().isEmpty
@@ -2700,6 +2853,7 @@ final assetId = attachment.assetId.trim();
       assetId: localMarker,
       replyToSeqId: reply?.seqId,
       durationMs: duration?.inMilliseconds,
+      voiceWaveform: voiceWaveform,
       status: 'PENDING',
       createdAt: DateTime.now().toUtc().toIso8601String(),
       updatedAt: DateTime.now().toUtc().toIso8601String(),
@@ -2744,6 +2898,7 @@ final assetId = attachment.assetId.trim();
       kind: resolvedKind,
       text: textContent,
       attachment: pendingAttachment,
+      voiceWaveform: voiceWaveform,
       replyTo: reply,
       status: ChatMessageStatus.pending,
       seqId: null,
@@ -2752,11 +2907,14 @@ final assetId = attachment.assetId.trim();
 
     setState(() {
       _messages = _prepareMessages([..._messages, pending]);
-      _replyingTo = null;
+      if (identical(_replyingTo, reply)) _replyingTo = null;
     });
     _rescheduleRetryTimer();
 
     _scrollToBottom();
+    if (resolvedKind == ChatMessageKind.voice) {
+      unawaited(_decodeLocalPreview(pending, persistentFile.path, isVideo: false));
+    }
 
     try {
       final uploaded = bytes != null
@@ -2928,6 +3086,7 @@ final assetId = attachment.assetId.trim();
         return;
       }
       if (!mounted) return;
+      unawaited(_decodeLocalPreview(message, path, isVideo: true));
 
       ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
       await Navigator.of(context).push(
@@ -3019,24 +3178,27 @@ final assetId = attachment.assetId.trim();
   }
 
   Future<void> _startRecording() async {
-    if (_isRecording) return;
-
-    final status = await Permission.microphone.request();
-
-    if (!status.isGranted) {
-      _showSnackBar('Microphone permission is required to record voice.');
+    if (_isRecording || _startingRecording || _finishingRecording ||
+        _selectedMessageIds.isNotEmpty) {
       return;
     }
 
-    final dir = await getApplicationDocumentsDirectory();
-    final mediaDir = Directory('${dir.path}/chat_assets');
-    if (!await mediaDir.exists()) {
-      await mediaDir.create(recursive: true);
-    }
-    final path =
-        '${mediaDir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-
+    _startingRecording = true;
     try {
+      final status = await Permission.microphone.request();
+      if (!mounted) return;
+      if (!status.isGranted) {
+        _showSnackBar('Microphone permission is required to record voice.');
+        return;
+      }
+
+      final dir = await getApplicationDocumentsDirectory();
+      final mediaDir = Directory('${dir.path}/chat_assets');
+      await mediaDir.create(recursive: true);
+      final path =
+          '${mediaDir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      if (!mounted) return;
+
       await _audioRecorder.start(
         const RecordConfig(
           encoder: AudioEncoder.aacLc,
@@ -3045,87 +3207,89 @@ final assetId = attachment.assetId.trim();
         ),
         path: path,
       );
+      if (!mounted) return;
+
+      final capture = VoiceWaveformCapture();
+      _recordingWaveform = capture;
+      _recordingLevels.value = const [];
+      _recordingAmplitude = _audioRecorder
+          .onAmplitudeChanged(const Duration(milliseconds: 70))
+          .listen((amplitude) {
+            if (!mounted || !identical(_recordingWaveform, capture)) return;
+            final levels = capture.addDecibels(amplitude.current);
+            if (levels != null) _recordingLevels.value = levels;
+          }, onError: (Object error) {
+            debugPrint('CHAT: Microphone levels unavailable: ${error.runtimeType}');
+          });
+
+      _recordingTimer?.cancel();
+      setState(() {
+        _recordingPath = path;
+        _recordingDuration = Duration.zero;
+        _isRecording = true;
+      });
+
+      _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _recordingDuration += const Duration(seconds: 1));
+      });
     } catch (e) {
       debugPrint('CHAT_DIAG: start recording failed: $e');
       _showSnackBar('Could not start voice recording.');
-      return;
+    } finally {
+      _startingRecording = false;
     }
+  }
 
-    if (!mounted) return;
-
-    _recordingTimer?.cancel();
-
-    setState(() {
-      _recordingPath = path;
-      _recordingDuration = Duration.zero;
-      _isRecording = true;
-    });
-
-    _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-
+  Future<({String? path, Duration duration, VoiceWaveformCapture? capture})?>
+  _finishVoiceRecording({required bool send}) async {
+    if (!_isRecording || _finishingRecording) return null;
+    _finishingRecording = true;
+    final duration = _recordingDuration;
+    try {
+      final String? path;
+      if (send) {
+        path = await _audioRecorder.stop() ?? _recordingPath;
+      } else {
+        await _audioRecorder.cancel();
+        path = null;
+      }
+      if (!mounted) return null;
+      final capture = _recordingWaveform;
+      _recordingWaveform = null;
+      final amplitude = _recordingAmplitude;
+      _recordingAmplitude = null;
+      unawaited(amplitude?.cancel());
+      _recordingTimer?.cancel();
       setState(() {
-        _recordingDuration += const Duration(seconds: 1);
+        _isRecording = false;
+        _recordingDuration = Duration.zero;
+        _recordingPath = null;
       });
-    });
+      return (path: path, duration: duration, capture: capture);
+    } catch (error) {
+      debugPrint('CHAT: Could not stop the recorder: ${error.runtimeType}');
+      if (mounted) _showSnackBar('Could not finish voice recording.');
+      return null;
+    } finally {
+      _finishingRecording = false;
+    }
   }
 
   Future<void> _cancelVoiceRecording() async {
-    if (!_isRecording) return;
-
-    try {
-      await _audioRecorder.stop();
-    } catch (_) {
-      // Ignore recorder stop errors while cancelling.
-    }
-
-    if (!mounted) return;
-
-    _recordingTimer?.cancel();
-
-    setState(() {
-      _isRecording = false;
-      _recordingDuration = Duration.zero;
-      _recordingPath = null;
-    });
-
-    _showSnackBar('Voice recording discarded.');
+    final result = await _finishVoiceRecording(send: false);
+    if (mounted && result != null) _showSnackBar('Voice recording discarded.');
   }
 
   Future<void> _sendVoiceRecording() async {
-    if (!_isRecording) return;
-
-    final pathBeforeStop = _recordingPath;
-    final durationBeforeStop = _recordingDuration;
-
-    String? stoppedPath;
-
-    try {
-      stoppedPath = await _audioRecorder.stop();
-    } catch (e) {
-      debugPrint('CHAT_DIAG: stop recording failed: $e');
-      _showSnackBar('Could not finish voice recording.');
-      return;
-    }
-
-    if (!mounted) return;
-
-    _recordingTimer?.cancel();
-
-    setState(() {
-      _isRecording = false;
-      _recordingDuration = Duration.zero;
-      _recordingPath = null;
-    });
-
-    final finalPath = stoppedPath ?? pathBeforeStop;
-
+    final reply = _replyingTo;
+    final recording = await _finishVoiceRecording(send: true);
+    if (!mounted || recording == null) return;
+    final finalPath = recording.path;
     if (finalPath == null || finalPath.trim().isEmpty) {
       _showSnackBar('No voice file was created.');
       return;
     }
-
-    await Future<void>.delayed(const Duration(milliseconds: 120));
 
     final voiceFile = File(finalPath);
 
@@ -3143,10 +3307,6 @@ final assetId = attachment.assetId.trim();
       return;
     }
 
-    final safeDuration = durationBeforeStop.inSeconds <= 0
-        ? const Duration(seconds: 1)
-        : durationBeforeStop;
-
     try {
       final bytes = await voiceFile.readAsBytes();
 
@@ -3157,12 +3317,23 @@ final assetId = attachment.assetId.trim();
         return;
       }
 
+      final waveform = recording.capture?.finish() ??
+          encodeVoiceWaveform(await localChatVoiceWaveform(finalPath)) ??
+          recording.capture?.finish(minimumSamples: 1);
+      if (!mounted) return;
+      final duration = parseM4aDuration(bytes) ??
+          (recording.duration.inSeconds <= 0
+              ? const Duration(seconds: 1)
+              : recording.duration);
+
       await _sendAssetMessage(
         bytes: bytes,
+        reply: reply,
         fileName: finalPath.split('/').last,
         mimeType: 'audio/mp4',
         kind: ChatMessageKind.voice,
-        duration: safeDuration,
+        duration: duration,
+        voiceWaveform: waveform,
         localPreviewPath: finalPath,
       );
     } catch (e) {
@@ -3218,7 +3389,7 @@ final assetId = attachment.assetId.trim();
       final path = assetId.replaceFirst('local_file:', '');
 
       try {
-        await _playDeviceAudioFile(path);
+        await _playDeviceAudioFile(message, path);
       } catch (e) {
         _showVoicePlaybackFailure(e);
         if (mounted) {
@@ -3289,13 +3460,13 @@ final assetId = attachment.assetId.trim();
             }
           }
 
-          await _playDeviceAudioFile(file.path);
+          await _playDeviceAudioFile(message, file.path);
           return;
         }
       }
 
       final downloaded = await _downloadAttachmentFile(message);
-      await _playDeviceAudioFile(downloaded.localPath);
+      await _playDeviceAudioFile(message, downloaded.localPath);
     } catch (e) {
       _showVoicePlaybackFailure(e);
       if (mounted) {
@@ -3314,7 +3485,8 @@ final assetId = attachment.assetId.trim();
     await _audioPlayer.seek(position);
   }
 
-  Future<void> _playDeviceAudioFile(String path) async {
+  Future<void> _playDeviceAudioFile(ChatMessage message, String path) async {
+    unawaited(_decodeLocalPreview(message, path, isVideo: false));
     final file = File(path);
 
     if (!await file.exists()) {
@@ -3410,7 +3582,7 @@ final assetId = attachment.assetId.trim();
     final areaBox =
         _listAreaKey.currentContext?.findRenderObject() as RenderBox?;
     if (areaBox == null || !areaBox.attached) return null;
-    final top = areaBox.localToGlobal(Offset.zero).dy;
+    final top = areaBox.localToGlobal(Offset.zero).dy + _headerHeight;
     for (final message in _messages) {
       final ctx = _messageKeys[message.localId]?.currentContext;
       final box = ctx?.findRenderObject() as RenderBox?;
@@ -3454,6 +3626,19 @@ final assetId = attachment.assetId.trim();
     if (diff > 1 && diff < 7) return _weekdays[d.weekday - 1];
     if (d.year == now.year) return '${_monthNames[d.month - 1]} ${d.day}';
     return '${_monthNames[d.month - 1]} ${d.day}, ${d.year}';
+  }
+
+  bool _joinsMessageRun(ChatMessage older, ChatMessage newer) {
+    if (older.senderId.trim().isEmpty || older.senderId != newer.senderId ||
+        older.isMe != newer.isMe ||
+        older.isDeleted || newer.isDeleted ||
+        older.kind == ChatMessageKind.deleted || newer.kind == ChatMessageKind.deleted) {
+      return false;
+    }
+    final gap = newer.createdAt.difference(older.createdAt);
+    return !gap.isNegative &&
+        gap <= const Duration(minutes: 5) &&
+        _sameDay(older.createdAt, newer.createdAt);
   }
 
   bool _sameDay(DateTime a, DateTime b) {
@@ -3864,146 +4049,366 @@ final assetId = attachment.assetId.trim();
     showNexusSnack(context, message);
   }
 
+  bool _canSelectMessage(ChatMessage message) =>
+      !message.isDeleted && message.kind != ChatMessageKind.deleted;
+
+  void _toggleMessageSelection(ChatMessage message) {
+    if (_isSearchActive ||
+        _isRecording ||
+        _startingRecording ||
+        !_canSelectMessage(message)) {
+      return;
+    }
+    _messageFocusNode.unfocus();
+    setState(() {
+      if (!_selectedMessageIds.remove(message.localId)) {
+        _selectedMessageIds.add(message.localId);
+      }
+    });
+  }
+
+  void _clearMessageSelection() => setState(_selectedMessageIds.clear);
+
+  ChatMessage? get _singleSelectedMessage {
+    if (_selectedMessageIds.length != 1) return null;
+    final id = _selectedMessageIds.single;
+    return _messages.where((message) => message.localId == id).firstOrNull;
+  }
+
+  void _actOnSelectedMessage(
+    String localId,
+    void Function(ChatMessage) action,
+  ) {
+    final message = _singleSelectedMessage;
+    if (message == null || message.localId != localId) return;
+    _clearMessageSelection();
+    action(message);
+  }
+
+  void _confirmSelectedDeletion(BuildContext context, ChatMessage message) {
+    final id = message.localId;
+    if (message.canDeleteUnsentMessage) {
+      _actOnSelectedMessage(id, _deleteUnsentMessage);
+      return;
+    }
+    if (message.seqId == null) return;
+
+    showConversationDeleteChoice(
+      context,
+      onDeleteForMe: () => _actOnSelectedMessage(id, _deleteMessageForMe),
+      onDeleteForEveryone: _canDeleteForEveryone(message)
+          ? () => _actOnSelectedMessage(id, _deleteMessage)
+          : null,
+    );
+  }
+
+  Uint8List? _inlineImageFor(ChatMessage message) {
+    final assetId = message.attachment?.assetId.trim() ?? '';
+    if (assetId.isNotEmpty) {
+      return _inlineImageBytes[assetId] ??
+          ChatMediaMemory.get(_currentUserId, assetId) ??
+          _inlineImageBytes[message.localId];
+    }
+    return _inlineImageBytes[message.localId];
+  }
+
+  double _headerHeight = 70;
+  double _composerHeight = 60;
+
+  void _setComposerHeight(double height) {
+    final difference = height - _composerHeight;
+    if (difference == 0) return;
+    final position = _scrollController.hasClients
+        ? _scrollController.position
+        : null;
+    final offset = position?.pixels ?? 0;
+    setState(() => _composerHeight = height);
+    if (position == null || offset <= 0 || position.isScrollingNotifier.value) {
+      return;
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients ||
+          _scrollController.position != position ||
+          position.isScrollingNotifier.value || position.pixels != offset) {
+        return;
+      }
+      position.jumpTo((offset + difference).clamp(
+        position.minScrollExtent, position.maxScrollExtent,
+      ));
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final matches = _matchedMessages;
     final activeIndex = _search.activeIndexFor(_messages);
     final safeMatchIndex = activeIndex < 0 ? 0 : activeIndex;
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      resizeToAvoidBottomInset: true,
-      body: NexusBackdrop(
-        child: SafeArea(
-          child: Builder(
-            builder: (context) {
-              return Column(
-                children: [
-                  _buildHeader(context),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 180),
-                    child: _isSearchActive
-                        ? ConversationSearchBar(
-                            key: const ValueKey('conversation-search'),
-                            controller: _searchController,
-                            focusNode: _searchFocusNode,
-                            onChanged: _onSearchChanged,
-                            onClose: _closeSearch,
-                            // Disabled at either end: no wrap-around.
-                            onPrevious: _search.canStepOlder(_messages)
-                                ? () => _moveSearchResult(-1)
-                                : null,
-                            onNext: _search.canStepNewer(_messages)
-                                ? () => _moveSearchResult(1)
-                                : null,
-                            matchCount: matches.length,
-                            currentMatchIndex: safeMatchIndex,
-                          )
-                        : const SizedBox(
-                            key: ValueKey('conversation-search-empty'),
-                            height: 0,
+    final selecting = _selectedMessageIds.isNotEmpty;
+    return PopScope(
+      canPop: !selecting && !_isSearchActive,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_selectedMessageIds.isNotEmpty) {
+          _clearMessageSelection();
+        } else if (_isSearchActive) {
+          _closeSearch();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: true,
+        body: NexusBackdrop(
+          child: Builder(builder: (context) {
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                _buildMessagesArea(),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: _headerHeight + 14,
+                  child: const NexusEdgeFade(alignment: Alignment.topCenter),
+                ),
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  height: _composerHeight + 14,
+                  child: const NexusEdgeFade(alignment: Alignment.bottomCenter),
+                ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: NexusChromeSize(
+                    onHeightChanged: (height) {
+                      if (_headerHeight != height) {
+                        setState(() => _headerHeight = height);
+                      }
+                    },
+                    child: SafeArea(
+                      bottom: false,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildHeader(context),
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            child: _isSearchActive
+                                ? ConversationSearchBar(
+                                    key: const ValueKey('conversation-search'),
+                                    controller: _searchController,
+                                    focusNode: _searchFocusNode,
+                                    onChanged: _onSearchChanged,
+                                    onClose: _closeSearch,
+                                    // Disabled at either end: no wrap-around.
+                                    onPrevious: _search.canStepOlder(_messages)
+                                        ? () => _moveSearchResult(-1)
+                                        : null,
+                                    onNext: _search.canStepNewer(_messages)
+                                        ? () => _moveSearchResult(1)
+                                        : null,
+                                    matchCount: matches.length,
+                                    currentMatchIndex: safeMatchIndex,
+                                  )
+                                : const SizedBox(
+                                    key: ValueKey('conversation-search-empty'),
+                                    height: 0,
+                                  ),
                           ),
+                        ],
+                      ),
+                    ),
                   ),
-                  Expanded(child: _buildMessagesArea()),
-                  ConversationComposer(
-                    controller: _messageController,
-                    focusNode: _messageFocusNode,
-                    replyingTo: _replyingTo,
-                    pendingOfflineCount: _pendingOfflineCount,
-                    isRecording: _isRecording,
-                    recordingDuration: _recordingDuration,
-                    onSendText: _sendTextMessage,
-                    onCancelReply: _cancelReply,
-                    onRetryAll: _retryAllPending,
-                    onAttachmentPressed: _pickAndSendAttachment,
-                    onStickerPressed: _openStickers,
-                    onStartVoiceRecording: _startRecording,
-                    onCancelVoiceRecording: _cancelVoiceRecording,
-                    onSendVoiceRecording: _sendVoiceRecording,
+                ),
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: NexusChromeSize(
+                    onHeightChanged: _setComposerHeight,
+                    child: ExcludeFocus(
+                      excluding: selecting,
+                      child: IgnorePointer(
+                        ignoring: selecting,
+                        child: ExcludeSemantics(
+                          excluding: selecting,
+                          child: Opacity(
+                            opacity: selecting ? .55 : 1,
+                            child: ConversationComposer(
+                              controller: _messageController,
+                              focusNode: _messageFocusNode,
+                              replyingTo: _replyingTo,
+                              pendingOfflineCount: _pendingOfflineCount,
+                              isRecording: _isRecording,
+                              recordingDuration: _recordingDuration,
+                                recordingLevels: _recordingLevels,
+                              onSendText: _sendTextMessage,
+                              onCancelReply: _cancelReply,
+                              onOpenReply: () {
+                                final reply = _replyingTo;
+                                if (reply != null) {
+                                  unawaited(_jumpToRepliedMessage(reply));
+                                }
+                              },
+                              onRetryAll: _retryAllPending,
+                              onAttachmentPressed: _pickAndSendAttachment,
+                              onStickerPressed: _openStickers,
+                              onStartVoiceRecording: _startRecording,
+                              onCancelVoiceRecording: _cancelVoiceRecording,
+                              onSendVoiceRecording: _sendVoiceRecording,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                ],
-              );
-            },
-          ),
+                ),
+              ],
+            );
+          }),
         ),
       ),
     );
   }
 
-  /// Glass header: back, avatar, name + status, search, info.
   Widget _buildHeader(BuildContext context) {
     final p = NexusScope.of(context);
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(8, 8, 14, 10),
-          decoration: BoxDecoration(
-            color: p.isDark
-                ? Colors.white.withValues(alpha: .05)
-                : Colors.white.withValues(alpha: .6),
-            border: Border(
-              bottom: BorderSide(
-                color: p.isDark
-                    ? Colors.white.withValues(alpha: .1)
-                    : Colors.white.withValues(alpha: .85),
+    final selecting = _selectedMessageIds.isNotEmpty;
+    final actions = selecting ? _selectionActions(context, p) : [
+      IconButton(
+        tooltip: 'Search conversation',
+        onPressed: _openSearch,
+        icon: Icon(Icons.search_rounded, color: p.ink),
+      ),
+    ];
+    final buttonStyle = IconButton.styleFrom(minimumSize: const Size.square(48));
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(8, 4, 8, 6),
+      child: Row(
+        children: [
+          NexusFloatingSurface(
+            child: IconButton(
+              style: buttonStyle,
+              tooltip: selecting ? 'Close selection' : 'Back',
+              onPressed: selecting
+                  ? _clearMessageSelection
+                  : () => Navigator.maybePop(context),
+              icon: Icon(
+                selecting ? Icons.close_rounded : Icons.arrow_back_rounded,
+                color: p.ink,
               ),
             ),
           ),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: 'Back',
-                onPressed: () => Navigator.maybePop(context),
-                icon: Icon(Icons.chevron_left_rounded, size: 28, color: p.ink),
-              ),
-              Expanded(child: _buildHeaderTitle()),
-              const SizedBox(width: 6),
-              // Info opens by tapping the name / photo.
-              _headerButton(
-                p,
-                icon: Icons.search_rounded,
-                tooltip: 'Search conversation',
-                onTap: _openSearch,
-              ),
-            ],
+          const SizedBox(width: 6),
+          Expanded(
+            child: NexusFloatingSurface(
+              child: selecting
+                  ? ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              '${_selectedMessageIds.length} selected',
+                              style: NexusText.strong(p),
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  : _buildHeaderTitle(),
+            ),
           ),
-        ),
+          if (actions.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            NexusFloatingSurface(
+              child: IconButtonTheme(
+                data: IconButtonThemeData(style: buttonStyle),
+                child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
 
-  Widget _headerButton(
-    NexusPalette p, {
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: tooltip,
-      child: PressScale(
-        pressedScale: .9,
-        child: SizedBox(
-          width: 38,
-          height: 38,
-          child: GlassSurface(
-            radius: 13,
-            padding: EdgeInsets.zero,
-            blurSigma: 10,
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(13),
-                onTap: onTap,
-                child: SizedBox.expand(
-                  child: Center(child: Icon(icon, size: 19, color: p.ink)),
-                ),
-              ),
-            ),
-          ),
+  List<Widget> _selectionActions(BuildContext context, NexusPalette p) {
+    final message = _singleSelectedMessage;
+    if (message == null) return const [];
+    final id = message.localId;
+    final text = message.text ?? '';
+    final canCopy =
+        message.kind == ChatMessageKind.text &&
+        message.attachment == null &&
+        text.trim().isNotEmpty;
+    final canOpenAttachment =
+        message.attachment?.assetId.trim().isNotEmpty ?? false;
+
+    final more = <NexusMenuItem<VoidCallback>>[
+      if (canCopy)
+        NexusMenuItem(
+          value: () => _actOnSelectedMessage(id, (current) {
+            unawaited(
+              Clipboard.setData(ClipboardData(text: current.text ?? '')),
+            );
+          }),
+          icon: Icons.copy_rounded,
+          label: 'Copy text',
         ),
-      ),
-    );
+      if (canOpenAttachment)
+        NexusMenuItem(
+          value: () => _actOnSelectedMessage(id, (current) {
+            if (hasVideoMessageAttachment(current)) {
+              unawaited(_playVideo(current));
+            } else {
+              unawaited(_downloadAttachment(current));
+            }
+          }),
+          icon: Icons.open_in_new_rounded,
+          label: 'Open attachment',
+        ),
+      if (canMakeMessageSticker(message, _inlineImageFor(message)))
+        NexusMenuItem(
+          value: () => _actOnSelectedMessage(id, _makeStickerFrom),
+          icon: Icons.auto_awesome_outlined,
+          label: 'Make sticker',
+        ),
+      if (message.isEligibleForRetry())
+        NexusMenuItem(
+          value: () => _actOnSelectedMessage(id, _retryMessage),
+          icon: Icons.refresh_rounded,
+          label: 'Retry send',
+        ),
+    ];
+
+    return [
+      if (message.seqId != null)
+        IconButton(
+          tooltip: 'Reply',
+          onPressed: () => _actOnSelectedMessage(id, _startReply),
+          icon: Icon(Icons.reply_rounded, color: p.ink),
+        ),
+      if (message.seqId != null || message.canDeleteUnsentMessage)
+        IconButton(
+          tooltip: 'Delete message',
+          onPressed: () => _confirmSelectedDeletion(context, message),
+          icon: Icon(Icons.delete_outline_rounded, color: p.danger),
+        ),
+      if (more.isNotEmpty)
+        NexusMenuButton<VoidCallback>(
+          tooltip: 'More message actions',
+          items: more,
+          onSelected: (action) => action(),
+        ),
+    ];
   }
 
   Widget _buildMessagesArea() {
@@ -4033,7 +4438,10 @@ final assetId = attachment.assetId.trim();
     }
 
     if (_messages.isEmpty) {
-      return _buildEmptyConversation(p);
+      return Padding(
+        padding: EdgeInsets.only(top: _headerHeight, bottom: _composerHeight),
+        child: _buildEmptyConversation(p),
+      );
     }
 
     final highlightedLocalId = _currentHighlightedLocalId;
@@ -4052,28 +4460,24 @@ final assetId = attachment.assetId.trim();
       key: _listAreaKey,
       children: [
         ValueListenableBuilder<int>(
-          valueListenable: ChatThemeStore.version,
-          builder: (context, _, _) {
-            final themeIndex = ChatThemeStore.indexFor(_chat.id);
+          valueListenable: ChatThemeStore.selected,
+          builder: (context, themeIndex, _) {
             final themeColors = themeIndex == 0
                 ? null
-                : ChatThemeStore.themeFor(_chat.id).colors;
+                : kChatThemes[themeIndex].colors;
             // [index] is the position in [_messages] (oldest first).
             Widget messageAt(BuildContext context, int index) {
                 final message = _messages[index];
 
-                final previous = index > 0 ? _messages[index - 1] : null;
-              final grouped =
-                  previous != null &&
-                  previous.senderId == message.senderId &&
-                  !previous.isDeleted &&
-                  !message.isDeleted &&
-                  previous.senderId.isNotEmpty &&
-                  _sameDay(previous.createdAt, message.createdAt) &&
-                  message.createdAt.difference(previous.createdAt).inSeconds >=
-                      0 &&
-                  message.createdAt.difference(previous.createdAt) <=
-                      const Duration(minutes: 5);
+              final previous = index > 0 ? _messages[index - 1] : null;
+              final next = index + 1 < _messages.length
+                  ? _messages[index + 1]
+                  : null;
+              final incomingGroup = _chat.isGroup && !message.isMe;
+              final grouped = previous != null &&
+                  _joinsMessageRun(previous, message);
+              final groupedWithNext = incomingGroup && next != null &&
+                  _joinsMessageRun(message, next);
 
               final key = _messageKeys.putIfAbsent(
                   message.localId,
@@ -4082,11 +4486,8 @@ final assetId = attachment.assetId.trim();
 
                 final assetId = message.attachment?.assetId.trim() ?? '';
 
-                final inlineImageBytes = assetId.isNotEmpty
-                    ? _inlineImageBytes[assetId] ??
-                        ChatMediaMemory.get(_currentUserId, assetId) ??
-                        _inlineImageBytes[message.localId]
-                    : _inlineImageBytes[message.localId];
+                final inlineImageBytes = _inlineImageFor(message);
+                _requestLocalMediaPreview(message);
                 if (assetId.isNotEmpty &&
                     !message.isDeleted &&
                     message.kind != ChatMessageKind.deleted) {
@@ -4103,9 +4504,6 @@ final assetId = attachment.assetId.trim();
                 // very first pill shows only once the start of the chat is
                 // loaded.
                 final showLeadingDay = index == 0 && !_hasOlder;
-                final next = index + 1 < _messages.length
-                    ? _messages[index + 1]
-                    : null;
                 final showTrailingDay = next != null &&
                     !_sameDay(message.createdAt, next.createdAt);
 
@@ -4113,6 +4511,9 @@ final assetId = attachment.assetId.trim();
                   key: key,
                   child: ConversationMessageBubble(
                     message: message,
+                    selectionMode: _selectedMessageIds.isNotEmpty,
+                    isSelected: _selectedMessageIds.contains(message.localId),
+                    onSelect: () => _toggleMessageSelection(message),
                     isHighlighted: highlightedLocalId == message.localId ||
                         isReplyJumpHighlighted,
                     // The applied (debounced) query, so highlights always
@@ -4150,10 +4551,14 @@ final assetId = attachment.assetId.trim();
                         PrivacySettingsStore.readReceiptsEnabled,
                     isGroup: _chat.isGroup,
                   showSenderHeader: !grouped,
+                  showSenderAvatar: !groupedWithNext,
                   groupedWithPrevious: grouped,
+                  groupedWithNext: groupedWithNext,
                   inlineImageBytes: inlineImageBytes,
                   inlineImageFailed: _inlineImageFailedAt.containsKey(assetId),
                     themeColors: themeColors,
+                    voiceWaveform: _cachedVoiceWaveform(message),
+                    videoThumbnail: _videoThumbnails[message.localId],
                     voiceSpeed: _voiceSpeed,
                     onVoiceSpeed:
                         _playingVoiceMessageLocalId == message.localId
@@ -4162,10 +4567,12 @@ final assetId = attachment.assetId.trim();
                   ),
                 );
 
-                if (!showLeadingDay && !showTrailingDay) return KeyedSubtree(
-                  key: ValueKey(message.localId),
-                  child: bubble,
-                );
+                if (!showLeadingDay && !showTrailingDay) {
+                  return KeyedSubtree(
+                    key: ValueKey(message.localId),
+                    child: bubble,
+                  );
+                }
                 Widget pill(DateTime day) => Padding(
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       child: Center(child: _dayPill(p, _dayLabel(day))),
@@ -4186,7 +4593,7 @@ final assetId = attachment.assetId.trim();
               reverse: true,
               slivers: [
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                  padding: EdgeInsets.fromLTRB(14, 0, 14, _composerHeight + 6),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, i) => messageAt(context, _messages.length - 1 - i),
@@ -4213,13 +4620,14 @@ final assetId = attachment.assetId.trim();
                     ),
                   ),
                 ),
+                SliverToBoxAdapter(child: SizedBox(height: _headerHeight + 6)),
               ],
             );
           },
         ),
         // floating day pill while scrolling
         Positioned(
-          top: 8,
+          top: _headerHeight + 8,
           left: 0,
           right: 0,
           child: IgnorePointer(
@@ -4233,7 +4641,7 @@ final assetId = attachment.assetId.trim();
         // jump to the newest message
         Positioned(
           right: 14,
-          bottom: 12,
+          bottom: _composerHeight + 12,
           child: AnimatedScale(
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOutBack,
@@ -4370,13 +4778,11 @@ final assetId = attachment.assetId.trim();
                           gradient: LinearGradient(
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
-                            colors: ChatThemeStore.themeFor(_chat.id).colors,
+                            colors: [p.primaryTop, p.primary, p.primaryBottom],
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: ChatThemeStore.themeFor(_chat.id,
-                              )
-                                  .main
+                              color: p.primary
                                   .withValues(alpha: .35),
                               blurRadius: 30,
                               offset: const Offset(0, 14),
@@ -4471,53 +4877,50 @@ final assetId = attachment.assetId.trim();
 
   Widget _buildHeaderTitle() {
     final p = NexusScope.of(context);
-    final isGroup = _chat.type == ChatType.group;
-    final subtitle = isGroup ? 'Group chat' : 'Direct chat';
+    final isGroup = _chat.isGroup;
+    final memberCount = _chat.members.length;
     final name = _chat.name.isEmpty ? 'Conversation' : _chat.name;
-
-    return InkWell(
-      onTap: _openConversationManagement,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-        child: Row(
-          children: [
-            ConversationHeaderAvatar(
-              isGroup: isGroup,
-              photo: _headerPhoto,
-              name: name,
-              id: _chat.id,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: NexusText.strong(p),
-                        ),
-                      ),
-                      ChatStreakBadge(conversationId: _chat.id, compact: true),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: NexusText.cap(p),
-                  ),
-                ],
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: _openConversationManagement,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 10, 4),
+          child: Row(
+            children: [
+              ConversationHeaderAvatar(
+                isGroup: isGroup,
+                photo: _headerPhoto,
+                name: name,
+                id: _chat.id,
               ),
-            ),
-          ],
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: NexusText.strong(p),
+                    ),
+                    if (isGroup && memberCount > 0)
+                      Text(
+                        '$memberCount members',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: NexusText.cap(p),
+                      ),
+                  ],
+                ),
+              ),
+              ChatStreakBadge(conversationId: _chat.id, compact: true),
+            ],
+          ),
         ),
       ),
     );

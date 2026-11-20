@@ -1,5 +1,4 @@
-import 'dart:math' as math;
-
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
@@ -12,8 +11,10 @@ class ConversationComposer extends StatefulWidget {
   final int pendingOfflineCount;
   final bool isRecording;
   final Duration recordingDuration;
+  final ValueListenable<List<double>>? recordingLevels;
   final VoidCallback onSendText;
   final VoidCallback onCancelReply;
+  final VoidCallback? onOpenReply;
   final VoidCallback onRetryAll;
   final VoidCallback? onAttachmentPressed;
 
@@ -31,8 +32,10 @@ class ConversationComposer extends StatefulWidget {
     required this.pendingOfflineCount,
     required this.isRecording,
     this.recordingDuration = Duration.zero,
+    this.recordingLevels,
     required this.onSendText,
     required this.onCancelReply,
+    this.onOpenReply,
     required this.onRetryAll,
     this.onAttachmentPressed,
     this.onStickerPressed,
@@ -109,7 +112,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+        padding: const EdgeInsets.fromLTRB(8, 3, 8, 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -123,6 +126,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
               _ComposerReplyPreview(
                 reply: widget.replyingTo!,
                 onCancel: widget.onCancelReply,
+                onOpen: widget.onOpenReply,
               ),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 180),
@@ -130,6 +134,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                   ? _RecordingControlsBar(
                       key: const ValueKey('recording-controls'),
                       duration: widget.recordingDuration,
+                      levels: widget.recordingLevels,
                       onCancel: widget.onCancelVoiceRecording,
                       onSend: widget.onSendVoiceRecording,
                     )
@@ -143,123 +148,96 @@ class _ConversationComposerState extends State<ConversationComposer> {
 
   Widget _buildNormalComposer(BuildContext context) {
     final p = NexusScope.of(context);
-    final actionIcon = _hasText ? Icons.send_rounded : Icons.mic_rounded;
-    final tooltip = _hasText ? 'Send message' : 'Record voice message';
-    final attachColors = nexusToneColors(NexusTone.blue, p);
+    final actionSize = IconButton.styleFrom(minimumSize: const Size.square(48));
 
-    return GlassSurface(
+    return Row(
       key: const ValueKey('normal-composer'),
-      radius: 26,
-      padding: const EdgeInsets.all(8),
-      blurSigma: 24,
-      borderColor: _focusNode.hasFocus ? p.focusBorder : null,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Tooltip(
-            message: 'Attach file',
-            child: PressScale(
-              enabled: widget.onAttachmentPressed != null,
-              pressedScale: .9,
-              child: Material(
-                color: attachColors.bg,
-                borderRadius: BorderRadius.circular(15),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(15),
-                  onTap: widget.onAttachmentPressed,
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Icon(
-                      Icons.attach_file_rounded,
-                      color: attachColors.fg,
-                      size: 21,
-                    ),
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: NexusFloatingSurface(
+            borderColor: _focusNode.hasFocus ? p.focusBorder : null,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (widget.onStickerPressed != null)
+                  IconButton(
+                    tooltip: 'Stickers',
+                    style: actionSize,
+                    onPressed: widget.onStickerPressed,
+                    icon: Icon(Icons.emoji_emotions_outlined, color: p.ink2),
                   ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Center(
-                child: TextField(
-                  controller: widget.controller,
-                  focusNode: _focusNode,
-                  minLines: 1,
-                  maxLines: 5,
-                  cursorColor: p.focusBorder,
-                  textInputAction: TextInputAction.newline,
-                  style: TextStyle(
-                    color: p.ink,
-                    fontSize: 15,
-                    height: 1.35,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'Write a message...',
-                    hintStyle: TextStyle(
-                      color: p.ink3,
+                Expanded(
+                  child: TextField(
+                    controller: widget.controller,
+                    focusNode: _focusNode,
+                    minLines: 1,
+                    maxLines: 5,
+                    cursorColor: p.focusBorder,
+                    textInputAction: TextInputAction.newline,
+                    style: TextStyle(
+                      color: p.ink,
                       fontSize: 15,
+                      height: 1.35,
                       fontWeight: FontWeight.w500,
                     ),
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    decoration: InputDecoration(
+                      hintText: 'Message',
+                      hintStyle: TextStyle(color: p.ink3),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsetsDirectional.fromSTEB(
+                        widget.onStickerPressed == null ? 14 : 0,
+                        14,
+                        widget.onAttachmentPressed == null ? 14 : 0,
+                        14,
+                      ),
+                    ),
+                    onSubmitted: (_) {
+                      if (_hasText) widget.onSendText();
+                    },
                   ),
-                  onSubmitted: (_) {
-                    if (_hasText) {
-                      widget.onSendText();
-                    }
-                  },
                 ),
-              ),
+                if (widget.onAttachmentPressed != null)
+                  IconButton(
+                    tooltip: 'Attach file',
+                    style: actionSize,
+                    onPressed: widget.onAttachmentPressed,
+                    icon: Icon(Icons.attach_file_rounded, color: p.ink2),
+                  ),
+              ],
             ),
           ),
-          if (widget.onStickerPressed != null)
-            SizedBox(
-              width: 40,
-              height: 48,
-              child: IconButton(
-                tooltip: 'Stickers',
-                padding: EdgeInsets.zero,
-                onPressed: widget.onStickerPressed,
-                icon: Icon(
-                  Icons.emoji_emotions_outlined,
-                  color: p.ink2,
-                  size: 24,
-                ),
-              ),
+        ),
+        const SizedBox(width: 6),
+        SizedBox.square(
+          dimension: 48,
+          child: IconButton.filled(
+            tooltip: _hasText ? 'Send message' : 'Record voice message',
+            style: IconButton.styleFrom(
+              minimumSize: const Size.square(48),
+              backgroundColor: p.primary,
+              foregroundColor: Colors.white,
             ),
-          const SizedBox(width: 8),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            transitionBuilder: (child, a) =>
-                ScaleTransition(scale: a, child: child),
-            child: NexusBrandIconButton(
-              key: ValueKey(actionIcon),
-              icon: actionIcon,
-              tooltip: tooltip,
-              size: 48,
-              onPressed: _mainAction,
-            ),
+            onPressed: _mainAction,
+            icon: Icon(_hasText ? Icons.send_rounded : Icons.mic_rounded),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
 class _RecordingControlsBar extends StatelessWidget {
   final Duration duration;
+  final ValueListenable<List<double>>? levels;
   final Future<void> Function()? onCancel;
   final Future<void> Function()? onSend;
 
   const _RecordingControlsBar({
     super.key,
     required this.duration,
+    required this.levels,
     required this.onCancel,
     required this.onSend,
   });
@@ -320,7 +298,14 @@ class _RecordingControlsBar extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              const Expanded(child: _LiveWave()),
+              Expanded(
+                child: levels == null
+                    ? const SizedBox(height: 28)
+                    : ValueListenableBuilder<List<double>>(
+                        valueListenable: levels!,
+                        builder: (context, samples, _) => _LiveWave(samples: samples),
+                      ),
+              ),
               const SizedBox(width: 10),
               NexusBrandIconButton(
                 icon: Icons.send_rounded,
@@ -379,9 +364,11 @@ class _PulseDot extends StatelessWidget {
   }
 }
 
-/// Small moving waveform while recording.
+/// Recent microphone peaks, with the newest sample on the right.
 class _LiveWave extends StatelessWidget {
-  const _LiveWave();
+  const _LiveWave({required this.samples});
+
+  final List<double> samples;
 
   @override
   Widget build(BuildContext context) {
@@ -389,31 +376,30 @@ class _LiveWave extends StatelessWidget {
     final color = p.isDark ? const Color(0xFFF7B6C4) : p.primary;
     return SizedBox(
       height: 28,
-      child: LayoutBuilder(builder: (context, constraints) {
-        final count = (constraints.maxWidth / 6).floor().clamp(4, 28);
-        return LoopAnimation(
-          duration: const Duration(milliseconds: 1200),
-          builder: (context, t, _) => Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final count = (constraints.maxWidth / 5).floor().clamp(0, samples.length);
+          return Row(
+            key: const ValueKey('live-recording-waveform'),
+            textDirection: TextDirection.ltr,
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              for (var i = 0; i < count; i++)
-                Container(
-                  width: 3,
-                  height: 6 +
-                      16 *
-                          (0.5 +
-                                  0.5 *
-                                      math.sin((t * 2 * math.pi) + i * .7))
-                              .abs(),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: .8),
-                    borderRadius: BorderRadius.circular(2),
+              for (final level in samples.skip(samples.length - count))
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 1),
+                  child: Container(
+                    width: 3,
+                    height: 2 + 24 * level,
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: .8),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
             ],
-          ),
-        );
-      }),
+          );
+        },
+      ),
     );
   }
 }
@@ -472,54 +458,64 @@ class _PendingOfflineBanner extends StatelessWidget {
 class _ComposerReplyPreview extends StatelessWidget {
   final ChatReplyPreview reply;
   final VoidCallback onCancel;
+  final VoidCallback? onOpen;
 
   const _ComposerReplyPreview({
     required this.reply,
     required this.onCancel,
+    this.onOpen,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final ink = p.isDark ? const Color(0xFFF7B6C4) : p.primary;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: GlassSurface(
-        radius: 18,
-        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-        blurSigma: 20,
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: Color.alphaBlend(p.soft, p.ground),
+        borderRadius: BorderRadius.circular(16),
         child: Row(
           children: [
-            Icon(Icons.reply_rounded, color: ink, size: 20),
-            const SizedBox(width: 10),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Replying to ${reply.senderName}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: ink,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                    ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: onOpen,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(10, 7, 4, 7),
+                  child: Row(
+                    children: [
+                      Icon(Icons.reply_rounded, color: p.accent, size: 19),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              reply.senderName.trim().isEmpty
+                                  ? 'Replying to message'
+                                  : 'Replying to ${reply.senderName}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: NexusText.cap(p).copyWith(color: p.accent),
+                            ),
+                            Text(
+                              reply.previewText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: NexusText.cap(p),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    reply.previewText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: NexusText.cap(p),
-                  ),
-                ],
+                ),
               ),
             ),
             IconButton(
               onPressed: onCancel,
-              visualDensity: VisualDensity.compact,
-              icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
+              style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+              icon: Icon(Icons.close_rounded, size: 18, color: p.ink2),
               tooltip: 'Cancel reply',
             ),
           ],

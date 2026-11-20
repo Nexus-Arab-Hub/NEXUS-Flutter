@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nexus/navigation/chat_route.dart';
 import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
-import 'package:nexus/widgets/nexus_ui/nexus_theme_controller.dart';
 import 'package:nexus/widgets/chat_search_navigation.dart';
 
 void main() {

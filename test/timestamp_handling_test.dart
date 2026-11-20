@@ -215,22 +215,17 @@ void main() {
         text: 'Simulated text',
       );
 
-      // Branch A: hasAuthoritativeCreatedAt == true
-      final mapA = incomingMessage.toMap();
-      const hasAuthoritativeCreatedAtA = true;
-      if (!hasAuthoritativeCreatedAtA) {
-        mapA.remove('created_at');
+      Map<String, Object?> updateMap({required bool hasAuthoritativeCreatedAt}) {
+        final values = incomingMessage.toMap();
+        if (!hasAuthoritativeCreatedAt) values.remove('created_at');
+        return values;
       }
+      final mapA = updateMap(hasAuthoritativeCreatedAt: true);
       expect(mapA['created_at'], equals('2026-09-25T10:01:00.000Z'));
       expect(mapA['local_id'], equals(existingRow['local_id']));
       expect(mapA['seq_id'], equals(existingRow['seq_id']));
 
-      // Branch B: hasAuthoritativeCreatedAt == false (legacy frame without timestamp)
-      final mapB = incomingMessage.toMap();
-      const hasAuthoritativeCreatedAtB = false;
-      if (!hasAuthoritativeCreatedAtB) {
-        mapB.remove('created_at');
-      }
+      final mapB = updateMap(hasAuthoritativeCreatedAt: false);
       expect(mapB.containsKey('created_at'), isFalse); // Existing timestamp preserved!
     });
   });

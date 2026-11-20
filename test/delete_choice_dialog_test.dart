@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/services/chat_service.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
+import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
 
 ChatMessage message({
   int? seqId = 7,
@@ -63,6 +65,31 @@ void main() {
     await tester.tap(find.text('Delete Message'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('delete action and confirmation have readable text in dark mode',
+      (tester) async {
+    final theme = NexusThemeController.instance;
+    final wasDark = theme.value;
+    theme.value = true;
+    addTearDown(() => theme.value = wasDark);
+    await pump(tester, message());
+
+    void expectReadable(String label) {
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
+      final ink = paragraph.text.style!.color!;
+      const surface = Color(0xFF1C1018);
+      final contrast =
+          (ink.computeLuminance() + .05) / (surface.computeLuminance() + .05);
+      expect(contrast, greaterThanOrEqualTo(4.5), reason: label);
+    }
+
+    await tester.longPress(find.textContaining('hello', findRichText: true));
+    await tester.pumpAndSettle();
+    expectReadable('Delete Message');
+    await tester.tap(find.text('Delete Message'));
+    await tester.pumpAndSettle();
+    expectReadable('Delete message?');
+  });
 
   group('Delete confirmation offers two clearly different options', () {
     testWidgets('both options are shown and nothing is deleted yet',
