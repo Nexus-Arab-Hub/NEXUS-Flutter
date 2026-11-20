@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../services/sticker_store.dart';
+import '../widgets/image_framing.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 
 /// Result of the sticker editor: the saved sticker and whether the user
@@ -45,9 +46,9 @@ class StickerCreatorScreen extends StatefulWidget {
 class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
   final GlobalKey _captureKey = GlobalKey();
   final TextEditingController _caption = TextEditingController();
-  final TransformationController _transform = TransformationController();
-
-  Uint8List? _image;
+  ImageFraming _framing = const ImageFraming();
+  ui.Image? _image;
+  bool _opening = false;
   _StickerShape _shape = _StickerShape.rounded;
   bool _outline = true;
   bool _captionTop = false;
@@ -65,59 +66,82 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
   @override
   void initState() {
     super.initState();
-    _image = widget.initialImage;
-    if (_image == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _pick());
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _pick(initialImage: widget.initialImage);
+    });
     _caption.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
     _caption.dispose();
-    _transform.dispose();
+    _image?.dispose();
     super.dispose();
   }
 
-  Future<void> _pick({ImageSource source = ImageSource.gallery}) async {
+  Future<void> _pick({
+    ImageSource source = ImageSource.gallery,
+    Uint8List? initialImage,
+  }) async {
+    if (_opening || _saving) return;
+    setState(() => _opening = true);
     try {
-      final file = await ImagePicker().pickImage(
-        source: source,
-        maxWidth: 1600,
-        maxHeight: 1600,
-      );
-      if (file == null) {
-        if (_image == null && mounted) Navigator.of(context).maybePop();
+      var bytes = initialImage;
+      if (bytes == null) {
+        final file = await ImagePicker().pickImage(source: source);
+        if (!mounted) return;
+        if (file == null) {
+          if (_image == null) Navigator.of(context).maybePop();
+          return;
+        }
+        bytes = await file.readAsBytes();
+      }
+      final image = await decodeFramingImage(bytes);
+      if (!mounted) {
+        image.dispose();
         return;
       }
-      final bytes = await file.readAsBytes();
-      if (!mounted) return;
+      final previous = _image;
       setState(() {
-        _image = bytes;
-        _transform.value = Matrix4.identity();
+        _image = image;
+        _framing = const ImageFraming();
       });
-    } catch (e) {
+      previous?.dispose();
+    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not open the photo.')),
       );
+    } finally {
+      if (mounted) setState(() => _opening = false);
     }
   }
 
+  void _setFraming(ImageFraming framing) => setState(() => _framing = framing);
+
   Future<void> _save({required bool send}) async {
-    if (_image == null || _saving) return;
+    if (_image == null || _saving || _opening) return;
     setState(() => _saving = true);
     try {
-      final boundary = _captureKey.currentContext?.findRenderObject()
-          as RenderRepaintBoundary?;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final boundary =
+          _captureKey.currentContext?.findRenderObject()
+              as RenderRepaintBoundary?;
       if (boundary == null) throw StateError('nothing to capture');
-      final ratio = 512 / boundary.size.width;
+      final ratio = (512 - 1e-6) / boundary.size.width;
       final image = await boundary.toImage(pixelRatio: ratio);
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      image.dispose();
+      final ByteData? data;
+      try {
+        data = await image.toByteData(format: ui.ImageByteFormat.png);
+      } finally {
+        image.dispose();
+      }
       if (data == null) throw StateError('encode failed');
-      final png = await fitToStickerPng(data.buffer.asUint8List()) ??
-          data.buffer.asUint8List();
+      final png = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
       final item = await StickerStore.instance.saveMine(png);
       if (!mounted) return;
       Navigator.of(context).pop(StickerCreatorResult(item: item, send: send));
@@ -132,227 +156,255 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: NexusBackdrop(
-        child: SafeArea(
-          child: Builder(builder: (context) {
-            final p = NexusScope.of(context);
-            final side =
-                (MediaQuery.sizeOf(context).width - 64).clamp(200.0, 360.0);
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-              children: [
-                NexusTopRow(
-                  title: 'Create sticker',
-                  onBack: () => Navigator.of(context).maybePop(),
-                ),
-                const SizedBox(height: 18),
-                Center(
-                  child: _CheckerBox(
-                    size: side,
-                    child: _image == null
-                        ? const Center(child: NexusLoader())
-                        : RepaintBoundary(
-                            key: _captureKey,
-                            child: SizedBox.square(
-                              dimension: side,
-                              child: _StickerFrame(
-                                shape: _shape,
-                                outline: _outline,
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    InteractiveViewer(
-                                      transformationController: _transform,
-                                      minScale: 1,
-                                      maxScale: 5,
-                                      clipBehavior: Clip.none,
-                                      child: Image.memory(
-                                        _image!,
-                                        fit: BoxFit.cover,
-                                        width: side,
-                                        height: side,
-                                        gaplessPlayback: true,
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: NexusBackdrop(
+          child: SafeArea(
+            child: Builder(
+              builder: (context) {
+                final p = NexusScope.of(context);
+                final side = (MediaQuery.sizeOf(context).width - 40).clamp(
+                  1.0,
+                  360.0,
+                );
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+                  child: Column(
+                    children: [
+                      NexusTopRow(
+                        title: 'Create sticker',
+                        onBack: () => Navigator.of(context).maybePop(),
+                      ),
+                      const SizedBox(height: 18),
+                      Center(
+                        child: _CheckerBox(
+                          size: side,
+                          child: _image == null
+                              ? Center(
+                                  child: _opening
+                                      ? const NexusLoader()
+                                      : const Icon(Icons.image_outlined),
+                                )
+                              : RepaintBoundary(
+                                  key: _captureKey,
+                                  child: SizedBox.square(
+                                    dimension: side,
+                                    child: _StickerFrame(
+                                      shape: _shape,
+                                      outline: _outline,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          FramingViewport(
+                                            image: _image!,
+                                            fit: BoxFit.cover,
+                                            framing: _framing,
+                                            onChanged: _saving
+                                                ? null
+                                                : _setFraming,
+                                          ),
+                                          if (_caption.text.trim().isNotEmpty)
+                                            Align(
+                                              alignment: _captionTop
+                                                  ? const Alignment(0, -.82)
+                                                  : const Alignment(0, .82),
+                                              child: IgnorePointer(
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 12,
+                                                      ),
+                                                  child: _OutlinedCaption(
+                                                    text: _caption.text.trim(),
+                                                    fill:
+                                                        _captionColors[_colorIndex]
+                                                            .$1,
+                                                    stroke:
+                                                        _captionColors[_colorIndex]
+                                                            .$2,
+                                                    size: side * .11,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
-                                    if (_caption.text.trim().isNotEmpty)
-                                      Align(
-                                        alignment: _captionTop
-                                            ? const Alignment(0, -.82)
-                                            : const Alignment(0, .82),
-                                        child: IgnorePointer(
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 12,
-                                            ),
-                                            child: _OutlinedCaption(
-                                              text: _caption.text.trim(),
-                                              fill:
-                                                  _captionColors[_colorIndex].$1,
-                                              stroke:
-                                                  _captionColors[_colorIndex].$2,
-                                              size: side * .11,
-                                            ),
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Pinch to zoom and drag to move the photo.',
+                        textAlign: TextAlign.center,
+                        style: NexusText.cap(p),
+                      ),
+                      if (_image != null)
+                        FramingControls(
+                          image: _image!,
+                          fit: BoxFit.cover,
+                          framing: _framing,
+                          onChanged: _saving ? null : _setFraming,
+                        ),
+                      const SizedBox(height: 18),
+                      GlassSurface(
+                        radius: 22,
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Shape', style: NexusText.strong(p)),
+                            const SizedBox(height: 10),
+                            NexusSegmentedTabs(
+                              labels: const ['Rounded', 'Circle', 'Full'],
+                              selected: _shape.index,
+                              onChanged: (i) => setState(
+                                () => _shape = _StickerShape.values[i],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'White outline',
+                                    style: NexusText.strong(p),
+                                  ),
+                                ),
+                                Switch(
+                                  value: _outline,
+                                  activeTrackColor: p.primary,
+                                  onChanged: (v) =>
+                                      setState(() => _outline = v),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      GlassSurface(
+                        radius: 22,
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Caption', style: NexusText.strong(p)),
+                            const SizedBox(height: 10),
+                            NexusInput(
+                              controller: _caption,
+                              hintText: 'Add text (optional)',
+                              icon: Icons.text_fields_rounded,
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                for (var i = 0; i < _captionColors.length; i++)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 10),
+                                    child: GestureDetector(
+                                      onTap: () =>
+                                          setState(() => _colorIndex = i),
+                                      child: AnimatedContainer(
+                                        duration: const Duration(
+                                          milliseconds: 160,
+                                        ),
+                                        width: 32,
+                                        height: 32,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: _captionColors[i].$1,
+                                          border: Border.all(
+                                            color: i == _colorIndex
+                                                ? p.primary
+                                                : p.ink3.withValues(alpha: .4),
+                                            width: i == _colorIndex ? 3 : 1.5,
                                           ),
                                         ),
                                       ),
-                                  ],
+                                    ),
+                                  ),
+                                const Spacer(),
+                                TextButton.icon(
+                                  onPressed: () => setState(
+                                    () => _captionTop = !_captionTop,
+                                  ),
+                                  icon: Icon(
+                                    _captionTop
+                                        ? Icons.vertical_align_top_rounded
+                                        : Icons.vertical_align_bottom_rounded,
+                                    color: p.primary,
+                                  ),
+                                  label: Text(
+                                    _captionTop ? 'Top' : 'Bottom',
+                                    style: TextStyle(color: p.primary),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Pinch to zoom and drag to move the photo.',
-                  textAlign: TextAlign.center,
-                  style: NexusText.cap(p),
-                ),
-                const SizedBox(height: 18),
-                GlassSurface(
-                  radius: 22,
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Shape', style: NexusText.strong(p)),
-                      const SizedBox(height: 10),
-                      NexusSegmentedTabs(
-                        labels: const ['Rounded', 'Circle', 'Full'],
-                        selected: _shape.index,
-                        onChanged: (i) =>
-                            setState(() => _shape = _StickerShape.values[i]),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 12),
                       Row(
                         children: [
                           Expanded(
-                            child: Text('White outline',
-                                style: NexusText.strong(p)),
+                            child: NexusButton(
+                              label: 'Gallery',
+                              leadingIcon: Icons.photo_library_outlined,
+                              tone: NexusButtonTone.soft,
+                              onPressed: _saving || _opening
+                                  ? null
+                                  : () => _pick(),
+                            ),
                           ),
-                          Switch(
-                            value: _outline,
-                            activeTrackColor: p.primary,
-                            onChanged: (v) => setState(() => _outline = v),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: NexusButton(
+                              label: 'Camera',
+                              leadingIcon: Icons.photo_camera_outlined,
+                              tone: NexusButtonTone.soft,
+                              onPressed: _saving || _opening
+                                  ? null
+                                  : () => _pick(source: ImageSource.camera),
+                            ),
                           ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                GlassSurface(
-                  radius: 22,
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Caption', style: NexusText.strong(p)),
                       const SizedBox(height: 10),
-                      NexusInput(
-                        controller: _caption,
-                        hintText: 'Add text (optional)',
-                        icon: Icons.text_fields_rounded,
-                      ),
-                      const SizedBox(height: 12),
                       Row(
                         children: [
-                          for (var i = 0; i < _captionColors.length; i++)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 10),
-                              child: GestureDetector(
-                                onTap: () => setState(() => _colorIndex = i),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 160),
-                                  width: 32,
-                                  height: 32,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: _captionColors[i].$1,
-                                    border: Border.all(
-                                      color: i == _colorIndex
-                                          ? p.primary
-                                          : p.ink3.withValues(alpha: .4),
-                                      width: i == _colorIndex ? 3 : 1.5,
-                                    ),
-                                  ),
-                                ),
-                              ),
+                          Expanded(
+                            child: NexusButton(
+                              label: 'Save',
+                              tone: NexusButtonTone.soft,
+                              onPressed: _image == null || _saving || _opening
+                                  ? null
+                                  : () => _save(send: false),
                             ),
-                          const Spacer(),
-                          TextButton.icon(
-                            onPressed: () =>
-                                setState(() => _captionTop = !_captionTop),
-                            icon: Icon(
-                              _captionTop
-                                  ? Icons.vertical_align_top_rounded
-                                  : Icons.vertical_align_bottom_rounded,
-                              color: p.primary,
-                            ),
-                            label: Text(
-                              _captionTop ? 'Top' : 'Bottom',
-                              style: TextStyle(color: p.primary),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: NexusButton(
+                              label: 'Save & send',
+                              leadingIcon: Icons.send_rounded,
+                              loading: _saving,
+                              onPressed: _image == null || _saving || _opening
+                                  ? null
+                                  : () => _save(send: true),
                             ),
                           ),
                         ],
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: NexusButton(
-                        label: 'Gallery',
-                        leadingIcon: Icons.photo_library_outlined,
-                        tone: NexusButtonTone.soft,
-                        onPressed: _saving ? null : () => _pick(),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: NexusButton(
-                        label: 'Camera',
-                        leadingIcon: Icons.photo_camera_outlined,
-                        tone: NexusButtonTone.soft,
-                        onPressed: _saving
-                            ? null
-                            : () => _pick(source: ImageSource.camera),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: NexusButton(
-                        label: 'Save',
-                        tone: NexusButtonTone.soft,
-                        onPressed: _image == null || _saving
-                            ? null
-                            : () => _save(send: false),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: NexusButton(
-                        label: 'Save & send',
-                        leadingIcon: Icons.send_rounded,
-                        loading: _saving,
-                        onPressed: _image == null || _saving
-                            ? null
-                            : () => _save(send: true),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            );
-          }),
+                );
+              },
+            ),
+          ),
         ),
       ),
     );
@@ -373,9 +425,7 @@ class _StickerFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final border = outline
-        ? Border.all(color: Colors.white, width: 10)
-        : null;
+    final border = outline ? Border.all(color: Colors.white, width: 10) : null;
     switch (shape) {
       case _StickerShape.circle:
         return DecoratedBox(
