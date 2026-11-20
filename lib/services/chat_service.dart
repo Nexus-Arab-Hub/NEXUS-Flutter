@@ -534,19 +534,16 @@ class ChatService {
     debugPrint('CHAT_DIAG: Stored identities, receipt cursors, and unread state cleared');
   }
 
-  /// Whether the client may offer deletion for [message].
-  ///
-  /// The backend authorizes DELETE_MESSAGE purely by identity/role (the
-  /// message sender, or an admin/owner) — it has NO time-based limit, and
-  /// since server messages carry no timestamp the client could not enforce
-  /// one reliably anyway. The only client-side requirement is the
-  /// server-assigned seq_id the frame needs.
-  static bool canRequestMessageDeletionFromClient(ChatMessage message) {
-    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-      return false;
-    }
-
-    return message.seqId != null;
+  /// The gateway accepts server deletion from the sender or a group admin
+  /// or owner. The server still validates membership and role on each request.
+  static bool canRequestMessageDeletionFromClient(
+    ChatMessage message, {
+    ConversationRole role = ConversationRole.member,
+  }) {
+    return !message.isDeleted &&
+        message.kind != ChatMessageKind.deleted &&
+        message.seqId != null &&
+        (message.isMe || role.isAdminLike);
   }
 
   static String deleteMessageUnavailableReason(ChatMessage message) {

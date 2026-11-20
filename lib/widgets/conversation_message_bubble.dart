@@ -308,31 +308,13 @@ class ConversationMessageBubble extends StatelessWidget {
       message.seqId != null &&
       onDeleteForMe != null;
 
-  /// The backend authorizes DELETE_MESSAGE by identity/role only (sender,
-  /// or admin/owner) with no time limit — deletion availability here is
-  /// governed solely by having a server seq_id; an unauthorized attempt is
-  /// answered by the backend's ERROR frame.
-  /// For local unsent/failed messages, client-side deletion is available
-  /// for the sender via onDeleteUnsent.
-  bool get _canDeleteMessage {
-    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-      return false;
-    }
+  bool get _canDeleteUnsent =>
+      message.canDeleteUnsentMessage && onDeleteUnsent != null;
 
-    if (message.canDeleteUnsentMessage && onDeleteUnsent != null) {
-      return true;
-    }
-
-    if (message.seqId == null) {
-      return false;
-    }
-
-    if (onDeleteMessage == null) {
-      return false;
-    }
-
-    return true;
-  }
+  bool get _canDeleteForEveryone =>
+      !(message.isDeleted || message.kind == ChatMessageKind.deleted) &&
+      message.seqId != null &&
+      onDeleteMessage != null;
 
   String? get _deleteDisabledReason {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
@@ -362,7 +344,8 @@ class ConversationMessageBubble extends StatelessWidget {
     // The entry stays usable when only "Delete for me" is possible (e.g.
     // delete-for-everyone callback missing); the choice sheet then shows
     // just the available option.
-    final canDelete = _canDeleteMessage || _canDeleteForMe;
+    final canDelete =
+        _canDeleteUnsent || _canDeleteForEveryone || _canDeleteForMe;
     final disabledReason = canDelete ? null : _deleteDisabledReason;
 
     showModalBottomSheet<void>(
@@ -481,7 +464,7 @@ class ConversationMessageBubble extends StatelessWidget {
                   onTap: canDelete
                       ? () {
                           Navigator.pop(sheetContext);
-                          if (message.canDeleteUnsentMessage && onDeleteUnsent != null) {
+                          if (_canDeleteUnsent) {
                             // Unsent drafts only exist locally: unchanged.
                             onDeleteUnsent!.call();
                           } else if (context.mounted) {
@@ -503,8 +486,6 @@ class ConversationMessageBubble extends StatelessWidget {
   /// Second step of deleting: the user picks the scope. Nothing is deleted
   /// until one of the two options is tapped.
   void _showDeleteChoice(BuildContext context) {
-    final everyoneAvailable = _canDeleteMessage;
-    final everyoneReason = _deleteDisabledReason;
     final forMeAvailable = _canDeleteForMe;
 
     showModalBottomSheet<void>(
@@ -555,34 +536,26 @@ class ConversationMessageBubble extends StatelessWidget {
                     ),
                   ),
                 ),
-                ListTile(
-                  key: const ValueKey('delete-for-everyone'),
-                  enabled: everyoneAvailable,
-                  leading: Icon(
-                    Icons.delete_forever_outlined,
-                    color: everyoneAvailable
-                        ? kChatAccentColor
-                        : const Color(0xFF9AA0A6),
+                if (_canDeleteForEveryone)
+                  ListTile(
+                    key: const ValueKey('delete-for-everyone'),
+                    leading: const Icon(
+                      Icons.delete_forever_outlined,
+                      color: kChatAccentColor,
+                    ),
+                    title: const Text(
+                      'Delete for everyone',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Removes this message for all participants.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onDeleteMessage?.call(message);
+                    },
                   ),
-                  title: const Text(
-                    'Delete for everyone',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
-                        ),
-                  ),
-                  subtitle: Text(
-                    everyoneAvailable
-                        ? 'Removes this message for all participants, '
-                            'subject to your permissions in this chat.'
-                        : (everyoneReason ?? 'Delete unavailable'),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  onTap: everyoneAvailable
-                      ? () {
-                          Navigator.pop(sheetContext);
-                          onDeleteMessage?.call(message);
-                        }
-                      : null,
-                ),
                 ListTile(
                   key: const ValueKey('delete-for-me'),
                   enabled: forMeAvailable,

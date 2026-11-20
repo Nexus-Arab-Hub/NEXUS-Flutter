@@ -1983,6 +1983,12 @@ final assetId = attachment.assetId.trim();
     });
   }
 
+  bool _canDeleteForEveryone(ChatMessage message) =>
+      ChatService.canRequestMessageDeletionFromClient(
+        message,
+        role: _chat.isGroup ? _myRole() : ConversationRole.member,
+      );
+
   /// Sends the documented WebSocket DELETE_MESSAGE frame.
   ///
   /// No REST endpoint is used and no client-side time window is enforced:
@@ -1994,7 +2000,7 @@ final assetId = attachment.assetId.trim();
       return;
     }
 
-    if (!ChatService.canRequestMessageDeletionFromClient(message)) {
+    if (!_canDeleteForEveryone(message)) {
       final reason = ChatService.deleteMessageUnavailableReason(message).trim();
       _showSnackBar(
         reason.isEmpty ? 'This message can no longer be deleted.' : reason,
@@ -4117,7 +4123,8 @@ final assetId = attachment.assetId.trim();
                     onReply: () => _startReply(message),
                     onRetry: () => _retryMessage(message),
                     onDeleteUnsent: () => _deleteUnsentMessage(message),
-                    onDeleteMessage: _deleteMessage,
+                    onDeleteMessage:
+                        _canDeleteForEveryone(message) ? _deleteMessage : null,
                     onDeleteForMe: _deleteMessageForMe,
                     onReplyPreviewTap: _jumpToRepliedMessage,
                     onDownloadAttachment: () => _downloadAttachment(message),
