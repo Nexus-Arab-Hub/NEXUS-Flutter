@@ -4467,8 +4467,6 @@ final assetId = attachment.assetId.trim();
     final isGroup = _chat.type == ChatType.group;
     final subtitle = isGroup ? 'Group chat' : 'Direct chat';
     final name = _chat.name.isEmpty ? 'Conversation' : _chat.name;
-    final statusColor =
-        p.isDark ? const Color(0xFF9EE0C0) : const Color(0xFF2F6B4F);
 
     return InkWell(
       onTap: _openConversationManagement,
@@ -4503,26 +4501,11 @@ final assetId = attachment.assetId.trim();
                     ],
                   ),
                   const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF2F9E6B),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Flexible(
-                        child: Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: NexusText.cap(p).copyWith(color: statusColor),
-                        ),
-                      ),
-                    ],
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: NexusText.cap(p),
                   ),
                 ],
               ),

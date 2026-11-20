@@ -213,7 +213,7 @@ class _ChatAvatar extends StatelessWidget {
     }
 
     // Unread chats get the animated colour ring from the design.
-    final avatar = chat.hasUnread
+    return chat.hasUnread
         ? NexusAvatarRing(size: 52, ringWidth: 3, child: face(42))
         : Container(
             width: 52,
@@ -227,29 +227,5 @@ class _ChatAvatar extends StatelessWidget {
             ),
             child: ClipOval(child: face(48)),
           );
-
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        avatar,
-        if (chat.type != ChatType.group && chat.isOnline)
-          Positioned(
-            right: 1,
-            bottom: 1,
-            child: Container(
-              width: 12,
-              height: 12,
-              decoration: BoxDecoration(
-                color: const Color(0xFF2F9E6B),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: p.isDark ? const Color(0xFF120A10) : Colors.white,
-                  width: 2,
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
   }
 }
