@@ -165,10 +165,6 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
             child: Builder(
               builder: (context) {
                 final p = NexusScope.of(context);
-                final side = (MediaQuery.sizeOf(context).width - 40).clamp(
-                  1.0,
-                  360.0,
-                );
                 return SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
                   child: Column(
@@ -178,63 +174,71 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                         onBack: () => Navigator.of(context).maybePop(),
                       ),
                       const SizedBox(height: 18),
-                      Center(
-                        child: _CheckerBox(
-                          size: side,
-                          child: _image == null
-                              ? Center(
-                                  child: _opening
-                                      ? const NexusLoader()
-                                      : const Icon(Icons.image_outlined),
-                                )
-                              : RepaintBoundary(
-                                  key: _captureKey,
-                                  child: SizedBox.square(
-                                    dimension: side,
-                                    child: _StickerFrame(
-                                      shape: _shape,
-                                      outline: _outline,
-                                      child: Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          FramingViewport(
-                                            image: _image!,
-                                            fit: BoxFit.cover,
-                                            framing: _framing,
-                                            onChanged: _saving
-                                                ? null
-                                                : _setFraming,
-                                          ),
-                                          if (_caption.text.trim().isNotEmpty)
-                                            Align(
-                                              alignment: _captionTop
-                                                  ? const Alignment(0, -.82)
-                                                  : const Alignment(0, .82),
-                                              child: IgnorePointer(
-                                                child: Padding(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 12,
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final side = constraints.maxWidth.clamp(1.0, 360.0);
+                          return Center(
+                            child: _CheckerBox(
+                              size: side,
+                              child: _image == null
+                                  ? Center(
+                                      child: _opening
+                                          ? const NexusLoader()
+                                          : const Icon(Icons.image_outlined),
+                                    )
+                                  : RepaintBoundary(
+                                      key: _captureKey,
+                                      child: SizedBox.square(
+                                        dimension: side,
+                                        child: _StickerFrame(
+                                          shape: _shape,
+                                          outline: _outline,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              FramingViewport(
+                                                image: _image!,
+                                                fit: BoxFit.cover,
+                                                framing: _framing,
+                                                onChanged: _saving
+                                                    ? null
+                                                    : _setFraming,
+                                              ),
+                                              if (_caption.text
+                                                  .trim()
+                                                  .isNotEmpty)
+                                                Align(
+                                                  alignment: _captionTop
+                                                      ? const Alignment(0, -.82)
+                                                      : const Alignment(0, .82),
+                                                  child: IgnorePointer(
+                                                    child: Padding(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 12,
+                                                          ),
+                                                      child: _OutlinedCaption(
+                                                        text: _caption.text
+                                                            .trim(),
+                                                        fill:
+                                                            _captionColors[_colorIndex]
+                                                                .$1,
+                                                        stroke:
+                                                            _captionColors[_colorIndex]
+                                                                .$2,
+                                                        size: side * .11,
                                                       ),
-                                                  child: _OutlinedCaption(
-                                                    text: _caption.text.trim(),
-                                                    fill:
-                                                        _captionColors[_colorIndex]
-                                                            .$1,
-                                                    stroke:
-                                                        _captionColors[_colorIndex]
-                                                            .$2,
-                                                    size: side * .11,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                            ),
-                                        ],
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ),
-                        ),
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -300,34 +304,33 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                               icon: Icons.text_fields_rounded,
                             ),
                             const SizedBox(height: 12),
-                            Row(
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 4,
+                              runSpacing: 4,
                               children: [
                                 for (var i = 0; i < _captionColors.length; i++)
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 10),
-                                    child: GestureDetector(
-                                      onTap: () =>
-                                          setState(() => _colorIndex = i),
-                                      child: AnimatedContainer(
-                                        duration: const Duration(
-                                          milliseconds: 160,
-                                        ),
-                                        width: 32,
-                                        height: 32,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: _captionColors[i].$1,
-                                          border: Border.all(
-                                            color: i == _colorIndex
-                                                ? p.primary
-                                                : p.ink3.withValues(alpha: .4),
-                                            width: i == _colorIndex ? 3 : 1.5,
-                                          ),
+                                  IconButton(
+                                    tooltip: 'Caption color ${i + 1}',
+                                    isSelected: i == _colorIndex,
+                                    onPressed: _saving
+                                        ? null
+                                        : () => setState(() => _colorIndex = i),
+                                    icon: Container(
+                                      width: 28,
+                                      height: 28,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: _captionColors[i].$1,
+                                        border: Border.all(
+                                          color: i == _colorIndex
+                                              ? p.primary
+                                              : p.ink3,
+                                          width: i == _colorIndex ? 3 : 1.5,
                                         ),
                                       ),
                                     ),
                                   ),
-                                const Spacer(),
                                 TextButton.icon(
                                   onPressed: () => setState(
                                     () => _captionTop = !_captionTop,
