@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -484,6 +485,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // The extended shell body reports its tab bar as extra bottom padding.
+    // The inner Scaffold already accounts for the device's safe area.
+    final tabBarInset = math.max(
+      0.0,
+      MediaQuery.paddingOf(context).bottom - MediaQuery.viewPaddingOf(context).bottom,
+    );
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
@@ -627,7 +634,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       ),
       floatingActionButton: Padding(
-        padding: const EdgeInsets.only(bottom: 4),
+        padding: EdgeInsets.only(bottom: 4 + tabBarInset),
         child: NexusBrandIconButton(
           icon: Icons.add_comment_rounded,
           tooltip: 'New Conversation',
