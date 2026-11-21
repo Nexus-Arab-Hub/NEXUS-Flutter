@@ -34,6 +34,7 @@ class NexusOtpPage extends StatelessWidget {
     this.shakeTrigger = 0,
     this.showFooter = true,
     this.onOtpCompleted,
+    this.autofillHint,
     this.isResending = false,
     this.infoMessage,
   });
@@ -56,6 +57,7 @@ class NexusOtpPage extends StatelessWidget {
   final List<TextEditingController> controllers;
   final List<FocusNode> focusNodes;
   final void Function(String value, int index) onOtpChanged;
+  final String? autofillHint;
 
   final bool isLoading;
   final VoidCallback onBack;
@@ -144,6 +146,7 @@ class NexusOtpPage extends StatelessWidget {
                   focusNodes: focusNodes,
                   onChanged: onOtpChanged,
                   onCompleted: onOtpCompleted,
+                  autofillHint: autofillHint,
                   // Read-only rather than disabled while verifying: input
                   // is ignored but the keyboard doesn't close and reopen.
                   readOnly: isLoading,
