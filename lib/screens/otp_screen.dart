@@ -399,6 +399,9 @@ class _OtpScreenState extends State<OtpScreen> {
       focusNodes: _focusNodes,
       onOtpChanged: _onOtpChanged,
       onOtpCompleted: _onOtpCompleted,
+      autofillHint: Theme.of(context).platform == TargetPlatform.android
+          ? 'emailOTPCode'
+          : null,
       isLoading: _isLoading,
       isResending: _isResending,
       onBack: () => Navigator.pop(context),
