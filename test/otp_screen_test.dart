@@ -161,6 +161,60 @@ void main() {
     await leave(tester);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
+  testWidgets('paste is offered for a fresh six-digit clip and submits once',
+      (tester) async {
+    const channel = MethodChannel('nexus/otp_clipboard');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const code = '012345';
+    DateTime? copiedAt;
+    String? clipboard;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'readCode');
+      final since = (call.arguments as Map)['since'] as int;
+      return copiedAt != null && copiedAt!.millisecondsSinceEpoch >= since
+          ? clipboard
+          : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> resume() async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    }
+
+    final paste = find.text('Paste code');
+    copiedAt = now.subtract(const Duration(seconds: 1));
+    clipboard = code;
+    await open(tester);
+    expect(paste, findsNothing);
+
+    copiedAt = now;
+    clipboard = 'text $code';
+    await resume();
+    expect(paste, findsNothing);
+
+    clipboard = code;
+    await resume();
+    expect(paste, findsOneWidget);
+
+    clipboard = null;
+    await tester.tap(paste);
+    await tester.pump();
+    expect(auth.verifyCalls, 0);
+    expect(paste, findsNothing);
+
+    clipboard = code;
+    await resume();
+    await tester.tap(paste);
+    await settle(tester);
+    expect(auth.verifyCalls, 1);
+    expect(auth.requests.single.body['otp'], code);
+    expect(find.text('APP HOME'), findsOneWidget);
+    await leave(tester);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+
   testWidgets('deactivation with a phone number keeps the SMS hint on Android',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(
