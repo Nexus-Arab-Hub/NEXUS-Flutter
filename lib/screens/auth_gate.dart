@@ -291,13 +291,16 @@ class _NexusSplash extends StatelessWidget {
                             sheenForce: true,
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(22),
-                              child: Image.asset(
-                                'assets/images/logo.jpeg',
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => Icon(
-                                  Icons.hub_rounded,
-                                  size: 48,
-                                  color: p.primary,
+                              child: ColoredBox(
+                                color: Colors.white,
+                                child: Image.asset(
+                                  'assets/images/logo.png',
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, _, _) => Icon(
+                                    Icons.hub_rounded,
+                                    size: 48,
+                                    color: p.primary,
+                                  ),
                                 ),
                               ),
                             ),

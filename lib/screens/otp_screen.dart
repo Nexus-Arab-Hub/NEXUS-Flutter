@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/auth_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
@@ -42,6 +44,14 @@ class OtpScreen extends StatefulWidget {
 }
 
 class _OtpScreenState extends State<OtpScreen> {
+  static const _clipboard = MethodChannel('nexus/otp_clipboard');
+  static final _clipboardCode = RegExp(r'^[0-9]{6}$');
+
+  AppLifecycleListener? _clipboardLifecycle;
+  Timer? _clipboardExpiry;
+  int _clipboardCheck = 0;
+  bool _canPasteCode = false;
+
   final List<TextEditingController> _controllers =
       List.generate(OtpScreen.codeLength, (_) => TextEditingController());
 
@@ -87,14 +97,25 @@ class _OtpScreenState extends State<OtpScreen> {
     super.initState();
     _codeSentAt = _now();
     _startTimer();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _clipboardLifecycle = AppLifecycleListener(onResume: _refreshClipboard);
+      _clipboard.setMethodCallHandler((call) async {
+        if (call.method == 'changed') _refreshClipboard();
+      });
+    }
     // Ready to type (or autofill) as soon as the screen is up.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNodes.first.requestFocus();
+      if (!mounted) return;
+      _refreshClipboard();
+      _focusNodes.first.requestFocus();
     });
   }
 
   @override
   void dispose() {
+    if (_clipboardLifecycle != null) _clipboard.setMethodCallHandler(null);
+    _clipboardLifecycle?.dispose();
+    _clipboardExpiry?.cancel();
     _timer?.cancel();
 
     for (final controller in _controllers) {
@@ -145,6 +166,58 @@ class _OtpScreenState extends State<OtpScreen> {
     if (code == _lastFailedCode) return;
     if (_retryWait != null) return;
     unawaited(_verify(code));
+  }
+
+  Future<String?> _readClipboard() async {
+    final requestTime = _codeSentAt;
+    if (_now().difference(requestTime) >= OtpScreen.codeLifetime) return null;
+    try {
+      final code = await _clipboard.invokeMethod<String>('readCode', {
+        'since': requestTime.millisecondsSinceEpoch,
+      });
+      if (!mounted ||
+          requestTime != _codeSentAt ||
+          _now().difference(requestTime) >= OtpScreen.codeLifetime) {
+        return null;
+      }
+      return code != null && _clipboardCode.hasMatch(code) ? code : null;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<void> _refreshClipboard() async {
+    if (_clipboardLifecycle == null ||
+        !mounted ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final check = ++_clipboardCheck;
+    final available = await _readClipboard() != null;
+    if (!mounted || check != _clipboardCheck) return;
+    _clipboardExpiry?.cancel();
+    if (_canPasteCode != available) setState(() => _canPasteCode = available);
+    if (available) {
+      _clipboardExpiry = Timer(
+        _codeSentAt.add(OtpScreen.codeLifetime).difference(_now()),
+        _refreshClipboard,
+      );
+    }
+  }
+
+  Future<void> _pasteClipboardCode() async {
+    final code = await _readClipboard();
+    if (!mounted || _isLoading || _isResending || _navigated) return;
+    if (code == null) {
+      _refreshClipboard();
+      return;
+    }
+    for (var index = 0; index < _controllers.length; index++) {
+      _controllers[index].text = code[index];
+    }
+    _onOtpCompleted(code);
   }
 
   // ------------------------------------------------------------
@@ -368,7 +441,9 @@ class _OtpScreenState extends State<OtpScreen> {
       setState(() {
         _otpState = OtpVisualState.normal;
         _infoMessage = 'A new code was sent to ${widget.email}.';
+        _canPasteCode = false;
       });
+      _refreshClipboard();
       _startTimer();
       _focusNodes.first.requestFocus();
     } on AuthServiceException catch (e) {
@@ -399,6 +474,12 @@ class _OtpScreenState extends State<OtpScreen> {
       focusNodes: _focusNodes,
       onOtpChanged: _onOtpChanged,
       onOtpCompleted: _onOtpCompleted,
+      onPasteCode: _canPasteCode && !_isLoading && !_isResending
+          ? _pasteClipboardCode
+          : null,
+      autofillHint: Theme.of(context).platform == TargetPlatform.android
+          ? 'emailOTPCode'
+          : null,
       isLoading: _isLoading,
       isResending: _isResending,
       onBack: () => Navigator.pop(context),

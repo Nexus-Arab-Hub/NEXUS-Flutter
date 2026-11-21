@@ -30,6 +30,7 @@ class NexusOtpField extends StatefulWidget {
     required this.focusNodes,
     required this.onChanged,
     this.onCompleted,
+    this.autofillHint,
     this.enabled = true,
     this.readOnly = false,
     this.state = OtpVisualState.normal,
@@ -39,6 +40,7 @@ class NexusOtpField extends StatefulWidget {
   final List<TextEditingController> controllers;
   final List<FocusNode> focusNodes;
   final void Function(String value, int index) onChanged;
+  final String? autofillHint;
 
   /// The boxes now hold a complete code (typed, pasted or autofilled).
   final ValueChanged<String>? onCompleted;
@@ -181,6 +183,7 @@ class _NexusOtpFieldState extends State<NexusOtpField> {
                   count: count,
                   controller: widget.controllers[i],
                   focusNode: widget.focusNodes[i],
+                  autofillHint: widget.autofillHint ?? AutofillHints.oneTimeCode,
                   enabled: widget.enabled,
                   readOnly: widget.readOnly,
                   focused: widget.focusNodes[i].hasFocus,
@@ -204,6 +207,7 @@ class _OtpBox extends StatefulWidget {
     required this.count,
     required this.controller,
     required this.focusNode,
+    required this.autofillHint,
     required this.enabled,
     required this.readOnly,
     required this.focused,
@@ -217,6 +221,7 @@ class _OtpBox extends StatefulWidget {
   final int count;
   final TextEditingController controller;
   final FocusNode focusNode;
+  final String autofillHint;
   final bool enabled;
   final bool readOnly;
   final bool focused;
@@ -369,8 +374,7 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
                 // No maxLength: a pasted or autofilled code must arrive
                 // whole to be spread over the boxes (NexusOtpField).
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                autofillHints:
-                    widget.index == 0 ? const [AutofillHints.oneTimeCode] : null,
+                autofillHints: widget.index == 0 ? [widget.autofillHint] : null,
                 cursorColor: p.focusBorder,
                 cursorWidth: 2,
                 cursorHeight: 24,
