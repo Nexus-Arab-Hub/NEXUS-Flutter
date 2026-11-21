@@ -1,7 +1,5 @@
 package com.example.untitled
 
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -21,27 +19,10 @@ import io.flutter.plugin.common.StandardMethodCodec
 
 class MainActivity : FlutterActivity() {
     private var previewChannel: MethodChannel? = null
-    private var otpClipboardChannel: MethodChannel? = null
-    private val otpPattern = Regex("[0-9]{6}")
-    private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
-    private val clipboardChanged = ClipboardManager.OnPrimaryClipChangedListener {
-        if (hasWindowFocus()) otpClipboardChannel?.invokeMethod("changed", null)
-    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        otpClipboardChannel = MethodChannel(messenger, "nexus/otp_clipboard").also { channel ->
-            channel.setMethodCallHandler { call, result ->
-                if (call.method != "readCode") {
-                    result.notImplemented()
-                } else {
-                    val since = call.argument<Number>("since")?.toLong()
-                    result.success(since?.let(::readOtpClipboard))
-                }
-            }
-        }
-        clipboard?.addPrimaryClipChangedListener(clipboardChanged)
         previewChannel = MethodChannel(
             messenger, "nexus/chat_media", StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue()
@@ -70,25 +51,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        clipboard?.removePrimaryClipChangedListener(clipboardChanged)
-        otpClipboardChannel?.setMethodCallHandler(null)
-        otpClipboardChannel = null
         previewChannel?.setMethodCallHandler(null)
         previewChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
-    }
-
-    private fun readOtpClipboard(since: Long): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !hasWindowFocus()) return null
-        val manager = clipboard ?: return null
-        val description = manager.primaryClipDescription ?: return null
-        if (description.timestamp !in since..System.currentTimeMillis() ||
-            !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)
-        ) return null
-
-        val clip = manager.primaryClip ?: return null
-        if (clip.itemCount != 1 || clip.description.timestamp != description.timestamp) return null
-        return clip.getItemAt(0).text?.toString()?.trim()?.takeIf(otpPattern::matches)
     }
 }
 

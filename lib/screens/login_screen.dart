@@ -111,7 +111,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                   ),
                   child: Image.asset(
-                    'assets/images/logo.png',
+                    'assets/images/logo.jpeg',
                     fit: BoxFit.contain,
                     errorBuilder: (context, error, stackTrace) {
                       return const Icon(Icons.shield_outlined,
