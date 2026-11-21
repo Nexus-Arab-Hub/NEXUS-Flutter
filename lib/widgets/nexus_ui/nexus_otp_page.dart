@@ -35,6 +35,7 @@ class NexusOtpPage extends StatelessWidget {
     this.showFooter = true,
     this.onOtpCompleted,
     this.autofillHint,
+    this.onPasteCode,
     this.isResending = false,
     this.infoMessage,
   });
@@ -58,6 +59,7 @@ class NexusOtpPage extends StatelessWidget {
   final List<FocusNode> focusNodes;
   final void Function(String value, int index) onOtpChanged;
   final String? autofillHint;
+  final VoidCallback? onPasteCode;
 
   final bool isLoading;
   final VoidCallback onBack;
@@ -139,7 +141,22 @@ class NexusOtpPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const NexusFieldLabel('Verification code'),
+                if (onPasteCode == null)
+                  const NexusFieldLabel('Verification code')
+                else
+                  Row(
+                    children: [
+                      const Expanded(child: NexusFieldLabel('Verification code')),
+                      const SizedBox(width: 8),
+                      NexusButton(
+                        label: 'Paste code',
+                        leadingIcon: Icons.content_paste_rounded,
+                        tone: NexusButtonTone.danger,
+                        compact: true,
+                        onPressed: onPasteCode,
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 12),
                 NexusOtpField(
                   controllers: controllers,
