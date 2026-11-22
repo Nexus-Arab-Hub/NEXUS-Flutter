@@ -15,6 +15,7 @@ import '../utils/date_formatting.dart';
 import '../widgets/classroom_theme.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import 'announcements_screen.dart';
 import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 
@@ -73,6 +74,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Timer? _changeDebounce;
   StreamSubscription<AppDataChange>? _changesSub;
   String? _openingDeadlineId;
+
+  /// The announcement being opened (role lookup in progress).
+  String? _openingAnnouncementId;
+
+  /// Announcements beyond the first [_announcementsPreview] are shown on
+  /// request, in place.
+  bool _showAllAnnouncements = false;
+  static const int _announcementsPreview = 3;
 
   /// "Your workspaces" strip (same workspace list API as the Workspaces
   /// tab). Best effort: the strip simply hides when it cannot load.
@@ -229,6 +238,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await Future.wait([_refresh(), _loadWorkspaceStrip()]);
   }
 
+  /// Opens [announcement] in its workspace's announcements, scrolled to it.
+  /// The page needs the viewer's role there (it decides edit / pin /
+  /// delete), so it is asked for first, as when opening a deadline.
+  Future<void> _openAnnouncement(Announcement announcement) async {
+    final workspace = announcement.workspace;
+    if (!announcement.canOpen || workspace == null) return;
+    if (_openingAnnouncementId != null) return; // ignore double taps
+    setState(() => _openingAnnouncementId = announcement.id);
+    try {
+      final role = await _workspaceService.getMyRole(announcement.workspaceId);
+      if (!mounted) return;
+      setState(() => _openingAnnouncementId = null);
+      await Navigator.push<void>(
+        context,
+        nexusPushRoute((context) => AnnouncementsScreen(
+              workspaceId: announcement.workspaceId,
+              role: role,
+              workspaceTitle: workspace.title,
+              focusAnnouncementId: announcement.id,
+            )),
+      );
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _openingAnnouncementId = null);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+    }
+    // It may have been edited, pinned or deleted meanwhile.
+    if (mounted) unawaited(_refresh());
+  }
+
   Future<void> _openWorkspace(WorkspaceModel workspace) async {
     await Navigator.push<WorkspaceOverviewResult>(
       context,
@@ -277,36 +318,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         const SizedBox(height: 20),
 
-                        // 2. Hero: this week at a glance
-                        RiseIn(
-                          delay: const Duration(milliseconds: 80),
-                          child: _buildHero(
-                            dateText: formatGreetingDate(DateTime.now()),
-                            deadlines: data.upcomingDeadlines,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // 3. Counters
-                        RiseIn(
-                          delay: const Duration(milliseconds: 140),
-                          child: _buildCounters(data),
-                        ),
+                        // 2. Upcoming deadlines: the one place for them —
+                        // a week-at-a-glance summary, then the deadlines
+                        // themselves (each opens its task).
+                        _buildUpcomingDeadlines(data.upcomingDeadlines),
                         const SizedBox(height: 26),
 
-                        // 4. Your workspaces
+                        // 3. Your workspaces
                         RiseIn(
                           delay: const Duration(milliseconds: 170),
                           child: _buildWorkspaceStrip(),
                         ),
                         const SizedBox(height: 22),
 
-                        // 5. Upcoming Deadlines
-                        _buildUpcomingDeadlines(data.upcomingDeadlines),
-
-                        const SizedBox(height: 22),
-
-                        // 6. Announcements
+                        // 4. Announcements: the one place for them (each
+                        // opens where it was posted).
                         _buildAnnouncements(data.announcements),
                       ],
                     ),
@@ -697,72 +723,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  // 3. Counters
-  Widget _buildCounters(HomeData data) {
-    return Builder(builder: (context) {
-      final p = NexusScope.of(context);
-      Widget tile({
-        required int value,
-        required String label,
-        required IconData icon,
-        required Color color,
-        required Duration sheenDelay,
-      }) {
-        return Expanded(
-          child: GlassSurface(
-            radius: 24,
-            padding: const EdgeInsets.all(16),
-            sheen: true,
-            sheenDelay: sheenDelay,
-            interactive: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                NexusIconTile(
-                  icon: icon,
-                  background: color,
-                  foreground: Colors.white,
-                ),
-                const SizedBox(height: 14),
-                CountUpText(
-                  value: value,
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    height: 1,
-                    color: p.ink,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(label, style: NexusText.cap(p)),
-              ],
-            ),
-          ),
-        );
-      }
-
-      return Row(
-        children: [
-          tile(
-            value: data.upcomingDeadlines.length,
-            label: 'Upcoming deadlines',
-            icon: Icons.calendar_today_outlined,
-            color: const Color(0xFFFF7A59),
-            sheenDelay: const Duration(milliseconds: 1600),
-          ),
-          const SizedBox(width: 12),
-          tile(
-            value: data.announcements.length,
-            label: 'New announcements',
-            icon: Icons.volume_up_outlined,
-            color: const Color(0xFF5B8DEF),
-            sheenDelay: const Duration(milliseconds: 2400),
-          ),
-        ],
-      );
-    });
-  }
-
   // 4. Your workspaces (horizontal circles)
   Widget _buildWorkspaceStrip() {
     return Builder(builder: (context) {
@@ -867,36 +827,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
-  // 4. Upcoming Deadlines
+  // 2. Upcoming Deadlines
   Widget _buildUpcomingDeadlines(List<DeadlineItem> deadlines) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Every upcoming deadline is listed below, so there is no separate
+        // "View all" destination.
         RiseIn(
-          delay: const Duration(milliseconds: 180),
-          child: NexusSectionHeader(
-            title: 'Upcoming deadlines',
-            actionLabel: 'View all',
-            onAction: () {},
-          ),
+          delay: const Duration(milliseconds: 60),
+          child: const NexusSectionHeader(title: 'Upcoming deadlines'),
         ),
         const SizedBox(height: 10),
-        if (deadlines.isEmpty)
+        // Static summary of the deadlines below (it also covers the empty
+        // case: "You're all caught up").
+        RiseIn(
+          delay: const Duration(milliseconds: 100),
+          child: _buildHero(
+            dateText: formatGreetingDate(DateTime.now()),
+            deadlines: deadlines,
+          ),
+        ),
+        if (deadlines.isNotEmpty) const SizedBox(height: 12),
+        for (var i = 0; i < deadlines.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
           RiseIn(
-            delay: const Duration(milliseconds: 220),
-            child: _buildEmptyRow(
-              'No upcoming deadlines. You\'re all caught up!',
-              Icons.check_circle_outline_rounded,
-            ),
-          )
-        else
-          for (var i = 0; i < deadlines.length; i++) ...[
-            if (i > 0) const SizedBox(height: 10),
-            RiseIn(
-              delay: Duration(milliseconds: 220 + math.min(i, 6) * 60),
-              child: _deadlineItem(deadlines[i], i),
-            ),
-          ],
+            delay: Duration(milliseconds: 160 + math.min(i, 6) * 60),
+            child: _deadlineItem(deadlines[i], i),
+          ),
+        ],
       ],
     );
   }
@@ -1074,18 +1033,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
-  // 6. Announcements
+  // 4. Announcements
   Widget _buildAnnouncements(List<Announcement> announcements) {
-    final shown = announcements.take(3).toList();
+    final hasMore = announcements.length > _announcementsPreview;
+    final shown = _showAllAnnouncements
+        ? announcements
+        : announcements.take(_announcementsPreview).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         RiseIn(
           delay: const Duration(milliseconds: 300),
+          // The only action is revealing the rest of the list here; with
+          // nothing more to show there is no action at all.
           child: NexusSectionHeader(
             title: 'Announcements',
-            actionLabel: 'Open',
-            onAction: () {},
+            actionLabel: !hasMore
+                ? null
+                : _showAllAnnouncements
+                    ? 'Show less'
+                    : 'Show all (${announcements.length})',
+            onAction: !hasMore
+                ? null
+                : () => setState(
+                      () => _showAllAnnouncements = !_showAllAnnouncements,
+                    ),
           ),
         ),
         const SizedBox(height: 10),
@@ -1109,15 +1081,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// An announcement that knows its workspace opens there (like a deadline
+  /// card: press feedback, an arrow, a spinner while opening). One that
+  /// doesn't is a plain, static summary with no tap affordance.
   Widget _announcementCard(Announcement announcement, int index) {
+    final canOpen = announcement.canOpen;
+    final isOpening =
+        canOpen && _openingAnnouncementId == announcement.id;
     return Builder(builder: (context) {
       final p = NexusScope.of(context);
-      return GlassSurface(
-        radius: 24,
+      final content = Padding(
         padding: const EdgeInsets.all(16),
-        sheen: true,
-        sheenDelay: Duration(milliseconds: 3000 + index * 900),
-        interactive: true,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1134,6 +1108,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const SizedBox(width: 8),
                 const Spacer(),
                 Text(announcement.postedAgoLabel, style: NexusText.cap(p)),
+                if (canOpen) ...[
+                  const SizedBox(width: 6),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    child: isOpening
+                        ? SizedBox(
+                            key: const ValueKey('opening'),
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: p.primary,
+                            ),
+                          )
+                        : Icon(
+                            Icons.chevron_right_rounded,
+                            key: const ValueKey('arrow'),
+                            size: 20,
+                            color: p.ink3,
+                            semanticLabel: 'Open announcement',
+                          ),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 10),
@@ -1151,6 +1148,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               style: NexusText.body(p).copyWith(fontSize: 13),
             ),
           ],
+        ),
+      );
+
+      if (!canOpen) {
+        return GlassSurface(
+          radius: 24,
+          padding: EdgeInsets.zero,
+          child: content,
+        );
+      }
+
+      return PressScale(
+        enabled: !isOpening,
+        pressedScale: .97,
+        child: GlassSurface(
+          radius: 24,
+          padding: EdgeInsets.zero,
+          sheen: true,
+          sheenDelay: Duration(milliseconds: 3000 + index * 900),
+          interactive: true,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: ValueKey(
+                'announcement-${announcement.workspaceId}-${announcement.id}',
+              ),
+              borderRadius: BorderRadius.circular(24),
+              onTap: isOpening ? null : () => _openAnnouncement(announcement),
+              child: content,
+            ),
+          ),
         ),
       );
     });

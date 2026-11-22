@@ -197,8 +197,6 @@ class _MainLayoutState extends State<MainLayout> {
 
   @override
   Widget build(BuildContext context) {
-  @override
-  Widget build(BuildContext context) {
     return NexusThemeScope(
       builder: (context, palette) => Scaffold(
         backgroundColor: palette.ground,

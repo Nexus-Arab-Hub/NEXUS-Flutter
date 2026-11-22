@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/home_models.dart';
 import '../models/workspace_model.dart';
+import '../utils/bounded_concurrency.dart';
 import 'token_storage.dart';
 import 'user_service.dart';
 import 'workspace_service.dart';
@@ -106,26 +107,36 @@ class ApiHomeService implements HomeService {
       final deadlines = <DeadlineItem>[];
       final announcements = <Announcement>[];
 
+      // Tasks with a deadline whose submission state for this user is not
+      // in the list response; checked below, before they reach Home.
+      final unknownState = <DeadlineItem>[];
+
       if (workspaces.isNotEmpty) {
         final futures = workspaces.map((ws) async {
           // Fetch tasks for workspace
           try {
             final tasks = await _workspaceService.listTasks(ws.id, pageSize: 10);
             for (final t in tasks) {
-              if (t.deadline != null) {
-                // The task list has no workspace name; take it from the
-                // workspace this list belongs to (no extra request).
-                deadlines.add(
-                  DeadlineItem(
-                    id: t.id,
-                    title: t.title.trim().isEmpty ? 'Untitled Task' : t.title,
-                    dueDate: t.deadline!,
-                    workspaceId: ws.id,
-                    workspaceName: ws.title.trim(),
-                    workspace: ws,
-                    task: t,
-                  ),
-                );
+              // A task this user already submitted is no longer an
+              // upcoming deadline for them.
+              if (t.deadline == null || t.isDone) continue;
+              // The task list has no workspace name; take it from the
+              // workspace this list belongs to (no extra request).
+              final item = DeadlineItem(
+                id: t.id,
+                title: t.title.trim().isEmpty ? 'Untitled Task' : t.title,
+                dueDate: t.deadline!,
+                workspaceId: ws.id,
+                workspaceName: ws.title.trim(),
+                workspace: ws,
+                task: t,
+              );
+              // Staff don't submit; only members' delivered tasks can have
+              // a submission of their own.
+              if (!ws.myRole.isStaff && t.isDelivered && t.id.isNotEmpty) {
+                unknownState.add(item);
+              } else {
+                deadlines.add(item);
               }
             }
           } catch (e) {
@@ -142,6 +153,10 @@ class ApiHomeService implements HomeService {
                   title: a.title.trim().isEmpty ? 'Announcement' : a.title,
                   body: a.content,
                   postedAt: a.createdAt ?? DateTime.now(),
+                  // Lets Home open it where it was posted.
+                  id: a.id,
+                  workspaceId: ws.id,
+                  workspace: ws,
                 ),
               );
             }
@@ -152,6 +167,23 @@ class ApiHomeService implements HomeService {
 
         await Future.wait(futures);
       }
+
+      // The task list doesn't say whether this user submitted, so ask for
+      // their own submission (a few at a time, across all workspaces).
+      // If the answer can't be had, the deadline stays: hiding a task the
+      // user still has to do would be worse than showing a finished one.
+      await mapWithConcurrency(unknownState, (DeadlineItem item) async {
+        try {
+          final mine = await _workspaceService.getMySubmission(item.id);
+          if (mine != null &&
+              (mine.isSubmitted || mine.isGraded || mine.isReturned)) {
+            return;
+          }
+        } catch (e) {
+          debugPrint('HOME: submission for task ${item.id} error: $e');
+        }
+        deadlines.add(item);
+      });
 
       // Sort upcoming deadlines by due date ascending
       deadlines.sort((a, b) => a.dueDate.compareTo(b.dueDate));

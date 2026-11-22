@@ -109,11 +109,18 @@ void main() {
       // Sorted by due date.
       expect(data.upcomingDeadlines.first.id, 't2');
 
-      // 1 profile + 1 workspace list + (tasks + announcements) per workspace
-      // — nothing per deadline.
-      expect(requests, hasLength(1 + 1 + 2 * 2));
+      // 1 profile + 1 workspace list + (tasks + announcements) per workspace,
+      // plus the user's own submission per delivered deadline (to hide the
+      // ones already submitted) — no per-deadline name or role lookups.
+      expect(requests, hasLength(1 + 1 + 2 * 2 + 2));
       expect(requests.where((r) => r.contains('/role')), isEmpty);
-      expect(requests.where((r) => r.contains('/api/v1/tasks/')), isEmpty);
+      expect(
+        requests.where((r) => r.contains('/api/v1/tasks/')),
+        unorderedEquals([
+          'GET /api/v1/tasks/t1/submissions/me',
+          'GET /api/v1/tasks/t2/submissions/me',
+        ]),
+      );
     });
   });
 
@@ -273,10 +280,13 @@ void main() {
       ('PUT', '/api/v1/announcements/a1', AppDataChange.announcements),
       ('DELETE', '/api/v1/announcements/a1', AppDataChange.announcements),
       ('POST', '/api/v1/announcements/a1/pin', AppDataChange.announcements),
+      // The user's own submission changes what Home shows as due.
+      ('POST', '/api/v1/tasks/t1/submissions', AppDataChange.tasks),
+      ('PUT', '/api/v1/submissions/s1', AppDataChange.tasks),
       // Not Home-relevant / not mutations:
       ('GET', '/api/v1/workspaces', null),
       ('POST', '/api/v1/tasks/t1/comments', null),
-      ('POST', '/api/v1/tasks/t1/submissions', null),
+      ('POST', '/api/v1/submissions/s1/grade', null),
       ('POST', '/api/v1/announcements/a1/comments', null),
       ('POST', '/api/v1/workspaces/w1/members', null),
       ('POST', '/api/v1/workspaces/w1/assets/upload', null),

@@ -23,12 +23,14 @@ class AppDataEvents {
 
   /// Maps a successful mutating request on the REST API to the data it
   /// changed, or null when it doesn't affect aggregated views (comments,
-  /// members, submissions, uploads, searches, ...).
+  /// members, grading, uploads, searches, ...). The user's own submission
+  /// counts as a task change: Home hides deadlines already submitted.
   ///
   /// Paths follow the api-gateway routes:
   ///   POST /workspaces, /workspaces/join, /workspaces/{id}/{archive,restore,leave}
   ///   PUT|DELETE /workspaces/{id}
   ///   POST /workspaces/{id}/tasks, POST|PUT|DELETE /tasks/{id}
+  ///   POST /tasks/{id}/submissions, PUT|DELETE /submissions/{id}
   ///   POST /workspaces/{id}/announcements,
   ///   PUT|DELETE /announcements/{id}, POST /announcements/{id}/pin
   static AppDataChange? classifyMutation(String method, Uri url) {
@@ -59,8 +61,15 @@ class AppDataEvents {
         }
         return null;
       case 'tasks':
-        // /tasks/{id} only (publish / update / delete); not comments or
-        // submissions.
+        // /tasks/{id} (publish / update / delete) and the user's own
+        // submission; not comments.
+        if (path.length == 2) return AppDataChange.tasks;
+        if (path.length == 3 && path[2] == 'submissions') {
+          return AppDataChange.tasks;
+        }
+        return null;
+      case 'submissions':
+        // Editing or withdrawing a submission; not grading.
         return path.length == 2 ? AppDataChange.tasks : null;
       case 'announcements':
         if (path.length == 2) return AppDataChange.announcements;

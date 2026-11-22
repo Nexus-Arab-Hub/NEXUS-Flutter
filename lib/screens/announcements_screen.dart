@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -54,12 +55,21 @@ class AnnouncementsScreen extends StatefulWidget {
   /// Shown under the page title (optional — display only).
   final String workspaceTitle;
 
+  /// Scroll to this announcement once it is loaded and highlight it
+  /// briefly (opened from Home). Ignored if it isn't on the loaded page.
+  final String? focusAnnouncementId;
+
   const AnnouncementsScreen({
     super.key,
     required this.workspaceId,
     required this.role,
     this.workspaceTitle = '',
+    this.focusAnnouncementId,
+    this.service,
   });
+
+  /// Defaults to a [WorkspaceService] owned by the screen (tests pass one).
+  final WorkspaceService? service;
 
   @override
   State<AnnouncementsScreen> createState() => _AnnouncementsScreenState();
@@ -78,7 +88,83 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   bool _openingAsset = false;
   final Map<String, String> _creatorNames = {};
 
+  /// The announcement opened from Home: scrolled to once, highlighted for a
+  /// moment, then shown like the others.
+  final GlobalKey _focusKey = GlobalKey();
+  final ScrollController _scroll = ScrollController();
+  bool _focusRevealed = false;
+  bool _focusHighlighted = false;
+  Timer? _focusTimer;
+
   bool get _canManage => widget.role.isStaff;
+
+  bool _isFocus(AnnouncementModel item) =>
+      widget.focusAnnouncementId != null &&
+      widget.focusAnnouncementId!.isNotEmpty &&
+      item.id == widget.focusAnnouncementId;
+
+  /// After a build that shows the focused announcement: bring it into view
+  /// and highlight it once.
+  void _revealFocusSoon() {
+    if (_focusRevealed || widget.focusAnnouncementId == null) return;
+    if (!_announcements.any(_isFocus)) return;
+    _focusRevealed = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealFocus());
+  }
+
+  /// The list builds rows lazily, so a card far down has no widget yet:
+  /// step down a screen at a time until it is built, then bring it into
+  /// view and highlight it.
+  Future<void> _revealFocus() async {
+    for (var step = 0; step < 30 && mounted; step++) {
+      if (_focusKey.currentContext != null || !_scroll.hasClients) break;
+      final position = _scroll.position;
+      if (position.pixels >= position.maxScrollExtent) break;
+      _scroll.jumpTo(
+        (position.pixels + position.viewportDimension * .8)
+            .clamp(0.0, position.maxScrollExtent)
+            .toDouble(),
+      );
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!mounted) return;
+    final target = _focusKey.currentContext;
+    if (target != null && target.mounted) {
+      await Scrollable.ensureVisible(
+        target,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+        alignment: .15,
+      );
+    }
+    if (!mounted) return;
+    setState(() => _focusHighlighted = true);
+    _focusTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _focusHighlighted = false);
+    });
+  }
+
+  /// [card] marked as the focused one: keyed for scrolling, with a soft glow
+  /// while highlighted.
+  Widget _focusable(AnnouncementModel item, Widget card, NexusPalette p) {
+    if (!_isFocus(item)) return card;
+    return AnimatedContainer(
+      key: _focusKey,
+      duration: const Duration(milliseconds: 300),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: [
+          if (_focusHighlighted)
+            BoxShadow(
+              color: p.primary.withValues(alpha: .35),
+              blurRadius: 18,
+              spreadRadius: 2,
+            ),
+        ],
+      ),
+      child: card,
+    );
+  }
 
   bool _isCreator(AnnouncementModel item) {
     final id = _currentUserId;
@@ -153,7 +239,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   @override
   void initState() {
     super.initState();
-    _service = WorkspaceService();
+    _service = widget.service ?? WorkspaceService();
     final cached = _announcementCache[widget.workspaceId];
     if (cached != null) {
       _announcements = List<AnnouncementModel>.from(cached.announcements);
@@ -169,7 +255,9 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
 
   @override
   void dispose() {
-    _service.dispose();
+    _focusTimer?.cancel();
+    _scroll.dispose();
+    if (widget.service == null) _service.dispose();
     super.dispose();
   }
 
@@ -523,6 +611,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
                   color: p.primary,
                   onRefresh: _load,
                   child: ListView(
+                    controller: _scroll,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
                     children: [
@@ -586,6 +675,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     final pinned = _pinned;
     final recent = _recent;
     final pinInk = p.isDark ? const Color(0xFFF7B6C4) : p.primary;
+    _revealFocusSoon();
 
     return [
       RiseIn(
@@ -602,18 +692,22 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       if (pinned != null)
         RiseIn(
           delay: const Duration(milliseconds: 100),
-          child: AnnouncementCard(
-            announcement: pinned,
-            pinnedStyle: true,
-            canEdit: _canEdit(pinned),
-            canDelete: _canDelete(pinned),
-            canPin: _canPin(pinned),
-            authorName: _authorName(pinned),
-            onEdit: () => _openEdit(pinned),
-            onPin: () => _pin(pinned),
-            onDelete: () => _delete(pinned),
-            onComments: () => _openComments(pinned),
-            onOpenAttachment: _openAsset,
+          child: _focusable(
+            pinned,
+            AnnouncementCard(
+              announcement: pinned,
+              pinnedStyle: true,
+              canEdit: _canEdit(pinned),
+              canDelete: _canDelete(pinned),
+              canPin: _canPin(pinned),
+              authorName: _authorName(pinned),
+              onEdit: () => _openEdit(pinned),
+              onPin: () => _pin(pinned),
+              onDelete: () => _delete(pinned),
+              onComments: () => _openComments(pinned),
+              onOpenAttachment: _openAsset,
+            ),
+            p,
           ),
         )
       else
@@ -650,18 +744,22 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             child: RiseIn(
               delay: Duration(milliseconds: (200 + i * 70).clamp(0, 600)),
               offsetY: 12,
-              child: AnnouncementCard(
-                announcement: recent[i],
-                pinnedStyle: false,
-                canEdit: _canEdit(recent[i]),
-                canDelete: _canDelete(recent[i]),
-                canPin: _canPin(recent[i]),
-                authorName: _authorName(recent[i]),
-                onEdit: () => _openEdit(recent[i]),
-                onPin: () => _pin(recent[i]),
-                onDelete: () => _delete(recent[i]),
-                onComments: () => _openComments(recent[i]),
-                onOpenAttachment: _openAsset,
+              child: _focusable(
+                recent[i],
+                AnnouncementCard(
+                  announcement: recent[i],
+                  pinnedStyle: false,
+                  canEdit: _canEdit(recent[i]),
+                  canDelete: _canDelete(recent[i]),
+                  canPin: _canPin(recent[i]),
+                  authorName: _authorName(recent[i]),
+                  onEdit: () => _openEdit(recent[i]),
+                  onPin: () => _pin(recent[i]),
+                  onDelete: () => _delete(recent[i]),
+                  onComments: () => _openComments(recent[i]),
+                  onOpenAttachment: _openAsset,
+                ),
+                p,
               ),
             ),
           ),

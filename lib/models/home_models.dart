@@ -149,12 +149,25 @@ class Announcement {
   final String body;
   final DateTime postedAt;
 
+  /// The announcement and the workspace it was posted in, kept so tapping
+  /// it on Home can open it in that workspace's announcements.
+  final String id;
+  final String workspaceId;
+  final WorkspaceModel? workspace;
+
   Announcement({
     required this.category,
     required this.title,
     required this.body,
     required this.postedAt,
+    this.id = '',
+    this.workspaceId = '',
+    this.workspace,
   });
+
+  /// Whether enough identifiers are present to open the announcement.
+  bool get canOpen =>
+      id.trim().isNotEmpty && workspaceId.trim().isNotEmpty && workspace != null;
 
   String get postedAgoLabel => formatTimeAgo(postedAt);
 
