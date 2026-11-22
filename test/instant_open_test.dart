@@ -12,6 +12,7 @@ import 'package:nexus/local_storage/app_database.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/screens/chat_detail_screen.dart';
 import 'package:nexus/screens/conversation_management.dart';
+import 'package:nexus/screens/conversation_media_screen.dart';
 import 'package:nexus/services/auth_session.dart';
 import 'package:nexus/services/chat_connection_manager.dart';
 import 'package:nexus/services/chat_service.dart';
@@ -329,6 +330,37 @@ void main() {
           home: ConversationManagementScreen(chat: chat, service: service),
         ));
 
+    testWidgets('shared-media card is omitted when the history has no media',
+        (tester) async {
+      await seed(tester, server: Server.offline, messages: 4);
+      await open(tester);
+      for (var i = 0; i < 10; i++) {
+        await step(tester);
+      }
+      final visible = shows('Media, links and docs');
+      final hasThemePicker = shows('Chat theme');
+      await teardown(tester);
+
+      expect(visible, isFalse);
+      expect(hasThemePicker, isFalse);
+    });
+
+    testWidgets('shared-media card previews actual cached documents',
+        (tester) async {
+      await seed(tester, server: Server.offline, messages: 5,
+          attachmentMetadataCached: true);
+      await open(tester);
+      for (var i = 0; i < 20 && !shows('notes5.pdf'); i++) {
+        await step(tester);
+      }
+      final visible = shows('Media, links and docs');
+      final documentName = shows('notes5.pdf');
+      await teardown(tester);
+
+      expect(visible, isTrue);
+      expect(documentName, isTrue);
+    });
+
     testWidgets('a recently cached profile shows at once; the server never '
         'answers', (tester) async {
       await seed(tester,
@@ -444,6 +476,49 @@ void main() {
       expect(notShared, 2, reason: 'email and phone, as the server says');
       expect(bio, isTrue);
     });
+  });
+
+  testWidgets('stickers have their own tab and the indicator follows a drag', (
+    tester,
+  ) async {
+    await seed(tester, server: Server.offline, messages: 5,
+        attachmentMetadataCached: true);
+    await tester.runAsync(() => db.update('asset_cache', {
+      'file_name': 'sticker_5.png',
+      'mime_type': 'image/png',
+    }, where: 'asset_id = ?', whereArgs: ['a5']));
+    await tester.pumpWidget(MaterialApp(
+      home: ConversationMediaScreen(chat: chat, service: service),
+    ));
+    for (var i = 0; i < 20 && !shows('No media shared yet'); i++) {
+      await step(tester);
+    }
+
+    final indicator = find.byKey(const ValueKey('segmented-tabs-indicator'));
+    final initial = tester.getTopLeft(indicator).dx;
+    final gesture = await tester.startGesture(const Offset(680, 420));
+    await gesture.moveBy(const Offset(-150, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-270, 0));
+    await tester.pump();
+    final duringDrag = tester.getTopLeft(indicator).dx;
+    final isFractional = tester.widget<NexusSegmentedTabs>(
+      find.byType(NexusSegmentedTabs),
+    ).indicatorPosition!;
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Stickers'));
+    await tester.pumpAndSettle();
+    final tabs = tester.widget<NexusSegmentedTabs>(find.byType(NexusSegmentedTabs));
+    final finalIndex = tabs.selected;
+    final counts = tabs.counts;
+    await teardown(tester);
+
+    expect(duringDrag, greaterThan(initial + 12));
+    expect(isFractional, allOf(greaterThan(0), lessThan(1)));
+    expect(finalIndex, ConversationMediaTab.stickers.index);
+    expect(counts, [0, 0, 0, 1]);
   });
 
   group('getCachedConversationDetails', () {

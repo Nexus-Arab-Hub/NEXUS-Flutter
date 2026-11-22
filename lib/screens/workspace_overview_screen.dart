@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +8,7 @@ import '../services/workspace_service.dart';
 import '../widgets/classroom_theme.dart';
 import '../widgets/detailed_workspace_card.dart';
 import '../widgets/edit_workspace_sheet.dart';
+import '../widgets/workspace_cover_image.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'announcements_screen.dart';
 import 'members_screen.dart';
@@ -36,10 +37,12 @@ class WorkspaceOverviewResult {
 /// their own role (admin / moderator / member); there is no role switcher.
 class WorkspaceOverviewScreen extends StatefulWidget {
   final WorkspaceModel workspace;
+  final EditWorkspaceResult? initialEdit;
 
   const WorkspaceOverviewScreen({
     super.key,
     required this.workspace,
+    this.initialEdit,
   });
 
   @override
@@ -53,6 +56,10 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   _ExploreItem? _selectedExplore;
   bool _isRefreshing = true;
   int _staffCount = 0;
+  bool _savingEdit = false;
+  int _editRevision = 0;
+  EditWorkspaceResult? _pendingEdit;
+  String? _uploadedCoverId;
   String? _currentUserId;
 
 
@@ -66,6 +73,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     _service = WorkspaceService();
     _loadCurrentUserId();
     _loadFromApi();
+    final initialEdit = widget.initialEdit;
+    if (initialEdit != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_submitEdit(initialEdit));
+      });
+    }
   }
 
   Future<void> _loadCurrentUserId() async {
@@ -81,6 +94,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 
   Future<void> _loadFromApi() async {
+    final editRevision = _editRevision;
     try {
       final detailed = await _service.getWorkspace(_workspace.id);
       final role = await _service.getMyRole(_workspace.id);
@@ -114,7 +128,11 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       setState(() {
         _staffCount = staffCount;
         // The page always follows the role the backend gives this user.
+        final editedSinceLoad = editRevision != _editRevision;
         _workspace = detailed.copyWith(
+          title: editedSinceLoad ? _workspace.title : null,
+          description: editedSinceLoad ? _workspace.description : null,
+          imageUrl: editedSinceLoad ? _workspace.imageUrl : null,
           myRole: role,
           tasks: tasks,
           studentsCount: memberTotal,
@@ -211,7 +229,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 
   Future<void> _openEdit() async {
-    if (!_isAdmin) return;
+    if (!_isAdmin || _savingEdit) return;
 
     final result = await showModalBottomSheet<EditWorkspaceResult>(
       context: context,
@@ -222,25 +240,71 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     );
 
     if (result == null || !mounted) return;
+    await _submitEdit(result);
+  }
 
+  Future<void> _submitEdit(EditWorkspaceResult result) async {
+    if (_savingEdit) return;
+    if (!identical(_pendingEdit, result)) {
+      _pendingEdit = result;
+      _uploadedCoverId = null;
+    }
+    setState(() => _savingEdit = true);
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
     try {
+      final cover = result.coverFile;
+      if (cover != null && _uploadedCoverId == null) {
+        final mime = cover.mimeType ?? WorkspaceService.mimeFor(cover.name, null);
+        if (!mime.startsWith('image/') ||
+            !WorkspaceService.allowedWorkspaceMimeTypes.contains(mime)) {
+          throw WorkspaceServiceException('Choose a JPEG, PNG, GIF or WebP image.');
+        }
+        if (await cover.length() > 50 * 1024 * 1024) {
+          throw WorkspaceServiceException('Cover images must be 50MB or smaller.');
+        }
+        final uploaded = await _service.uploadWorkspaceAsset(
+          workspaceId: _workspace.id,
+          fileName: cover.name,
+          mimeType: mime,
+          bytes: await cover.readAsBytes(),
+        );
+        _uploadedCoverId = uploaded.assetId;
+      }
+
       await _service.updateWorkspace(
         id: _workspace.id,
         name: result.name,
         description: result.description,
+        coverImageId: _uploadedCoverId,
       );
-
       if (!mounted) return;
-
       setState(() {
+        _editRevision++;
         _workspace = _workspace.copyWith(
           title: result.name,
           description: result.description,
+          imageUrl: _uploadedCoverId,
         );
+        _pendingEdit = null;
+        _uploadedCoverId = null;
       });
-    } on WorkspaceServiceException catch (e) {
+    } catch (error) {
       if (!mounted) return;
-      _showMessage(e.message);
+      messenger.showSnackBar(SnackBar(
+        content: Text(error is WorkspaceServiceException
+            ? error.message
+            : 'Could not save the workspace changes.'),
+        action: SnackBarAction(
+          label: 'Retry',
+          onPressed: () {
+            if (mounted && identical(_pendingEdit, result)) {
+              unawaited(_submitEdit(result));
+            }
+          },
+        ),
+      ));
+    } finally {
+      if (mounted) setState(() => _savingEdit = false);
     }
   }
 
@@ -571,7 +635,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   ),
                   AnimatedOpacity(
                     duration: const Duration(milliseconds: 300),
-                    opacity: _isRefreshing ? 1 : 0,
+                    opacity: _isRefreshing || _savingEdit ? 1 : 0,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: ClipRRect(
@@ -592,6 +656,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                           delay: const Duration(milliseconds: 60),
                           child: _buildHero(p),
                         ),
+                        if (_pendingEdit != null && !_savingEdit)
+                          TextButton.icon(
+                            onPressed: () => _submitEdit(_pendingEdit!),
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('Retry saving workspace changes'),
+                          ),
                         const SizedBox(height: 16),
                         RiseIn(
                           delay: const Duration(milliseconds: 120),
@@ -724,9 +794,15 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                 shineDelay: const Duration(milliseconds: 500),
               ),
             ),
-            if (_hasCoverImage)
+            if (_workspace.imageUrl.trim().isNotEmpty)
               Positioned.fill(
-                child: Opacity(opacity: .35, child: _coverImage()),
+                child: Opacity(
+                  opacity: .35,
+                  child: WorkspaceCoverImage(
+                    workspace: _workspace,
+                    fallback: const SizedBox.shrink(),
+                  ),
+                ),
               ),
             Padding(
               padding: const EdgeInsets.all(20),
@@ -888,37 +964,6 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           color: Colors.white,
         ),
       ),
-    );
-  }
-
-  bool get _hasCoverImage {
-    final url = _workspace.imageUrl.trim();
-    if (url.isEmpty) return false;
-    return !RegExp(r'^[0-9a-fA-F-]{32,36}$').hasMatch(url);
-  }
-
-  Widget _coverImage() {
-    final url = _workspace.imageUrl.trim();
-    const fallback = SizedBox.shrink();
-
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      return Image.network(
-        url,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => fallback,
-      );
-    }
-    if (url.startsWith('assets/')) {
-      return Image.asset(
-        url,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => fallback,
-      );
-    }
-    return Image.file(
-      File(url),
-      fit: BoxFit.cover,
-      errorBuilder: (_, _, _) => fallback,
     );
   }
 

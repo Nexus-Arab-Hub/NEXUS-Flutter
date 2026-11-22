@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 class MessageRow {
   final String localId;
   final String conversationId;
@@ -12,6 +14,7 @@ class MessageRow {
   /// comes from the server — it is written at send time (recording
   /// timer) or after computing it from locally cached audio bytes.
   final int? durationMs;
+  final Uint8List? voiceWaveform;
 
   final String status;
   final String createdAt;
@@ -26,36 +29,39 @@ class MessageRow {
     this.assetId,
     this.replyToSeqId,
     this.durationMs,
+    this.voiceWaveform,
     required this.status,
     required this.createdAt,
     required this.updatedAt,
   });
 
   Map<String, Object?> toMap() => {
-        'local_id': localId,
-        'conversation_id': conversationId,
-        'sender_id': senderId,
-        'seq_id': seqId,
-        'text': text,
-        'asset_id': assetId,
-        'reply_to_seq_id': replyToSeqId,
-        'duration_ms': durationMs,
-        'status': status,
-        'created_at': createdAt,
-        'updated_at': updatedAt,
-      };
+    'local_id': localId,
+    'conversation_id': conversationId,
+    'sender_id': senderId,
+    'seq_id': seqId,
+    'text': text,
+    'asset_id': assetId,
+    'reply_to_seq_id': replyToSeqId,
+    'duration_ms': durationMs,
+    if (voiceWaveform != null) 'voice_waveform': voiceWaveform,
+    'status': status,
+    'created_at': createdAt,
+    'updated_at': updatedAt,
+  };
 
   factory MessageRow.fromMap(Map<String, Object?> map) => MessageRow(
-        localId: map['local_id'] as String,
-        conversationId: map['conversation_id'] as String,
-        senderId: map['sender_id'] as String,
-        seqId: map['seq_id'] as int?,
-        text: map['text'] as String?,
-        assetId: map['asset_id'] as String?,
-        replyToSeqId: map['reply_to_seq_id'] as int?,
-        durationMs: map['duration_ms'] as int?,
-        status: map['status'] as String,
-        createdAt: map['created_at'] as String,
-        updatedAt: map['updated_at'] as String,
-      );
+    localId: map['local_id'] as String,
+    conversationId: map['conversation_id'] as String,
+    senderId: map['sender_id'] as String,
+    seqId: map['seq_id'] as int?,
+    text: map['text'] as String?,
+    assetId: map['asset_id'] as String?,
+    replyToSeqId: map['reply_to_seq_id'] as int?,
+    durationMs: map['duration_ms'] as int?,
+    voiceWaveform: map['voice_waveform'] as Uint8List?,
+    status: map['status'] as String,
+    createdAt: map['created_at'] as String,
+    updatedAt: map['updated_at'] as String,
+  );
 }

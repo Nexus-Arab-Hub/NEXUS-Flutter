@@ -30,6 +30,7 @@ import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'user_search_ranking.dart';
 import 'chat_connection_manager.dart';
+import 'chat_media_memory.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
 import 'user_avatar_cache.dart';
@@ -104,6 +105,7 @@ class ChatService {
   /// unhandled exceptions, closes streams and clients, and clears all
   /// in-memory caching/state so nothing survives into the next session.
   static Future<void> resetShared() async {
+    ChatMediaMemory.clear();
     final instance = _sharedInstance;
     _sharedInstance = null;
     if (instance == null) return;
@@ -312,6 +314,9 @@ class ChatService {
   /// never sent twice concurrently as SEND_BATCH + SEND_MESSAGE sharing
   /// one local_id.
   final Set<String> _inFlightSends = {};
+  static const _sendAckTimeout = Duration(seconds: 15);
+  final Map<String, Timer> _sendAckTimers = {};
+  final Set<String> _syncAfterConversationUpdate = {};
 
   /// Local IDs of failed/unsent messages explicitly deleted by the user.
   /// Prevents delayed server ACKs or reconnect syncs from restoring them.
@@ -520,6 +525,7 @@ class ChatService {
   static String? _cachedUserId;
 
   static void clearAllCachedIdentities() {
+    ChatMediaMemory.clear();
     _cachedUserId = null;
     _deliveredCursorByMember.clear();
     _readCursorByMember.clear();
@@ -528,19 +534,16 @@ class ChatService {
     debugPrint('CHAT_DIAG: Stored identities, receipt cursors, and unread state cleared');
   }
 
-  /// Whether the client may offer deletion for [message].
-  ///
-  /// The backend authorizes DELETE_MESSAGE purely by identity/role (the
-  /// message sender, or an admin/owner) — it has NO time-based limit, and
-  /// since server messages carry no timestamp the client could not enforce
-  /// one reliably anyway. The only client-side requirement is the
-  /// server-assigned seq_id the frame needs.
-  static bool canRequestMessageDeletionFromClient(ChatMessage message) {
-    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-      return false;
-    }
-
-    return message.seqId != null;
+  /// The gateway accepts server deletion from the sender or a group admin
+  /// or owner. The server still validates membership and role on each request.
+  static bool canRequestMessageDeletionFromClient(
+    ChatMessage message, {
+    ConversationRole role = ConversationRole.member,
+  }) {
+    return !message.isDeleted &&
+        message.kind != ChatMessageKind.deleted &&
+        message.seqId != null &&
+        (message.isMe || role.isAdminLike);
   }
 
   static String deleteMessageUnavailableReason(ChatMessage message) {
@@ -1048,7 +1051,8 @@ class ChatService {
     }
 
     final hydratedAttachment = attachment.copyWith(
-      fileName: fileName,
+      pixelWidth: cached?.pixelWidth,
+      pixelHeight: cached?.pixelHeight,      fileName: fileName,
       mimeType: mimeType,
       sizeBytes: sizeBytes,
       uploadState: attachment.uploadState == ChatUploadState.uploading
@@ -1676,7 +1680,22 @@ class ChatService {
       _debugResponse('CREATE CONVERSATION', response);
 
       final id = _conversationIdFromResponse(response);
-      if (id.isNotEmpty) return id;
+      if (id.isNotEmpty) {
+        try {
+          await _conversationsDao.insertConversationIfAbsent(ConversationRow(
+            id: id,
+            type: chatTypeToApi(type),
+            title: trimmedTitle,
+            description: trimmedDescription,
+            createdAt: DateTime.now().toUtc().toIso8601String(),
+          ));
+        } catch (error) {
+          // The server already created the chat. Its details/update can
+          // repair the local cache without repeating the non-idempotent POST.
+          debugPrint('CREATE CONVERSATION CACHE ERROR: $error');
+        }
+        return id;
+      }
 
       _ensureSuccess(response);
       throw ChatServiceException('Could not create the conversation.');
@@ -2036,6 +2055,7 @@ class ChatService {
   Future<ChatConversation> _getConversation(
     String id, {
     required bool fallbackToCache,
+    bool enrich = true,
   }) async {
     try {
       final response = await _withAuthRefresh(
@@ -2051,6 +2071,9 @@ class ChatService {
       _ensureSuccess(response);
 
       final conversation = ChatConversation.fromJson(_decodeMap(response));
+      if (conversation.id != id) {
+        throw ChatServiceException('The server returned different chat details.');
+      }
       await _conversationsDao.upsertConversation(conversation.toRow());
 
       final currentUserId = await getCurrentUserId() ?? '';
@@ -2062,6 +2085,7 @@ class ChatService {
         ],
         currentUserId,
       );
+      if (!enrich) return conversation;
       final ids = conversation.members
           .map((m) => m.userId)
           .where((userId) => userId.isNotEmpty)
@@ -2538,12 +2562,13 @@ class ChatService {
       cancelOnError: false,
     );
 
+    _clearSendAckTimers();
     _flushPendingAcks();
 
     // Contract §14.6: on (re)connect — after the ack backlog flush — send
     // everything still PENDING via SEND_BATCH with the original local_ids.
     // Runs in the background so callers of connect() are not delayed.
-    unawaited(_flushPendingOutbox());
+    unawaited(_flushOutboxOnConnect(socket));
 
     // Recover messages missed while disconnected across all locally cached conversations.
     unawaited(syncActiveConversations());
@@ -2595,6 +2620,8 @@ class ChatService {
   /// schedules a jittered backoff reconnect.
   void _onSocketLost(WebSocket socket, String reason) {
     if (_disposed || !identical(_socket, socket)) return;
+    // The stream can end before dart:io updates the socket's readyState.
+    unawaited(_detachSocket());
     _connectionManager.handleConnectionLost(reason);
   }
 
@@ -2648,6 +2675,16 @@ class ChatService {
   /// INTERNAL_ERROR case needs the post-failure repair sync.
   static const int _sendBatchChunkSize = 50;
 
+  Future<void> _flushOutboxOnConnect(WebSocket socket) async {
+    // A previous socket's flush may still be unwinding. Its snapshot
+    // cannot replace this socket's replay of all unconfirmed rows.
+    final previous = _outboxFlushInFlight;
+    if (previous != null) await previous;
+    if (!_disposed && identical(_socket, socket) && isConnected) {
+      await _flushPendingOutbox();
+    }
+  }
+
   Future<void> _flushPendingOutbox() {
     final inFlight = _outboxFlushInFlight;
     if (inFlight != null) return inFlight;
@@ -2683,6 +2720,7 @@ class ChatService {
           // putting them into a SEND_BATCH now would duplicate the
           // local_id on the wire concurrently.
           if (!_inFlightSends.contains(row.localId) &&
+              !_sendAckTimers.containsKey(row.localId) &&
               !_deletedUnsentLocalIds.contains(row.localId))
             row,
       ];
@@ -2836,6 +2874,26 @@ class ChatService {
     }
   }
 
+  void _clearSendAckTimers() {
+    for (final timer in _sendAckTimers.values) {
+      timer.cancel();
+    }
+    _sendAckTimers.clear();
+  }
+
+  void _watchForSendAck(String localId) {
+    _sendAckTimers.remove(localId)?.cancel();
+    final socket = _socket;
+    _sendAckTimers[localId] = Timer(_sendAckTimeout, () async {
+      _sendAckTimers.remove(localId);
+      // A running flush may already have taken its snapshot.
+      await _outboxFlushInFlight;
+      if (!_disposed && identical(_socket, socket) && isConnected) {
+        await _flushPendingOutbox();
+      }
+    });
+  }
+
   Future<void> _handleIncomingFrame(
     Map<String, dynamic> frame,
     String type,
@@ -2936,6 +2994,9 @@ class ChatService {
             await _applyAggregatedReceipts(convId, currentUserId);
           }
         }
+        if (status.contains('FAILED') || seqId != null) {
+          _sendAckTimers.remove(localId)?.cancel();
+        }
       } else if (type == 'PUSH_MESSAGE') {
         if (currentUserId.isEmpty) {
           debugPrint(
@@ -2955,6 +3016,24 @@ class ChatService {
         }
 
         if (msg.localId.isNotEmpty) {
+          if (msg.conversationId.isEmpty) return;
+          // The gateway can deliver the first push before the roster event.
+          final conversation =
+              await _conversationsDao.getConversationById(msg.conversationId);
+          if (conversation == null) {
+            try {
+              await _getConversation(
+                msg.conversationId,
+                fallbackToCache: false,
+                enrich: false,
+              );
+            } on ChatServiceException catch (error) {
+              if (error.statusCode != 403 && error.statusCode != 404) {
+                _syncAfterConversationUpdate.add(msg.conversationId);
+              }
+              return;
+            }
+          }
           if (msg.isMe) {
             await _messagesDao.upsertOwnSyncedMessage(
               msg.toRow(),
@@ -3396,6 +3475,14 @@ class ChatService {
     );
 
     ackConversationUpdate(convId);
+    if (_syncAfterConversationUpdate.remove(convId)) {
+      unawaited(syncConversation(convId).then<void>(
+        (_) {},
+        onError: (Object error) {
+          debugPrint('FIRST MESSAGE RECOVERY SYNC ERROR: $error');
+        },
+      ));
+    }
   }
 
   /// CONVERSATION_DELETED: {type, conversation_id}.
@@ -3518,10 +3605,12 @@ class ChatService {
       updatedAt: DateTime.now().toUtc().toIso8601String(),
     );
 
+    if (!_inFlightSends.add(localId)) return;
     try {
       await _messagesDao.insertPendingMessage(pendingRow);
       debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT SUCCESS');
     } catch (e) {
+      _inFlightSends.remove(localId);
       debugPrint('CHAT_DIAG: LOCAL MESSAGE INSERT FAILED');
       debugPrint('CHAT_DIAG: SQLITE ERROR TYPE = ${e.runtimeType}');
       debugPrint('CHAT_DIAG: SQLITE ERROR MESSAGE = $e');
@@ -3532,8 +3621,6 @@ class ChatService {
     // can NEVER pick the same row for a SEND_BATCH while its SEND_MESSAGE
     // is still on the wire (that would send the same local_id twice
     // concurrently).
-    _inFlightSends.add(localId);
-
     try {
       await connect();
 
@@ -3567,6 +3654,7 @@ class ChatService {
       );
 
       sendFrame(frame);
+      _watchForSendAck(localId);
 
       debugPrint('CHAT_DIAG: WS SEND SUCCESS');
     } catch (e) {
@@ -3950,15 +4038,14 @@ class ChatService {
 
         debugPrint('CHAT_DIAG: PENDING SYNC CREATED');
 
-        sendFrame({
-          'type': 'SYNC_CONVERSATION',
-          'conversation_id': conversationId,
-          'last_seq_id': cursor,
-        });
-
         Map<String, dynamic> batch;
 
         try {
+          sendFrame({
+            'type': 'SYNC_CONVERSATION',
+            'conversation_id': conversationId,
+            'last_seq_id': cursor,
+          });
           batch = await completer.future.timeout(
             const Duration(seconds: 12),
           );
@@ -4498,19 +4585,27 @@ class ChatService {
     });
   }
 
-  Future<void> disconnect() async {
-    // Cancel any pending auto-reconnect first so a scheduled retry cannot
-    // fire after an intentional close.
+  Future<void> disconnect() {
     _connectionManager.cancelPendingRetry();
+    return _detachSocket();
+  }
 
-    // Detach before closing: an intentional close must not be reported as
-    // a connection loss (which would schedule a reconnect).
+  Future<void> _detachSocket() async {
     final socket = _socket;
+    final subscription = _socketSub;
     _socket = null;
-
-    await _socketSub?.cancel();
     _socketSub = null;
+    _clearSendAckTimers();
 
+    final pendingSync = _pendingSync;
+    _pendingSync = null;
+    if (pendingSync != null && !pendingSync.isCompleted) {
+      pendingSync.completeError(ChatTransportException('Chat socket closed.'));
+    }
+
+    try {
+      await subscription?.cancel();
+    } catch (_) {}
     try {
       await socket?.close();
     } catch (_) {}

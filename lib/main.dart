@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'screens/auth_gate.dart';
 import 'services/notification_service.dart';
+import 'services/push_notification_service.dart';
 
 Future<void> main() async {
   // Diagnostics (sync, socket, HTTP status lines) are for debug and profile
@@ -12,6 +13,9 @@ Future<void> main() async {
   }
   WidgetsFlutterBinding.ensureInitialized();
   await NotificationService.instance.init();
+  // FCM: shows notifications while the app is in the background, closed or
+  // the phone is locked (the WebSocket only covers the running app).
+  await PushNotificationService.instance.init();
   ActiveConversationTracker.instance.init();
   runApp(const MyApp());
 }

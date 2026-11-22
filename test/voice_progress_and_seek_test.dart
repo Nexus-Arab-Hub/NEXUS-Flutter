@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/models/chat_models.dart';
@@ -41,7 +43,7 @@ Widget _wrap(Widget child) {
 
 void main() {
   group('WhatsApp-like Voice Message Waveform & Progress Tests', () {
-    testWidgets('1. Inactive voice message displays play icon, inactive waveform (24 bars), thumb at 0, and total duration only', (tester) async {
+    testWidgets('1. Inactive voice message displays play icon, decoded waveform, thumb at 0, and total duration only', (tester) async {
       final msg = _createVoiceMessage(
         localId: 'msg-1',
         duration: const Duration(seconds: 37),
@@ -61,6 +63,7 @@ void main() {
             isVoicePaused: false,
             voicePositionNotifier: null,
             onSeekVoice: null,
+            voiceWaveform: const [.25, .75],
           ),
         ),
       );
@@ -73,8 +76,12 @@ void main() {
       expect(find.text('0:37'), findsOneWidget);
       expect(find.textContaining('/'), findsNothing);
 
-      // 24 waveform bars are rendered
-      expect(find.byType(Stack), findsWidgets);
+      for (final height in [7.5, 18.5]) {
+        final bars = find.byWidgetPredicate((widget) =>
+          widget is Container && widget.constraints?.maxWidth == 2.5 &&
+          widget.constraints?.maxHeight == height);
+        expect(bars, findsOneWidget);
+      }
 
       // Tapping play icon invokes onPlayVoice
       final inkWellFinder = find.byType(InkWell);
@@ -83,6 +90,104 @@ void main() {
       expect(inkWell.onTap, isNotNull);
       inkWell.onTap!();
       expect(playCallCount, equals(1));
+    });
+
+    testWidgets('sender avatar and speed share a fixed slot in a group voice note',
+        (tester) async {
+      final message = _createVoiceMessage(
+        localId: 'voice-swap',
+        duration: const Duration(seconds: 30),
+      );
+      final photo = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZsAAAAASUVORK5CYII=',
+      );
+      var speedChanges = 0;
+
+      Future<void> show({
+        bool playing = false,
+        bool paused = false,
+        bool hideAvatar = false,
+      }) async {
+        await tester.pumpWidget(_wrap(ConversationMessageBubble(
+          message: message,
+          isHighlighted: false,
+          searchQuery: '',
+          onRetry: () {},
+          isGroup: true,
+          photo: photo,
+          hideAvatar: hideAvatar,
+          onPlayVoice: (_) {},
+          isPlayingVoice: playing,
+          isVoicePaused: paused,
+          voiceSpeed: 1.5,
+          onVoiceSpeed: () => speedChanges++,
+        )));
+      }
+
+      const slot = ValueKey('voice-avatar-or-speed');
+      final slotFinder = find.byKey(slot);
+      final waveform = find.byKey(const ValueKey('voice-waveform'));
+      final speed = find.byTooltip('Playback speed: 1.5×');
+      await show();
+      final avatar = find.descendant(of: slotFinder, matching: find.byType(Image));
+      expect(avatar, findsOneWidget);
+      final slotBounds = tester.getRect(slotFinder);
+      expect(tester.getSize(waveform).width, closeTo(144, 1));
+
+      await show(playing: true);
+      expect(avatar, findsNothing);
+      expect(speed, findsOneWidget);
+      expect(tester.getRect(slotFinder), slotBounds);
+      await tester.tap(speed);
+      expect(speedChanges, 1);
+
+      await show(paused: true);
+      expect(speed, findsOneWidget);
+      expect(tester.getRect(slotFinder), slotBounds);
+
+      await show();
+      expect(speed, findsNothing);
+      expect(avatar, findsOneWidget);
+      expect(tester.getRect(slotFinder), slotBounds);
+
+      await show(hideAvatar: true);
+      expect(avatar, findsNothing);
+      expect(find.descendant(of: slotFinder, matching: find.text('AL')), findsOneWidget);
+    });
+
+    testWidgets('voice controls and timestamp fit a narrow RTL chat at large text',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 650);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final position = ValueNotifier(const Duration(seconds: 4));
+      addTearDown(position.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (context) {
+          return MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
+            child: Directionality(
+              textDirection: TextDirection.rtl,
+              child: Scaffold(body: ConversationMessageBubble(
+                message: _createVoiceMessage(localId: 'voice-rtl',
+                    duration: const Duration(seconds: 52)),
+                isHighlighted: false,
+                searchQuery: '',
+                onRetry: () {},
+                onPlayVoice: (_) {},
+                isPlayingVoice: true,
+                voicePositionNotifier: position,
+                onSeekVoice: (_) {},
+                onVoiceSpeed: () {},
+                voiceWaveform: List.filled(24, .5),
+              )),
+            ),
+          );
+        }),
+      ));
+      expect(find.text('0:52'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('2. Inactive voice waveform does not respond to gestures and cannot seek or play', (tester) async {
@@ -198,13 +303,11 @@ void main() {
       expect(find.text('1:00'), findsOneWidget);
       expect(find.textContaining('/'), findsNothing);
 
-      // Tapping halfway across the waveform (width 120, so center is dx = 60)
-      final stackFinder = find.byType(Stack).first;
-      final stackTopLeft = tester.getTopLeft(stackFinder);
-      await tester.tapAt(stackTopLeft + const Offset(60, 13));
+      final stackFinder = find.byKey(const ValueKey('voice-waveform'));
+      await tester.tapAt(tester.getCenter(stackFinder));
       await tester.pump(const Duration(milliseconds: 350));
 
-      // 60 / 120 = 50% of 60 seconds = 30 seconds
+      // Halfway through a 60-second note.
       expect(seekCalls.length, equals(1));
       expect(seekCalls.last.inSeconds, equals(30));
 
@@ -259,9 +362,8 @@ void main() {
       expect(find.textContaining('/'), findsNothing);
 
       // Seek while paused
-      final stackFinder = find.byType(Stack).first;
-      final stackTopLeft = tester.getTopLeft(stackFinder);
-      await tester.tapAt(stackTopLeft + const Offset(90, 13)); // 90/120 = 75% -> 30s
+      final waveform = tester.getRect(find.byKey(const ValueKey('voice-waveform')));
+      await tester.tapAt(Offset(waveform.left + waveform.width * .75, waveform.center.dy));
       await tester.pump(const Duration(milliseconds: 350));
 
       expect(seeked, isNotNull);

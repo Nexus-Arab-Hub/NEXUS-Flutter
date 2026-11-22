@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
 import 'classroom_theme.dart';
 import 'nexus_ui/nexus_ui.dart';
+import 'workspace_cover_image.dart';
 
 class DetailedWorkspaceCard extends StatelessWidget {
   final WorkspaceModel workspace;
@@ -40,6 +39,8 @@ class DetailedWorkspaceCard extends StatelessWidget {
         enabled: onTap != null,
         pressedScale: .97,
         child: GlassSurface(
+          backdropEnabled: false,
+          shadow: false,
           radius: 24,
           padding: EdgeInsets.zero,
           interactive: true,
@@ -52,7 +53,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
                 padding: const EdgeInsets.all(14),
                 child: Row(
                   children: [
-                    _buildTile(accent),
+                    _buildTile(),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
@@ -124,32 +125,18 @@ class DetailedWorkspaceCard extends StatelessWidget {
 
   /// Initials on the accent colour; the workspace's own cover image is used
   /// instead when it has one.
-  Widget _buildTile(Color accent) {
+  Widget _buildTile() {
     final size = compact ? 52.0 : 60.0;
-    final url = workspace.imageUrl.trim();
-    // Each classroom keeps its own colour + doodles (see classroom_theme).
-    final initials = ClassroomTile(
-      workspace: workspace,
-      size: size,
-      radius: compact ? 18 : 20,
-    );
-    final looksLikeUuid = RegExp(r'^[0-9a-fA-F-]{32,36}$').hasMatch(url);
-    if (url.isEmpty || looksLikeUuid) return initials;
-
-    Widget image;
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      image = Image.network(url,
-          fit: BoxFit.cover, errorBuilder: (_, _, _) => initials);
-    } else if (url.startsWith('assets/')) {
-      image = Image.asset(url,
-          fit: BoxFit.cover, errorBuilder: (_, _, _) => initials);
-    } else {
-      image = Image.file(File(url),
-          fit: BoxFit.cover, errorBuilder: (_, _, _) => initials);
-    }
+    final radius = compact ? 18.0 : 20.0;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(compact ? 18 : 20),
-      child: SizedBox(width: size, height: size, child: image),
+      borderRadius: BorderRadius.circular(radius),
+      child: SizedBox.square(
+        dimension: size,
+        child: WorkspaceCoverImage(
+          workspace: workspace,
+          fallback: ClassroomTile(workspace: workspace, size: size, radius: radius),
+        ),
+      ),
     );
   }
 }

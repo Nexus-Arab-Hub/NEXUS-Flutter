@@ -13,6 +13,9 @@ import 'swipe_to_reply.dart';
 class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
   final bool isHighlighted;
+  final bool selectionMode;
+  final bool isSelected;
+  final VoidCallback? onSelect;
   final String searchQuery;
 
   /// The in-chat search's current result: its matches get a stronger
@@ -44,6 +47,9 @@ class ConversationMessageBubble extends StatelessWidget {
 
   /// "Make sticker" from a photo message (shown in the long-press menu).
   final ValueChanged<ChatMessage>? onMakeSticker;
+
+  /// "Add to / Remove from favourites" on a sticker message.
+  final ValueChanged<ChatMessage>? onToggleFavouriteSticker;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final ValueChanged<ChatReplyPreview>? onReplyPreviewTap;
   final bool isPlayingVoice;
@@ -54,12 +60,19 @@ class ConversationMessageBubble extends StatelessWidget {
   final bool readReceiptsEnabled;
   final bool hideAvatar;
   final bool isGroup;
+  final bool showSenderHeader;
+  final bool showSenderAvatar;
+  final bool groupedWithPrevious;
+  final bool groupedWithNext;
 
   /// Actual image bytes for inline image rendering.
   ///
   /// This is supplied by the screen after resolving the persisted asset_id
   /// through the documented conversation download flow/cache.
   final Uint8List? inlineImageBytes;
+  final bool inlineImageFailed;
+  final List<double>? voiceWaveform;
+  final Uint8List? videoThumbnail;
 
   /// Chat theme gradient for MY bubbles (light → deep). Null = maroon.
   final List<Color>? themeColors;
@@ -74,6 +87,9 @@ class ConversationMessageBubble extends StatelessWidget {
     super.key,
     required this.message,
     required this.isHighlighted,
+    this.selectionMode = false,
+    this.isSelected = false,
+    this.onSelect,
     required this.searchQuery,
     this.isActiveSearchMatch = false,
     this.onDoubleTap,
@@ -85,6 +101,7 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onDownloadAttachment,
     this.onPlayVideo,
     this.onMakeSticker,
+    this.onToggleFavouriteSticker,
     this.onPlayVoice,
     this.onReplyPreviewTap,
     this.isPlayingVoice = false,
@@ -95,7 +112,14 @@ class ConversationMessageBubble extends StatelessWidget {
     this.readReceiptsEnabled = true,
     this.hideAvatar = false,
     this.isGroup = false,
+    this.showSenderHeader = true,
+    this.showSenderAvatar = true,
+    this.groupedWithPrevious = false,
+    this.groupedWithNext = false,
     this.inlineImageBytes,
+    this.inlineImageFailed = false,
+    this.voiceWaveform,
+    this.videoThumbnail,
     this.themeColors,
     this.voiceSpeed = 1.0,
     this.onVoiceSpeed,
@@ -111,87 +135,143 @@ class ConversationMessageBubble extends StatelessWidget {
         ? (isMe ? 560.0 : screenWidth * 0.78)
         : screenWidth * 0.74;
 
-    return SwipeToReply(
-      enabled: !(message.isDeleted || message.kind == ChatMessageKind.deleted),
+    final selectable = !_isDeletedMessage && onSelect != null;
+    final attachment = message.attachment;
+    final media = !_isDeletedMessage && !_isSticker &&
+        attachment != null && (_isImageAttachment(attachment) || hasVideoMessageAttachment(message));
+    final overlayTime = media || _isSticker;
+    final radius = _bubbleRadius(context);
+    const mediaInset = 3.0;
+    final innerRadius = radius - BorderRadius.circular(mediaInset);
+    final footer = _BubbleFooter(
+      message: message,
+      readReceiptsEnabled: readReceiptsEnabled,
+      isGroup: isGroup,
+      onMedia: overlayTime,
+    );
+    final incomingGroup = !isMe && isGroup && !_isDeletedMessage;
+    final senderName = _senderDisplayName(message);
+    Widget bubble = SwipeToReply(
+      enabled: !_isDeletedMessage && !selectionMode,
       onReply: onReply,
       child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        mainAxisAlignment:
-            isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
-        children: [
-          if (!isMe) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 18),
-              child: _MessageAvatar(
-                path: message.senderAvatar,
-                photo: photo,
-                hidePhoto: hideAvatar,
-                name: message.senderName,
-                seed: message.senderId,
-              ),
-            ),
-            const SizedBox(width: 8),
-          ],
-          IntrinsicWidth(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-              child: Column(
-                crossAxisAlignment:
-                    isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!isMe) ...[
-                    _SenderMetaLine(message: message),
-                    const SizedBox(height: 4),
-                  ],
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onDoubleTap: message.isDeleted ? null : onDoubleTap,
-                    onLongPress: () => _showMessageActions(context),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      padding: _isSticker
-                          ? EdgeInsets.zero
-                          : EdgeInsets.symmetric(
-                              horizontal: _isDeletedMessage ? 12 : 14,
-                              vertical: _isDeletedMessage ? 7 : 10,
+        padding: EdgeInsets.only(
+          top: groupedWithPrevious ? 1 : 5,
+          bottom: groupedWithNext ? 1 : 5,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisAlignment: isMe
+              ? MainAxisAlignment.end
+              : MainAxisAlignment.start,
+          children: [
+            if (!isMe && isGroup) ...[
+              if (!incomingGroup || !showSenderAvatar || _isVoiceMessage)
+                const SizedBox(width: 28)
+              else
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: _MessageAvatar(
+                    path: message.senderAvatar,
+                    photo: photo,
+                    hidePhoto: hideAvatar,
+                    name: senderName,
+                    seed: message.senderId,
+                  ),
+                ),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: IntrinsicWidth(
+                child: ConstrainedBox(
+                  constraints: _isVoiceMessage
+                      ? const BoxConstraints.tightFor(width: 272)
+                      : BoxConstraints(maxWidth: maxBubbleWidth),
+                  child: Column(
+                    crossAxisAlignment: isMe
+                        ? CrossAxisAlignment.end
+                        : CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (incomingGroup && showSenderHeader) ...[
+                        _SenderMetaLine(message: message),
+                        const SizedBox(height: 4),
+                      ],
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onDoubleTap: message.isDeleted ? null : onDoubleTap,
+                        onLongPress: _isDeletedMessage
+                            ? null
+                            : onSelect ?? () => _showMessageActions(context),
+                        onSecondaryTap: selectable ? onSelect : null,
+                        child: DecoratedBox(
+                          decoration: _isSticker
+                              ? BoxDecoration(
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: isHighlighted
+                                      ? Border.all(
+                                          color: p.focusBorder,
+                                          width: 2,
+                                        )
+                                      : null,
+                                )
+                              : _bubbleDecoration(p, radius),
+                          child: Padding(
+                            padding: _isSticker
+                                ? EdgeInsets.zero
+                                : media
+                                ? const EdgeInsets.all(mediaInset)
+                                : EdgeInsets.symmetric(
+                                    horizontal: _isDeletedMessage ? 12 : 10,
+                                    vertical: 7,
+                                  ),
+                            child: _buildBubbleContent(
+                              context,
+                              footer,
+                              overlayTime,
+                              innerRadius,
                             ),
-                      decoration: _isSticker
-                          ? BoxDecoration(
-                              borderRadius: BorderRadius.circular(18),
-                              border: isHighlighted
-                                  ? Border.all(color: p.focusBorder, width: 2)
-                                  : null,
-                            )
-                          : _bubbleDecoration(p),
-                      child: _buildBubbleContent(context),
-                    ),
+                          ),
+                        ),
+                      ),
+                      if (message.status == ChatMessageStatus.failed) ...[
+                        const SizedBox(height: 4),
+                        _FailureActionLine(
+                          message: message,
+                          onRetry: onRetry,
+                          onDelete: onDeleteUnsent,
+                        ),
+                      ],
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: _BubbleFooter(
-                      message: message,
-                      readReceiptsEnabled: readReceiptsEnabled,
-                      isGroup: isGroup,
-                    ),
-                  ),
-                  if (message.status == ChatMessageStatus.failed) ...[
-                    const SizedBox(height: 4),
-                    _FailureActionLine(
-                      message: message,
-                      onRetry: onRetry,
-                      onDelete: onDeleteUnsent,
-                    ),
-                  ],
-                ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
+    );
+    if (incomingGroup) {
+      bubble = Semantics(
+        container: true,
+        label: showSenderHeader ? null : senderName,
+        child: bubble,
+      );
+    }
+    if (!selectionMode) return bubble;
+
+    return Semantics(
+      selected: selectable ? isSelected : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: selectable ? onSelect : null,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: isSelected ? p.accent.withValues(alpha: .14) : null,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: IgnorePointer(child: bubble),
+        ),
       ),
     );
   }
@@ -199,27 +279,36 @@ class ConversationMessageBubble extends StatelessWidget {
   bool get _isDeletedMessage =>
       message.isDeleted || message.kind == ChatMessageKind.deleted;
 
+  bool get _isVoiceMessage {
+    final attachment = message.attachment;
+    return !_isDeletedMessage &&
+        (message.kind == ChatMessageKind.voice ||
+            (attachment != null && _isVoiceOrAudioAttachment(attachment)));
+  }
+
+  static String _senderDisplayName(ChatMessage message) {
+    final name = message.senderName.trim();
+    if (name.isNotEmpty) return name;
+    final username = message.senderUsername.trim();
+    return username.isEmpty ? 'Unknown sender' : username;
+  }
+
   /// A sticker: an image attachment whose name starts with `sticker_`.
   /// Drawn without the bubble, like WhatsApp.
-  bool get _isSticker {
-    final attachment = message.attachment;
-    if (attachment == null || _isDeletedMessage) return false;
-    return isStickerName(message.text) || isStickerName(attachment.fileName);
-  }
+  bool get _isSticker => _isStickerMessage(message);
 
-  bool get _canMakeSticker {
-    final attachment = message.attachment;
-    return onMakeSticker != null &&
-        attachment != null &&
-        !_isSticker &&
-        _isImageAttachment(attachment) &&
-        inlineImageBytes != null &&
-        inlineImageBytes!.isNotEmpty;
-  }
+  bool get _canFavouriteSticker =>
+      onToggleFavouriteSticker != null &&
+      _isSticker &&
+      inlineImageBytes != null &&
+      inlineImageBytes!.isNotEmpty;
 
-  /// Glass bubble for others, maroon glass for mine (design `.b-them` /
+  bool get _canMakeSticker =>
+      onMakeSticker != null && canMakeMessageSticker(message, inlineImageBytes);
+
+  /// Tinted bubble for others, maroon for mine (design `.b-them` /
   /// `.b-me`), a soft pill for deleted messages.
-  BoxDecoration _bubbleDecoration(NexusPalette p) {
+  BoxDecoration _bubbleDecoration(NexusPalette p, BorderRadius radius) {
     final highlightBorder = isHighlighted
         ? Border.all(color: p.focusBorder, width: 2)
         : null;
@@ -237,7 +326,7 @@ class ConversationMessageBubble extends StatelessWidget {
     if (message.isMe) {
       final failed = message.isFailed;
       return BoxDecoration(
-        borderRadius: _bubbleRadius,
+        borderRadius: radius,
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -258,37 +347,19 @@ class ConversationMessageBubble extends StatelessWidget {
         ),
         border: highlightBorder ??
             Border.all(color: Colors.white.withValues(alpha: .25)),
-        boxShadow: [
-          BoxShadow(
-            color: (themeColors?.last ?? const Color(0xFF7A1426))
-                .withValues(alpha: .22),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
       );
     }
 
     return BoxDecoration(
-      borderRadius: _bubbleRadius,
+      borderRadius: radius,
       color: p.isDark
-          ? Colors.white.withValues(alpha: .08)
-          : Colors.white.withValues(alpha: .72),
+          ? const Color(0xFF30242C) : const Color(0xFFFAF7F8),
       border: highlightBorder ??
           Border.all(
             color: p.isDark
                 ? Colors.white.withValues(alpha: .12)
                 : Colors.white.withValues(alpha: .85),
           ),
-      boxShadow: [
-        BoxShadow(
-          color: p.isDark
-              ? Colors.black.withValues(alpha: .25)
-              : const Color(0xFF7A1426).withValues(alpha: .06),
-          blurRadius: 18,
-          offset: const Offset(0, 8),
-        ),
-      ],
     );
   }
 
@@ -300,31 +371,13 @@ class ConversationMessageBubble extends StatelessWidget {
       message.seqId != null &&
       onDeleteForMe != null;
 
-  /// The backend authorizes DELETE_MESSAGE by identity/role only (sender,
-  /// or admin/owner) with no time limit — deletion availability here is
-  /// governed solely by having a server seq_id; an unauthorized attempt is
-  /// answered by the backend's ERROR frame.
-  /// For local unsent/failed messages, client-side deletion is available
-  /// for the sender via onDeleteUnsent.
-  bool get _canDeleteMessage {
-    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-      return false;
-    }
+  bool get _canDeleteUnsent =>
+      message.canDeleteUnsentMessage && onDeleteUnsent != null;
 
-    if (message.canDeleteUnsentMessage && onDeleteUnsent != null) {
-      return true;
-    }
-
-    if (message.seqId == null) {
-      return false;
-    }
-
-    if (onDeleteMessage == null) {
-      return false;
-    }
-
-    return true;
-  }
+  bool get _canDeleteForEveryone =>
+      !(message.isDeleted || message.kind == ChatMessageKind.deleted) &&
+      message.seqId != null &&
+      onDeleteMessage != null;
 
   String? get _deleteDisabledReason {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
@@ -354,9 +407,11 @@ class ConversationMessageBubble extends StatelessWidget {
     // The entry stays usable when only "Delete for me" is possible (e.g.
     // delete-for-everyone callback missing); the choice sheet then shows
     // just the available option.
-    final canDelete = _canDeleteMessage || _canDeleteForMe;
+    final canDelete =
+        _canDeleteUnsent || _canDeleteForEveryone || _canDeleteForMe;
     final disabledReason = canDelete ? null : _deleteDisabledReason;
 
+    final palette = NexusScope.of(context);
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -366,12 +421,12 @@ class ConversationMessageBubble extends StatelessWidget {
             margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
             decoration: BoxDecoration(
-              color: NexusScope.of(context).isDark
+              color: palette.isDark
                   ? const Color(0xF21C1018)
                   : Colors.white.withValues(alpha: .96),
               borderRadius: BorderRadius.circular(26),
               border: Border.all(
-                color: NexusScope.of(context).isDark
+                color: palette.isDark
                     ? Colors.white.withValues(alpha: .1)
                     : Colors.white,
               ),
@@ -388,8 +443,8 @@ class ConversationMessageBubble extends StatelessWidget {
             child: Material(
               type: MaterialType.transparency,
               child: ListTileTheme(
-                textColor: NexusScope.of(context).ink,
-                iconColor: NexusScope.of(context).ink2,
+                textColor: palette.ink,
+                iconColor: palette.ink2,
                 child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -401,6 +456,32 @@ class ConversationMessageBubble extends StatelessWidget {
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
+                if (_canFavouriteSticker)
+                  Builder(builder: (_) {
+                    final isFavourite = StickerStore.instance
+                        .isFavouriteBytes(inlineImageBytes!);
+                    return ListTile(
+                      leading: Icon(
+                        isFavourite
+                            ? Icons.star_outline_rounded
+                            : Icons.star_rounded,
+                        color: const Color(0xFFF5B400),
+                      ),
+                      title: Text(
+                        isFavourite
+                            ? 'Remove from favourites'
+                            : 'Add to favourites',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        onToggleFavouriteSticker!.call(message);
+                      },
+                    );
+                  }),
                 if (_canMakeSticker)
                   ListTile(
                     leading: const Icon(
@@ -432,7 +513,6 @@ class ConversationMessageBubble extends StatelessWidget {
                     title: const Text(
                       'Retry Send',
                       style: TextStyle(
-                        color: Color(0xFF1A1C1E),
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
                       ),
@@ -446,16 +526,12 @@ class ConversationMessageBubble extends StatelessWidget {
                   enabled: canDelete,
                   leading: Icon(
                     Icons.delete_outline_rounded,
-                    color: canDelete
-                        ? kChatAccentColor
-                        : const Color(0xFF9AA0A6),
+                    color: canDelete ? palette.danger : palette.ink3,
                   ),
                   title: Text(
                     'Delete Message',
                     style: TextStyle(
-                      color: canDelete
-                          ? const Color(0xFF1A1C1E)
-                          : const Color(0xFF9AA0A6),
+                      color: canDelete ? palette.ink : palette.ink3,
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
                     ),
@@ -464,8 +540,8 @@ class ConversationMessageBubble extends StatelessWidget {
                       ? null
                       : Text(
                           disabledReason,
-                          style: const TextStyle(
-                            color: Color(0xFF7A8086),
+                          style: TextStyle(
+                            color: palette.ink2,
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
@@ -473,11 +549,19 @@ class ConversationMessageBubble extends StatelessWidget {
                   onTap: canDelete
                       ? () {
                           Navigator.pop(sheetContext);
-                          if (message.canDeleteUnsentMessage && onDeleteUnsent != null) {
+                          if (_canDeleteUnsent) {
                             // Unsent drafts only exist locally: unchanged.
                             onDeleteUnsent!.call();
                           } else if (context.mounted) {
-                            _showDeleteChoice(context);
+                            showConversationDeleteChoice(
+                              context,
+                              onDeleteForMe: _canDeleteForMe
+                                  ? () => onDeleteForMe!.call(message)
+                                  : null,
+                              onDeleteForEveryone: _canDeleteForEveryone
+                                  ? () => onDeleteMessage!.call(message)
+                                  : null,
+                            );
                           }
                         }
                       : null,
@@ -492,143 +576,49 @@ class ConversationMessageBubble extends StatelessWidget {
     );
   }
 
-  /// Second step of deleting: the user picks the scope. Nothing is deleted
-  /// until one of the two options is tapped.
-  void _showDeleteChoice(BuildContext context) {
-    final everyoneAvailable = _canDeleteMessage;
-    final everyoneReason = _deleteDisabledReason;
-    final forMeAvailable = _canDeleteForMe;
+  BorderRadius _bubbleRadius(BuildContext context) {
+    const large = Radius.circular(18);
+    const small = Radius.circular(7);
+    const joined = Radius.circular(4);
+    final incomingGroup = isGroup && !message.isMe && !_isDeletedMessage;
+    return BorderRadiusDirectional.only(
+      topStart: incomingGroup && groupedWithPrevious ? joined : large,
+      topEnd: large,
+      bottomStart: message.isMe
+          ? large
+          : incomingGroup && groupedWithNext ? joined : small,
+      bottomEnd: message.isMe ? small : large,
+    ).resolve(Directionality.of(context));
+  }
 
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Container(
-            margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
-            decoration: BoxDecoration(
-              color: NexusScope.of(context).isDark
-                  ? const Color(0xF21C1018)
-                  : Colors.white.withValues(alpha: .96),
-              borderRadius: BorderRadius.circular(26),
-              border: Border.all(
-                color: NexusScope.of(context).isDark
-                    ? Colors.white.withValues(alpha: .1)
-                    : Colors.white,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.12),
-                  blurRadius: 18,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: ListTileTheme(
-                textColor: NexusScope.of(context).ink,
-                iconColor: NexusScope.of(context).ink2,
-                child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 6, 20, 8),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      'Delete message?',
-                      style: TextStyle(
-                        color: Color(0xFF1A1C1E),
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ),
-                ListTile(
-                  key: const ValueKey('delete-for-everyone'),
-                  enabled: everyoneAvailable,
-                  leading: Icon(
-                    Icons.delete_forever_outlined,
-                    color: everyoneAvailable
-                        ? kChatAccentColor
-                        : const Color(0xFF9AA0A6),
-                  ),
-                  title: const Text(
-                    'Delete for everyone',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    everyoneAvailable
-                        ? 'Removes this message for all participants, '
-                            'subject to your permissions in this chat.'
-                        : (everyoneReason ?? 'Delete unavailable'),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  onTap: everyoneAvailable
-                      ? () {
-                          Navigator.pop(sheetContext);
-                          onDeleteMessage?.call(message);
-                        }
-                      : null,
-                ),
-                ListTile(
-                  key: const ValueKey('delete-for-me'),
-                  enabled: forMeAvailable,
-                  leading: Icon(
-                    Icons.visibility_off_outlined,
-                    color: forMeAvailable
-                        ? kChatAccentColor
-                        : const Color(0xFF9AA0A6),
-                  ),
-                  title: const Text(
-                    'Delete for me',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: const Text(
-                    'Removes it from your chat history on this device only. '
-                    'Other participants still see it.',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  onTap: forMeAvailable
-                      ? () {
-                          Navigator.pop(sheetContext);
-                          onDeleteForMe?.call(message);
-                        }
-                      : null,
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(sheetContext),
-                  child: const Text('Cancel'),
-                ),
-              ],
-            ),
-              ),
-            ),
-          ),
-        );
-      },
+  Widget _mediaTime(Widget child, Widget footer) {
+    return Stack(
+      children: [
+        child,
+        PositionedDirectional(
+          end: 6,
+          bottom: 5,
+          child: IgnorePointer(child: footer),
+        ),
+      ],
     );
   }
 
-  BorderRadius get _bubbleRadius {
-    final isMe = message.isMe;
-
-    return BorderRadius.only(
-      topLeft: const Radius.circular(20),
-      topRight: const Radius.circular(20),
-      bottomLeft: Radius.circular(isMe ? 20 : 6),
-      bottomRight: Radius.circular(isMe ? 6 : 20),
-    );
-  }
-
-  Widget _buildBubbleContent(BuildContext context) {
+  Widget _buildBubbleContent(
+    BuildContext context,
+    Widget footer,
+    bool overlayTime,
+    BorderRadius innerRadius,
+  ) {
     final children = <Widget>[];
+    var footerPlaced = false;
 
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-      children.add(const _DeletedMessageContent());
+      children.addAll([
+        const _DeletedMessageContent(),
+        const SizedBox(height: 3),
+        Align(alignment: AlignmentDirectional.centerEnd, child: footer),
+      ]);
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -653,13 +643,14 @@ class ConversationMessageBubble extends StatelessWidget {
     final attachment = message.attachment;
 
     if (_isSticker && attachment != null) {
-      children.add(
+      children.add(_mediaTime(
         _StickerContent(
           attachment: attachment,
           bytes: inlineImageBytes,
           onTap: onDownloadAttachment,
         ),
-      );
+        footer,
+      ));
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -667,8 +658,7 @@ class ConversationMessageBubble extends StatelessWidget {
       );
     }
 
-    if (message.kind == ChatMessageKind.voice ||
-        (attachment != null && _isVoiceOrAudioAttachment(attachment))) {
+    if (_isVoiceMessage) {
       children.add(
         _VoiceMessageContent(
           message: message,
@@ -679,15 +669,27 @@ class ConversationMessageBubble extends StatelessWidget {
           onSeek: onSeekVoice,
           speed: voiceSpeed,
           onSpeed: onVoiceSpeed,
+          waveform: voiceWaveform,
+          footer: footer,
+          avatar: _MessageAvatar(
+            path: '',
+            photo: photo,
+            hidePhoto: hideAvatar,
+            name: _senderDisplayName(message),
+            seed: message.senderId,
+            size: 38,
+          ),
         ),
       );
-    } else if (attachment != null &&
-        _isVideoAttachment(attachment, message.text)) {
+      footerPlaced = true;
+    } else if (attachment != null && hasVideoMessageAttachment(message)) {
       children.add(
         _VideoAttachmentCard(
           attachment: attachment,
-          isMe: message.isMe,
           onTap: onPlayVideo ?? onDownloadAttachment,
+          thumbnail: videoThumbnail,
+          radius: innerRadius,
+          footer: footer,
         ),
       );
     } else if (attachment != null && _isImageAttachment(attachment)) {
@@ -695,7 +697,9 @@ class ConversationMessageBubble extends StatelessWidget {
         _ImageAttachmentContent(
           attachment: attachment,
           imageBytes: inlineImageBytes,
-          isMe: message.isMe,
+          loadFailed: inlineImageFailed,
+          radius: innerRadius,
+          footer: footer,
           onTap: onDownloadAttachment,
         ),
       );
@@ -720,8 +724,7 @@ class ConversationMessageBubble extends StatelessWidget {
       final text = message.text ?? '';
 
       if (text.trim().isNotEmpty) {
-        children.add(
-          _HighlightedMessageText(
+        final content = _HighlightedMessageText(
             text: text,
             searchQuery: searchQuery,
             isActiveMatch: isActiveSearchMatch,
@@ -731,8 +734,19 @@ class ConversationMessageBubble extends StatelessWidget {
               height: 1.45,
               fontWeight: FontWeight.w500,
             ),
-          ),
         );
+        if (attachment == null) {
+          children.add(Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            spacing: 8,
+            runSpacing: 3,
+            children: [content, footer],
+          ));
+          footerPlaced = true;
+        } else {
+          children.add(content);
+        }
       }
 
       if (attachment != null) {
@@ -749,6 +763,12 @@ class ConversationMessageBubble extends StatelessWidget {
       }
     }
 
+    if (!overlayTime && !footerPlaced) {
+      children.addAll([
+        const SizedBox(height: 3),
+        Align(alignment: AlignmentDirectional.centerEnd, child: footer),
+      ]);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -757,12 +777,167 @@ class ConversationMessageBubble extends StatelessWidget {
   }
 }
 
+/// Opens the existing confirmation with the delete scopes the caller allows.
+void showConversationDeleteChoice(
+  BuildContext context, {
+  VoidCallback? onDeleteForMe,
+  VoidCallback? onDeleteForEveryone,
+}) {
+  final forMeAvailable = onDeleteForMe != null;
+  final palette = NexusScope.of(context);
+  showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      return SafeArea(
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
+          decoration: BoxDecoration(
+            color: palette.isDark
+                ? const Color(0xF21C1018)
+                : Colors.white.withValues(alpha: .96),
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(
+              color: palette.isDark
+                  ? Colors.white.withValues(alpha: .1)
+                  : Colors.white,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.12),
+                blurRadius: 18,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListTileTheme(
+              textColor: palette.ink,
+              iconColor: palette.ink2,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        20,
+                        6,
+                        20,
+                        8,
+                      ),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          'Delete message?',
+                          style: TextStyle(
+                            color: palette.ink,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (onDeleteForEveryone != null)
+                      ListTile(
+                        key: const ValueKey('delete-for-everyone'),
+                        leading: Icon(
+                          Icons.delete_forever_outlined,
+                          color: palette.danger,
+                        ),
+                        title: const Text(
+                          'Delete for everyone',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: const Text(
+                          'Removes this message for all participants.',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        onTap: () {
+                          Navigator.pop(sheetContext);
+                          onDeleteForEveryone();
+                        },
+                      ),
+                    ListTile(
+                      key: const ValueKey('delete-for-me'),
+                      enabled: forMeAvailable,
+                      leading: Icon(
+                        Icons.visibility_off_outlined,
+                        color: forMeAvailable ? palette.danger : palette.ink3,
+                      ),
+                      title: const Text(
+                        'Delete for me',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'Removes it from your chat history on this device only. '
+                        'Other participants still see it.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      onTap: forMeAvailable
+                          ? () {
+                              Navigator.pop(sheetContext);
+                              onDeleteForMe();
+                            }
+                          : null,
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      style: TextButton.styleFrom(
+                        foregroundColor: palette.accent,
+                      ),
+                      child: const Text('Cancel'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+bool _isStickerMessage(ChatMessage message) {
+  final attachment = message.attachment;
+  return attachment != null &&
+      !message.isDeleted &&
+      message.kind != ChatMessageKind.deleted &&
+      (isStickerName(message.text) || isStickerName(attachment.fileName));
+}
+
+bool canMakeMessageSticker(ChatMessage message, Uint8List? bytes) {
+  final attachment = message.attachment;
+  return attachment != null &&
+      !message.isDeleted &&
+      message.kind != ChatMessageKind.deleted &&
+      !_isStickerMessage(message) &&
+      _isImageAttachment(attachment) &&
+      bytes != null &&
+      bytes.isNotEmpty;
+}
+
+bool hasVideoMessageAttachment(ChatMessage message) {
+  final attachment = message.attachment;
+  return attachment != null && _isVideoAttachment(attachment, message.text);
+}
+
 class _MessageAvatar extends StatelessWidget {
   final String path;
   final Uint8List? photo;
   final bool hidePhoto;
   final String name;
   final String seed;
+  final double size;
 
   const _MessageAvatar({
     required this.path,
@@ -770,9 +945,8 @@ class _MessageAvatar extends StatelessWidget {
     this.hidePhoto = false,
     this.name = '',
     this.seed = '',
+    this.size = 28,
   });
-
-  static const double _size = 28;
 
   @override
   Widget build(BuildContext context) {
@@ -784,11 +958,11 @@ class _MessageAvatar extends StatelessWidget {
       return ClipOval(
         child: Image.memory(
           photo!,
-          width: _size,
-          height: _size,
+          width: size,
+          height: size,
           // 2x: "cover" crops a landscape photo, so it needs more width.
           cacheWidth:
-              (_size * 2 * MediaQuery.devicePixelRatioOf(context)).round(),
+              (size * 2 * MediaQuery.devicePixelRatioOf(context)).round(),
           fit: BoxFit.cover,
           errorBuilder: (context, error, stackTrace) => _fallback(),
         ),
@@ -799,8 +973,8 @@ class _MessageAvatar extends StatelessWidget {
       return ClipOval(
         child: Image.network(
           path,
-          width: _size,
-          height: _size,
+          width: size,
+          height: size,
           fit: BoxFit.cover,
           errorBuilder: (context, error, stackTrace) => _fallback(),
         ),
@@ -814,7 +988,7 @@ class _MessageAvatar extends StatelessWidget {
     return NexusPersonAvatar(
       initials: name.trim().isEmpty ? '?' : nexusInitials(name),
       tone: nexusToneFor(seed.isEmpty ? name : seed),
-      size: _size,
+      size: size,
     );
   }
 }
@@ -823,8 +997,7 @@ class _SenderMetaLine extends StatelessWidget {
   final ChatMessage message;
 
   const _SenderMetaLine({
-    required this.message,
-  });
+    required this.message});
 
   @override
   Widget build(BuildContext context) {
@@ -859,7 +1032,7 @@ class _SenderMetaLine extends StatelessWidget {
       TextSpan(
         children: [
           TextSpan(
-            text: message.senderName,
+            text: ConversationMessageBubble._senderDisplayName(message),
             style: TextStyle(
               color: NexusScope.of(context).isDark
                   ? const Color(0xFFF7B6C4)
@@ -868,7 +1041,7 @@ class _SenderMetaLine extends StatelessWidget {
               fontWeight: FontWeight.w800,
             ),
           ),
-          if (message.senderUsername.isNotEmpty)
+          if (message.senderName.trim().isNotEmpty && message.senderUsername.isNotEmpty)
             TextSpan(
               text: ' ${message.senderUsername}'.trimRight(),
               style: TextStyle(
@@ -889,124 +1062,57 @@ class _BubbleFooter extends StatelessWidget {
   final ChatMessage message;
   final bool readReceiptsEnabled;
   final bool isGroup;
+  final bool onMedia;
 
   const _BubbleFooter({
     required this.message,
-    this.readReceiptsEnabled = true,
-    this.isGroup = false,
+    required this.readReceiptsEnabled,
+    required this.isGroup,
+    required this.onMedia,
   });
 
   @override
   Widget build(BuildContext context) {
-    final timeLabel = _formatTimestamp(
-      message.createdAt,
-      message.seqId == null,
-    );
+    final p = NexusScope.of(context);
+    final timeLabel = _formatTimestamp(context, message.createdAt, message.seqId == null);
+    final outgoing = message.isMe && !message.isDeleted &&
+        message.kind != ChatMessageKind.deleted;
+    final ink = onMedia || outgoing ? Colors.white : p.ink3;
+    final status = switch (message.status) {
+      ChatMessageStatus.pending => (Icons.schedule_rounded, 'Pending'),
+      ChatMessageStatus.sent => (Icons.done_rounded, 'Sent'),
+      ChatMessageStatus.delivered => (Icons.done_all_rounded, 'Delivered'),
+      ChatMessageStatus.read => (Icons.done_all_rounded,
+        isGroup || readReceiptsEnabled ? 'Read' : 'Delivered'),
+      ChatMessageStatus.failed => (Icons.error_outline_rounded, 'Send failed'),
+    };
+    final isRead = message.status == ChatMessageStatus.read &&
+        (readReceiptsEnabled || isGroup);
+    final statusInk = isRead ? const Color(0xFFFFDBA6) : ink;
 
-    final metaText = timeLabel;
-
-    return Align(
-      alignment:
-          message.isMe ? Alignment.bottomRight : Alignment.bottomLeft,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            metaText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: _footerTextColor(NexusScope.of(context)),
-              fontSize: 10.2,
-              fontWeight: FontWeight.w600,
-              height: 1,
-            ),
-          ),
-          if (message.isMe) ...[
-            const SizedBox(width: 5),
-            _MessageStatusIndicator(
-              status: message.status,
-              readReceiptsEnabled: readReceiptsEnabled,
-              isGroup: isGroup,
-            ),
-          ],
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(timeLabel,
+          style: TextStyle(color: ink, fontSize: 10.5,
+            fontWeight: FontWeight.w600, height: 1.15)),
+        if (outgoing) ...[
+          const SizedBox(width: 4),
+          Icon(status.$1, semanticLabel: status.$2, size: 13, color: statusInk),
         ],
+      ],
+    );
+    if (!onMedia) return content;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xBD121015),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+        child: content,
       ),
     );
-  }
-
-  Color _footerTextColor(NexusPalette p) {
-    if (message.status == ChatMessageStatus.failed) {
-      return const Color(0xFF8F2030);
-    }
-
-    if (message.isMe) {
-      return p.isDark ? const Color(0xFFF7B6C4) : const Color(0xFF7A1426);
-    }
-
-    return p.ink3;
-  }
-}
-
-class _MessageStatusIndicator extends StatelessWidget {
-  final ChatMessageStatus status;
-  final bool readReceiptsEnabled;
-  final bool isGroup;
-
-  const _MessageStatusIndicator({
-    required this.status,
-    this.readReceiptsEnabled = true,
-    this.isGroup = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    switch (status) {
-      case ChatMessageStatus.pending:
-        return const Icon(
-          Icons.schedule_rounded,
-          color: Color(0xFF6C7378),
-          size: 13,
-        );
-
-      case ChatMessageStatus.sent:
-        return const Icon(
-          Icons.done_rounded,
-          color: Color(0xFF6C7378),
-          size: 14,
-        );
-
-      case ChatMessageStatus.delivered:
-        return const Icon(
-          Icons.done_all_rounded,
-          color: Color(0xFF6C7378),
-          size: 14,
-        );
-
-      case ChatMessageStatus.read:
-        Color tickColor;
-        if (isGroup) {
-          // NEXUS maroon: group read receipts are always shown.
-          tickColor = const Color(0xFF8F2030);
-        } else if (readReceiptsEnabled) {
-          // NEXUS maroon: read, and the user shares read receipts.
-          tickColor = const Color(0xFF8F2030);
-        } else {
-          tickColor = const Color(0xFF6C7378); // Grey double checkmarks when read receipts disabled
-        }
-        return Icon(
-          Icons.done_all_rounded,
-          color: tickColor,
-          size: 14,
-        );
-
-      case ChatMessageStatus.failed:
-        return const Icon(
-          Icons.error_outline_rounded,
-          color: kChatAccentColor,
-          size: 14,
-        );
-    }
   }
 }
 
@@ -1292,138 +1398,118 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   }
 }
 
-class _ImageAttachmentContent extends StatelessWidget {
+/// Same frame for placeholder and photo, even when an old asset has no dimensions.
+Size chatPhotoFrameSize(double availableWidth, int? width, int? height) {
+  final maxWidth = availableWidth.clamp(1.0, 360.0).toDouble();
+  final ratio = width != null && height != null && width > 0 && height > 0
+      ? width / height
+      : 220 / 145;
+  return Size(maxWidth, (maxWidth / ratio).clamp(120.0, 360.0).toDouble());
+}
+
+class _ImageAttachmentContent extends StatefulWidget {
   final ChatAttachment attachment;
   final Uint8List? imageBytes;
-  final bool isMe;
+  final BorderRadius radius;
+  final Widget footer;
+  final bool loadFailed;
   final VoidCallback? onTap;
 
   const _ImageAttachmentContent({
     required this.attachment,
     required this.imageBytes,
-    required this.isMe,
+    required this.radius,
+    required this.footer,
+    this.loadFailed = false,
     this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final isUploading = attachment.uploadState == ChatUploadState.uploading;
-    final isFailed = attachment.uploadState == ChatUploadState.failed;
+  State<_ImageAttachmentContent> createState() => _ImageAttachmentContentState();
+}
 
+class _ImageAttachmentContentState extends State<_ImageAttachmentContent> {
+  late final int? _width = widget.attachment.pixelWidth;
+  late final int? _height = widget.attachment.pixelHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final attachment = widget.attachment;
+    final imageBytes = widget.imageBytes;
+    final onTap = widget.onTap;
+    final uploading = attachment.uploadState == ChatUploadState.uploading;
+    final failed = widget.loadFailed || attachment.uploadState == ChatUploadState.failed;
+    final viewport = MediaQuery.sizeOf(context).width;
+    // Bubble padding and the group-avatar gutter are accounted for by its parent.
+    final frame = chatPhotoFrameSize(
+      viewport * .68 - 28,
+      _width,
+      _height,
+    );
+    Widget placeholder({bool corrupt = false}) => ColoredBox(
+      color: NexusScope.of(context).glassMid,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(failed ? Icons.broken_image_outlined : Icons.image_outlined),
+            const SizedBox(height: 8),
+            Text(
+              (failed || corrupt)
+                  ? 'Photo unavailable · Tap to retry'
+                  : uploading
+                  ? 'Preparing photo…'
+                  : 'Loading photo…',
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          constraints: const BoxConstraints(
-            minWidth: 170,
-            maxWidth: 240,
-            minHeight: 120,
-            maxHeight: 300,
-          ),
-          color: Colors.white.withValues(alpha: isMe ? .92 : .85),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        borderRadius: widget.radius,
+        child: SizedBox(
+          width: frame.width,
+          height: frame.height,
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              if (imageBytes != null && imageBytes!.isNotEmpty)
-                Flexible(
-                  child: Image.memory(
-                    imageBytes!,
-                    // Decoded at the box's largest width, not the photo's
-                    // full resolution (a camera photo is ~12 MP).
-                    cacheWidth: (240 *
+              if (imageBytes != null && imageBytes.isNotEmpty)
+                Image.memory(
+                  imageBytes,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  cacheWidth:
+                      (frame.width *
                             MediaQuery.devicePixelRatioOf(context))
                         .round(),
-                    fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) {
-                      return _ImagePlaceholder(
-                        isUploading: isUploading,
-                        isFailed: isFailed,
-                        fileName: attachment.fileName,
-                      );
-                    },
-                  ),
+                  errorBuilder: (_, _, _) => placeholder(corrupt: true),
                 )
               else
-                _ImagePlaceholder(
-                  isUploading: isUploading,
-                  isFailed: isFailed,
-                  fileName: attachment.fileName,
-                ),
-              if (isUploading || isFailed)
-                _AttachmentProgressLine(
-                  isUploading: isUploading,
-                  isFailed: isFailed,
+                placeholder(),
+              PositionedDirectional(
+                bottom: uploading || failed ? 34 : 6,
+                end: 6,
+                child: Align(alignment: AlignmentDirectional.centerEnd, child: widget.footer),
+              ),
+              if (uploading || failed)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _AttachmentProgressLine(
+                    isUploading: uploading,
+                    isFailed: failed,
                   progress: attachment.uploadProgress,
-                  failedLabel: 'Image upload failed',
-                  uploadingLabel: 'Uploading image...',
+                  failedLabel: 'Photo upload failed',
+                    uploadingLabel: 'Uploading photo…',
+                  ),
                 ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ImagePlaceholder extends StatelessWidget {
-  final bool isUploading;
-  final bool isFailed;
-  final String fileName;
-
-  const _ImagePlaceholder({
-    required this.isUploading,
-    required this.isFailed,
-    required this.fileName,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final label = isFailed
-        ? 'Image unavailable'
-        : isUploading
-            ? 'Preparing image...'
-            : 'Tap to load image';
-
-    return SizedBox(
-      width: 220,
-      height: 145,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            isFailed ? Icons.broken_image_outlined : Icons.image_outlined,
-            color: isFailed ? kChatAccentColor : const Color(0xFF5E6970),
-            size: 34,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: isFailed ? kChatAccentColor : const Color(0xFF4E5960),
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          if (fileName.trim().isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                fileName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF68737A),
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }
@@ -1445,17 +1531,16 @@ class _DocumentAttachmentCard extends StatelessWidget {
     final isUploading = attachment.uploadState == ChatUploadState.uploading;
     final isFailed = attachment.uploadState == ChatUploadState.failed;
     final isPdf = _isPdfAttachment(attachment);
+    final p = NexusScope.of(context);
+    final ink = isMe ? Colors.white : p.ink;
+    final muted = isMe ? Colors.white.withValues(alpha: .9) : p.ink2;
 
     return InkWell(
       onTap: onOpen,
       borderRadius: BorderRadius.circular(12),
       child: Container(
         width: 220,
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: isMe ? .92 : .85),
-          borderRadius: BorderRadius.circular(12),
-        ),
+        padding: const EdgeInsets.symmetric(vertical: 3),
         child: Column(
           children: [
             Row(
@@ -1465,16 +1550,14 @@ class _DocumentAttachmentCard extends StatelessWidget {
                   height: 42,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: isPdf
-                        ? const Color(0xFFFFE7EA)
-                        : const Color(0xFFEAF3F7),
+                    color: isMe ? Colors.white.withValues(alpha: .14) : p.soft,
                     borderRadius: BorderRadius.circular(9),
                   ),
                   child: Icon(
                     isPdf
                         ? Icons.picture_as_pdf_rounded
                         : Icons.insert_drive_file_outlined,
-                    color: isPdf ? kChatAccentColor : const Color(0xFF4A555B),
+                    color: isMe ? Colors.white : p.accent,
                     size: 23,
                   ),
                 ),
@@ -1487,8 +1570,9 @@ class _DocumentAttachmentCard extends StatelessWidget {
                         _displayAttachmentName(attachment),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF344047),
+                        semanticsLabel: _displayAttachmentName(attachment),
+                        style: TextStyle(
+                          color: ink,
                           fontSize: 12.5,
                           height: 1.2,
                           fontWeight: FontWeight.w800,
@@ -1499,8 +1583,8 @@ class _DocumentAttachmentCard extends StatelessWidget {
                         _documentMetaLabel(attachment),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF68737A),
+                        style: TextStyle(
+                          color: muted,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1509,9 +1593,9 @@ class _DocumentAttachmentCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                const Icon(
+                Icon(
                   Icons.open_in_new_rounded,
-                  color: Color(0xFF4C555B),
+                  color: muted,
                   size: 17,
                 ),
               ],
@@ -1537,8 +1621,7 @@ class _AssetInlineChip extends StatelessWidget {
 
   const _AssetInlineChip({
     required this.attachment,
-    this.onDownload,
-  });
+    this.onDownload});
 
   @override
   Widget build(BuildContext context) {
@@ -1733,6 +1816,9 @@ class _VoiceMessageContent extends StatefulWidget {
   final ValueChanged<Duration>? onSeek;
   final double speed;
   final VoidCallback? onSpeed;
+  final List<double>? waveform;
+  final Widget avatar;
+  final Widget footer;
 
   const _VoiceMessageContent({
     required this.message,
@@ -1743,6 +1829,9 @@ class _VoiceMessageContent extends StatefulWidget {
     this.onSeek,
     this.speed = 1.0,
     this.onSpeed,
+    this.waveform,
+    required this.avatar,
+    required this.footer,
   });
 
   @override
@@ -1750,11 +1839,6 @@ class _VoiceMessageContent extends StatefulWidget {
 }
 
 class _VoiceMessageContentState extends State<_VoiceMessageContent> {
-  static const List<double> _barHeights = [
-    7, 12, 18, 10, 22, 14, 8, 19, 13, 16, 22, 11,
-    15, 20, 9, 17, 21, 12, 18, 10, 14, 19, 11, 8,
-  ];
-
   double? _dragMilliseconds;
 
   @override
@@ -1765,47 +1849,26 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
     }
   }
 
-  /// While a voice note plays, the played part of the wave turns colourful.
-  static const List<Color> _waveColors = [
-    Color(0xFFE0466A),
-    Color(0xFFFF7A59),
-    Color(0xFFF2A93B),
-    Color(0xFF5B8DEF),
-  ];
-
-  Color _playingBarColor(int i, bool onMaroon) {
-    if (onMaroon) {
-      return i.isEven ? Colors.white : const Color(0xFFFFD6A5);
-    }
-    return _waveColors[(i ~/ 3) % _waveColors.length];
-  }
-
   String get _speedLabel {
-    final s = widget.speed;
-    return s == s.roundToDouble() ? '${s.toInt()}x' : '${s}x';
+    final speed = widget.speed;
+    return speed == speed.roundToDouble() ? '${speed.toInt()}×' : '$speed×';
   }
 
-  Widget _speedChip(bool onMaroon) {
-    return GestureDetector(
-      onTap: widget.onSpeed,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        margin: const EdgeInsets.only(left: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: onMaroon
-              ? Colors.white.withValues(alpha: .22)
-              : const Color(0xFFF6DCDF),
-          borderRadius: BorderRadius.circular(999),
+  Widget _speedButton(bool outgoing) {
+    final palette = NexusScope.of(context);
+    return Tooltip(
+      message: 'Playback speed: $_speedLabel',
+      child: TextButton(
+        onPressed: widget.onSpeed,
+        style: TextButton.styleFrom(
+          foregroundColor: outgoing ? Colors.white : palette.ink,
+          backgroundColor: outgoing
+              ? Colors.white.withValues(alpha: .20)
+              : palette.accent.withValues(alpha: .13),
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
         ),
-        child: Text(
-          _speedLabel,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            color: onMaroon ? Colors.white : const Color(0xFF7A1426),
-          ),
-        ),
+        child: FittedBox(fit: BoxFit.scaleDown, child: Text(_speedLabel)),
       ),
     );
   }
@@ -1817,56 +1880,59 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
     required bool canPlay,
     required bool canSeek,
     required double totalMs,
+    required double waveformWidth,
   }) {
-    const waveformWidth = 120.0;
+    if (waveformWidth <= 0) return const SizedBox.shrink();
     const waveformHeight = 26.0;
-    const thumbRadius = 4.25; // 8.5px diameter
+    final thumbRadius = (waveformWidth / 2).clamp(0.0, 4.25);
     final clampedFraction = progressFraction.clamp(0.0, 1.0);
     final onMaroon = widget.message.isMe;
+    final p = NexusScope.of(context);
+    final waveform = widget.waveform;
+    final hasWaveform = waveform != null && waveform.isNotEmpty;
     final activeColor = canPlay
-        ? (onMaroon ? Colors.white : kChatAccentColor)
+        ? (onMaroon ? Colors.white : p.accent)
         : const Color(0xFF9AA0A6);
     final inactiveColor = onMaroon
         ? Colors.white.withValues(alpha: .35)
-        : const Color(0xFFE7C3CA);
+        : p.accent.withValues(alpha: .44);
     final thumbColor = canPlay
-        ? (onMaroon ? Colors.white : kChatAccentColor)
+        ? (onMaroon ? Colors.white : p.accent)
         : const Color(0xFF9AA0A6);
 
-    final thumbX = (clampedFraction * (waveformWidth - thumbRadius * 2)) + thumbRadius;
+    final thumbX =
+        (clampedFraction * (waveformWidth - thumbRadius * 2)) + thumbRadius;
 
     final waveformWidget = SizedBox(
       width: waveformWidth,
       height: waveformHeight,
       child: Stack(
+        key: const ValueKey('voice-waveform'),
         alignment: Alignment.centerLeft,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              for (var i = 0; i < _barHeights.length; i++) ...[
-                Builder(
-                  builder: (context) {
-                    final barFraction = (i + 0.5) / _barHeights.length;
-                    final isBarActive = isActive && barFraction <= clampedFraction;
-                    return Container(
-                      width: 2.5,
-                      height: _barHeights[i],
-                      decoration: BoxDecoration(
-                        color: isBarActive
-                            ? (widget.isPlaying && canPlay
-                                ? _playingBarColor(i, widget.message.isMe)
-                                : activeColor)
-                            : inactiveColor,
-                        borderRadius: BorderRadius.circular(1.5),
-                      ),
-                    );
-                  },
-                ),
+          if (hasWaveform)
+            Row(
+              textDirection: TextDirection.ltr,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                for (var i = 0; i < waveform.length; i++)
+                  Container(
+                    width: (waveformWidth / (waveform.length * 1.75)).clamp(
+                      0.0,
+                      2.5,
+                    ),
+                    height: 2 + waveform[i].clamp(0.0, 1.0) * 22,
+                    decoration: BoxDecoration(
+                      color:
+                          isActive &&
+                              (i + .5) / waveform.length <= clampedFraction
+                          ? activeColor
+                          : inactiveColor,
+                      borderRadius: BorderRadius.circular(1.5),
+                    ),
+                  ),
               ],
-            ],
-          ),
+            ),
           if (isActive)
             Positioned(
               left: thumbX - thumbRadius,
@@ -1887,7 +1953,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                 ),
               ),
             )
-          else
+          else if (hasWaveform)
             Positioned(
               left: 0,
               top: (waveformHeight / 2) - thumbRadius,
@@ -1913,25 +1979,36 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: (details) {
-        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0);
+        final fraction = (details.localPosition.dx / waveformWidth).clamp(
+          0.0,
+          1.0,
+        );
         final targetMs = (fraction * totalMs).round();
         widget.onSeek?.call(Duration(milliseconds: targetMs));
       },
       onHorizontalDragStart: (details) {
-        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0);
+        final fraction = (details.localPosition.dx / waveformWidth).clamp(
+          0.0,
+          1.0,
+        );
         setState(() {
           _dragMilliseconds = fraction * totalMs;
         });
       },
       onHorizontalDragUpdate: (details) {
-        final fraction = (details.localPosition.dx / waveformWidth).clamp(0.0, 1.0);
+        final fraction = (details.localPosition.dx / waveformWidth).clamp(
+          0.0,
+          1.0,
+        );
         setState(() {
           _dragMilliseconds = fraction * totalMs;
         });
       },
       onHorizontalDragEnd: (details) {
         if (_dragMilliseconds != null) {
-          widget.onSeek?.call(Duration(milliseconds: _dragMilliseconds!.round()));
+          widget.onSeek?.call(
+            Duration(milliseconds: _dragMilliseconds!.round()),
+          );
         }
         setState(() {
           _dragMilliseconds = null;
@@ -1961,113 +2038,110 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
     final isActive = canPlay && (widget.isPlaying || widget.isPaused);
     final canSeek = isActive && totalMs > 0.0 && widget.onSeek != null;
 
-    final progress =
-        (attachment?.uploadProgress ?? 0).clamp(0.0, 1.0).toDouble();
+    final progress = (attachment?.uploadProgress ?? 0)
+        .clamp(0.0, 1.0)
+        .toDouble();
+
+    Widget waveformFor(Duration position) {
+      final positionMs =
+          _dragMilliseconds ?? position.inMilliseconds.toDouble();
+      final fraction = totalMs > 0
+          ? (positionMs / totalMs).clamp(0.0, 1.0)
+          : 0.0;
+      return LayoutBuilder(
+        builder: (context, constraints) => _buildWaveform(
+          context: context,
+          progressFraction: fraction,
+          isActive: isActive,
+          canPlay: canPlay,
+          canSeek: canSeek,
+          totalMs: totalMs,
+          waveformWidth: constraints.maxWidth,
+        ),
+      );
+    }
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
             InkWell(
               onTap: canPlay ? widget.onTap : null,
-              borderRadius: BorderRadius.circular(18),
-              child: Icon(
-                widget.isPlaying
-                    ? Icons.pause_circle_filled
-                    : Icons.play_circle_fill,
-                color: canPlay
-                    ? (widget.message.isMe ? Colors.white : kChatAccentColor)
-                    : const Color(0xFF9AA0A6),
-                size: 36,
+              borderRadius: BorderRadius.circular(24),
+              child: SizedBox.square(
+                dimension: 48,
+                child: Icon(
+                  widget.isPlaying
+                      ? Icons.pause_circle_filled
+                      : Icons.play_circle_fill,
+                  semanticLabel: widget.isPlaying
+                      ? 'Pause voice message'
+                      : 'Play voice message',
+                  color: canPlay
+                      ? (widget.message.isMe
+                            ? Colors.white
+                            : NexusScope.of(context).accent)
+                      : NexusScope.of(context).ink3,
+                  size: 36,
+                ),
               ),
             ),
-            const SizedBox(width: 4),
-            if (isActive && widget.positionNotifier != null)
-              ValueListenableBuilder<Duration>(
-                valueListenable: widget.positionNotifier!,
-                builder: (context, position, _) {
-                  final rawPosMs = _dragMilliseconds ??
-                      position.inMilliseconds.toDouble();
-                  final progressFraction = totalMs > 0.0
-                      ? (rawPosMs / totalMs).clamp(0.0, 1.0)
-                      : 0.0;
-
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildWaveform(
-                        context: context,
-                        progressFraction: progressFraction,
-                        isActive: true,
-                        canPlay: canPlay,
-                        canSeek: canSeek,
-                        totalMs: totalMs,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        totalDurationLabel,
-                        style: TextStyle(
-                          color: widget.message.isMe
-                              ? Colors.white
-                              : NexusScope.of(context).ink,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (widget.onSpeed != null)
-                        _speedChip(widget.message.isMe),
-                    ],
-                  );
-                },
-              )
-            else
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _buildWaveform(
-                    context: context,
-                    progressFraction: 0.0,
-                    isActive: false,
-                    canPlay: canPlay,
-                    canSeek: false,
-                    totalMs: totalMs,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    totalDurationLabel,
-                    style: TextStyle(
-                      color: canPlay
-                          ? (widget.message.isMe
-                              ? Colors.white
-                              : NexusScope.of(context).ink)
-                          : const Color(0xFF9AA0A6),
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: isActive && widget.positionNotifier != null
+                  ? ValueListenableBuilder<Duration>(
+                      valueListenable: widget.positionNotifier!,
+                      builder: (context, position, _) => waveformFor(position),
+                    )
+                  : waveformFor(Duration.zero),
+            ),
+            const SizedBox(width: 6),
+            SizedBox.square(
+              key: const ValueKey('voice-avatar-or-speed'),
+              dimension: 48,
+              child: isActive && widget.onSpeed != null
+                  ? _speedButton(widget.message.isMe)
+                  : Center(child: ExcludeSemantics(child: widget.avatar)),
+            ),
           ],
+        ),
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 54),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 2,
+            children: [
+              Text(
+                totalDurationLabel,
+                style: TextStyle(
+                  color: widget.message.isMe
+                      ? Colors.white
+                      : NexusScope.of(context).ink,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              widget.footer,
+            ],
+          ),
         ),
         if (isUploading || isFailed) ...[
           const SizedBox(height: 8),
-          SizedBox(
-            width: 190,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: isFailed
-                    ? 0
-                    : progress > 0
-                        ? progress
-                        : null,
-                minHeight: 4,
-                backgroundColor: const Color(0xFFB9C4CA),
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  isFailed ? kChatAccentColor : const Color(0xFF61747C),
-                ),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: isFailed
+                  ? 0
+                  : progress > 0
+                  ? progress
+                  : null,
+              minHeight: 4,
+              backgroundColor: const Color(0xFFB9C4CA),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                isFailed ? kChatAccentColor : const Color(0xFF61747C),
               ),
             ),
           ),
@@ -2086,22 +2160,16 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
   }
 }
 
-String _formatTimestamp(DateTime timestamp, bool isLocalOnly) {
-  final now = DateTime.now();
-  final difference = now.difference(timestamp);
-
+String _formatTimestamp(BuildContext context, DateTime timestamp, bool isLocalOnly) {
+  final difference = DateTime.now().difference(timestamp);
   if (isLocalOnly && !difference.isNegative && difference.inMinutes < 10) {
     return 'Just now';
   }
-
-  final hour = timestamp.hour;
-  final minute = timestamp.minute.toString().padLeft(2, '0');
-  final period = hour >= 12 ? 'PM' : 'AM';
-  final hour12 = hour % 12 == 0 ? 12 : hour % 12;
-
-  return '$hour12:$minute $period';
+  return MaterialLocalizations.of(context).formatTimeOfDay(
+    TimeOfDay.fromDateTime(timestamp.toLocal()),
+    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+  );
 }
-
 
 /// Matches http(s):// URLs and schemeless www. URLs up to the next
 /// whitespace. Trailing punctuation is trimmed separately below, so this
@@ -2182,7 +2250,8 @@ List<InlineSpan> _buildMessageSpans({
   final urlMatches = _findUrlMatches(text);
 
   if (urlMatches.isEmpty) {
-    return _highlightedRange(text, 0, text.length, matches, baseStyle, highlight);
+    return _highlightedRange(text, 0, text.length, matches, baseStyle, highlight,
+    );
   }
 
   final spans = <InlineSpan>[];
@@ -2281,13 +2350,15 @@ List<InlineSpan> _highlightedRange(
         text: text.substring(cursor, start),
         style: recognizer == null ? null : style,
         recognizer: recognizer,
-      ));
+      ),
+      );
     }
     spans.add(TextSpan(
       text: text.substring(start, end),
       style: style.merge(highlight),
       recognizer: recognizer,
-    ));
+    ),
+    );
     cursor = end;
   }
 
@@ -2296,7 +2367,8 @@ List<InlineSpan> _highlightedRange(
       text: text.substring(cursor, to),
       style: recognizer == null ? null : style,
       recognizer: recognizer,
-    ));
+    ),
+    );
   }
 
   return spans;
@@ -2314,8 +2386,7 @@ bool _isImageAttachment(ChatAttachment attachment) {
     'png',
     'gif',
     'webp',
-    'bmp',
-  }.contains(ext);
+    'bmp'}.contains(ext);
 }
 
 bool _isPdfAttachment(ChatAttachment attachment) {
@@ -2454,12 +2525,16 @@ bool _isVideoAttachment(ChatAttachment attachment, String? text) {
 /// in-app player.
 class _VideoAttachmentCard extends StatelessWidget {
   final ChatAttachment attachment;
-  final bool isMe;
+  final BorderRadius radius;
+  final Uint8List? thumbnail;
+  final Widget footer;
   final VoidCallback? onTap;
 
   const _VideoAttachmentCard({
     required this.attachment,
-    required this.isMe,
+    required this.radius,
+    required this.thumbnail,
+    required this.footer,
     this.onTap,
   });
 
@@ -2477,9 +2552,9 @@ class _VideoAttachmentCard extends StatelessWidget {
 
     return InkWell(
       onTap: isUploading ? null : onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: radius,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: radius,
         child: SizedBox(
           width: 230,
           child: Column(
@@ -2497,6 +2572,18 @@ class _VideoAttachmentCard extends StatelessWidget {
                   ),
                   child: Stack(
                     children: [
+                      if (thumbnail != null)
+                        Positioned.fill(
+                          child: Image.memory(thumbnail!, fit: BoxFit.cover,
+                            cacheWidth: 360, excludeFromSemantics: true,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink()),
+                        ),
+                      PositionedDirectional(
+                        end: 6,
+                        bottom: 6,
+                        child: footer,
+                      ),
+                      if (thumbnail == null)
                       Positioned(
                         right: -18,
                         top: -18,
@@ -2505,7 +2592,8 @@ class _VideoAttachmentCard extends StatelessWidget {
                           height: 90,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: const Color(0xFFE0466A)
+                            color: const Color(0xFFE0466A,
+                            )
                                 .withValues(alpha: .18),
                           ),
                         ),
@@ -2539,31 +2627,19 @@ class _VideoAttachmentCard extends StatelessWidget {
                                 ),
                         ),
                       ),
-                      Positioned(
-                        left: 10,
-                        bottom: 8,
-                        right: 10,
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.videocam_rounded,
-                              size: 15,
-                              color: Colors.white70,
-                            ),
-                            const SizedBox(width: 5),
-                            Expanded(
-                              child: Text(
-                                meta.isEmpty ? 'Video' : 'Video · $meta',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
+                      PositionedDirectional(
+                        start: 6,
+                        top: 6,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: const Color(0xBD121015),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                            child: Text(meta.isEmpty ? 'Video' : meta,
+                              style: const TextStyle(color: Colors.white, fontSize: 10.5)),
+                          ),
                         ),
                       ),
                     ],

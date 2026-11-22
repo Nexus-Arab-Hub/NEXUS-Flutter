@@ -41,6 +41,19 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('valid session leaves splash without a minimum delay', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'access_token': valid});
+    await tester.pumpWidget(MaterialApp(home: AuthGate(
+      authSession: AuthSession(() async {}),
+      appBuilder: (_) => const Text('READY'),
+    )));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('READY'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   group('AuthGate launch routing (F-4)', () {
     testWidgets('no access token goes to login', (tester) async {
       var refreshes = 0;

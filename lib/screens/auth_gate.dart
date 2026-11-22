@@ -42,16 +42,6 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> {
   final TokenStorage _tokenStorage = TokenStorage();
 
-  /// The splash stays at least this long so its intro can be seen
-  /// (the session check itself is unchanged).
-  static const Duration _minSplash = Duration(milliseconds: 1400);
-  final DateTime _shownAt = DateTime.now();
-
-  Future<void> _waitForSplash() async {
-    final left = _minSplash - DateTime.now().difference(_shownAt);
-    if (left > Duration.zero) await Future<void>.delayed(left);
-  }
-
   AuthSession get _authSession => widget.authSession ?? AuthSession.instance;
 
   @override
@@ -105,7 +95,6 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _goToApp() async {
-    await _waitForSplash();
     if (!mounted) return;
 
     _runPeriodicCleanup();
@@ -133,7 +122,6 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _goToLogin() async {
-    await _waitForSplash();
     if (!mounted) return;
 
     Navigator.of(context).pushReplacement(
@@ -303,13 +291,16 @@ class _NexusSplash extends StatelessWidget {
                             sheenForce: true,
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(22),
-                              child: Image.asset(
-                                'assets/images/logo.jpeg',
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => Icon(
-                                  Icons.hub_rounded,
-                                  size: 48,
-                                  color: p.primary,
+                              child: ColoredBox(
+                                color: Colors.white,
+                                child: Image.asset(
+                                  'assets/images/logo.png',
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, _, _) => Icon(
+                                    Icons.hub_rounded,
+                                    size: 48,
+                                    color: p.primary,
+                                  ),
                                 ),
                               ),
                             ),

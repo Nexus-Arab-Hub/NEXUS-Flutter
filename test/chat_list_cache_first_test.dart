@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nexus/local_storage/app_database.dart';
 import 'package:nexus/screens/chat_screen.dart';
+import 'package:nexus/screens/main_layout.dart';
 import 'package:nexus/services/auth_session.dart';
 import 'package:nexus/services/chat_connection_manager.dart';
 import 'package:nexus/services/chat_service.dart';
@@ -197,7 +198,27 @@ void main() {
       service = serviceWith(hanging);
     });
 
-    await tester.pumpWidget(MaterialApp(home: ChatScreen(service: service)));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 200; i++) {
+        await db.insert('conversations', {
+          'id': 'extra-$i', 'type': 'DIRECT', 'title': 'Extra $i',
+          'created_at': '2020-01-01T00:00:00Z',
+        });
+      }
+    });
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        extendBody: true,
+        body: ChatScreen(service: service, useParentBackdrop: true),
+        bottomNavigationBar: SafeArea(
+          child: ChatTabBar(page: 2, selectedIndex: 2, onTap: (_) {}),
+        ),
+      ),
+    ));
 
     for (var i = 0; i < 10; i++) {
       await tester.runAsync(
@@ -207,11 +228,17 @@ void main() {
       if (find.text('Sara Cached').evaluate().isNotEmpty) break;
     }
 
+    expect(find.text('Extra 199'), findsNothing,
+        reason: 'offscreen rows should not be built eagerly');
     final shownName = find.text('Sara Cached').evaluate().length;
     final shownPreview =
         find.textContaining('see you tomorrow').evaluate().length;
     final spinners = find.byType(CircularProgressIndicator).evaluate().length;
     final fetchPending = requests.contains('GET /api/v1/conversations');
+    final newChatBottom = tester
+        .getBottomRight(find.byTooltip('New Conversation'))
+        .dy;
+    final tabBarTop = tester.getTopLeft(find.byType(ChatTabBar)).dy;
 
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() async {
@@ -224,5 +251,7 @@ void main() {
     expect(shownPreview, 1, reason: 'cached last-message preview painted');
     expect(spinners, 0, reason: 'no full-screen spinner over cached chats');
     expect(fetchPending, isTrue, reason: 'the server refresh was still running');
+    expect(newChatBottom, lessThan(tabBarTop),
+        reason: 'the entire new-chat button is above the navigation bar');
   });
 }

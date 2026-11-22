@@ -5,9 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'nexus_ui/nexus_ui.dart';
 
-/// A chat colour theme: the gradient used for MY bubbles (and accents) in
-/// one conversation. Chosen in Conversation info, remembered on this device
-/// only — nothing is sent to the server.
+/// The device-wide appearance used in conversations.
 class ChatTheme {
   const ChatTheme(this.name, this.colors);
 
@@ -32,72 +30,47 @@ const List<ChatTheme> kChatThemes = [
   ChatTheme('Magenta', [Color(0xFFF0ABFC), Color(0xFFC026D3), Color(0xFF701A75)]),
 ];
 
-/// Remembers the theme picked for each conversation (device only).
+/// Persists one appearance preference for the app's conversations.
 class ChatThemeStore {
   ChatThemeStore._();
 
-  static const String _prefsKey = 'nexus_chat_themes';
-  static final Map<String, int> _picked = {};
-  static bool _loaded = false;
+  static const _prefsKey = 'nexus_chat_theme';
+  static final selected = ValueNotifier<int>(0);
   static Future<void>? _loading;
 
-  /// Bumps whenever a theme changes or the saved choices finish loading.
-  static final ValueNotifier<int> version = ValueNotifier(0);
+  static Future<void> ensureLoaded() => _loading ??= _load();
 
-  static Future<void> ensureLoaded() {
-    if (_loaded) return Future.value();
-    return _loading ??= () async {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        for (final entry in prefs.getStringList(_prefsKey) ?? const <String>[]) {
-          final i = entry.lastIndexOf('=');
-          if (i <= 0) continue;
-          final idx = int.tryParse(entry.substring(i + 1));
-          if (idx != null) _picked[entry.substring(0, i)] = idx;
-        }
-      } catch (_) {
-        // Preferences unavailable (tests): default theme only.
-      }
-      _loaded = true;
-      version.value++;
-    }();
-  }
-
-  static ChatTheme themeFor(String conversationId) {
-    if (!_loaded) unawaited(ensureLoaded());
-    final idx = _picked[conversationId] ?? 0;
-    return kChatThemes[idx.clamp(0, kChatThemes.length - 1)];
-  }
-
-  static int indexFor(String conversationId) => _picked[conversationId] ?? 0;
-
-  static Future<void> pick(String conversationId, int index) async {
-    await ensureLoaded();
-    _picked[conversationId] = index;
-    version.value++;
+  static Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(
-        _prefsKey,
-        [for (final e in _picked.entries) '${e.key}=${e.value}'],
-      );
-    } catch (_) {}
+      selected.value = (prefs.getInt(_prefsKey) ?? 0).clamp(0, kChatThemes.length - 1);
+    } catch (_) {
+      // The default appearance can be used without local preferences.
+    }
+  }
+
+  static Future<void> pick(int index) async {
+    await ensureLoaded();
+    selected.value = index.clamp(0, kChatThemes.length - 1);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_prefsKey, selected.value);
+    } catch (_) {
+      // Keep the selection for the current session.
+    }
   }
 }
 
-/// Row of colour swatches to pick the chat theme (Conversation info).
 class ChatThemePicker extends StatelessWidget {
-  const ChatThemePicker({super.key, required this.conversationId});
-
-  final String conversationId;
+  const ChatThemePicker({super.key});
 
   @override
   Widget build(BuildContext context) {
+    unawaited(ChatThemeStore.ensureLoaded());
     final p = NexusScope.of(context);
     return ValueListenableBuilder<int>(
-      valueListenable: ChatThemeStore.version,
-      builder: (context, _, _) {
-        final selected = ChatThemeStore.indexFor(conversationId);
+      valueListenable: ChatThemeStore.selected,
+      builder: (context, selected, _) {
         return GlassSurface(
           radius: 24,
           padding: const EdgeInsets.all(16),
@@ -125,7 +98,7 @@ class ChatThemePicker extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                'Only you see this colour, on this device.',
+                'Applies to all chats on this device.',
                 style: NexusText.cap(p),
               ),
               const SizedBox(height: 12),
@@ -141,11 +114,11 @@ class ChatThemePicker extends StatelessWidget {
                       child: PressScale(
                         pressedScale: .88,
                         child: GestureDetector(
-                          onTap: () => ChatThemeStore.pick(conversationId, i),
+                          onTap: () => ChatThemeStore.pick(i),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 220),
-                            width: 40,
-                            height: 40,
+                            width: 48,
+                            height: 48,
                             padding: const EdgeInsets.all(3),
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,

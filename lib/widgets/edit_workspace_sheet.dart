@@ -5,16 +5,17 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/workspace_model.dart';
 import 'nexus_ui/nexus_ui.dart';
+import 'workspace_cover_image.dart';
 
 class EditWorkspaceResult {
   final String name;
   final String description;
-  final String? coverPath;
+  final XFile? coverFile;
 
   const EditWorkspaceResult({
     required this.name,
     required this.description,
-    this.coverPath,
+    this.coverFile,
   });
 }
 
@@ -35,7 +36,7 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
   late final TextEditingController _descriptionController;
   final ImagePicker _picker = ImagePicker();
 
-  String? _coverPath;
+  XFile? _coverFile;
   bool _isPicking = false;
 
   @override
@@ -44,10 +45,6 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
     _nameController = TextEditingController(text: widget.workspace.title);
     _descriptionController =
         TextEditingController(text: widget.workspace.description);
-    final existing = widget.workspace.imageUrl.trim();
-    if (existing.isNotEmpty) {
-      _coverPath = existing;
-    }
   }
 
   @override
@@ -68,7 +65,13 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
         imageQuality: 85,
       );
       if (picked == null || !mounted) return;
-      setState(() => _coverPath = picked.path);
+      setState(() => _coverFile = picked);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the cover image.')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isPicking = false);
     }
@@ -83,7 +86,7 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
       EditWorkspaceResult(
         name: name,
         description: _descriptionController.text.trim(),
-        coverPath: _coverPath,
+        coverFile: _coverFile,
       ),
     );
   }
@@ -218,7 +221,6 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
   }
 
   Widget _coverPreview() {
-    final path = _coverPath;
     final accent = nexusAccentFor(widget.workspace.id);
     final fallback = DecoratedBox(
       decoration: BoxDecoration(
@@ -229,20 +231,14 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
         ),
       ),
     );
-    if (path == null || path.isEmpty) return fallback;
-
-    // API cover_image_id is a UUID, not a file path / URL.
-    if (RegExp(r'^[0-9a-fA-F-]{32,36}$').hasMatch(path)) return fallback;
-
-    if (path.startsWith('http://') || path.startsWith('https://')) {
-      return Image.network(path,
-          fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
+    final file = _coverFile;
+    if (file != null) {
+      return Image.file(
+        File(file.path),
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => fallback,
+      );
     }
-    if (path.startsWith('assets/')) {
-      return Image.asset(path,
-          fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
-    }
-    return Image.file(File(path),
-        fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
+    return WorkspaceCoverImage(workspace: widget.workspace, fallback: fallback);
   }
 }
