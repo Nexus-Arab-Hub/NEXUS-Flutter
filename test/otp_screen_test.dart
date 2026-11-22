@@ -172,7 +172,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'readCode');
       final since = (call.arguments as Map)['since'] as int;
-      return copiedAt != null && copiedAt!.millisecondsSinceEpoch >= since
+      return copiedAt != null && copiedAt.millisecondsSinceEpoch >= since
           ? clipboard
           : null;
     });
