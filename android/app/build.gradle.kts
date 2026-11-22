@@ -4,6 +4,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// FCM push needs android/app/google-services.json (Firebase console ->
+// Project settings -> Android app "com.example.untitled"). Without it the
+// app still builds and runs, with WebSocket notifications only.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.warn("google-services.json is missing: FCM push notifications are disabled.")
+}
+
 android {
     namespace = "com.example.untitled"
     compileSdk = 36

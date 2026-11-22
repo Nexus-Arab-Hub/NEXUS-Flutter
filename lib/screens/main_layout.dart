@@ -7,6 +7,7 @@ import '../services/auth_service.dart';
 import '../services/auth_session.dart';
 import '../services/chat_service.dart';
 import '../services/notification_service.dart';
+import '../services/push_notification_service.dart';
 import 'home_screen.dart';
 import 'login_screen.dart';
 import 'workspace_screen.dart';
@@ -58,6 +59,7 @@ class _MainLayoutState extends State<MainLayout> {
       unawaited(_onSessionExpired());
     });
     unawaited(_bootstrapChatUnreadIndicator());
+    unawaited(_startPushNotifications());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final pending = NotificationService.pendingLaunchConversationId;
       if (pending != null) {
@@ -65,6 +67,20 @@ class _MainLayoutState extends State<MainLayout> {
         NotificationService.navigateToConversation(pending);
       }
     });
+  }
+
+  /// Signed-in session started (login or app start): ask for the
+  /// notification permission in context, then register this device for
+  /// pushes so notifications arrive with the app closed or the phone locked.
+  Future<void> _startPushNotifications() async {
+    // Registration does not need the permission, so it starts first.
+    final registration = PushNotificationService.instance.onSignedIn();
+    // One POST_NOTIFICATIONS prompt (Android 13+) covers both local and
+    // FCM notifications.
+    try {
+      await NotificationService.instance.requestPermissions();
+    } catch (_) {}
+    await registration;
   }
 
   @override

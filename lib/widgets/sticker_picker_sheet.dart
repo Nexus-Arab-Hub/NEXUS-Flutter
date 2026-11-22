@@ -30,11 +30,16 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
   final StickerStore _store = StickerStore.instance;
   List<StickerPack> _packs = const [];
   List<StickerItem> _recents = const [];
+  List<StickerItem> _favourites = const [];
   bool _loading = true;
 
-  /// -1 = Recent, otherwise index into [_packs].
+  /// Selected tab: null = Recent, [_favouritesId] = Favourites, otherwise
+  /// the id of a pack in [_packs].
   String? _selectedPackId;
   int _reloadGeneration = 0;
+
+  static const String _favouritesId = '__favourites__';
+  bool get _onFavourites => _selectedPackId == _favouritesId;
 
   @override
   void initState() {
@@ -53,6 +58,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
     final generation = ++_reloadGeneration;
     final packs = await _store.loadPacks();
     final recents = await _store.recents();
+    final favourites = await _store.favourites();
     if (!mounted || generation != _reloadGeneration) return;
     setState(() {
       if ((first || _loading) && _selectedPackId == null && recents.isEmpty) {
@@ -62,11 +68,13 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
             : packs[firstBundled < 0 ? 0 : firstBundled].id;
       }
       if (_selectedPackId != null &&
+          _selectedPackId != _favouritesId &&
           !packs.any((pack) => pack.id == _selectedPackId)) {
         _selectedPackId = packs.firstOrNull?.id;
       }
       _packs = packs;
       _recents = recents;
+      _favourites = favourites;
       _loading = false;
     });
   }
@@ -114,6 +122,77 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
     }
   }
 
+  /// Long-press menu on a sticker: favourite it, or delete one of yours.
+  Future<void> _showStickerActions(StickerItem item) async {
+    final p = NexusScope.of(context);
+    final isFavourite = _store.isFavourite(item);
+    // Copies saved from a chat live only in Favourites: removing the
+    // favourite is their delete.
+    final canDelete = item.isFile && !_onFavourites;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+          child: GlassSurface(
+            radius: 24,
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 84,
+                    height: 84,
+                    child: _StickerImage(item: item),
+                  ),
+                  ListTile(
+                    leading: Icon(
+                      isFavourite
+                          ? Icons.star_outline_rounded
+                          : Icons.star_rounded,
+                      color: const Color(0xFFF5B400),
+                    ),
+                    title: Text(
+                      isFavourite
+                          ? 'Remove from favourites'
+                          : 'Add to favourites',
+                      style: NexusText.strong(p),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'favourite'),
+                  ),
+                  if (canDelete)
+                    ListTile(
+                      leading: Icon(Icons.delete_outline_rounded,
+                          color: p.danger),
+                      title: Text('Delete sticker',
+                          style: NexusText.strong(p)),
+                      onTap: () => Navigator.pop(ctx, 'delete'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'favourite') {
+      final added = await _store.toggleFavourite(item);
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content: Text(
+          added ? 'Added to favourites.' : 'Removed from favourites.',
+        ),
+      ));
+    } else if (action == 'delete') {
+      await _confirmDelete(item);
+    }
+  }
+
   Future<void> _confirmDelete(StickerItem item) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -140,9 +219,11 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
     final p = NexusScope.of(context);
     final height = MediaQuery.sizeOf(context).height * .56;
     final pack = _packs.where((pack) => pack.id == _selectedPackId).firstOrNull;
-    final items = _selectedPackId == null
-        ? _recents
-        : (pack?.stickers ?? const []);
+    final items = _onFavourites
+        ? _favourites
+        : _selectedPackId == null
+            ? _recents
+            : (pack?.stickers ?? const []);
     final isMine = pack?.id == 'mine';
 
     return SafeArea(
@@ -174,6 +255,14 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     children: [
+                      _TabChip(
+                        selected: _onFavourites,
+                        tooltip: 'Favourites',
+                        onTap: () =>
+                            setState(() => _selectedPackId = _favouritesId),
+                        child: const Icon(Icons.star_rounded,
+                            color: Color(0xFFF5B400)),
+                      ),
                       if (_recents.isNotEmpty)
                         _TabChip(
                           selected: _selectedPackId == null,
@@ -214,9 +303,11 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                     children: [
                       Expanded(
                         child: Text(
-                          _selectedPackId == null
-                              ? 'Recent'
-                              : (pack?.name ?? ''),
+                          _onFavourites
+                              ? 'Favourites'
+                              : _selectedPackId == null
+                                  ? 'Recent'
+                                  : (pack?.name ?? ''),
                           style: NexusText.strong(p),
                         ),
                       ),
@@ -248,9 +339,16 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                       ? const Center(child: NexusLoader())
                       : items.isEmpty && !isMine
                       ? Center(
-                          child: Text(
-                            'No stickers here yet.',
-                            style: NexusText.small(p),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 32),
+                            child: Text(
+                              _onFavourites
+                                  ? 'No favourites yet.\nLong-press any '
+                                      'sticker and tap "Add to favourites".'
+                                  : 'No stickers here yet.',
+                              textAlign: TextAlign.center,
+                              style: NexusText.small(p),
+                            ),
                           ),
                         )
                       : GridView.builder(
@@ -271,9 +369,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                               pressedScale: .88,
                               child: GestureDetector(
                                 onTap: () => _send(item),
-                                onLongPress: item.isFile
-                                    ? () => _confirmDelete(item)
-                                    : null,
+                                onLongPress: () => _showStickerActions(item),
                                 child: Padding(
                                   padding: const EdgeInsets.all(4),
                                   child: _StickerImage(item: item),

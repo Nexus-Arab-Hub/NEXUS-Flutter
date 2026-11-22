@@ -47,6 +47,9 @@ class ConversationMessageBubble extends StatelessWidget {
 
   /// "Make sticker" from a photo message (shown in the long-press menu).
   final ValueChanged<ChatMessage>? onMakeSticker;
+
+  /// "Add to / Remove from favourites" on a sticker message.
+  final ValueChanged<ChatMessage>? onToggleFavouriteSticker;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final ValueChanged<ChatReplyPreview>? onReplyPreviewTap;
   final bool isPlayingVoice;
@@ -98,6 +101,7 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onDownloadAttachment,
     this.onPlayVideo,
     this.onMakeSticker,
+    this.onToggleFavouriteSticker,
     this.onPlayVoice,
     this.onReplyPreviewTap,
     this.isPlayingVoice = false,
@@ -293,6 +297,12 @@ class ConversationMessageBubble extends StatelessWidget {
   /// Drawn without the bubble, like WhatsApp.
   bool get _isSticker => _isStickerMessage(message);
 
+  bool get _canFavouriteSticker =>
+      onToggleFavouriteSticker != null &&
+      _isSticker &&
+      inlineImageBytes != null &&
+      inlineImageBytes!.isNotEmpty;
+
   bool get _canMakeSticker =>
       onMakeSticker != null && canMakeMessageSticker(message, inlineImageBytes);
 
@@ -446,6 +456,32 @@ class ConversationMessageBubble extends StatelessWidget {
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
+                if (_canFavouriteSticker)
+                  Builder(builder: (_) {
+                    final isFavourite = StickerStore.instance
+                        .isFavouriteBytes(inlineImageBytes!);
+                    return ListTile(
+                      leading: Icon(
+                        isFavourite
+                            ? Icons.star_outline_rounded
+                            : Icons.star_rounded,
+                        color: const Color(0xFFF5B400),
+                      ),
+                      title: Text(
+                        isFavourite
+                            ? 'Remove from favourites'
+                            : 'Add to favourites',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        onToggleFavouriteSticker!.call(message);
+                      },
+                    );
+                  }),
                 if (_canMakeSticker)
                   ListTile(
                     leading: const Icon(

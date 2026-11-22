@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show md5;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -85,6 +86,15 @@ class StickerStore {
 
   static const String _recentsKey = 'nexus_sticker_recents';
   static const int _maxRecents = 16;
+  static const String _favouritesKey = 'nexus_sticker_favourites';
+
+  /// Favourite sticker ids, newest first (loaded by [warmUp]).
+  List<String> _favouriteIds = <String>[];
+  bool _favouritesLoaded = false;
+
+  /// Folder of stickers favourited from a chat (named `<md5>.png`), cached
+  /// so the message menu can check a sticker synchronously.
+  String? _favouritesDirPath;
 
   static const Map<String, (String, List<String>)> _bundled = {
     'nexi': ('Nexi', [
@@ -115,6 +125,13 @@ class StickerStore {
   Future<Directory> _mineDir() async {
     final dir = Directory('${(await _root()).path}/mine');
     if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<Directory> _favouritesDir() async {
+    final dir = Directory('${(await _root()).path}/favourites');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    _favouritesDirPath = dir.path;
     return dir;
   }
 
@@ -215,6 +232,91 @@ class StickerStore {
     } catch (_) {}
   }
 
+  // ---------------------------------------------------------------- favourites
+
+  /// Loads favourites once so [isFavourite] / [isFavouriteBytes] can answer
+  /// synchronously (called when a chat or the picker opens).
+  Future<void> warmUp() async {
+    if (_favouritesLoaded) return;
+    try {
+      await _favouritesDir();
+      final prefs = await SharedPreferences.getInstance();
+      _favouriteIds = prefs.getStringList(_favouritesKey) ?? <String>[];
+    } catch (e) {
+      debugPrint('STICKERS: favourites unavailable: $e');
+    }
+    _favouritesLoaded = true;
+  }
+
+  Future<List<StickerItem>> favourites() async {
+    await warmUp();
+    return [
+      for (final id in _favouriteIds)
+        ?StickerItem.fromId(id),
+    ];
+  }
+
+  bool isFavourite(StickerItem item) => _favouriteIds.contains(item.id);
+
+  /// Whether a sticker received/sent in a chat ([png] bytes) is a favourite.
+  bool isFavouriteBytes(Uint8List png) {
+    final dir = _favouritesDirPath;
+    if (dir == null || png.isEmpty) return false;
+    return _favouriteIds.contains('file:${_favouritePath(dir, png)}');
+  }
+
+  static String _favouritePath(String dir, Uint8List png) =>
+      '$dir${Platform.pathSeparator}${md5.convert(png)}.png';
+
+  Future<void> _saveFavourites() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_favouritesKey, _favouriteIds);
+    version.value++;
+  }
+
+  /// Adds [item] to favourites, or removes it when it already is one.
+  /// Returns true when it is a favourite afterwards.
+  Future<bool> toggleFavourite(StickerItem item) async {
+    await warmUp();
+    if (_favouriteIds.contains(item.id)) {
+      await removeFavourite(item);
+      return false;
+    }
+    _favouriteIds.insert(0, item.id);
+    await _saveFavourites();
+    return true;
+  }
+
+  /// Same as [toggleFavourite] for a sticker shown in a chat: its image is
+  /// copied into the favourites folder so it stays available offline.
+  Future<bool> toggleFavouriteBytes(Uint8List png) async {
+    await warmUp();
+    final dir = await _favouritesDir();
+    final file = File(_favouritePath(dir.path, png));
+    final item = StickerItem.file(file.path);
+    if (_favouriteIds.contains(item.id)) {
+      await removeFavourite(item);
+      return false;
+    }
+    if (!await file.exists()) await file.writeAsBytes(png, flush: true);
+    _favouriteIds.insert(0, item.id);
+    await _saveFavourites();
+    return true;
+  }
+
+  Future<void> removeFavourite(StickerItem item) async {
+    await warmUp();
+    _favouriteIds.remove(item.id);
+    // A copy made for favourites has no other home: drop the file too.
+    final dir = _favouritesDirPath;
+    if (item.isFile && dir != null && File(item.filePath!).parent.path == dir) {
+      try {
+        await File(item.filePath!).delete();
+      } catch (_) {}
+    }
+    await _saveFavourites();
+  }
+
   /// Saves a finished 512×512 PNG to "My stickers".
   Future<StickerItem> saveMine(Uint8List png) async {
     final dir = await _mineDir();
@@ -255,6 +357,12 @@ class StickerStore {
 
   Future<void> delete(StickerItem item) async {
     if (!item.isFile) return;
+    if (isFavourite(item)) {
+      _favouriteIds.remove(item.id);
+      try {
+        await _saveFavourites();
+      } catch (_) {}
+    }
     try {
       final file = File(item.filePath!);
       final parent = file.parent;

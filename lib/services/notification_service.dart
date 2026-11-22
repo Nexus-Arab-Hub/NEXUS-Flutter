@@ -12,6 +12,7 @@ import '../local_storage/daos/users_dao.dart';
 import '../models/chat_models.dart';
 import '../screens/chat_detail_screen.dart';
 import 'chat_service.dart';
+import 'push_notification_service.dart';
 
 /// Top-level navigator key used for notification-tap routing.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -421,6 +422,12 @@ class NotificationService {
       return;
     }
 
+    // 4b. In the background, FCM already shows this message; don't add a
+    // second, socket-driven notification for it.
+    if (_pushCoversBackground()) {
+      return;
+    }
+
     // 5. Retrieve or create conversation coalesce buffer
     final buffer = _buffers.putIfAbsent(
       convId,
@@ -532,6 +539,11 @@ class NotificationService {
       return;
     }
 
+    // 4b. In the background, FCM already announced these messages.
+    if (_pushCoversBackground()) {
+      return;
+    }
+
     // 5. Retrieve or create conversation coalesce buffer
     final buffer = _buffers.putIfAbsent(
       convId,
@@ -613,6 +625,13 @@ class NotificationService {
       buffer.hasPendingUpdate = true;
     }
   }
+
+  /// True when the app is in the background and this install is registered
+  /// for FCM pushes: the system shows the push, so a local notification
+  /// for the same message would be a duplicate.
+  bool _pushCoversBackground() =>
+      !ActiveConversationTracker.instance.isAppInForeground &&
+      PushNotificationService.instance.hasActiveRegistration;
 
   void _onThrottleTick(String conversationId) async {
     final buffer = _buffers[conversationId];

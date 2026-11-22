@@ -9,6 +9,7 @@ import '../local_storage/app_database.dart';
 import 'token_storage.dart';
 import 'chat_service.dart';
 import 'notification_service.dart';
+import 'push_notification_service.dart';
 import 'user_service.dart';
 
 class AuthServiceException implements Exception {
@@ -550,7 +551,9 @@ class AuthService {
 
       // Same local teardown as logout: the deleted account's socket,
       // notifications, database handle and caches must not survive.
-      await _tearDownLocalSession();
+      // The backend drops every device row of a soft-deleted account, and
+      // the token is no longer usable, so push state is only cleared locally.
+      await _tearDownLocalSession(unregisterPush: false);
 
       debugPrint(
         'ACCOUNT DELETED — LOCAL SESSION TORN DOWN',
@@ -811,7 +814,14 @@ class AuthService {
   }
 
   /// Local session teardown shared by logout and account deletion.
-  Future<void> _tearDownLocalSession() async {
+  Future<void> _tearDownLocalSession({bool unregisterPush = true}) async {
+    // 0. Remove this device's push registration while the access token is
+    //    still valid (must happen before the tokens are cleared below).
+    if (unregisterPush) {
+      await PushNotificationService.instance.onSigningOut();
+    } else {
+      await PushNotificationService.instance.clearLocalState();
+    }
     // 1. Explicit teardown barrier for the shared ChatService & socket
     await ChatService.resetShared();
     // 2. Clear all local notifications and in-memory notification state

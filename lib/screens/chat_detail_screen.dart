@@ -214,6 +214,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     unawaited(ChatThemeStore.ensureLoaded());
+    // Lets a sticker's long-press menu say "Add" or "Remove" right away.
+    unawaited(StickerStore.instance.warmUp());
 
     _chat = widget.chat;
     ActiveConversationTracker.instance.pushConversation(_chat.id);
@@ -2676,6 +2678,28 @@ final assetId = attachment.assetId.trim();
     }
   }
 
+  /// "Add to favourites" on a sticker message: keeps a copy of that sticker
+  /// in the picker's Favourites tab (on this device only).
+  Future<void> _toggleFavouriteSticker(ChatMessage message) async {
+    final assetId = message.attachment?.assetId.trim() ?? '';
+    final bytes = (assetId.isNotEmpty ? _inlineImageBytes[assetId] : null) ??
+        _inlineImageBytes[message.localId];
+    if (bytes == null || bytes.isEmpty) {
+      _showSnackBar('The sticker is still loading, try again.');
+      return;
+    }
+    try {
+      final added = await StickerStore.instance.toggleFavouriteBytes(bytes);
+      if (!mounted) return;
+      _showSnackBar(
+        added ? 'Added to favourites.' : 'Removed from favourites.',
+      );
+    } catch (e) {
+      debugPrint('STICKERS: favourite failed: $e');
+      _showSnackBar('Could not update favourites.');
+    }
+  }
+
   bool _pickingAttachment = false;
 
   Future<void> _pickAndSendAttachment() async {
@@ -4531,6 +4555,7 @@ final assetId = attachment.assetId.trim();
                     onDownloadAttachment: () => _downloadAttachment(message),
                     onPlayVideo: () => _playVideo(message),
                     onMakeSticker: _makeStickerFrom,
+                    onToggleFavouriteSticker: _toggleFavouriteSticker,
                     onPlayVoice: _toggleVoicePlayback,
                     isPlayingVoice:
                         _playingVoiceMessageLocalId == message.localId &&
