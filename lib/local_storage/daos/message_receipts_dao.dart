@@ -27,10 +27,12 @@ class MessageReceiptsDao {
     required String memberId,
     required String ownSenderId,
   }) async {
+    // A receipt is another member's: never one keyed by the sender.
     if (conversationId.trim().isEmpty ||
         upToSeqId <= 0 ||
         memberId.trim().isEmpty ||
-        ownSenderId.trim().isEmpty) {
+        ownSenderId.trim().isEmpty ||
+        memberId == ownSenderId) {
       return;
     }
 
@@ -94,10 +96,12 @@ class MessageReceiptsDao {
     required String memberId,
     required String ownSenderId,
   }) async {
+    // The sender reading their own messages is not a read receipt.
     if (conversationId.trim().isEmpty ||
         upToSeqId <= 0 ||
         memberId.trim().isEmpty ||
-        ownSenderId.trim().isEmpty) {
+        ownSenderId.trim().isEmpty ||
+        memberId == ownSenderId) {
       return;
     }
 
@@ -153,23 +157,28 @@ class MessageReceiptsDao {
         whereArgs: [conversationId, memberId, seqId],
       );
 
-      // 2. Insert missing receipt rows (read_at != null => delivered_at != null)
-      await txn.rawInsert(
-        'INSERT OR IGNORE INTO message_receipts '
-        '(conversation_id, seq_id, user_id, delivered_at, read_at) '
-        'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
-        'WHERE conversation_id = ? AND sender_id = ? '
-        'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
-        [memberId, now, now, conversationId, ownSenderId, seqId, 'DELETED'],
-      );
+      // 2-3. Receipt rows record OTHER members reading the sender's
+      // messages: the sender's own read cursor (moved above) never becomes
+      // a receipt on their own messages.
+      if (memberId != ownSenderId) {
+        // 2. Insert missing receipt rows (read_at != null => delivered_at != null)
+        await txn.rawInsert(
+          'INSERT OR IGNORE INTO message_receipts '
+          '(conversation_id, seq_id, user_id, delivered_at, read_at) '
+          'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
+          'WHERE conversation_id = ? AND sender_id = ? '
+          'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
+          [memberId, now, now, conversationId, ownSenderId, seqId, 'DELETED'],
+        );
 
-      // 3. Update existing receipt rows ensuring both read_at and delivered_at are set
-      await txn.rawUpdate(
-        'UPDATE message_receipts SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) '
-        'WHERE conversation_id = ? AND user_id = ? '
-        'AND seq_id <= ? AND (read_at IS NULL OR delivered_at IS NULL)',
-        [now, now, conversationId, memberId, seqId],
-      );
+        // 3. Update existing receipt rows ensuring both read_at and delivered_at are set
+        await txn.rawUpdate(
+          'UPDATE message_receipts SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) '
+          'WHERE conversation_id = ? AND user_id = ? '
+          'AND seq_id <= ? AND (read_at IS NULL OR delivered_at IS NULL)',
+          [now, now, conversationId, memberId, seqId],
+        );
+      }
 
       // 4. Calculate canonical watermark
       final audienceRows = await txn.rawQuery(
@@ -214,6 +223,9 @@ class MessageReceiptsDao {
   ///   Peer-authored messages are NEVER touched or converted into receipts.
   /// - Enforces `read_at != NULL => delivered_at != NULL`.
   /// - Preserves tombstones (`messages.status != 'DELETED'`).
+  /// - [peerUserId] == [ownSenderId] (the current user's own cursor, which
+  ///   BATCH_PUSH also lists) writes nothing: reading your own messages is
+  ///   not a receipt, and such a row would count toward READ.
   Future<void> translateReadCursorToReceiptsTx({
     required DatabaseExecutor executor,
     required String conversationId,
@@ -225,6 +237,7 @@ class MessageReceiptsDao {
     if (conversationId.trim().isEmpty ||
         peerUserId.trim().isEmpty ||
         ownSenderId.trim().isEmpty ||
+        peerUserId == ownSenderId ||
         lastReadSeqId <= 0) {
       return;
     }

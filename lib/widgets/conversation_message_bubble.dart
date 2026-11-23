@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/sticker_store.dart';
 import 'chat_theme.dart';
+import 'message_status_tick.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'swipe_to_reply.dart';
 
@@ -1075,17 +1076,13 @@ class _BubbleFooter extends StatelessWidget {
     final outgoing = message.isMe && !message.isDeleted &&
         message.kind != ChatMessageKind.deleted;
     final ink = onMedia || outgoing ? Colors.white : p.ink3;
-    final status = switch (message.status) {
-      ChatMessageStatus.pending => (Icons.schedule_rounded, 'Pending'),
-      ChatMessageStatus.sent => (Icons.done_rounded, 'Sent'),
-      ChatMessageStatus.delivered => (Icons.done_all_rounded, 'Delivered'),
-      ChatMessageStatus.read => (Icons.done_all_rounded,
-        isGroup || readReceiptsEnabled ? 'Read' : 'Delivered'),
-      ChatMessageStatus.failed => (Icons.error_outline_rounded, 'Send failed'),
-    };
-    final isRead = message.status == ChatMessageStatus.read &&
-        (readReceiptsEnabled || isGroup);
-    final statusInk = isRead ? const Color(0xFFFFDBA6) : ink;
+    // Same rule as the Chat List's tick (message_status_tick.dart).
+    final tick = messageTickFor(
+      message.status,
+      isGroup: isGroup,
+      readReceiptsEnabled: readReceiptsEnabled,
+    );
+    final statusInk = tick.isRead ? const Color(0xFFFFDBA6) : ink;
 
     final content = Row(
       mainAxisSize: MainAxisSize.min,
@@ -1095,7 +1092,7 @@ class _BubbleFooter extends StatelessWidget {
             fontWeight: FontWeight.w600, height: 1.15)),
         if (outgoing) ...[
           const SizedBox(width: 4),
-          Icon(status.$1, semanticLabel: status.$2, size: 13, color: statusInk),
+          Icon(tick.icon, semanticLabel: tick.label, size: 13, color: statusInk),
         ],
       ],
     );

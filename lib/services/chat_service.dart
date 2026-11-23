@@ -1754,6 +1754,7 @@ class ChatService {
     final latestMessages =
         await _messagesDao.getLatestMessagesForConversations(ids);
     if (latestMessages.isEmpty) return conversations;
+    final currentUserId = await getCurrentUserId() ?? '';
 
     return conversations.map((conversation) {
       final row = latestMessages[conversation.id];
@@ -1764,7 +1765,13 @@ class ChatService {
           parseServerDateTime(row.updatedAt) ??
           conversation.timestamp;
 
-      return conversation.copyWith(lastMessage: preview, timestamp: timestamp);
+      return conversation.copyWith(
+        lastMessage: preview,
+        timestamp: timestamp,
+        // The stored status of that same row: what the chat screen shows.
+        lastMessageStatus:
+            ChatConversation.lastMessageStatusFor(row, currentUserId),
+      );
     }).toList();
   }
 

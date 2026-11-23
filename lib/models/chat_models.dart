@@ -211,6 +211,28 @@ class ChatConversation {
   /// From GET /conversations and GET /conversations/{id}.
   final List<ChatMember> members;
 
+  /// Status of the last message when the current user sent it (the tick on
+  /// the Chat List); null when it is someone else's, deleted, or unknown.
+  /// Taken from the stored message row, the same status the chat screen
+  /// shows.
+  final ChatMessageStatus? lastMessageStatus;
+
+  /// The Chat List tick for the newest local [row]: its stored status if
+  /// the current user sent it and it is not deleted, else null.
+  static ChatMessageStatus? lastMessageStatusFor(
+    MessageRow? row,
+    String currentUserId,
+  ) {
+    if (row == null || currentUserId.isEmpty) return null;
+    final message = ChatMessage.fromRow(row, currentUserId: currentUserId);
+    if (!message.isMe ||
+        message.isDeleted ||
+        message.kind == ChatMessageKind.deleted) {
+      return null;
+    }
+    return message.status;
+  }
+
   ChatConversation({
     required this.id,
     required this.name,
@@ -223,6 +245,7 @@ class ChatConversation {
     required this.type,
     this.memberAvatars = const [],
     this.members = const [],
+    this.lastMessageStatus,
   });
 
   bool get isGroup => type == ChatType.group;
@@ -279,6 +302,8 @@ class ChatConversation {
     ChatType? type,
     List<String>? memberAvatars,
     List<ChatMember>? members,
+    // Pass `lastMessageStatus: null` to clear it; omit to keep it.
+    Object? lastMessageStatus = _keepStatus,
   }) {
     return ChatConversation(
       id: id ?? this.id,
@@ -292,8 +317,13 @@ class ChatConversation {
       type: type ?? this.type,
       memberAvatars: memberAvatars ?? this.memberAvatars,
       members: members ?? this.members,
+      lastMessageStatus: identical(lastMessageStatus, _keepStatus)
+          ? this.lastMessageStatus
+          : lastMessageStatus as ChatMessageStatus?,
     );
   }
+
+  static const Object _keepStatus = Object();
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
     final nested = json['conversation'];

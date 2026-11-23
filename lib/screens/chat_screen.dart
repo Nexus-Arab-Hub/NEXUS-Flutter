@@ -9,6 +9,7 @@ import '../navigation/chat_route.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/user_avatar_cache.dart';
+import '../services/user_service.dart' show PrivacySettingsStore;
 import '../widgets/chat_list_item.dart';
 import '../widgets/conversation_avatar.dart';
 import '../widgets/current_user_avatar.dart';
@@ -186,8 +187,46 @@ class _ChatScreenState extends State<ChatScreen> {
         break;
       case 'MESSAGE_READ':
         unawaited(_refreshUnreadIndicatorFromDb());
+        // A member read my message (or I read theirs elsewhere): the tick
+        // and unread count come from what the service just stored.
+        unawaited(_refreshPreviewForFrame(frame));
+        break;
+      case 'MESSAGE_DELIVERED':
+        unawaited(_refreshPreviewForFrame(frame));
+        break;
+      case 'SEND_ACK':
+        unawaited(_refreshPreviewForSendAck(frame));
         break;
     }
+  }
+
+  /// Frames reach this screen only after their effects are stored, so the
+  /// conversation's newest row already carries the new status.
+  Future<void> _refreshPreviewForFrame(Map<String, dynamic> frame) async {
+    final payload = _service.framePayload(frame);
+    final convId = (frame['conversation_id'] ??
+            frame['conversationId'] ??
+            payload['conversation_id'] ??
+            payload['conversationId'] ??
+            '')
+        .toString();
+    if (convId.isEmpty) return;
+    await _refreshSingleConversationPreview(convId);
+  }
+
+  /// SEND_ACK names the message, not the conversation: look it up.
+  Future<void> _refreshPreviewForSendAck(Map<String, dynamic> frame) async {
+    final payload = _service.framePayload(frame);
+    final localId = (frame['local_id'] ??
+            frame['localId'] ??
+            payload['local_id'] ??
+            payload['localId'] ??
+            '')
+        .toString();
+    if (localId.isEmpty) return;
+    final row = await _service.messagesDao.getMessageByLocalId(localId);
+    if (row == null || row.conversationId.isEmpty) return;
+    await _refreshSingleConversationPreview(row.conversationId);
   }
 
   /// DB-driven unread-dot refresh: works without a REST round-trip and
@@ -252,11 +291,15 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
 
+    if (incoming.isMe) {
+      await _refreshSingleConversationPreview(incoming.conversationId);
+      return;
+    }
     _patchConversationPreview(
       incoming.conversationId,
       previewText: incoming.previewText,
       timestamp: incoming.createdAt,
-      incrementUnread: !incoming.isMe,
+      incrementUnread: true,
     );
   }
 
@@ -279,37 +322,46 @@ class _ChatScreenState extends State<ChatScreen> {
     final row = await _service.messagesDao
         .getLatestMessageForConversation(conversationId);
     final unreadCounts = await _service.getUnreadCounts([conversationId]);
+    final currentUserId = await _service.getCurrentUserId() ?? '';
 
     if (!mounted) return;
 
-    setState(() {
-      final list = _liveConversations;
-      if (list == null) return;
+    final list = _liveConversations;
+    if (list == null) return;
+    final index = list.indexWhere((c) => c.id == conversationId);
+    if (index == -1) return;
 
-      final index = list.indexWhere((c) => c.id == conversationId);
-      if (index == -1) return;
-
-      final unread = unreadCounts[conversationId] ?? 0;
-
-      if (row == null) {
-        list[index] = list[index].copyWith(
-          lastMessage: '',
-          unreadCount: unread,
-        );
-        return;
-      }
-
+    final current = list[index];
+    final unread = unreadCounts[conversationId] ?? 0;
+    final ChatConversation next;
+    if (row == null) {
+      next = current.copyWith(
+        lastMessage: '',
+        unreadCount: unread,
+        lastMessageStatus: null,
+      );
+    } else {
       final preview = ChatMessage.fromRow(row, currentUserId: '').previewText;
       final timestamp = parseServerDateTime(row.createdAt) ??
           parseServerDateTime(row.updatedAt) ??
-          list[index].timestamp;
-
-      list[index] = list[index].copyWith(
+          current.timestamp;
+      next = current.copyWith(
         lastMessage: preview,
         timestamp: timestamp,
         unreadCount: unread,
+        lastMessageStatus:
+            ChatConversation.lastMessageStatusFor(row, currentUserId),
       );
-    });
+    }
+
+    // Receipt frames arrive often: redraw only when the row changed.
+    final unchanged = next.lastMessage == current.lastMessage &&
+        next.timestamp == current.timestamp &&
+        next.unreadCount == current.unreadCount &&
+        next.lastMessageStatus == current.lastMessageStatus;
+    if (unchanged) return;
+
+    setState(() => list[index] = next);
 
     _publishUnreadIndicator();
   }
@@ -335,6 +387,8 @@ class _ChatScreenState extends State<ChatScreen> {
         unreadCount: incrementUnread
             ? list[index].unreadCount + 1
             : list[index].unreadCount,
+        // An incoming message: no outgoing tick.
+        lastMessageStatus: null,
       );
     });
 
@@ -436,7 +490,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
     await Navigator.push(
       context,
-      ChatRoute(builder: (context) => ChatDetailScreen(chat: chat),
+      // Same service as the list, so both always show the same state.
+      ChatRoute(builder: (context) => ChatDetailScreen(chat: chat, service: _service),
       ),
     );
 
@@ -612,11 +667,16 @@ class _ChatScreenState extends State<ChatScreen> {
                                 if (mounted) unawaited(_prefetchPhotos([chat]));
                               });
                             }
-                            return ChatListItem(
-                              key: ValueKey(chat.id),
-                              chat: chat,
-                              photo: _photoFor(chat),
-                              onTap: () => _openChatDetails(chat),
+                            return ValueListenableBuilder(
+                              valueListenable: PrivacySettingsStore.notifier,
+                              builder: (context, _, _) => ChatListItem(
+                                key: ValueKey(chat.id),
+                                chat: chat,
+                                photo: _photoFor(chat),
+                                readReceiptsEnabled:
+                                    PrivacySettingsStore.readReceiptsEnabled,
+                                onTap: () => _openChatDetails(chat),
+                              ),
                             );
                           },
                         ),

@@ -177,6 +177,38 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     if (picked != null && mounted) await _openOverview(picked);
   }
 
+  /// The "+" menu: the single entry point for joining and creating. The
+  /// sheet closes with the choice, then the existing flow opens.
+  Future<void> _openAddMenu() async {
+    final choice = await showNexusActionSheet<_AddChoice>(
+      context,
+      title: 'Add a workspace',
+      actions: const [
+        NexusSheetAction(
+          value: _AddChoice.join,
+          icon: Icons.login_rounded,
+          label: 'Join',
+          caption: 'Enter a code from your instructor',
+          tone: NexusTone.blue,
+        ),
+        NexusSheetAction(
+          value: _AddChoice.create,
+          icon: Icons.add_rounded,
+          label: 'Create',
+          caption: 'Start a new workspace and invite others',
+          tone: NexusTone.maroon,
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case _AddChoice.join:
+        await _openJoinSheet();
+      case _AddChoice.create:
+        await _openCreateSheet();
+    }
+  }
+
   Future<void> _openJoinSheet() async {
     final code = await showModalBottomSheet<String>(
       context: context,
@@ -305,13 +337,25 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         child: SafeArea(
           bottom: false,
           child: Builder(builder: (context) {
-            return Column(
+            return Stack(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                  child: RiseIn(child: _buildHeader(context)),
+                Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                      child: RiseIn(child: _buildHeader(context)),
+                    ),
+                    Expanded(child: _buildBody(context)),
+                  ],
                 ),
-                Expanded(child: _buildBody(context)),
+                // Bottom-right, just above the tab bar (whose height is part
+                // of the bottom padding: the bar is drawn over the page).
+                Positioned(
+                  right: 20,
+                  bottom: MediaQuery.paddingOf(context).bottom +
+                      _joinButtonGap,
+                  child: _AddButton(onPressed: _openAddMenu),
+                ),
               ],
             );
           }),
@@ -431,28 +475,14 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // search + join + create
+                // Join and Create live behind the floating "+".
                 RiseIn(
                   delay: const Duration(milliseconds: 60),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: NexusSearchBar(
-                          hint: 'Search by name or instructor',
-                          query: _searchText,
-                          onTap: _openSearch,
-                          onClear: () => setState(() => _searchText = ''),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      GlassIconButton(
-                        icon: const Icon(Icons.login_rounded),
-                        tooltip: 'Join a workspace',
-                        onPressed: _openJoinSheet,
-                      ),
-                      const SizedBox(width: 10),
-                      _CreateButton(onPressed: _openCreateSheet),
-                    ],
+                  child: NexusSearchBar(
+                    hint: 'Search by name or instructor',
+                    query: _searchText,
+                    onTap: _openSearch,
+                    onClear: () => setState(() => _searchText = ''),
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -527,7 +557,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         else
           SliverPadding(
             padding: EdgeInsets.fromLTRB(
-              20, 0, 20, 16 + MediaQuery.paddingOf(context).bottom,
+              20, 0, 20,
+              MediaQuery.paddingOf(context).bottom +
+                  _joinButtonGap +
+                  _AddButton.size +
+                  16,
             ),
             sliver: SliverList.builder(
               itemCount: workspaces.length,
@@ -546,45 +580,67 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   }
 }
 
-/// Maroon glass "+" button (create workspace).
-class _CreateButton extends StatelessWidget {
-  const _CreateButton({required this.onPressed});
+/// Space between the tab bar and the floating "+" button.
+const double _joinButtonGap = 12;
+
+/// The maroon gradient of the floating "+" button.
+BoxDecoration _primaryDecoration(NexusPalette p, BorderRadius radius) =>
+    BoxDecoration(
+      borderRadius: radius,
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [p.primaryTop, p.primary, p.primaryBottom],
+        stops: const [0, .6, 1],
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: p.primary.withValues(alpha: .32),
+          blurRadius: 20,
+          offset: const Offset(0, 8),
+        ),
+      ],
+    );
+
+enum _AddChoice { join, create }
+
+/// Floating "+" at the bottom right: the one entry point for joining or
+/// creating a workspace (opens a small menu with both).
+class _AddButton extends StatelessWidget {
+  const _AddButton({required this.onPressed});
+
+  static const double size = 56;
 
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    return Tooltip(
-      message: 'Create a workspace',
-      child: PressScale(
-        pressedScale: .9,
-        child: Container(
-          width: 50,
-          height: 50,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [p.primaryTop, p.primary, p.primaryBottom],
-              stops: const [0, .6, 1],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: p.primary.withValues(alpha: .32),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
+    return Semantics(
+      button: true,
+      label: 'Join or create a workspace',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: 'Join or create a workspace',
+        child: PressScale(
+          pressedScale: .9,
+          child: Container(
+            key: const ValueKey('workspace-add-button'),
+            width: size,
+            height: size,
+            decoration:
+                _primaryDecoration(p, BorderRadius.circular(size / 2)),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onPressed,
+                child: const Icon(
+                  Icons.add_rounded,
+                  color: Colors.white,
+                  size: 28,
+                ),
               ),
-            ],
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: onPressed,
-              child: const Icon(Icons.add_rounded,
-                  color: Colors.white, size: 26),
             ),
           ),
         ),

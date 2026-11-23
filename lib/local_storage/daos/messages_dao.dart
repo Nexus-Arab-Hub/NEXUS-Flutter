@@ -451,6 +451,8 @@ class MessagesDao {
   /// aggregate):
   ///   READ      — every one of the [audienceSize] other members has read it
   ///   DELIVERED — every other member has delivered it
+  /// Only OTHER members' receipts count: a row keyed by the sender
+  /// ([ownSenderId]) never satisfies the threshold.
   /// Monotonic: never downgrades (FAILED rows with a seq_id may recover,
   /// mirroring the previous bulk-cursor behaviour).
   Future<void> applyAggregatedReceiptStatuses(
@@ -471,9 +473,17 @@ class MessagesDao {
         "AND status IN ('SENT', 'DELIVERED', 'FAILED') "
         'AND seq_id IN ('
         'SELECT seq_id FROM message_receipts '
-        'WHERE conversation_id = ? AND read_at IS NOT NULL '
+        'WHERE conversation_id = ? AND user_id != ? AND read_at IS NOT NULL '
         'GROUP BY seq_id HAVING COUNT(*) >= ?)',
-        ['READ', now, conversationId, ownSenderId, conversationId, audienceSize],
+        [
+          'READ',
+          now,
+          conversationId,
+          ownSenderId,
+          conversationId,
+          ownSenderId,
+          audienceSize,
+        ],
       );
       // Then DELIVERED for the remainder (never touching READ rows).
       await txn.rawUpdate(
@@ -482,7 +492,8 @@ class MessagesDao {
         "AND status IN ('SENT', 'FAILED') "
         'AND seq_id IN ('
         'SELECT seq_id FROM message_receipts '
-        'WHERE conversation_id = ? AND delivered_at IS NOT NULL '
+        'WHERE conversation_id = ? AND user_id != ? '
+        'AND delivered_at IS NOT NULL '
         'GROUP BY seq_id HAVING COUNT(*) >= ?)',
         [
           'DELIVERED',
@@ -490,7 +501,8 @@ class MessagesDao {
           conversationId,
           ownSenderId,
           conversationId,
-          audienceSize
+          ownSenderId,
+          audienceSize,
         ],
       );
     });
@@ -690,6 +702,17 @@ class MessagesDao {
                 'conversation_id = ? AND user_id = ? AND last_read_seq_id < ?',
             whereArgs: [conversationId, read.userId, read.lastReadSeqId],
           );
+          // The current user's own entry only moves their cursor (above).
+          // It is never a receipt on their own messages; drop any such row
+          // an earlier version stored so it can't count toward READ.
+          if (read.userId == currentUserId) {
+            await txn.delete(
+              'message_receipts',
+              where: 'conversation_id = ? AND user_id = ?',
+              whereArgs: [conversationId, currentUserId],
+            );
+            continue;
+          }
           // 2. Materialize receipts ONLY for local user's messages (sender_id == currentUserId)
           await receiptsDao.translateReadCursorToReceiptsTx(
             executor: txn,

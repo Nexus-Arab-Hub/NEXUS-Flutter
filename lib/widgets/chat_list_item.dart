@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import 'chat_theme.dart';
 import 'conversation_avatar.dart';
+import 'message_status_tick.dart';
 import 'nexus_ui/nexus_ui.dart';
 
 /// One conversation row on the Chats page (glass card from the design).
@@ -14,11 +15,16 @@ class ChatListItem extends StatelessWidget {
   final VoidCallback onTap;
   final Uint8List? photo;
 
+  /// The user's read-receipt privacy setting: as in the chat screen, a Read
+  /// message in a direct chat shows as Delivered when it is off.
+  final bool readReceiptsEnabled;
+
   const ChatListItem({
     super.key,
     required this.chat,
     required this.onTap,
     this.photo,
+    this.readReceiptsEnabled = true,
   });
 
   @override
@@ -77,19 +83,36 @@ class ChatListItem extends StatelessWidget {
                             ],
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            chat.lastMessage.trim().isEmpty
-                                ? 'No messages yet'
-                                : chatMediaPreviewLabel(chat.lastMessage) ??
-                                      chat.lastMessage,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: unread
-                                ? NexusText.small(p).copyWith(
-                                    color: p.ink2,
-                                    fontWeight: FontWeight.w600,
-                                  )
-                                : NexusText.cap(p),
+                          Row(
+                            children: [
+                              // My last message: its tick, as in the chat.
+                              if (chat.lastMessageStatus != null &&
+                                  chat.lastMessage.trim().isNotEmpty) ...[
+                                ChatListMessageTick(
+                                  status: chat.lastMessageStatus!,
+                                  isGroup: chat.isGroup,
+                                  readReceiptsEnabled: readReceiptsEnabled,
+                                ),
+                                const SizedBox(width: 3),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  chat.lastMessage.trim().isEmpty
+                                      ? 'No messages yet'
+                                      : chatMediaPreviewLabel(
+                                              chat.lastMessage) ??
+                                          chat.lastMessage,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: unread
+                                      ? NexusText.small(p).copyWith(
+                                          color: p.ink2,
+                                          fontWeight: FontWeight.w600,
+                                        )
+                                      : NexusText.cap(p),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
