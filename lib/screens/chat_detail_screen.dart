@@ -4486,9 +4486,7 @@ final assetId = attachment.assetId.trim();
         ValueListenableBuilder<int>(
           valueListenable: ChatThemeStore.selected,
           builder: (context, themeIndex, _) {
-            final themeColors = themeIndex == 0
-                ? null
-                : kChatThemes[themeIndex].colors;
+            final themeColors = chatBubbleThemeColors(themeIndex);
             // [index] is the position in [_messages] (oldest first).
             Widget messageAt(BuildContext context, int index) {
                 final message = _messages[index];

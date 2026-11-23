@@ -40,6 +40,14 @@ class ChatThemeStore {
 
   static Future<void> ensureLoaded() => _loading ??= _load();
 
+  /// Tests only: forget the loaded preference (and a load started in an
+  /// earlier test's fake clock, which would otherwise never finish).
+  @visibleForTesting
+  static void resetForTesting() {
+    _loading = null;
+    selected.value = 0;
+  }
+
   static Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -61,101 +69,207 @@ class ChatThemeStore {
   }
 }
 
-class ChatThemePicker extends StatelessWidget {
-  const ChatThemePicker({super.key});
+/// The two colours of my chat bubbles for theme [index]: what the bubble
+/// draws (it adds its own opacity) and what Profile's swatch shows. Maroon
+/// (0) keeps the app's original light and dark tones.
+List<Color> chatBubbleColors(int index, {required bool dark}) {
+  if (index <= 0 || index >= kChatThemes.length) {
+    return dark
+        ? const [Color(0xFFCF4561), Color(0xFFB8304A)]
+        : const [Color(0xFFA3283D), Color(0xFF7A1426)];
+  }
+  final theme = kChatThemes[index];
+  return [theme.colors[1], theme.colors.last];
+}
+
+/// What the chat screen passes to my bubbles for theme [index]: null keeps
+/// the bubble's own Maroon light/dark tones.
+List<Color>? chatBubbleThemeColors(int index) =>
+    index <= 0 || index >= kChatThemes.length ? null : kChatThemes[index].colors;
+
+/// Profile's chat bubble colour setting: one compact row showing the colour
+/// in use. Tapping it opens the full chooser; choosing a colour closes it.
+class ChatThemePicker extends StatefulWidget {
+  const ChatThemePicker({super.key, this.initiallyExpanded = false});
+
+  final bool initiallyExpanded;
+
+  static const rowKey = ValueKey('chat-bubble-color-row');
+  static const swatchKey = ValueKey('chat-bubble-color-swatch');
+
+  @override
+  State<ChatThemePicker> createState() => _ChatThemePickerState();
+}
+
+class _ChatThemePickerState extends State<ChatThemePicker> {
+  late bool _expanded = widget.initiallyExpanded;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(ChatThemeStore.ensureLoaded());
+  }
+
+  void _choose(int index) {
+    unawaited(ChatThemeStore.pick(index));
+    setState(() => _expanded = false);
+  }
 
   @override
   Widget build(BuildContext context) {
-    unawaited(ChatThemeStore.ensureLoaded());
     final p = NexusScope.of(context);
     return ValueListenableBuilder<int>(
       valueListenable: ChatThemeStore.selected,
       builder: (context, selected, _) {
+        final current = selected.clamp(0, kChatThemes.length - 1);
         return GlassSurface(
           radius: 24,
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.zero,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Chat theme',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: p.ink,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    kChatThemes[selected.clamp(0, kChatThemes.length - 1)]
-                        .name,
-                    style: NexusText.cap(p),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Applies to all chats on this device.',
-                style: NexusText.cap(p),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  for (var i = 0; i < kChatThemes.length; i++)
-                    Semantics(
-                      button: true,
-                      selected: i == selected,
-                      label: '${kChatThemes[i].name} theme',
-                      child: PressScale(
-                        pressedScale: .88,
-                        child: GestureDetector(
-                          onTap: () => ChatThemeStore.pick(i),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            width: 48,
-                            height: 48,
-                            padding: const EdgeInsets.all(3),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: i == selected
-                                    ? p.ink
-                                    : Colors.transparent,
-                                width: 2,
-                              ),
-                            ),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: kChatThemes[i].colors,
-                                ),
-                              ),
-                              child: i == selected
-                                  ? const Icon(
-                                      Icons.check_rounded,
-                                      size: 18,
-                                      color: Colors.white,
-                                    )
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+              _buildRow(p, current),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: _expanded
+                    ? _buildChooser(p, current)
+                    : const SizedBox(width: double.infinity),
               ),
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildRow(NexusPalette p, int current) {
+    final colors = chatBubbleColors(current, dark: p.isDark);
+    return Semantics(
+      button: true,
+      expanded: _expanded,
+      label: 'Chat bubble color, ${kChatThemes[current].name}',
+      excludeSemantics: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: ChatThemePicker.rowKey,
+          borderRadius: BorderRadius.circular(24),
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+            child: Row(
+              children: [
+                // A small "my message" bubble in the colours chats use.
+                AnimatedContainer(
+                  key: ChatThemePicker.swatchKey,
+                  duration: const Duration(milliseconds: 220),
+                  width: 34,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(13),
+                      topRight: Radius.circular(13),
+                      bottomLeft: Radius.circular(13),
+                      bottomRight: Radius.circular(4),
+                    ),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: colors,
+                    ),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: .25),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Chat bubble color', style: NexusText.strong(p)),
+                      const SizedBox(height: 2),
+                      Text(kChatThemes[current].name, style: NexusText.cap(p)),
+                    ],
+                  ),
+                ),
+                AnimatedRotation(
+                  turns: _expanded ? .5 : 0,
+                  duration: const Duration(milliseconds: 220),
+                  child: Icon(Icons.expand_more_rounded, color: p.softInk),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChooser(NexusPalette p, int selected) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Your message bubbles in all chats on this device.',
+            style: NexusText.cap(p),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (var i = 0; i < kChatThemes.length; i++)
+                Semantics(
+                  button: true,
+                  selected: i == selected,
+                  label: '${kChatThemes[i].name} theme',
+                  child: PressScale(
+                    pressedScale: .88,
+                    child: GestureDetector(
+                      key: ValueKey('chat-theme-$i'),
+                      onTap: () => _choose(i),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        width: 48,
+                        height: 48,
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: i == selected ? p.ink : Colors.transparent,
+                            width: 2,
+                          ),
+                        ),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: kChatThemes[i].colors,
+                            ),
+                          ),
+                          child: i == selected
+                              ? const Icon(
+                                  Icons.check_rounded,
+                                  size: 18,
+                                  color: Colors.white,
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

@@ -7,6 +7,7 @@ import '../models/text_match.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/sticker_store.dart';
+import 'chat_theme.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'swipe_to_reply.dart';
 
@@ -325,25 +326,21 @@ class ConversationMessageBubble extends StatelessWidget {
 
     if (message.isMe) {
       final failed = message.isFailed;
+      // Same colours Profile's "Chat bubble color" swatch shows.
+      final base = themeColors != null
+          ? [themeColors![1], themeColors!.last]
+          : chatBubbleColors(0, dark: p.isDark);
+      final alpha = themeColors != null
+          ? (failed ? .6 : .94)
+          : p.isDark
+              ? (failed ? .55 : .88)
+              : (failed ? .6 : .92);
       return BoxDecoration(
         borderRadius: radius,
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: themeColors != null
-              ? [
-                  themeColors![1].withValues(alpha: failed ? .6 : .94),
-                  themeColors!.last.withValues(alpha: failed ? .6 : .94),
-                ]
-              : p.isDark
-              ? [
-                  const Color(0xFFCF4561).withValues(alpha: failed ? .55 : .88),
-                  const Color(0xFFB8304A).withValues(alpha: failed ? .55 : .88),
-                ]
-              : [
-                  const Color(0xFFA3283D).withValues(alpha: failed ? .6 : .92),
-                  const Color(0xFF7A1426).withValues(alpha: failed ? .6 : .92),
-                ],
+          colors: [for (final c in base) c.withValues(alpha: alpha)],
         ),
         border: highlightBorder ??
             Border.all(color: Colors.white.withValues(alpha: .25)),
