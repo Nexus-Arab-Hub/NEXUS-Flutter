@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 
 import 'nexus_motion.dart';
@@ -82,16 +83,36 @@ class _GlassSurfaceState extends State<GlassSurface> {
   Offset? _light;
   bool _lit = false;
 
-  void _move(Offset local) {
-    if (!widget.interactive) return;
+  /// Where the current touch went down; null once it turned into a drag.
+  Offset? _downAt;
+
+  void _down(Offset local) {
+    if (!widget.interactive || !mounted) return;
+    _downAt = local;
     setState(() {
       _light = local;
       _lit = true;
     });
   }
 
+  void _move(Offset local) {
+    // A scrolled-away row can still get the finger's events.
+    if (!widget.interactive || !mounted) return;
+    final downAt = _downAt;
+    if (downAt == null) return;
+    // Past the touch slop it's a scroll, not a press: the light goes out
+    // and stops following (it rebuilt this card on every move event).
+    if ((local - downAt).distance > kTouchSlop) {
+      _downAt = null;
+      _leave();
+      return;
+    }
+    setState(() => _light = local);
+  }
+
   void _leave() {
-    if (!widget.interactive || !_lit) return;
+    _downAt = null;
+    if (!widget.interactive || !_lit || !mounted) return;
     setState(() => _lit = false);
   }
 
@@ -213,7 +234,7 @@ class _GlassSurfaceState extends State<GlassSurface> {
         onExit: (_) => _leave(),
         child: Listener(
           behavior: HitTestBehavior.translucent,
-          onPointerDown: (e) => _move(e.localPosition),
+          onPointerDown: (e) => _down(e.localPosition),
           onPointerMove: (e) => _move(e.localPosition),
           onPointerUp: (_) => _leave(),
           onPointerCancel: (_) => _leave(),
@@ -353,7 +374,7 @@ class _PressScaleState extends State<PressScale> {
   bool _down = false;
 
   void _set(bool v) {
-    if ((v && !widget.enabled) || _down == v) return;
+    if ((v && !widget.enabled) || _down == v || !mounted) return;
     setState(() => _down = v);
   }
 

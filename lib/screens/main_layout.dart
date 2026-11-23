@@ -264,15 +264,12 @@ class _MainLayoutState extends State<MainLayout> {
               top: false,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
-                child: AnimatedBuilder(
-                  animation: _pageController,
-                  builder: (context, _) => ChatTabBar(
-                    page: _pageController.hasClients
-                        ? (_pageController.page ?? 0)
-                        : 0,
-                    selectedIndex: _tapTarget ?? _currentIndex,
-                    onTap: _onTabTapped,
-                  ),
+                // The bar rebuilds only when the selected tab changes; its
+                // indicator alone follows the page position.
+                child: ChatTabBar(
+                  controller: _pageController,
+                  selectedIndex: _tapTarget ?? _currentIndex,
+                  onTap: _onTabTapped,
                 ),
               ),
             ),
@@ -284,14 +281,22 @@ class _MainLayoutState extends State<MainLayout> {
 }
 
 /// Fixed tab destinations with an indicator that follows the page viewport.
+///
+/// With [controller], only the indicator listens to the page position: it
+/// moves by a paint-only translation in its own repaint boundary, so a
+/// swipe frame rebuilds and re-lays out nothing else in the bar (the tabs
+/// rebuild only when [selectedIndex] changes). Without it, [page] places
+/// the indicator.
 class ChatTabBar extends StatelessWidget {
   final double page;
+  final PageController? controller;
   final int selectedIndex;
   final ValueChanged<int> onTap;
 
   const ChatTabBar({
     super.key,
-    required this.page,
+    this.page = 0,
+    this.controller,
     required this.selectedIndex,
     required this.onTap,
   });
@@ -313,7 +318,32 @@ class ChatTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final pagePosition = page.clamp(0.0, (_items.length - 1).toDouble());
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final maxPage = (_items.length - 1).toDouble();
+    // Built once per bar build; only the translation below follows swipes.
+    final indicatorBox = FractionallySizedBox(
+      widthFactor: 1 / _items.length,
+      heightFactor: 1,
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: DecoratedBox(
+          key: const ValueKey('shell-tab-indicator'),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(21),
+            color: p.accent.withValues(alpha: .15),
+          ),
+        ),
+      ),
+    );
+    Widget placed(double value) => FractionalTranslation(
+          // One unit = one tab width; mirrored for right-to-left.
+          translation: Offset(
+            (rtl ? -1 : 1) * value.clamp(0.0, maxPage),
+            0,
+          ),
+          child: indicatorBox,
+        );
+    final pageController = controller;
     return Center(
       heightFactor: 1,
       child: ConstrainedBox(
@@ -322,21 +352,20 @@ class ChatTabBar extends StatelessWidget {
           child: Stack(
             children: [
               Positioned.fill(
-                child: Align(
-                  alignment: AlignmentDirectional(pagePosition - 1, 0),
-                  child: FractionallySizedBox(
-                    widthFactor: 1 / _items.length,
-                    heightFactor: 1,
-                    child: Padding(
-                      padding: const EdgeInsets.all(3),
-                      child: DecoratedBox(
-                        key: const ValueKey('shell-tab-indicator'),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(21),
-                          color: p.accent.withValues(alpha: .15),
-                        ),
-                      ),
-                    ),
+                child: RepaintBoundary(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: pageController == null
+                        ? placed(page)
+                        : AnimatedBuilder(
+                            animation: pageController,
+                            builder: (context, _) => placed(
+                              pageController.hasClients
+                                  ? (pageController.page ??
+                                      selectedIndex.toDouble())
+                                  : selectedIndex.toDouble(),
+                            ),
+                          ),
                   ),
                 ),
               ),

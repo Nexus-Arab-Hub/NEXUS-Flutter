@@ -43,8 +43,11 @@ class NexusAvatarRing extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
+          // Own layer: each frame of the spin repaints this ring only, not
+          // the card it sits in (a list row repainted every frame).
           Positioned.fill(
-            child: LoopAnimation(
+            child: RepaintBoundary(
+              child: LoopAnimation(
               duration: duration,
               builder: (context, t, _) => Transform.rotate(
                 angle: t * 2 * math.pi,
@@ -55,6 +58,7 @@ class NexusAvatarRing extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
             ),
           ),
           // gap between ring and photo, in the ground colour

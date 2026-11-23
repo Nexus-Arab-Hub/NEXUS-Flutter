@@ -38,6 +38,32 @@ class _ChatScreenState extends State<ChatScreen> {
   late final ChatService _service = widget.service ?? ChatService.shared;
   late Future<ChatData> _chatDataFuture;
   final Map<String, Uint8List> _photos = {};
+
+  /// One notifier per conversation row holding its avatar photo. A photo
+  /// arriving updates only the rows that show it: a setState here rebuilt
+  /// (and re-sorted) the whole list once per photo, mid-scroll.
+  final Map<String, ValueNotifier<Uint8List?>> _rowPhotos = {};
+
+  /// Created with the photo known now; later changes arrive through
+  /// [_publishPhotos] (never set while a row is building).
+  ValueNotifier<Uint8List?> _rowPhotoFor(ChatConversation chat) =>
+      _rowPhotos.putIfAbsent(
+        chat.id,
+        () => ValueNotifier<Uint8List?>(_photoFor(chat)),
+      );
+
+  /// Tells the rows showing [userIds] that their photo changed.
+  void _publishPhotos(Iterable<String> userIds) {
+    if (!mounted) return;
+    final changed = userIds.toSet();
+    for (final chat in _liveConversations ?? const <ChatConversation>[]) {
+      if (!chat.members.any((m) => changed.contains(m.userId))) continue;
+      final notifier = _rowPhotos[chat.id];
+      if (notifier == null) continue;
+      final photo = _photoFor(chat);
+      if (!identical(notifier.value, photo)) notifier.value = photo;
+    }
+  }
   final Set<String> _requestedPhotoChats = {};
 
   List<ChatConversation>? _liveConversations;
@@ -68,6 +94,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _frameSubscription?.cancel();
     _avatarChangeSubscription?.cancel();
     _searchController.dispose();
+    for (final notifier in _rowPhotos.values) {
+      notifier.dispose();
+    }
     super.dispose();
   }
 
@@ -82,13 +111,12 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!shown) return;
     final photo = await _service.fetchUserAvatarBytes(userId);
     if (!mounted) return;
-    setState(() {
-      if (photo == null || photo.isEmpty) {
-        _photos.remove(userId);
-      } else {
-        _photos[userId] = photo;
-      }
-    });
+    if (photo == null || photo.isEmpty) {
+      _photos.remove(userId);
+    } else {
+      _photos[userId] = photo;
+    }
+    _publishPhotos([userId]);
   }
 
   Future<void> _connectForLiveUpdates() async {
@@ -432,7 +460,8 @@ class _ChatScreenState extends State<ChatScreen> {
         id: ?UserAvatarCache.instance.cachedPhotoFor(id),
     };
     if (inMemory.isNotEmpty && mounted) {
-      setState(() => _photos.addAll(inMemory));
+      _photos.addAll(inMemory);
+      _publishPhotos(inMemory.keys);
     }
 
     // All at once: the shared cache answers from memory/disk without the
@@ -441,7 +470,8 @@ class _ChatScreenState extends State<ChatScreen> {
       final bytes = await _service.fetchUserAvatarBytes(userId);
       if (!mounted || bytes == null || bytes.isEmpty) return;
       if (identical(_photos[userId], bytes)) return;
-      setState(() => _photos[userId] = bytes);
+      _photos[userId] = bytes;
+      _publishPhotos([userId]);
     }));
   }
 
@@ -667,15 +697,21 @@ class _ChatScreenState extends State<ChatScreen> {
                                 if (mounted) unawaited(_prefetchPhotos([chat]));
                               });
                             }
+                            // Keyed on the outermost widget, as
+                            // findChildIndexCallback expects.
                             return ValueListenableBuilder(
+                              key: ValueKey(chat.id),
                               valueListenable: PrivacySettingsStore.notifier,
-                              builder: (context, _, _) => ChatListItem(
-                                key: ValueKey(chat.id),
-                                chat: chat,
-                                photo: _photoFor(chat),
-                                readReceiptsEnabled:
-                                    PrivacySettingsStore.readReceiptsEnabled,
-                                onTap: () => _openChatDetails(chat),
+                              builder: (context, _, _) =>
+                                  ValueListenableBuilder<Uint8List?>(
+                                valueListenable: _rowPhotoFor(chat),
+                                builder: (context, photo, _) => ChatListItem(
+                                  chat: chat,
+                                  photo: photo,
+                                  readReceiptsEnabled: PrivacySettingsStore
+                                      .readReceiptsEnabled,
+                                  onTap: () => _openChatDetails(chat),
+                                ),
                               ),
                             );
                           },
