@@ -382,6 +382,28 @@ void main() {
       expect(email, isTrue);
     });
 
+    testWidgets('Contact Info hides the phone for now, even when it is '
+        'shared; bio and email stay', (tester) async {
+      await seed(tester,
+          server: Server.hangs, profileAge: const Duration(minutes: 5));
+      await open(tester);
+      for (var i = 0; i < 6; i++) {
+        await step(tester);
+      }
+      final phoneLabel = shows('Phone');
+      final phoneNumber = shows('+20 100 000');
+      final bioLabel = shows('Bio');
+      final emailLabel = shows('Email');
+      final email = shows('sara@uni.edu');
+      await teardown(tester);
+
+      expect(phoneLabel, isFalse);
+      expect(phoneNumber, isFalse);
+      expect(bioLabel, isTrue);
+      expect(emailLabel, isTrue);
+      expect(email, isTrue);
+    });
+
     testWidgets('an old cached profile never shows its private fields; they '
         'are pending, then "not available" offline', (tester) async {
       await seed(tester,
@@ -398,7 +420,8 @@ void main() {
 
       expect(name, isTrue, reason: 'name from the cache at once');
       expect(emailEverShown, isFalse);
-      expect(pending, 3, reason: 'bio, email and phone are pending');
+      // The Phone row is hidden for now, so only bio and email.
+      expect(pending, 2, reason: 'bio and email are pending');
 
       await seed(tester,
           server: Server.offline, profileAge: const Duration(hours: 3));
@@ -412,7 +435,7 @@ void main() {
       await teardown(tester);
 
       expect(emailEverShown, isFalse);
-      expect(unavailable, 3);
+      expect(unavailable, 2, reason: 'bio and email (phone is hidden)');
       expect(stillNamed, isTrue, reason: 'cached content stays offline');
     });
 
@@ -473,7 +496,8 @@ void main() {
       await teardown(tester);
 
       expect(oldEmailShown, isFalse);
-      expect(notShared, 2, reason: 'email and phone, as the server says');
+      expect(notShared, 1, reason: 'email, as the server says (phone is '
+          'hidden)');
       expect(bio, isTrue);
     });
   });

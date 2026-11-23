@@ -16,22 +16,42 @@ import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 
 class WorkspaceScreen extends StatefulWidget {
-  const WorkspaceScreen({super.key, this.useParentBackdrop = false});
+  const WorkspaceScreen({
+    super.key,
+    this.useParentBackdrop = false,
+    this.service,
+  });
 
   final bool useParentBackdrop;
+
+  /// Injected in tests; defaults to the real service (owned and disposed
+  /// by this screen only when it created it).
+  final WorkspaceService? service;
 
   @override
   State<WorkspaceScreen> createState() => _WorkspaceScreenState();
 }
 
-class _WorkspaceScreenState extends State<WorkspaceScreen> {
-  int _selectedFilter = 0;
+/// The list filters, in the order the tabs show them. Active is the
+/// default: archived workspaces stay out of the way until asked for.
+enum WorkspaceFilter { active, archived, all }
 
-  final List<String> _filters = [
-    'Workspaces',
-    'Active',
-    'Archived',
-  ];
+extension on WorkspaceFilter {
+  String get label => switch (this) {
+        WorkspaceFilter.active => 'Active',
+        WorkspaceFilter.archived => 'Archived',
+        WorkspaceFilter.all => 'All',
+      };
+}
+
+class _WorkspaceScreenState extends State<WorkspaceScreen> {
+  WorkspaceFilter _filter = WorkspaceFilter.active;
+
+  /// The filter that shows [workspace] (after joining or creating it).
+  static WorkspaceFilter _filterShowing(WorkspaceModel workspace) =>
+      workspace.status == TaskStatus.archived
+          ? WorkspaceFilter.all
+          : WorkspaceFilter.active;
 
   late final WorkspaceService _service;
 
@@ -44,13 +64,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   @override
   void initState() {
     super.initState();
-    _service = WorkspaceService();
+    _service = widget.service ?? WorkspaceService();
     _loadWorkspaces();
   }
 
   @override
   void dispose() {
-    _service.dispose();
+    if (widget.service == null) _service.dispose();
     super.dispose();
   }
 
@@ -122,16 +142,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       }).toList();
     }
 
-    if (_selectedFilter == 1) {
-      workspaces = workspaces
-          .where((workspace) => workspace.status == TaskStatus.active)
-          .toList();
-    }
-
-    if (_selectedFilter == 2) {
-      workspaces = workspaces
-          .where((workspace) => workspace.status == TaskStatus.archived)
-          .toList();
+    switch (_filter) {
+      case WorkspaceFilter.active:
+        workspaces = workspaces
+            .where((workspace) => workspace.status == TaskStatus.active)
+            .toList();
+      case WorkspaceFilter.archived:
+        workspaces = workspaces
+            .where((workspace) => workspace.status == TaskStatus.archived)
+            .toList();
+      case WorkspaceFilter.all:
+        break;
     }
 
     return workspaces;
@@ -176,7 +197,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         _workspaces = exists
             ? _workspaces.map((w) => w.id == joined.id ? joined : w).toList()
             : [joined, ..._workspaces];
-        _selectedFilter = 0;
+        _filter = _filterShowing(joined);
       });
 
       _showMessage('Joined ${joined.title}.');
@@ -237,7 +258,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
       setState(() {
         _workspaces = [created, ..._workspaces];
-        _selectedFilter = 0;
+        _filter = _filterShowing(created);
       });
 
       _showMessage('Workspace created.');
@@ -438,17 +459,21 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 RiseIn(
                   delay: const Duration(milliseconds: 110),
                   child: NexusSegmentedTabs(
-                    labels: _filters
-                        .map((f) => f == 'Workspaces' ? 'All' : f)
-                        .toList(),
-                    counts: [
-                      _workspaces.length,
-                      _activeCount,
-                      _archivedCount,
+                    labels: [
+                      for (final f in WorkspaceFilter.values) f.label,
                     ],
-                    selected: _selectedFilter,
-                    onChanged: (index) =>
-                        setState(() => _selectedFilter = index),
+                    counts: [
+                      for (final f in WorkspaceFilter.values)
+                        switch (f) {
+                          WorkspaceFilter.active => _activeCount,
+                          WorkspaceFilter.archived => _archivedCount,
+                          WorkspaceFilter.all => _workspaces.length,
+                        },
+                    ],
+                    selected: _filter.index,
+                    onChanged: (index) => setState(
+                      () => _filter = WorkspaceFilter.values[index],
+                    ),
                   ),
                 ),
               ],

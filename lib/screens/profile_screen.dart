@@ -12,7 +12,14 @@ import 'login_screen.dart';
 import 'privacy_settings_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, this.userService});
+
+  /// Injected in tests; defaults to the real service.
+  final UserService? userService;
+
+  /// Friends / Followers / Following / Posts aren't implemented yet, so the
+  /// stats row is hidden (with its spacing). Set to true once they are.
+  static const bool showSocialStats = false;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -23,7 +30,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // SERVICE
   // ============================================================
 
-  final UserService _userService = UserService();
+  late final UserService _userService = widget.userService ?? UserService();
   final AuthService _authService = AuthService();
 
   // ============================================================
@@ -408,11 +415,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
               children: [
                 RiseIn(child: _buildProfileHeader(p)),
                 const SizedBox(height: 22),
-                RiseIn(
-                  delay: const Duration(milliseconds: 100),
-                  child: _buildStats(p),
-                ),
-                const SizedBox(height: 18),
+                if (ProfileScreen.showSocialStats) ...[
+                  RiseIn(
+                    delay: const Duration(milliseconds: 100),
+                    child: _buildStats(p),
+                  ),
+                  const SizedBox(height: 18),
+                ],
                 RiseIn(
                   delay: const Duration(milliseconds: 160),
                   child: _buildSettings(),

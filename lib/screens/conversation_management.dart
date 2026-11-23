@@ -823,6 +823,10 @@ class _ConversationManagementScreenState
 }
 
 class _DirectContactInfoSection extends StatelessWidget {
+  /// The phone number is hidden from Contact Info for now. Set to true to
+  /// show the Phone row again (it is still loaded with the profile).
+  static const bool showPhone = false;
+
   final String username;
   final String email;
   final String phoneNumber;
@@ -866,12 +870,13 @@ class _DirectContactInfoSection extends StatelessWidget {
         label: 'Email',
         value: shown(email, 'Not shared'),
       ),
-      _DirectInfoRow(
-        icon: Icons.phone_outlined,
-        tone: NexusTone.mint,
-        label: 'Phone',
-        value: shown(phoneNumber, 'Not shared'),
-      ),
+      if (showPhone)
+        _DirectInfoRow(
+          icon: Icons.phone_outlined,
+          tone: NexusTone.mint,
+          label: 'Phone',
+          value: shown(phoneNumber, 'Not shared'),
+        ),
     ];
     return GlassSurface(
       radius: 24,
