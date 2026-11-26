@@ -260,6 +260,7 @@ class SheenSweep extends StatefulWidget {
     this.opacity = .35,
     this.sweepPortion = .22,
     this.force = false,
+    this.repeat = false,
   });
 
   /// The moving shine is reserved for the bottom bar; everywhere else it is
@@ -275,6 +276,12 @@ class SheenSweep extends StatefulWidget {
 
   /// Part of the loop during which the light travels (rest = pause).
   final double sweepPortion;
+
+  /// Sweep again every [duration]. Off by default: with Impeller every
+  /// frame of a sweep re-renders the whole screen (blurs included), so a
+  /// looping shine kept the GPU busy for good. Now it sweeps once, after
+  /// [delay], each time the widget appears.
+  final bool repeat;
 
   @override
   State<SheenSweep> createState() => _SheenSweepState();
@@ -322,7 +329,9 @@ class _SheenSweepState extends State<SheenSweep>
   }
 
   void _onStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && _started) _schedule(_pause);
+    if (status == AnimationStatus.completed && _started && widget.repeat) {
+      _schedule(_pause);
+    }
   }
 
   @override

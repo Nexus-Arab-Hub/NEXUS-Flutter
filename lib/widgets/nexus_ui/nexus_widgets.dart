@@ -19,12 +19,18 @@ class NexusAvatarRing extends StatelessWidget {
     required this.size,
     this.ringWidth = 3,
     this.duration = const Duration(seconds: 6),
+    this.spin = true,
   });
 
   final Widget child;
   final double size;
   final double ringWidth;
   final Duration duration;
+
+  /// False draws the ring still, with no layer of its own: for many rings
+  /// on screen at once (list rows), where a spinning layer per row keeps
+  /// the GPU busy every frame.
+  final bool spin;
 
   static const List<Color> _colors = [
     Color(0xFFE0466A),
@@ -44,22 +50,19 @@ class NexusAvatarRing extends StatelessWidget {
         alignment: Alignment.center,
         children: [
           // Own layer: each frame of the spin repaints this ring only, not
-          // the card it sits in (a list row repainted every frame).
+          // the card it sits in (a list row repainted every frame), and
+          // nothing is rebuilt or laid out per frame.
           Positioned.fill(
-            child: RepaintBoundary(
-              child: LoopAnimation(
-              duration: duration,
-              builder: (context, t, _) => Transform.rotate(
-                angle: t * 2 * math.pi,
-                child: const DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: SweepGradient(colors: _colors),
+            child: spin
+                ? RepaintBoundary(
+                    child: _SpinningSweep(duration: duration, colors: _colors),
+                  )
+                : const DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: SweepGradient(colors: _colors),
+                    ),
                   ),
-                ),
-              ),
-            ),
-            ),
           ),
           // gap between ring and photo, in the ground colour
           Container(
@@ -79,6 +82,82 @@ class NexusAvatarRing extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The ring's conic gradient, turned by a painter that repaints from the
+/// animation directly (no widget rebuild per frame). Stops at rest with
+/// reduced motion; pauses with its tab (TickerMode) like other loops.
+class _SpinningSweep extends StatefulWidget {
+  const _SpinningSweep({required this.duration, required this.colors});
+
+  final Duration duration;
+  final List<Color> colors;
+
+  @override
+  State<_SpinningSweep> createState() => _SpinningSweepState();
+}
+
+class _SpinningSweepState extends State<_SpinningSweep>
+    with SingleTickerProviderStateMixin {
+  /// One turn (at most 3 s) when the ring appears, then it rests. A ring
+  /// that spun forever made every frame re-render the whole screen: the
+  /// Home header alone kept the GPU ~94% busy while nothing happened.
+  late final AnimationController _turns = AnimationController(
+    vsync: this,
+    duration: widget.duration > const Duration(seconds: 3)
+        ? const Duration(seconds: 3)
+        : widget.duration,
+  );
+  late final Animation<double> _eased =
+      CurvedAnimation(parent: _turns, curve: Curves.easeOutCubic);
+  bool _turned = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduceMotion) {
+      _turns
+        ..stop()
+        ..value = 0;
+    } else if (!_turned) {
+      _turned = true;
+      _turns.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _turns.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(painter: _SweepPainter(_eased, widget.colors));
+  }
+}
+
+class _SweepPainter extends CustomPainter {
+  _SweepPainter(this.turns, this.colors) : super(repaint: turns);
+
+  final Animation<double> turns;
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final paint = Paint()
+      ..shader = SweepGradient(
+        colors: colors,
+        transform: GradientRotation(turns.value * 2 * math.pi),
+      ).createShader(rect);
+    canvas.drawOval(rect, paint);
+  }
+
+  @override
+  bool shouldRepaint(_SweepPainter old) =>
+      old.turns != turns || old.colors != colors;
 }
 
 /// Glass icon button with an optional pinging badge dot (notifications).

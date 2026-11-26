@@ -182,8 +182,8 @@ void main() {
     await tester.pump(const Duration(minutes: 5));
   });
 
-  testWidgets('the spinning unread ring is its own layer, so it does not '
-      'repaint the row around it', (tester) async {
+  testWidgets('the spinning unread ring is its own layer and rebuilds '
+      'nothing per frame', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: Center(
@@ -193,20 +193,56 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 100));
 
+    final ring = find.byType(NexusAvatarRing);
     final spin = find.descendant(
-      of: find.byType(NexusAvatarRing),
-      matching: find.byType(Transform),
+      of: ring,
+      matching: find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter != null,
+      ),
     );
     expect(spin, findsOneWidget);
-    final boundary = find.ancestor(
-      of: spin,
-      matching: find.byType(RepaintBoundary),
-    ).first;
-    // The closest repaint boundary above the spin is inside the ring.
-    expect(
-      find.descendant(of: find.byType(NexusAvatarRing), matching: boundary),
-      findsOneWidget,
-    );
+    // The closest repaint boundary above the spin is inside the ring, so a
+    // frame of the spin repaints only the ring, not the row around it.
+    final boundary =
+        find.ancestor(of: spin, matching: find.byType(RepaintBoundary)).first;
+    expect(find.descendant(of: ring, matching: boundary), findsOneWidget);
+
+    // Spinning: frames keep coming, but nothing in the ring is rebuilt.
+    var rebuilds = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      var inRing = false;
+      element.visitAncestorElements((a) {
+        if (a.widget is NexusAvatarRing) inRing = true;
+        return !inRing;
+      });
+      if (inRing || element.widget is NexusAvatarRing) rebuilds++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    for (var i = 0; i < 30; i++) {
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    debugOnRebuildDirtyWidget = null;
+    expect(rebuilds, 0);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('with reduced motion the ring stands still and asks for no '
+      'frames', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: Scaffold(
+          body: Center(
+            child: NexusAvatarRing(size: 52, child: const SizedBox()),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.binding.hasScheduledFrame, isFalse);
     await tester.pumpWidget(const SizedBox());
   });
 }

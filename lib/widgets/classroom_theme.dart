@@ -219,15 +219,15 @@ class ClassroomArt extends StatelessWidget {
             ),
           ),
         ),
+        // Drawn once. It used to drift on a 16 s loop, which kept every
+        // screen showing a workspace (Home, Workspaces) redrawing 60 times a
+        // second with the GPU ~94% busy while the user did nothing.
         RepaintBoundary(
-          child: LoopAnimation(
-            duration: const Duration(seconds: 16),
-            builder: (context, t, _) => CustomPaint(
-              painter: _DoodlePainter(
-                pattern: theme.pattern,
-                t: t,
-                dense: dense,
-              ),
+          child: CustomPaint(
+            painter: _DoodlePainter(
+              pattern: theme.pattern,
+              t: 0,
+              dense: dense,
             ),
           ),
         ),

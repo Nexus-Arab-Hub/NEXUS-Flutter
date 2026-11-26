@@ -155,13 +155,8 @@ class ChatListItem extends StatelessWidget {
                                   ],
                                   stops: const [0, .6, 1],
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: p.primary.withValues(alpha: .3),
-                                    blurRadius: 12,
-                                    offset: const Offset(0, 5),
-                                  ),
-                                ],
+                                // No blurred shadow: it was recomputed for
+                                // every visible row on every scroll frame.
                               ),
                               child: Text(
                                 chat.unreadCount > 99
@@ -259,7 +254,9 @@ class _ChatAvatar extends StatelessWidget {
 
     // Unread chats get the animated colour ring from the design.
     return chat.hasUnread
-        ? NexusAvatarRing(size: 52, ringWidth: 3, child: face(42))
+        // Still in list rows: one spinning layer per unread row kept the GPU
+        // busy on every frame of a scroll.
+        ? NexusAvatarRing(size: 52, ringWidth: 3, spin: false, child: face(42))
         : Container(
             width: 52,
             height: 52,

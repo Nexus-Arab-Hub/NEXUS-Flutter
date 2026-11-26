@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -70,77 +69,19 @@ class NexusThemeScope extends StatelessWidget {
 }
 
 /// Four large blurred circles drifting on slow loops (12–18 s in the design).
-class _AmbientBlobs extends StatefulWidget {
+/// The soft colour blobs behind every screen, drawn once.
+///
+/// They used to drift (40 s cycle, updated 10 times a second). With
+/// Impeller every update re-rendered the full-screen 34 px blur and every
+/// layer above it, keeping the GPU ~12% busy on every screen, even idle;
+/// the drift itself (about 3 px a second under the blur) was barely
+/// visible. Now the backdrop only repaints when its colours change.
+class _AmbientBlobs extends StatelessWidget {
   const _AmbientBlobs({required this.colors});
 
   final List<Color> colors;
 
-  @override
-  State<_AmbientBlobs> createState() => _AmbientBlobsState();
-}
-
-class _AmbientBlobsState extends State<_AmbientBlobs>
-    with WidgetsBindingObserver {
-  /// One drift cycle, as before.
-  static const Duration _cycle = Duration(seconds: 40);
-
-  /// The blobs move about 3 px a second under a 34 px blur, so ten
-  /// updates a second look the same as one per frame, while the app no
-  /// longer has to draw 60-120 frames a second just for the background.
-  static const Duration _step = Duration(milliseconds: 100);
-
-  final ValueNotifier<double> _phase = ValueNotifier<double>(0);
-  final Stopwatch _clock = Stopwatch();
-  Timer? _timer;
-  bool _reduceMotion = false;
-  bool _tickerEnabled = true;
-  bool _appVisible = true;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    final state = WidgetsBinding.instance.lifecycleState;
-    _appVisible = state == null || state == AppLifecycleState.resumed;
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    // Off for routes covered by another one, like a ticker would be.
-    _tickerEnabled = TickerMode.valuesOf(context).enabled;
-    _sync();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appVisible = state == AppLifecycleState.resumed;
-    _sync();
-  }
-
-  void _sync() {
-    final run = !_reduceMotion && _tickerEnabled && _appVisible;
-    if (run && _timer == null) {
-      _clock.start();
-      _timer = Timer.periodic(_step, (_) {
-        final cycleUs = _cycle.inMicroseconds;
-        _phase.value = (_clock.elapsedMicroseconds % cycleUs) / cycleUs;
-      });
-    } else if (!run && _timer != null) {
-      _timer!.cancel();
-      _timer = null;
-      _clock.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _timer?.cancel();
-    _phase.dispose();
-    super.dispose();
-  }
+  static const Animation<double> _still = AlwaysStoppedAnimation<double>(0);
 
   @override
   Widget build(BuildContext context) {
@@ -149,7 +90,7 @@ class _AmbientBlobsState extends State<_AmbientBlobs>
         child: ImageFiltered(
           imageFilter: ui.ImageFilter.blur(sigmaX: 34, sigmaY: 34),
           child: CustomPaint(
-            painter: _BlobPainter(_phase, widget.colors),
+            painter: _BlobPainter(_still, colors),
             size: Size.infinite,
           ),
         ),

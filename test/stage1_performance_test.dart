@@ -49,11 +49,13 @@ void main() {
       return frames;
     }
 
-    testWidgets('the backdrop updates about 10 times a second, not every '
-        'frame', (tester) async {
+    testWidgets('the backdrop is drawn once and asks for no frames while '
+        'idle', (tester) async {
+      // It used to drift (10 updates a second); with Impeller each update
+      // re-rendered the whole screen. Now it is still.
       final frames =
           await framesRequested(tester, const NexusBackdrop(child: SizedBox()));
-      expect(frames, inInclusiveRange(15, 25), reason: '$frames in 2 s');
+      expect(frames, 0, reason: '$frames in 2 s');
     });
 
     testWidgets('the backdrop requests no frames while the app is in the '
