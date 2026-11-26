@@ -134,6 +134,11 @@ class AppDatabase {
 
   static Future<void> configureConnection(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
+    // The push handler's background isolate may write while the app's own
+    // connection holds a lock: wait for it (up to 5 s) instead of failing
+    // with SQLITE_BUSY. rawQuery: on Android a PRAGMA that returns a row
+    // cannot go through execute().
+    await db.rawQuery('PRAGMA busy_timeout = 5000');
   }
 
   /// Fresh install: the full current schema.

@@ -80,7 +80,7 @@ typedef WebSocketConnector = Future<WebSocket> Function(
 );
 
 /// REST: /api/v1/conversations
-/// WS:   ws://10.0.2.2:8081/ws  (messages, sync, receipts)
+/// WS:   ApiConfig.wsUrl (wss, messages, sync, receipts)
 /// DB:   nexus_sqlite_local_storage (local SQLite database cache)
 class ChatService {
   static const String baseUrl = WorkspaceService.baseUrl;
@@ -269,6 +269,9 @@ class ChatService {
     connect: connect,
     isConnected: () => isConnected,
     onResumedWhileConnected: syncActiveConversations,
+    // Intentional close: the socket is detached first, so it is not treated
+    // as a loss and nothing reconnects until the app is resumed.
+    closeForBackground: _detachSocket,
     connectivityFactory: _connectivityFactory,
   );
   final ConnectivitySource Function()? _connectivityFactory;
@@ -410,6 +413,7 @@ class ChatService {
     WebSocketConnector? webSocketConnector,
     AuthSession? authSession,
     this._connectivityFactory,
+    this.backgroundTask = false,
   })  : _connectWebSocket = webSocketConnector ?? _defaultWebSocketConnector,
         _authSession = authSession ?? AuthSession.instance,
         _client = client ?? http.Client(),
@@ -420,6 +424,13 @@ class ChatService {
         _usersDao = usersDao ?? const UsersDao(),
         _assetCacheDao = assetCacheDao ?? const AssetCacheDao(),
         _receiptsDao = receiptsDao ?? const MessageReceiptsDao();
+
+  /// A short-lived instance for the push handler (background isolate): it
+  /// never refreshes tokens (refresh tokens are single-use, and a refresh
+  /// racing the app's own would sign the user out), does not catch up every
+  /// conversation or re-send the outbox on connect (the app does that on
+  /// resume), and shows no notifications of its own (FCM already did).
+  final bool backgroundTask;
 
   Stream<Map<String, dynamic>> get frames => _frames.stream;
 
@@ -2059,6 +2070,15 @@ class ChatService {
   Future<ChatConversation> getConversationFromServer(String id) =>
       _getConversation(id, fallbackToCache: false);
 
+  /// Makes sure [id] is stored locally (conversation row and members), so
+  /// its messages can be saved: messages reference their conversation.
+  /// Fetches it from the server, without member profiles, only when it is
+  /// missing. Used by the push handler for a chat this device hasn't seen.
+  Future<void> ensureConversationStored(String id) async {
+    if (await _conversationsDao.getConversationById(id) != null) return;
+    await _getConversation(id, fallbackToCache: false, enrich: false);
+  }
+
   Future<ChatConversation> _getConversation(
     String id, {
     required bool fallbackToCache,
@@ -2470,6 +2490,16 @@ class ChatService {
     final inFlight = _connectInFlight;
     if (inFlight != null) return inFlight;
 
+    // While the app is in the background its socket stays closed (see
+    // ChatConnectionManager.backgroundCloseAfter): a frozen socket would
+    // make the backend skip the push. The push handler delivers instead,
+    // and resume reconnects.
+    if (!backgroundTask && !_connectionManager.isForeground) {
+      return Future.error(
+        ChatServiceException('Not connecting while the app is in the background.'),
+      );
+    }
+
     final attempt = _openSocket();
     _connectInFlight = attempt;
     // The derived future only clears the slot; callers observe the error
@@ -2571,6 +2601,10 @@ class ChatService {
 
     _clearSendAckTimers();
     _flushPendingAcks();
+
+    // A background task only syncs the conversation it was woken for; the
+    // app catches up everything and sends its outbox when it is opened.
+    if (backgroundTask) return;
 
     // Contract §14.6: on (re)connect — after the ack backlog flush — send
     // everything still PENDING via SEND_BATCH with the original local_ids.
@@ -4272,7 +4306,8 @@ class ChatService {
                 m.seqId! > initialSyncCursor)
             .toList();
 
-        if (genuinelyMissed.isNotEmpty) {
+        // In a background task FCM has already shown the notification.
+        if (genuinelyMissed.isNotEmpty && !backgroundTask) {
           String? convTitle;
           try {
             final convRow = await _conversationsDao.getConversationById(conversationId);
@@ -4653,6 +4688,10 @@ class ChatService {
   /// chat socket never races a REST-triggered refresh of the single-use
   /// refresh token.
   Future<RefreshResult> _refreshAccessTokenOnce() async {
+    // Never from a background isolate: it cannot share the app's in-flight
+    // refresh, and a second use of the rotated refresh token fails and
+    // signs the user out. The app refreshes when it is opened.
+    if (backgroundTask) return RefreshResult.temporaryFailure;
     final result = await _authSession.refresh();
     debugPrint('CHAT_DIAG: access token refresh result: ${result.name}');
     return result;

@@ -407,6 +407,32 @@ void main() {
     await shutdown(tester);
   });
 
+  testWidgets('a read message is blue as soon as the list opens: the '
+      'read-receipt setting loads without opening a chat first',
+      (tester) async {
+    await boot(tester, () async {
+      // Not loaded in memory yet; the device has its cached copy (read
+      // receipts on), as after an app restart.
+      PrivacySettingsStore.clear();
+      await db.insert('privacy_settings', {
+        'user_id': 'me',
+        'read_receipts_enabled': 1,
+        'cached_at': '2026-11-24T08:00:00Z',
+      });
+      await seedConversation('read', ['peer']);
+      await seedMessage('read', 1, status: 'READ');
+    });
+    await pumpList(tester);
+    await wait(tester, 500);
+
+    final read = tickOf(tester, 'read');
+    expect(read?.$2, 'Read');
+    expect(isBlue(read), isTrue,
+        reason: 'was grey Delivered until a chat had been opened');
+
+    await shutdown(tester);
+  });
+
   testWidgets('read receipts off: a Read direct message shows grey '
       'Delivered, as in the chat; groups still show blue', (tester) async {
     await boot(tester, () async {

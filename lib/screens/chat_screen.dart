@@ -84,6 +84,11 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _chatDataFuture = _loadChats();
+    // The read-receipt setting decides whether a read last message shows
+    // blue (read) or grey (delivered). Until it is loaded it counts as off,
+    // so without this the list showed read messages grey until a chat was
+    // opened. Cached copy first, then the server; the rows listen for it.
+    unawaited(PrivacySettingsStore.ensureLoaded());
     _connectForLiveUpdates();
     _avatarChangeSubscription =
         UserAvatarCache.instance.changes.listen(_onAvatarChanged);

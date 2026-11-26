@@ -80,11 +80,13 @@ class ChatConnectionManager with WidgetsBindingObserver {
     required this._connect,
     required this._isConnected,
     this._onResumedWhileConnected,
+    this._closeForBackground,
     ConnectivitySource Function()? connectivityFactory,
     math.Random? random,
     this.baseDelay = const Duration(seconds: 1),
     this.maxDelay = const Duration(seconds: 30),
     this.resumeSyncAfter = const Duration(seconds: 30),
+    this.backgroundCloseAfter = const Duration(seconds: 5),
   })  : _connectivityFactory =
             connectivityFactory ?? (() => PluginConnectivitySource()),
         _random = random ?? math.Random();
@@ -92,6 +94,10 @@ class ChatConnectionManager with WidgetsBindingObserver {
   final Future<void> Function() _connect;
   final bool Function() _isConnected;
   final Future<void> Function()? _onResumedWhileConnected;
+
+  /// Closes the socket on purpose (no reconnect) once the app has been in
+  /// the background for [backgroundCloseAfter].
+  final Future<void> Function()? _closeForBackground;
   final ConnectivitySource Function() _connectivityFactory;
   final math.Random _random;
 
@@ -101,6 +107,18 @@ class ChatConnectionManager with WidgetsBindingObserver {
   /// After a background stay at least this long, a still-open socket is
   /// caught up with a sync (frames may have been missed while suspended).
   final Duration resumeSyncAfter;
+
+  /// How long a backgrounded app keeps its socket. Android freezes or kills
+  /// background apps soon after, and the gateway keeps treating a frozen
+  /// socket as connected until its read deadline (45 s): it writes the
+  /// message into the dead socket and sends no push. Closing it first makes
+  /// the backend push instead, and the push handler delivers in the
+  /// background. Resume reconnects and catches up as before.
+  final Duration backgroundCloseAfter;
+  Timer? _backgroundCloseTimer;
+
+  /// False while the app is in the background (after start()).
+  bool get isForeground => _foreground;
 
   final ValueNotifier<ChatConnectionState> state =
       ValueNotifier(ChatConnectionState.disconnected);
@@ -184,6 +202,8 @@ class ChatConnectionManager with WidgetsBindingObserver {
     if (_disposed) return;
     _disposed = true;
     _cancelRetry();
+    _backgroundCloseTimer?.cancel();
+    _backgroundCloseTimer = null;
     _connectivitySub?.cancel();
     _connectivitySub = null;
     if (_started) WidgetsBinding.instance.removeObserver(this);
@@ -204,8 +224,11 @@ class ChatConnectionManager with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _log('app ${state.name}');
     switch (state) {
       case AppLifecycleState.resumed:
+        _backgroundCloseTimer?.cancel();
+        _backgroundCloseTimer = null;
         final wasBackground = !_foreground;
         _foreground = true;
         final backgroundedAt = _backgroundedAt;
@@ -231,8 +254,32 @@ class ChatConnectionManager with WidgetsBindingObserver {
           // Timers don't run reliably in the background; resume restarts.
           _cancelRetry();
         }
+        if (state == AppLifecycleState.detached) {
+          _backgroundCloseTimer?.cancel();
+          _backgroundCloseTimer = null;
+          unawaited(_closeBecauseBackgrounded());
+        } else {
+          _backgroundCloseTimer ??=
+              Timer(backgroundCloseAfter, _closeBecauseBackgrounded);
+        }
       case AppLifecycleState.inactive:
         break;
+    }
+  }
+
+  Future<void> _closeBecauseBackgrounded() async {
+    _backgroundCloseTimer = null;
+    final close = _closeForBackground;
+    if (_disposed || _foreground || close == null || !_isConnected()) return;
+    _log('in the background for ${backgroundCloseAfter.inSeconds}s; '
+        'closing the socket so new messages arrive by push');
+    try {
+      await close();
+    } catch (e) {
+      _log('background close failed: $e');
+    }
+    if (!_foreground) {
+      _setState(ChatConnectionState.disconnected, 'backgrounded');
     }
   }
 

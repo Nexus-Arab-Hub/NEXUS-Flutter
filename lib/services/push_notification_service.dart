@@ -1,6 +1,7 @@
  import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -10,18 +11,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/api_config.dart';
 import 'auth_session.dart';
+import 'background_delivery.dart';
 import 'chat_service.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
 
 /// Background FCM handler. It must be a top-level function.
 ///
-/// While the app is in the background or closed, Android draws the
-/// notification from the push's `notification` block by itself, so nothing
-/// has to happen here. It is registered so the plugin starts its background
-/// isolate, and kept short and safe as the push guide asks.
+/// Android draws the notification from the push's `notification` block by
+/// itself. This handler then delivers the message: a short sync of that
+/// conversation, the message stored, and its delivery acknowledged so the
+/// sender sees two ticks without the app being opened. If Android gives it
+/// no time, or the session needs a refresh, nothing is acknowledged and the
+/// app catches up when it is opened.
 @pragma('vm:entry-point')
-Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {}
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  // Plugins (secure storage, SQLite, paths) in this background isolate.
+  DartPluginRegistrant.ensureInitialized();
+  final outcome = await BackgroundDelivery.handle(message.data);
+  debugPrint('PUSH: background delivery: ${outcome.name}');
+}
 
 /// FCM push integration (Moltaqa push notification guide, Android only).
 ///
@@ -250,6 +259,15 @@ class PushNotificationService {
             }),
           )
           .timeout(const Duration(seconds: 15));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        // The gateway's error text (never contains tokens) says which side
+        // failed, e.g. a 502 when it cannot reach the notification service.
+        final body = response.body.length > 200
+            ? response.body.substring(0, 200)
+            : response.body;
+        debugPrint('PUSH: device registration HTTP ${response.statusCode}: '
+            '${body.trim()}');
+      }
       return response.statusCode;
     } catch (e) {
       debugPrint('PUSH: device registration request failed: $e');

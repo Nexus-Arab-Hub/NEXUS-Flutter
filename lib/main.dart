@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'screens/auth_gate.dart';
+import 'services/auth_refresh_bridge.dart';
+import 'services/auth_session.dart';
 import 'services/notification_service.dart';
 import 'services/push_notification_service.dart';
 
@@ -12,6 +14,9 @@ Future<void> main() async {
     debugPrint = (String? message, {int? wrapWidth}) {};
   }
   WidgetsFlutterBinding.ensureInitialized();
+  // The push handler's background isolate refreshes an expired session
+  // through this isolate while the app runs (single-use refresh tokens).
+  AuthRefreshBridge.serve(AuthSession.instance);
   await NotificationService.instance.init();
   // FCM: shows notifications while the app is in the background, closed or
   // the phone is locked (the WebSocket only covers the running app).

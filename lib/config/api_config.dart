@@ -1,30 +1,34 @@
-
 class ApiConfig {
   ApiConfig._();
 
-  /// Default server host IP.
+  /// Public server host (ngrok tunnel in front of the API gateway and the
+  /// WebSocket gateway). Override with --dart-define=SERVER_HOST=...
   static const String serverHost = String.fromEnvironment(
     'SERVER_HOST',
-    defaultValue: '10.101.11.177',
+    defaultValue: 'tapping-reveal-paralegal.ngrok-free.dev',
   );
 
-  /// HTTP REST API base URL (without /api/v1: every service appends
-  /// '/api/v1/...' itself). Served on the default port 80.
+  /// HTTP REST API base URL, WITHOUT /api/v1: every service appends
+  /// '/api/v1/...' itself. HTTPS on the default port 443.
   static const String httpBaseUrl = String.fromEnvironment(
     'HTTP_BASE_URL',
-    defaultValue: 'http://$serverHost',
+    defaultValue: 'https://$serverHost',
   );
 
-  /// WebSocket gateway endpoint (same host, default port 80, path /ws).
+  /// WebSocket gateway endpoint (same host, TLS, path /ws). The access
+  /// token goes in the Authorization header of the opening handshake.
   static const String wsUrl = String.fromEnvironment(
     'WS_URL',
-    defaultValue: 'ws://$serverHost/ws',
+    defaultValue: 'wss://$serverHost/ws',
   );
 
-  /// Physical target IP for internal MinIO socket bridging.
+  /// Host that presigned storage (MinIO) URLs on an internal address such
+  /// as http://minio-service:9000 are connected through, keeping the signed
+  /// Host header. Kept separate from [serverHost]: the ngrok tunnel only
+  /// carries the API and WebSocket on port 443, not MinIO's port, so file
+  /// uploads/downloads need storage reachable on its own address.
   static const String storageBridgeHost = String.fromEnvironment(
     'STORAGE_BRIDGE_HOST',
-    defaultValue: serverHost,
+    defaultValue: '10.101.11.177',
   );
 }
-
