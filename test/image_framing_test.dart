@@ -46,4 +46,52 @@ void main() {
     final fittedRgba = (await fitted.toByteData())!;
     expect(fittedRgba.getUint32(0), 0, reason: 'padding stays transparent');
   });
+
+  testWidgets('a vertical drag inside a scrolling page moves the photo',
+      (tester) async {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawRect(
+      const Rect.fromLTWH(0, 0, 100, 100),
+      Paint()..color = const Color(0xFF00FF00),
+    );
+    final picture = recorder.endRecording();
+    addTearDown(picture.dispose);
+    final image = (await tester.runAsync(() => picture.toImage(100, 100)))!;
+    addTearDown(image.dispose);
+
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    var framing = const ImageFraming(zoom: 3);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(
+          builder: (context, setState) => ListView(
+            controller: scroll,
+            children: [
+              SizedBox(
+                height: 300,
+                child: FramingViewport(
+                  image: image,
+                  fit: BoxFit.cover,
+                  framing: framing,
+                  onChanged: (next) => setState(() => framing = next),
+                ),
+              ),
+              const SizedBox(height: 2000),
+            ],
+          ),
+        ),
+      ),
+    ));
+
+    await tester.drag(find.byType(FramingViewport), const Offset(0, 120));
+    await tester.pumpAndSettle();
+    expect(framing.offset.dy, isNot(0), reason: 'the photo moved');
+    expect(scroll.offset, 0, reason: 'the page did not take the drag');
+
+    // Below the preview the page still scrolls.
+    await tester.dragFrom(const Offset(400, 500), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+  });
 }

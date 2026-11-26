@@ -110,6 +110,24 @@ class AvatarService {
 
   late final http.Client _minioClient = _createMinioClient();
 
+  /// Presigned URLs on a public host (e.g. the ngrok tunnel's
+  /// /media-uploads/...) are requested directly.
+  late final http.Client _storageClient = http.Client();
+
+  /// Only Docker-internal / loopback hosts (as signed by a local backend)
+  /// are bridged to [ApiConfig.storageBridgeHost]; the same rule as
+  /// WorkspaceService. Bridging every URL sent public uploads to an
+  /// address that no longer answers ("Could not upload the image.").
+  static bool needsStorageBridge(String host) =>
+      host == 'minio-service' ||
+      host == 'minio' ||
+      host == 'localhost' ||
+      host == '127.0.0.1' ||
+      host == 'host.docker.internal';
+
+  http.Client _clientForStorage(Uri uri) =>
+      needsStorageBridge(uri.host) ? _minioClient : _storageClient;
+
   AvatarService({
     http.Client? client,
   }) : _client = client ?? AuthenticatedClient();
@@ -241,9 +259,10 @@ class AvatarService {
       //
       // This preserves the Host used in the presigned signature.
 
-      final response = await _minioClient
+      final uri = Uri.parse(uploadUrl);
+      final response = await _clientForStorage(uri)
           .put(
-            Uri.parse(uploadUrl),
+            uri,
             headers: {
               'Content-Type': mimeType,
             },
@@ -353,9 +372,10 @@ class AvatarService {
       // Use the custom MinIO client so the physical connection
       // goes to 10.0.2.2 while the signed Host remains unchanged.
 
-      final response = await _minioClient
+      final uri = Uri.parse(downloadUrl);
+      final response = await _clientForStorage(uri)
           .get(
-            Uri.parse(downloadUrl),
+            uri,
           )
           .timeout(
             const Duration(seconds: 30),
@@ -571,5 +591,6 @@ class AvatarService {
   void dispose() {
     _client.close();
     _minioClient.close();
+    _storageClient.close();
   }
 }

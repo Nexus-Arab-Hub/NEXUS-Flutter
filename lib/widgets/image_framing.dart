@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'nexus_ui/nexus_ui.dart';
@@ -136,17 +137,26 @@ class _FramingViewportState extends State<FramingViewport> {
         final side = constraints.maxWidth;
         final center = Offset(side / 2, side / 2);
         final onChanged = widget.onChanged;
-        return GestureDetector(
+        // The editors sit in scrolling pages. With a plain GestureDetector
+        // the page's vertical drag won any mostly up/down drag (it claims
+        // after 18 px, a pan after 36 px), so the photo could only be moved
+        // sideways. This recognizer claims a touch on the photo at once:
+        // one finger moves it in any direction, two fingers zoom, and the
+        // page still scrolls from anywhere outside the photo.
+        return RawGestureDetector(
           behavior: HitTestBehavior.opaque,
-          onScaleStart: onChanged == null
-              ? null
-              : (event) {
-                  _start = widget.framing;
-                  _focalPoint = (event.localFocalPoint - center) / side;
-                },
-          onScaleUpdate: onChanged == null
-              ? null
-              : (event) {
+          gestures: {
+            if (onChanged != null)
+              _EagerScaleGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                      _EagerScaleGestureRecognizer>(
+                () => _EagerScaleGestureRecognizer(debugOwner: this),
+                (recognizer) => recognizer
+                  ..onStart = (event) {
+                    _start = widget.framing;
+                    _focalPoint = (event.localFocalPoint - center) / side;
+                  }
+                  ..onUpdate = (event) {
                   final zoom = (_start.zoom * event.scale).clamp(1.0, 5.0);
                   final focal = (event.localFocalPoint - center) / side;
                   onChanged(
@@ -160,6 +170,8 @@ class _FramingViewportState extends State<FramingViewport> {
                     ),
                   );
                 },
+              ),
+          },
           child: CustomPaint(
             painter: _FramingPainter(widget.image, widget.fit, widget.framing),
             child: const SizedBox.expand(),
@@ -167,6 +179,18 @@ class _FramingViewportState extends State<FramingViewport> {
         );
       },
     );
+  }
+}
+
+/// Wins the gesture arena as soon as a finger is down on the photo, so an
+/// enclosing scroll view cannot take the drag.
+class _EagerScaleGestureRecognizer extends ScaleGestureRecognizer {
+  _EagerScaleGestureRecognizer({super.debugOwner});
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
   }
 }
 
