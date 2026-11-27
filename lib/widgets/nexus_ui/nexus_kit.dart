@@ -307,8 +307,12 @@ class NexusPersonAvatar extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,
-      child: image ??
-          Text(
+      // The alignment loosens the constraints, so an Image laid out on its
+      // own took its natural shape: a non-square photo showed as a strip.
+      // Expanded, BoxFit.cover crops it to fill the circle.
+      child: image != null
+          ? SizedBox.expand(child: image)
+          : Text(
             initials,
             maxLines: 1,
             style: TextStyle(

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import 'chat_theme.dart';
 import 'conversation_avatar.dart';
+import 'cover_resize_image.dart';
 import 'message_status_tick.dart';
 import 'nexus_ui/nexus_ui.dart';
 
@@ -227,24 +228,28 @@ class _ChatAvatar extends StatelessWidget {
       );
 
       if (photo != null && photo!.isNotEmpty) {
-        return Image.memory(
-          photo!,
+        // Decoded small (a list of full-size photos is heavy) but at the
+        // photo's own aspect ratio; cover then crops it to the circle.
+        return Image(
+          image: CoverResizeImage(
+            MemoryImage(photo!),
+            size: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+          ),
           width: size,
           height: size,
-          cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
-          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         );
       }
       final url = chat.avatarUrl.trim();
       if (url.startsWith('http://') || url.startsWith('https://')) {
-        return Image.network(
-          url,
+        return Image(
+          image: CoverResizeImage(
+            NetworkImage(url),
+            size: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+          ),
           width: size,
           height: size,
-          cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
-          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         );
