@@ -309,9 +309,12 @@ class NexusPersonAvatar extends StatelessWidget {
       alignment: Alignment.center,
       // The alignment loosens the constraints, so an Image laid out on its
       // own took its natural shape: a non-square photo showed as a strip.
-      // Expanded, BoxFit.cover crops it to fill the circle.
+      // Expanded, BoxFit.cover crops it to fill the circle. The Container
+      // clips to its outer edge, outside the border, which only trimmed the
+      // corners of the inset square photo (a rounded square, not a circle);
+      // ClipOval makes the photo itself round.
       child: image != null
-          ? SizedBox.expand(child: image)
+          ? SizedBox.expand(child: ClipOval(child: image))
           : Text(
             initials,
             maxLines: 1,

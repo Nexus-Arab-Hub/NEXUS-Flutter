@@ -112,6 +112,14 @@ void main() {
       final box = tester.getSize(find.byType(NexusPersonAvatar));
       expect(render.size, Size(box.width - 4, box.height - 4),
           reason: 'the photo covers the circle');
+      // Round like WhatsApp: the photo itself is clipped to a circle, not
+      // just its corners trimmed by the outer border's circle.
+      final clip = find.ancestor(
+        of: find.byType(RawImage),
+        matching: find.byType(ClipOval),
+      );
+      expect(clip, findsOneWidget);
+      expect(tester.getSize(clip), render.size);
     });
 
     testWidgets('a $name photo is not squashed in a chat list row',
