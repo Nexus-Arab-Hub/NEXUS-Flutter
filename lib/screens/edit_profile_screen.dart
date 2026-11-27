@@ -10,6 +10,7 @@ import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../widgets/image_framing.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../widgets/profile_photo_crop_screen.dart';
 import 'delete_account_otp_screen.dart';
 
 class EditProfileScreen extends StatefulWidget {
@@ -230,14 +231,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         if (!mounted) return;
         Uint8List? uploadedBytes;
         String? uploadedId;
-        final saved = await Navigator.of(context).push<ImageFraming>(
+        // Cancel pops with null: nothing is uploaded or changed.
+        final saved = await Navigator.of(context).push<bool>(
           MaterialPageRoute(
-            builder: (_) => ImageFramingScreen(
-              title: 'Frame your profile photo',
-              saveLabel: 'Save photo',
+            builder: (_) => ProfilePhotoCropScreen(
               image: image,
-              fit: BoxFit.cover,
-              circularPreview: true,
               onSave: (bytes) async {
                 if (!listEquals(uploadedBytes, bytes)) {
                   uploadedId = await _avatarService.uploadProfileImage(

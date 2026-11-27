@@ -67,13 +67,20 @@ class ImageFraming {
     );
   }
 
-  void _draw(Canvas canvas, double side, ui.Image image, BoxFit fit) {
-    final size = _fullImageSize(image, fit) * (side * zoom);
-    final target = Rect.fromCenter(
-      center: Offset(side / 2, side / 2) + offset * side,
+  /// Where the whole image lands when the square frame is [frame]. The
+  /// on-screen crop editor and [exportPng] both use this, so what is saved
+  /// is exactly what the frame showed.
+  Rect imageRect(ui.Image image, BoxFit fit, Rect frame) {
+    final size = _fullImageSize(image, fit) * (frame.width * zoom);
+    return Rect.fromCenter(
+      center: frame.center + offset * frame.width,
       width: size.width,
       height: size.height,
     );
+  }
+
+  void _draw(Canvas canvas, double side, ui.Image image, BoxFit fit) {
+    final target = imageRect(image, fit, Offset.zero & Size.square(side));
     canvas.save();
     canvas.clipRect(Offset.zero & Size.square(side));
     canvas.drawImageRect(
