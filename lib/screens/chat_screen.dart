@@ -17,6 +17,7 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
 import 'chat_detail_screen.dart';
 import 'new_conversation_screen.dart';
+import '../l10n/l10n.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, this.service, this.useParentBackdrop = false});
@@ -618,8 +619,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       RiseIn(offsetY: 8, child: _header(p, unreadTotal)),
                       if (_offline && !failed) ...[
                         const SizedBox(height: 12),
-                        const NexusStatusStrip(
-                          text: 'You’re offline. Showing saved chats.',
+                        NexusStatusStrip(
+                          text: context.l10n.youReOfflineShowingSavedChats,
                           tone: NexusTone.amber,
                           icon: Icons.wifi_off_rounded,
                         ),
@@ -652,10 +653,10 @@ class _ChatScreenState extends State<ChatScreen> {
                         )
                       else if (failed)
                         NexusErrorCard(
-                          title: 'Could not load chats',
+                          title: context.l10n.couldNotLoadChats,
                           message: snapshot.error is ChatServiceException
                               ? (snapshot.error as ChatServiceException).message
-                              : 'Something went wrong.',
+                              : context.l10n.somethingWentWrong,
                           onRetry: _retryLoad,
                         )
                       else if (filtered.isEmpty)
@@ -670,13 +671,13 @@ class _ChatScreenState extends State<ChatScreen> {
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
                               Text(
-                                'No conversations found.',
+                                context.l10n.noConversationsFound,
                                 textAlign: TextAlign.center,
                                 style: NexusText.title(p),
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'Try another name or start a new chat.',
+                                context.l10n.tryAnotherNameOrStartA,
                                 textAlign: TextAlign.center,
                                 style: NexusText.small(p),
                               ),
@@ -738,7 +739,7 @@ class _ChatScreenState extends State<ChatScreen> {
         padding: EdgeInsets.only(bottom: 4 + tabBarInset),
         child: NexusBrandIconButton(
           icon: Icons.add_comment_rounded,
-          tooltip: 'New Conversation',
+          tooltip: context.l10n.newConversation,
           size: 60,
           onPressed: _openNewConversation,
         ),
@@ -751,11 +752,14 @@ class _ChatScreenState extends State<ChatScreen> {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(
-          child: Column(
+          child: Semantics(
+            container: true,
+            header: true,
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Chat',
+                context.l10n.tabChats,
                 style: TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w800,
@@ -766,24 +770,28 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               const SizedBox(height: 2),
               Text(
-                unreadTotal == 1
-                    ? '1 unread message'
-                    : '$unreadTotal unread messages',
+                context.l10n.unreadMessagesCount(unreadTotal),
                 style: NexusText.small(p),
               ),
             ],
           ),
+          ),
         ),
         NexusBadgeIconButton(
           icon: Icons.notifications_none_rounded,
-          tooltip: 'Notifications',
+          tooltip: context.l10n.notifications,
           onPressed: () => Navigator.push(
             context,
             nexusPushRoute((context) => const NotificationsScreen()),
           ),
         ),
         const SizedBox(width: 10),
-        const CurrentUserAvatar(radius: 22),
+        // Same avatar as the Home and Workspaces headers.
+        const NexusAvatarRing(
+          size: 46,
+          ringWidth: 2.5,
+          child: CurrentUserAvatar(radius: 20),
+        ),
       ],
     );
   }
@@ -811,7 +819,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       cursorColor: p.focusBorder,
                       style: TextStyle(fontSize: 14, color: p.ink),
                       decoration: InputDecoration(
-                        hintText: 'Search conversations...',
+                        hintText: context.l10n.searchConversations,
                         hintStyle: TextStyle(fontSize: 14, color: p.ink3),
                         border: InputBorder.none,
                         isDense: true,
@@ -842,7 +850,7 @@ class _ChatScreenState extends State<ChatScreen> {
             blurSigma: 10,
             child: Center(
               child: NexusMenuButton<int>(
-                tooltip: 'Filter',
+                tooltip: context.l10n.filter,
                 icon: Icons.tune_rounded,
                 iconColor: _selectedFilter == 0 ? p.ink : p.accent,
                 items: [

@@ -9,6 +9,7 @@ import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'submission_management_screen.dart';
+import '../l10n/l10n.dart';
 
 /// Result returned when a task's details page pops.
 ///
@@ -236,7 +237,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     // LOGIC-LEVEL guard: a member can never submit once the deadline has
     // passed, even if the button still looks enabled (stale UI / race).
     if (_deadlinePassed) {
-      _showMessage('The deadline has passed. You can no longer submit.');
+      _showMessage(context.l10n.theDeadlineHasPassedYouCan2);
       return;
     }
 
@@ -246,7 +247,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
     // First submission requires at least one file.
     if (_pending.isEmpty) {
-      _showMessage('Add at least one file before submitting.');
+      _showMessage(context.l10n.addAtLeastOneFileBefore);
       return;
     }
     if (_submissionLocked) return;
@@ -295,9 +296,9 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       } else if (result.isReturned) {
         statusMessage = 'Submission returned by your instructor. Update it.';
       } else if (result.isDraft) {
-        statusMessage = 'Draft saved.';
+        statusMessage = context.l10n.draftSaved;
       } else {
-        statusMessage = 'Submission sent.';
+        statusMessage = context.l10n.submissionSent;
       }
       _showMessage(statusMessage);
     } on WorkspaceServiceException catch (e) {
@@ -307,7 +308,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _submitting = false);
-      _showMessage('Could not submit the task.');
+      _showMessage(context.l10n.couldNotSubmitTheTask);
     }
   }
 
@@ -318,7 +319,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   Future<void> _openAsset(String assetId) async {
     if (assetId.trim().isEmpty) {
-      _showMessage('This file has no asset id yet.');
+      _showMessage(context.l10n.thisFileHasNoAssetId);
       return;
     }
     try {
@@ -328,7 +329,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       );
       if (!mounted) return;
       if (info == null || info.url.isEmpty) {
-        _showMessage('Could not resolve the download link.');
+        _showMessage(context.l10n.couldNotResolveTheDownloadLink);
         return;
       }
       await _downloadAndOpen(info);
@@ -337,7 +338,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not open the file.');
+      _showMessage(context.l10n.couldNotOpenTheFile);
     }
   }
 
@@ -357,9 +358,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       final result = await OpenFilex.open(file.path);
       if (mounted && result.type != ResultType.done) {
         _showMessage(
-          'Downloaded to ${file.path}\n'
-          'Could not open it automatically '
-          '(${result.message.isEmpty ? 'unknown error' : result.message}).',
+          context.l10n.couldNotOpenAutomatically,
         );
       }
     } on WorkspaceServiceException catch (e) {
@@ -367,7 +366,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not download the file.');
+      _showMessage(context.l10n.couldNotDownloadTheFile);
     }
   }
 
@@ -425,16 +424,16 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   Future<void> _deliverTask() async {
     if (!_isStaff || _delivering) return;
     if (_delivered) {
-      _showMessage('This task is already delivered.');
+      _showMessage(context.l10n.thisTaskIsAlreadyDelivered);
       return;
     }
 
     final ok = await showNexusConfirmDialog(
       context,
-      title: 'Deliver task',
+      title: context.l10n.deliverTask,
       message:
-          'Deliver this task to all members? They will be able to submit their work.',
-      confirmLabel: 'Deliver',
+          context.l10n.deliverThisTaskToAllMembers,
+      confirmLabel: context.l10n.deliver,
       icon: Icons.send_rounded,
     );
 
@@ -457,13 +456,13 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _delivering = false);
-      _showMessage('Could not deliver the task.');
+      _showMessage(context.l10n.couldNotDeliverTheTask);
     }
   }
 
   String _dueText() {
     final d = _task.deadline?.toLocal();
-    if (d == null) return 'No due date';
+    if (d == null) return context.l10n.noDueDate;
     final today = DateTime.now();
     final sameDay =
         d.year == today.year && d.month == today.month && d.day == today.day;
@@ -483,9 +482,9 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   /// "4h 12m left" / "2d 3h left" / "Deadline passed".
   String _leftText() {
     final d = _task.deadline?.toLocal();
-    if (d == null) return 'No deadline';
+    if (d == null) return context.l10n.noDeadline;
     final diff = d.difference(DateTime.now());
-    if (diff.isNegative) return 'Deadline passed';
+    if (diff.isNegative) return context.l10n.deadlinePassed;
     if (diff.inDays >= 1) return '${diff.inDays}d ${diff.inHours % 24}h left';
     if (diff.inHours >= 1) return '${diff.inHours}h ${diff.inMinutes % 60}m left';
     return '${diff.inMinutes}m left';
@@ -520,7 +519,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                 children: [
                   RiseIn(
                     offsetY: 8,
-                    child: NexusTopRow(title: 'Task details', onBack: _pop),
+                    child: NexusTopRow(title: context.l10n.taskDetails, onBack: _pop),
                   ),
                   const SizedBox(height: 18),
                   RiseIn(
@@ -569,11 +568,11 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                   runSpacing: 6,
                   children: [
                     NexusToneChip(
-                      label: _delivered ? 'Delivered' : 'Draft',
+                      label: _delivered ? context.l10n.stagePublished : context.l10n.stageDraft,
                       tone: NexusTone.hero,
                     ),
                     NexusToneChip(
-                      label: _isPrivate ? 'Private' : 'Public',
+                      label: _isPrivate ? context.l10n.visibilityPrivate : context.l10n.visibilityPublic,
                       tone: NexusTone.hero,
                       icon: _isPrivate
                           ? Icons.lock_outline_rounded
@@ -582,7 +581,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                   ],
                 ),
               ),
-              NexusPointsChip(label: '${_task.points} points', onHero: true),
+              NexusPointsChip(points: _task.points, onHero: true),
             ],
           ),
           const SizedBox(height: 12),
@@ -663,11 +662,11 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                   runSpacing: 6,
                   children: [
                     NexusToneChip(
-                      label: _delivered ? 'Delivered' : 'Draft',
+                      label: _delivered ? context.l10n.stagePublished : context.l10n.stageDraft,
                       tone: _delivered ? NexusTone.mint : NexusTone.amber,
                     ),
                     NexusToneChip(
-                      label: _isPrivate ? 'Private' : 'Public',
+                      label: _isPrivate ? context.l10n.visibilityPrivate : context.l10n.visibilityPublic,
                       tone: NexusTone.neutral,
                       icon: _isPrivate
                           ? Icons.lock_outline_rounded
@@ -676,7 +675,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                   ],
                 ),
               ),
-              NexusPointsChip(label: '${_task.points} points'),
+              NexusPointsChip(points: _task.points),
             ],
           ),
           const SizedBox(height: 12),
@@ -701,7 +700,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
           const SizedBox(height: 10),
           Text(
             description.isEmpty
-                ? 'No description provided for this task.'
+                ? context.l10n.noDescriptionProvidedForThisTask
                 : description,
             style: NexusText.body(p),
           ),
@@ -716,7 +715,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            _delivered ? 'This task is already delivered.' : 'Ready to share?',
+            _delivered ? context.l10n.thisTaskIsAlreadyDelivered : context.l10n.readyToShare,
             style: const TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.w800,
@@ -726,8 +725,8 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
           const SizedBox(height: 6),
           Text(
             _delivered
-                ? 'Members can see it and submit their work.'
-                : 'Members can’t see this task until you deliver it.',
+                ? context.l10n.membersCanSeeItAndSubmit
+                : context.l10n.membersCanTSeeThisTask,
             style: const TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w500,
@@ -737,7 +736,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
           const SizedBox(height: 14),
           _delivered
               ? NexusWhiteButton(
-                  label: 'View submissions',
+                  label: context.l10n.viewSubmissions,
                   icon: Icons.inbox_outlined,
                   onPressed: () => Navigator.push<void>(
                     context,
@@ -750,7 +749,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                   ),
                 )
               : NexusWhiteButton(
-                  label: 'Deliver task',
+                  label: context.l10n.deliverTask,
                   icon: Icons.send_rounded,
                   loading: _delivering,
                   onPressed: _delivering ? null : _deliverTask,
@@ -770,11 +769,11 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const NexusOverLabel('Description'),
+          NexusOverLabel(context.l10n.description),
           const SizedBox(height: 8),
           Text(
             description.isEmpty
-                ? 'No description provided for this task.'
+                ? context.l10n.noDescriptionProvidedForThisTask
                 : description,
             style: NexusText.body(p),
           ),
@@ -789,7 +788,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Attachments',
+          context.l10n.attachments,
           style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w800,
@@ -801,7 +800,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
           GlassSurface(
             radius: 18,
             padding: const EdgeInsets.all(14),
-            child: Text('No attachments', style: NexusText.small(p)),
+            child: Text(context.l10n.noAttachments, style: NexusText.small(p)),
           )
         else
           for (var i = 0; i < materials.length; i++) ...[
@@ -816,7 +815,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     final size = _sizeLabel(m.sizeBytes);
     final canOpen = m.assetId.isNotEmpty;
     return NexusFileTile(
-      name: m.fileName.isEmpty ? 'File' : m.fileName,
+      name: m.fileName.isEmpty ? context.l10n.file : m.fileName,
       caption: [
         if (size.isNotEmpty) size,
         if (canOpen) 'Tap to open',
@@ -836,11 +835,11 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   ({String label, NexusTone tone}) _statusChip(String status) {
     return switch (status) {
-      'GRADED' => (label: 'Graded', tone: NexusTone.mint),
-      'SUBMITTED' => (label: 'Submitted', tone: NexusTone.blue),
-      'RETURNED' => (label: 'Returned', tone: NexusTone.amber),
-      'DRAFT' => (label: 'Draft', tone: NexusTone.neutral),
-      _ => (label: 'Not submitted', tone: NexusTone.amber),
+      'GRADED' => (label: context.l10n.subStatGraded, tone: NexusTone.mint),
+      'SUBMITTED' => (label: context.l10n.subStatSubmitted, tone: NexusTone.blue),
+      'RETURNED' => (label: context.l10n.stageReturned, tone: NexusTone.amber),
+      'DRAFT' => (label: context.l10n.statDraft, tone: NexusTone.neutral),
+      _ => (label: context.l10n.subTabNotSubmitted, tone: NexusTone.amber),
     };
   }
 
@@ -859,7 +858,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
             children: [
               Expanded(
                 child: Text(
-                  'My work',
+                  context.l10n.myWork,
                   style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
@@ -892,8 +891,8 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     return [
       if (!passed)
         NexusUploadBox(
-          title: 'Upload files',
-          caption: 'Up to 50MB each',
+          title: context.l10n.uploadFiles,
+          caption: context.l10n.upTo50mbEach,
           centered: true,
           onTap: _submitting ? null : _pickFiles,
         ),
@@ -906,7 +905,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
             caption: 'New • ${_sizeLabel(f.size)}',
             trailing: NexusSmallIconButton(
               icon: Icons.close_rounded,
-              tooltip: 'Remove file',
+              tooltip: context.l10n.removeFile,
               danger: true,
               onPressed:
                   _submitting ? null : () => setState(() => _pending.remove(f)),
@@ -915,15 +914,15 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         ),
       ],
       if (passed)
-        const NexusInfoBanner(
-          title: 'Deadline passed',
-          text: 'The deadline has passed. You can no longer submit.',
+        NexusInfoBanner(
+          title: context.l10n.deadlinePassed,
+          text: context.l10n.theDeadlineHasPassedYouCan2,
           tone: NexusTone.danger,
           icon: Icons.lock_clock_outlined,
         ),
       const SizedBox(height: 14),
       NexusButton(
-        label: passed ? 'Deadline passed' : 'Submit task',
+        label: passed ? context.l10n.deadlinePassed : context.l10n.submitTask,
         leadingIcon: passed ? Icons.lock_clock_outlined : Icons.send_rounded,
         loading: _submitting,
         onPressed: _submitting || _submissionLocked || passed ? null : _submitTask,
@@ -936,10 +935,10 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     final strip = submission.isGraded
         ? (text: 'Graded — ${_formatGrade(submission.grade)} / ${_task.points}', tone: NexusTone.mint, icon: Icons.verified_outlined)
         : submission.isReturned
-            ? (text: 'Returned by your instructor.', tone: NexusTone.amber, icon: Icons.undo_rounded)
+            ? (text: context.l10n.returnedByYourInstructor, tone: NexusTone.amber, icon: Icons.undo_rounded)
             : submission.isDraft
-                ? (text: 'Draft saved.', tone: NexusTone.neutral, icon: Icons.edit_note_rounded)
-                : (text: 'Submission sent.', tone: NexusTone.mint, icon: Icons.check_circle_outline_rounded);
+                ? (text: context.l10n.draftSaved, tone: NexusTone.neutral, icon: Icons.edit_note_rounded)
+                : (text: context.l10n.submissionSent, tone: NexusTone.mint, icon: Icons.check_circle_outline_rounded);
     return [
       NexusStatusStrip(text: strip.text, tone: strip.tone, icon: strip.icon),
       if (submission.submittedAt != null) ...[
@@ -975,7 +974,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       for (final a in submission.attachments) ...[
         const SizedBox(height: 10),
         NexusFileTile(
-          name: a.fileName.isEmpty ? 'File' : a.fileName,
+          name: a.fileName.isEmpty ? context.l10n.file : a.fileName,
           caption: [
             if (_sizeLabel(a.fileSize).isNotEmpty) _sizeLabel(a.fileSize),
             if (a.assetId.isNotEmpty) 'Tap to open',
@@ -993,15 +992,15 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       if (!submission.isGraded && !_deadlinePassed) ...[
         const SizedBox(height: 12),
         Text(
-          'To update your files, use “Edit submission” from the task menu (⋮).',
+          context.l10n.toUpdateYourFilesUseEdit,
           style: NexusText.small(p),
         ),
       ],
       if (_deadlinePassed) ...[
         const SizedBox(height: 12),
-        const NexusInfoBanner(
-          title: 'Locked — Deadline passed',
-          text: 'The deadline has passed — this submission can no longer be updated.',
+        NexusInfoBanner(
+          title: context.l10n.lockedDeadlinePassed,
+          text: context.l10n.theDeadlineHasPassedThisSubmission2,
           tone: NexusTone.amber,
           icon: Icons.lock_clock_outlined,
         ),

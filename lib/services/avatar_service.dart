@@ -9,6 +9,7 @@ import 'package:http/io_client.dart';
 import '../config/api_config.dart';
 import 'auth_session.dart';
 import 'token_storage.dart';
+import '../utils/log_redaction.dart';
 
 // ============================================================
 // EXCEPTION
@@ -528,7 +529,7 @@ class AvatarService {
     // Bodies carry presigned URLs and personal data: debug builds only.
     if (kDebugMode) {
       debugPrint(
-        '$operation BODY: ${_printableBody(response)}',
+        '$operation BODY: ${redactForLog(_printableBody(response))}',
       );
     }
   }

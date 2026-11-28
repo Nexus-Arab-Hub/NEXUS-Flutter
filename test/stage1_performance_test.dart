@@ -79,7 +79,7 @@ void main() {
     });
 
     testWidgets('soft and disabled buttons ask for no frames; a primary '
-        'button keeps its breathing glow', (tester) async {
+        'button only plays its one sheen sweep', (tester) async {
       final soft = await framesRequested(
         tester,
         NexusButton(
@@ -98,7 +98,9 @@ void main() {
       );
       expect(soft, 0);
       expect(disabled, 0);
-      expect(primary, greaterThan(100));
+      // C2: the 2.8 s breathing glow looped forever (>100 frames in this
+      // window); what is left is the single sheen sweep that ends ~3 s in.
+      expect(primary, lessThan(80), reason: 'no endless glow ($primary)');
     });
   });
 

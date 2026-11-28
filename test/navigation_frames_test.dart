@@ -60,8 +60,11 @@ void main() {
         ),
       ),
       span: const Duration(seconds: 2),
+      // After the button's one sheen sweep (1.5 s delay + ~1.5 s).
+      settle: const Duration(seconds: 4),
     );
     expect(hidden, 0);
-    expect(shown, greaterThan(100), reason: 'visible glow still animates');
+    // C2: a visible primary button is idle too; its glow no longer loops.
+    expect(shown, 0, reason: 'the button glow used to animate forever');
   });
 }

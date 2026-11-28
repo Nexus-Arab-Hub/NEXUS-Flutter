@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
+import 'l10n/l10n.dart';
 import 'screens/auth_gate.dart';
 import 'services/auth_refresh_bridge.dart';
 import 'services/auth_session.dart';
@@ -22,6 +23,7 @@ Future<void> main() async {
   // the phone is locked (the WebSocket only covers the running app).
   await PushNotificationService.instance.init();
   ActiveConversationTracker.instance.init();
+  await AppLocaleController.load();
   runApp(const MyApp());
 }
 
@@ -30,15 +32,23 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      navigatorKey: appNavigatorKey,
-      debugShowCheckedModeBanner: false,
-      title: 'Nexus Academic System',
-      theme: ThemeData(
-        scaffoldBackgroundColor: const Color(0xFFFAF9FC),
-        fontFamily: 'Inter',
+    // Arabic or English, right-to-left for Arabic: follows the phone unless
+    // the user picked a language in Profile.
+    return ValueListenableBuilder<Locale?>(
+      valueListenable: AppLocaleController.locale,
+      builder: (context, locale, _) => MaterialApp(
+        navigatorKey: appNavigatorKey,
+        debugShowCheckedModeBanner: false,
+        onGenerateTitle: (context) => context.l10n.appTitle,
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: ThemeData(
+          scaffoldBackgroundColor: const Color(0xFFFAF9FC),
+          fontFamily: 'Inter',
+        ),
+        home: const AuthGate(),
       ),
-      home: const AuthGate(), 
     );
   }
 }

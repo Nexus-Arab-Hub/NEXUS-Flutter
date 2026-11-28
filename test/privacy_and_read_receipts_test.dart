@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/widgets/message_status_tick.dart';
 import 'package:nexus/local_storage/models/message_row.dart';
 import 'package:nexus/local_storage/models/privacy_settings_row.dart';
 import 'package:nexus/local_storage/tables.dart';
@@ -171,7 +172,7 @@ void main() {
   });
 
   group('UI Read Receipt & Privacy Appearance Tests', () {
-    testWidgets('Group chat read receipt renders high-contrast amber ticks', (tester) async {
+    testWidgets('Group chat read receipt renders blue read ticks', (tester) async {
       final message = ChatMessage(
         localId: 'm1',
         clientLabel: 'local#1',
@@ -208,10 +209,11 @@ void main() {
 
       final icon = tester.widget<Icon>(iconFinder);
       // The read receipt stays distinct on the outgoing bubble.
-      expect(icon.color, equals(const Color(0xFFFFDBA6)));
+      // C21: the Chat List's blue, clearly apart from white Delivered.
+      expect(icon.color, equals(kChatListReadTickColor));
     });
 
-    testWidgets('Direct chat read receipt renders high-contrast amber when enabled', (tester) async {
+    testWidgets('Direct chat read receipt renders blue read ticks when enabled', (tester) async {
       final message = ChatMessage(
         localId: 'm2',
         clientLabel: 'local#2',
@@ -248,7 +250,8 @@ void main() {
 
       final icon = tester.widget<Icon>(iconFinder);
       // The read receipt stays distinct on the outgoing bubble.
-      expect(icon.color, equals(const Color(0xFFFFDBA6)));
+      // C21: the Chat List's blue, clearly apart from white Delivered.
+      expect(icon.color, equals(kChatListReadTickColor));
     });
 
     testWidgets('Direct chat read receipt renders white delivered ticks when disabled or unknown', (tester) async {

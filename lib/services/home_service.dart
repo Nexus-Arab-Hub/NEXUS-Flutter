@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/home_models.dart';
+import '../models/task_status.dart';
 import '../models/workspace_model.dart';
 import '../utils/bounded_concurrency.dart';
 import 'token_storage.dart';
@@ -73,9 +74,13 @@ class ApiHomeService implements HomeService {
       // 1 + 2. The greeting's profile and the enrolled workspaces don't
       // depend on each other: both requests start together (each keeps
       // its own fallback, as before).
+      // The id decides which tasks this user manages (authored) and so
+      // never has to hand in.
+      var myId = '';
       Future<String> loadUserName() async {
         try {
           final profile = await _userService.getCurrentUser();
+          myId = profile.id;
           if (profile.displayName.trim().isNotEmpty) {
             return profile.displayName.trim();
           } else if (profile.username.trim().isNotEmpty) {
@@ -84,14 +89,12 @@ class ApiHomeService implements HomeService {
         } catch (e) {
           debugPrint('HOME: user profile fetch fallback: $e');
         }
-        return 'Student';
+        return '';
       }
 
       Future<List<WorkspaceModel>> loadEnrolledWorkspaces() async {
         try {
-          final wsData =
-              await _workspaceService.loadWorkspaces(page: 1, pageSize: 20);
-          return wsData.workspaces;
+          return await _workspaceService.loadAllWorkspaces();
         } catch (e) {
           debugPrint('HOME: workspaces fetch fallback: $e');
           return [];
@@ -115,11 +118,18 @@ class ApiHomeService implements HomeService {
         final futures = workspaces.map((ws) async {
           // Fetch tasks for workspace
           try {
-            final tasks = await _workspaceService.listTasks(ws.id, pageSize: 10);
+            final tasks = await _workspaceService.listAllTasks(ws.id);
             for (final t in tasks) {
               // A task this user already submitted is no longer an
               // upcoming deadline for them.
               if (t.deadline == null || t.isDone) continue;
+              // Admins, moderators and the task's author grade it; they
+              // don't hand it in, so it is never their deadline. (Home
+              // used to list an instructor's own tasks as "due".)
+              if (managesTask(t, role: ws.myRole, userId: myId)) continue;
+              // Members only ever see published tasks; a draft has no
+              // deadline for them.
+              if (!t.isDelivered) continue;
               // The task list has no workspace name; take it from the
               // workspace this list belongs to (no extra request).
               final item = DeadlineItem(
@@ -131,9 +141,9 @@ class ApiHomeService implements HomeService {
                 workspace: ws,
                 task: t,
               );
-              // Staff don't submit; only members' delivered tasks can have
-              // a submission of their own.
-              if (!ws.myRole.isStaff && t.isDelivered && t.id.isNotEmpty) {
+              // The list has no submission state: ask for this member's
+              // own submission before the task reaches Home.
+              if (t.id.isNotEmpty) {
                 unknownState.add(item);
               } else {
                 deadlines.add(item);
@@ -197,6 +207,7 @@ class ApiHomeService implements HomeService {
         hasUnreadNotifications: false,
         upcomingDeadlines: deadlines,
         announcements: announcements,
+        workspaces: workspaces,
       );
     } on HomeServiceException {
       rethrow;

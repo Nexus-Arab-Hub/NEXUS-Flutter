@@ -4,6 +4,7 @@ import '../services/auth_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'otp_screen.dart';
 import 'restore_account_screen.dart';
+import '../l10n/l10n.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -36,7 +37,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (email.isEmpty) {
       setState(() {
-        _emailError = 'Please enter your email.';
+        _emailError = context.l10n.enterYourEmail;
         _apiError = null;
       });
       return;
@@ -124,8 +125,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Nexus', style: NexusText.title(p)),
-                      Text('Academic System', style: NexusText.cap(p)),
+                      Text(context.l10n.nexus, style: NexusText.title(p)),
+                      Text(context.l10n.academicSystem, style: NexusText.cap(p)),
                     ],
                   ),
                 ),
@@ -145,14 +146,14 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const NexusHeadline(
-                    first: 'Welcome',
+                  NexusHeadline(
+                    first: context.l10n.welcome,
                     second: 'back.',
                     size: 40,
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Sign in with your university credentials',
+                    context.l10n.signInWithYourUniversityCredentials,
                     style: NexusText.body(p),
                   ),
                 ],
@@ -172,12 +173,12 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const NexusFieldLabel('University email'),
+                  NexusFieldLabel(context.l10n.universityEmail),
                   const SizedBox(height: 8),
                   NexusTextField(
                     controller: _emailController,
                     icon: Icons.mail_outline_rounded,
-                    hintText: 'student@university.edu',
+                    hintText: context.l10n.studentUniversityEdu,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.done,
                     autofillHints: const [AutofillHints.email],
@@ -200,7 +201,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 16),
                   NexusButton(
-                    label: 'Continue',
+                    label: context.l10n.continueAction,
                     trailingIcon: Icons.arrow_forward_rounded,
                     loading: _isLoading,
                     onPressed: _isLoading ? null : _onContinue,
@@ -228,7 +229,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                     child: Text(
-                      'Restore my account',
+                      context.l10n.restoreMyAccount,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,

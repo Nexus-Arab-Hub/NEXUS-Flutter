@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../services/auth_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'main_layout.dart';
+import '../l10n/l10n.dart';
 
 class OtpScreen extends StatefulWidget {
   final String email;
@@ -300,7 +301,7 @@ class _OtpScreenState extends State<OtpScreen> {
         _retryAllowedAt = _now().add(wait);
         return 'Too many attempts. You can try again in ${_waitText(wait)}.';
       }
-      return 'Too many attempts. Please wait a moment and try again.';
+      return context.l10n.tooManyAttemptsPleaseWaitA;
     }
     final text = e.message.toLowerCase();
     if (!resend &&
@@ -310,20 +311,19 @@ class _OtpScreenState extends State<OtpScreen> {
           OtpScreen.codeLifetime;
       if (expired) {
         _allowResendNow();
-        return 'This code has expired. Request a new one below.';
+        return context.l10n.thisCodeHasExpiredRequestA;
       }
       return "That code isn't right. Check it and try again.";
     }
     if (text.contains('max attempts')) {
       _allowResendNow();
-      return 'Too many incorrect attempts. Request a new code below.';
+      return context.l10n.tooManyIncorrectAttemptsRequestA;
     }
     if (text.contains('resend cooldown')) {
-      return 'Please wait a little before requesting another code.';
+      return context.l10n.pleaseWaitALittleBeforeRequesting;
     }
     if ((e.statusCode ?? 0) >= 500) {
-      return 'Something went wrong on our side. Please try again in a '
-          'moment.';
+      return currentL10n().otpServerError;
     }
     return e.message;
   }
@@ -338,7 +338,7 @@ class _OtpScreenState extends State<OtpScreen> {
 
     if (otp.length != OtpScreen.codeLength) {
       setState(() {
-        _validationError = 'Please enter the 6-digit verification code.';
+        _validationError = context.l10n.enterSixDigitCode;
         _otpState = OtpVisualState.error;
         _shake++;
       });
@@ -483,7 +483,7 @@ class _OtpScreenState extends State<OtpScreen> {
       isLoading: _isLoading,
       isResending: _isResending,
       onBack: () => Navigator.pop(context),
-      actionLabel: 'Verify code',
+      actionLabel: context.l10n.verifyCode,
       actionIcon: Icons.verified_user_outlined,
       onAction: _onVerify,
       remainingSeconds: _remainingSeconds,

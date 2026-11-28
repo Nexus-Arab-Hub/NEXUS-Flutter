@@ -6,6 +6,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'nexus_ui/nexus_ui.dart';
+import '../utils/user_messages.dart';
+import '../l10n/l10n.dart';
 
 Future<ui.Image> decodeFramingImage(Uint8List bytes) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
@@ -250,7 +252,7 @@ class FramingControls extends StatelessWidget {
       alignment: WrapAlignment.center,
       children: [
         IconButton(
-          tooltip: 'Zoom out',
+          tooltip: context.l10n.zoomOut,
           color: palette.ink,
           onPressed: onChanged != null && framing.zoom > 1
               ? () => _zoom(-.5)
@@ -258,7 +260,7 @@ class FramingControls extends StatelessWidget {
           icon: const Icon(Icons.remove_rounded),
         ),
         IconButton(
-          tooltip: 'Zoom in',
+          tooltip: context.l10n.zoomIn,
           color: palette.ink,
           onPressed: onChanged != null && framing.zoom < 5
               ? () => _zoom(.5)
@@ -270,7 +272,7 @@ class FramingControls extends StatelessWidget {
               ? null
               : () => onChanged!(const ImageFraming()),
           style: TextButton.styleFrom(foregroundColor: palette.ink),
-          child: const Text('Reset'),
+          child: Text(context.l10n.reset),
         ),
       ],
     );
@@ -330,7 +332,8 @@ class _ImageFramingScreenState extends State<ImageFramingScreen> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = error.toString();
+          // A raw exception ("Exception: ...") used to be shown here.
+          _error = userMessageFor(error);
         });
       }
       return;
@@ -403,7 +406,7 @@ class _ImageFramingScreenState extends State<ImageFramingScreen> {
                         onPressed: _saving
                             ? null
                             : () => Navigator.pop(context),
-                        child: const Text('Cancel'),
+                        child: Text(context.l10n.cancel),
                       ),
                       NexusButton(
                         label: widget.saveLabel,

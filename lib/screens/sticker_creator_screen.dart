@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../services/sticker_store.dart';
 import '../widgets/image_framing.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 /// Result of the sticker editor: the saved sticker and whether the user
 /// tapped "Save & send".
@@ -110,7 +111,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the photo.')),
+        SnackBar(content: Text(context.l10n.couldNotOpenThePhoto)),
       );
     } finally {
       if (mounted) setState(() => _opening = false);
@@ -149,7 +150,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not create the sticker.')),
+        SnackBar(content: Text(context.l10n.couldNotCreateTheSticker)),
       );
     }
   }
@@ -170,7 +171,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                   child: Column(
                     children: [
                       NexusTopRow(
-                        title: 'Create sticker',
+                        title: context.l10n.createSticker,
                         onBack: () => Navigator.of(context).maybePop(),
                       ),
                       const SizedBox(height: 18),
@@ -242,7 +243,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Pinch to zoom and drag to move the photo.',
+                        context.l10n.pinchToZoomAndDragTo,
                         textAlign: TextAlign.center,
                         style: NexusText.cap(p),
                       ),
@@ -260,7 +261,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Shape', style: NexusText.strong(p)),
+                            Text(context.l10n.shape, style: NexusText.strong(p)),
                             const SizedBox(height: 10),
                             NexusSegmentedTabs(
                               labels: const ['Rounded', 'Circle', 'Full'],
@@ -274,7 +275,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    'White outline',
+                                    context.l10n.whiteOutline,
                                     style: NexusText.strong(p),
                                   ),
                                 ),
@@ -296,11 +297,11 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Caption', style: NexusText.strong(p)),
+                            Text(context.l10n.caption, style: NexusText.strong(p)),
                             const SizedBox(height: 10),
                             NexusInput(
                               controller: _caption,
-                              hintText: 'Add text (optional)',
+                              hintText: context.l10n.addTextOptional,
                               icon: Icons.text_fields_rounded,
                             ),
                             const SizedBox(height: 12),
@@ -342,7 +343,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                                     color: p.primary,
                                   ),
                                   label: Text(
-                                    _captionTop ? 'Top' : 'Bottom',
+                                    _captionTop ? context.l10n.top : context.l10n.bottom,
                                     style: TextStyle(color: p.primary),
                                   ),
                                 ),
@@ -356,7 +357,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                         children: [
                           Expanded(
                             child: NexusButton(
-                              label: 'Gallery',
+                              label: context.l10n.attachGallery,
                               leadingIcon: Icons.photo_library_outlined,
                               tone: NexusButtonTone.soft,
                               onPressed: _saving || _opening
@@ -367,7 +368,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: NexusButton(
-                              label: 'Camera',
+                              label: context.l10n.attachCamera,
                               leadingIcon: Icons.photo_camera_outlined,
                               tone: NexusButtonTone.soft,
                               onPressed: _saving || _opening
@@ -382,7 +383,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                         children: [
                           Expanded(
                             child: NexusButton(
-                              label: 'Save',
+                              label: context.l10n.save,
                               tone: NexusButtonTone.soft,
                               onPressed: _image == null || _saving || _opening
                                   ? null
@@ -392,7 +393,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: NexusButton(
-                              label: 'Save & send',
+                              label: context.l10n.saveSend,
                               leadingIcon: Icons.send_rounded,
                               loading: _saving,
                               onPressed: _image == null || _saving || _opening

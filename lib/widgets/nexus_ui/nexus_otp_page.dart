@@ -5,6 +5,7 @@ import 'nexus_controls.dart';
 import 'nexus_glass.dart';
 import 'nexus_otp_field.dart';
 import 'nexus_palette.dart';
+import '../../l10n/l10n.dart';
 
 /// Presentation shared by the three code screens (verify email, confirm
 /// restore, confirm deletion). It owns no logic: each screen passes its own
@@ -110,7 +111,7 @@ class NexusOtpPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Enter the 6-digit verification code we sent to',
+                  context.l10n.enterThe6DigitVerificationCode,
                   style: NexusText.body(p),
                 ),
                 const SizedBox(height: 10),
@@ -142,14 +143,14 @@ class NexusOtpPage extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (onPasteCode == null)
-                  const NexusFieldLabel('Verification code')
+                  NexusFieldLabel(context.l10n.verificationCode)
                 else
                   Row(
                     children: [
-                      const Expanded(child: NexusFieldLabel('Verification code')),
+                      Expanded(child: NexusFieldLabel(context.l10n.verificationCode)),
                       const SizedBox(width: 8),
                       NexusButton(
-                        label: 'Paste code',
+                        label: context.l10n.pasteCode,
                         leadingIcon: Icons.content_paste_rounded,
                         tone: NexusButtonTone.danger,
                         compact: true,
@@ -252,7 +253,7 @@ class _ResendRow extends StatelessWidget {
                 )
               : NexusButton(
                   key: const ValueKey('resend'),
-                  label: 'Resend code',
+                  label: context.l10n.resendCode,
                   leadingIcon: Icons.refresh_rounded,
                   tone: NexusButtonTone.soft,
                   compact: true,

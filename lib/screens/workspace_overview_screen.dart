@@ -6,13 +6,15 @@ import 'package:flutter/services.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/classroom_theme.dart';
-import '../widgets/detailed_workspace_card.dart';
 import '../widgets/edit_workspace_sheet.dart';
 import '../widgets/workspace_cover_image.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'announcements_screen.dart';
 import 'members_screen.dart';
 import 'tasks_screen.dart';
+import '../services/app_data_events.dart';
+import '../l10n/l10n.dart';
+import '../models/task_status.dart';
 
 /// Result popped back to the workspace list.
 class WorkspaceOverviewResult {
@@ -66,11 +68,18 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   /// Only the owner may delete (backend checks owner_id, not the role).
   bool get _isOwner => _workspace.isOwnedBy(_currentUserId);
 
+  /// Something this app changed (a task, an announcement, a member, the
+  /// workspace) since the overview last loaded. Coming back from Tasks or
+  /// Members reloads only then; it used to reload four requests every time.
+  bool _changedSinceLoad = false;
+  StreamSubscription<AppDataChange>? _changes;
+
   @override
   void initState() {
     super.initState();
     _workspace = widget.workspace;
     _service = WorkspaceService();
+    _changes = AppDataEvents.changes.listen((_) => _changedSinceLoad = true);
     _loadCurrentUserId();
     _loadFromApi();
     final initialEdit = widget.initialEdit;
@@ -89,18 +98,25 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
   @override
   void dispose() {
+    _changes?.cancel();
     _service.dispose();
     super.dispose();
   }
 
+  void _reloadIfChanged() {
+    if (!mounted || !_changedSinceLoad) return;
+    _loadFromApi();
+  }
+
   Future<void> _loadFromApi() async {
+    _changedSinceLoad = false;
     final editRevision = _editRevision;
     try {
       final detailed = await _service.getWorkspace(_workspace.id);
       final role = await _service.getMyRole(_workspace.id);
       List<WorkspaceTask> tasks = const [];
       try {
-        tasks = await _service.listTasks(_workspace.id);
+        tasks = await _service.listAllTasks(_workspace.id);
       } catch (_) {
         // Tasks are optional for the overview header.
       }
@@ -217,6 +233,11 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
   int get _instructorCount => _staffCount;
 
+  /// Published tasks whose deadline hasn't passed (TaskStage.published).
+  int get _openPublishedCount => _tasks
+      .where((t) => taskStage(t, manager: true) == TaskStage.published)
+      .length;
+
   void _popWith({bool deleted = false, bool left = false}) {
     Navigator.pop(
       context,
@@ -293,9 +314,9 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       messenger.showSnackBar(SnackBar(
         content: Text(error is WorkspaceServiceException
             ? error.message
-            : 'Could not save the workspace changes.'),
+            : context.l10n.couldNotSaveTheWorkspaceChanges),
         action: SnackBarAction(
-          label: 'Retry',
+          label: context.l10n.retry,
           onPressed: () {
             if (mounted && identical(_pendingEdit, result)) {
               unawaited(_submitEdit(result));
@@ -311,11 +332,11 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   Future<void> _confirmArchive() async {
     final archived = _workspace.status == TaskStatus.archived;
     final ok = await _confirm(
-      title: archived ? 'Restore Workspace' : 'Archive Workspace',
+      title: archived ? context.l10n.restoreWorkspace : context.l10n.archiveWorkspace,
       body: archived
-          ? 'Restore this workspace so members can see it again?'
-          : 'Archived workspaces are hidden from the Active list. You can restore them later.',
-      confirmLabel: archived ? 'Restore' : 'Archive',
+          ? context.l10n.restoreThisWorkspaceSoMembersCan
+          : context.l10n.archivedWorkspacesAreHiddenFromThe,
+      confirmLabel: archived ? context.l10n.restore : context.l10n.archive,
       icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
     );
     if (ok != true || !mounted) return;
@@ -343,10 +364,10 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   Future<void> _confirmDelete() async {
     if (!_isOwner) return;
     final ok = await _confirm(
-      title: 'Delete Workspace',
+      title: context.l10n.deleteWorkspace,
       body:
-          'This permanently deletes the workspace, members, tasks, and announcements. This cannot be undone.',
-      confirmLabel: 'Delete',
+          context.l10n.thisPermanentlyDeletesTheWorkspaceMembers,
+      confirmLabel: context.l10n.delete,
       destructive: true,
       icon: Icons.delete_outline_rounded,
     );
@@ -364,11 +385,11 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
   Future<void> _confirmLeave() async {
     final ok = await _confirm(
-      title: 'Leave Workspace',
+      title: context.l10n.leaveWorkspace2,
       body: _isAdmin
-          ? 'If you are the last admin you must promote someone else before leaving.'
-          : 'You will lose access until you join again with the invite code.',
-      confirmLabel: 'Leave',
+          ? context.l10n.ifYouAreTheLastAdmin
+          : context.l10n.leaveWorkspaceMember,
+      confirmLabel: context.l10n.leave,
       destructive: true,
       icon: Icons.logout_rounded,
     );
@@ -412,10 +433,9 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           context,
           nexusPushRoute((context) => TasksScreen(workspace: _workspace)),
         );
-        // Coming back from Tasks — re-fetch so the TO DO / COMPLETED
-        // counters (and staff DRAFT/DELIVERED counters) reflect the
-        // submission / delivery state that just changed in there.
-        if (mounted) _loadFromApi();
+        // Coming back from Tasks: re-fetch when something changed in there
+        // (a submission, a publish, a new task), so the counters follow.
+        _reloadIfChanged();
       case _ExploreItem.announcements:
         await Navigator.push(
           context,
@@ -432,8 +452,8 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         );
         if (left == true && mounted) {
           _popWith(left: true);
-        } else if (mounted) {
-          _loadFromApi();
+        } else {
+          _reloadIfChanged();
         }
     }
   }
@@ -472,7 +492,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Text('Workspace actions', style: NexusText.small(p)),
+                        Text(context.l10n.workspaceActions, style: NexusText.small(p)),
                       ],
                     ),
                   ),
@@ -488,8 +508,8 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   value: _OverviewMenu.edit,
                   icon: Icons.edit_outlined,
                   accent: const Color(0xFF5B8DEF),
-                  title: 'Edit workspace',
-                  subtitle: 'Name, description and cover',
+                  title: context.l10n.editWorkspace,
+                  subtitle: context.l10n.nameDescriptionAndCover,
                 ),
                 const SizedBox(height: 8),
                 _actionRow(
@@ -499,10 +519,10 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                       ? Icons.unarchive_outlined
                       : Icons.archive_outlined,
                   accent: const Color(0xFFF2A93B),
-                  title: archived ? 'Restore workspace' : 'Archive workspace',
+                  title: archived ? context.l10n.restoreWorkspace2 : context.l10n.archiveWorkspace2,
                   subtitle: archived
-                      ? 'Show it in the Active list again.'
-                      : 'Hidden from Active. Restore it any time.',
+                      ? context.l10n.showItInTheActiveList
+                      : context.l10n.hiddenFromActiveRestoreItAny,
                 ),
                 const SizedBox(height: 8),
               ],
@@ -511,8 +531,8 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                 value: _OverviewMenu.leave,
                 icon: Icons.logout_rounded,
                 accent: const Color(0xFF5B8DEF),
-                title: 'Leave workspace',
-                subtitle: 'Rejoin later with the invite code.',
+                title: context.l10n.leaveWorkspace,
+                subtitle: context.l10n.rejoinLaterWithTheInviteCode,
               ),
               if (_isOwner && _isAdmin) ...[
                 const SizedBox(height: 8),
@@ -521,8 +541,8 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   value: _OverviewMenu.delete,
                   icon: Icons.delete_outline_rounded,
                   accent: const Color(0xFFB3261E),
-                  title: 'Delete workspace',
-                  subtitle: 'Removes members, tasks and announcements.',
+                  title: context.l10n.deleteWorkspace2,
+                  subtitle: context.l10n.removesMembersTasksAndAnnouncements,
                   danger: true,
                 ),
               ],
@@ -660,7 +680,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                           TextButton.icon(
                             onPressed: () => _submitEdit(_pendingEdit!),
                             icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('Retry saving workspace changes'),
+                            label: Text(context.l10n.retrySavingWorkspaceChanges),
                           ),
                         const SizedBox(height: 16),
                         RiseIn(
@@ -670,7 +690,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                         const SizedBox(height: 22),
                         RiseIn(
                           delay: const Duration(milliseconds: 170),
-                          child: const NexusSectionHeader(title: 'Explore'),
+                          child: NexusSectionHeader(title: context.l10n.explore),
                         ),
                         const SizedBox(height: 10),
                         RiseIn(
@@ -679,13 +699,20 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                             p,
                             item: _ExploreItem.tasks,
                             icon: Icons.assignment_turned_in_outlined,
-                            title: 'Tasks & Assignments',
+                            title: context.l10n.tasksAndAssignments,
                             subtitle: _role.isStaff
-                                ? 'Manage deadlines and deliverables'
-                                : 'View deadlines and submit work',
-                            pill: _leftStatCount > 0
-                                ? '$_leftStatCount ${_isStaff ? 'open' : 'due'}'
-                                : null,
+                                ? context.l10n.manageDeadlines
+                                : context.l10n.viewDeadlinesSubmit,
+                            // Same vocabulary as the task cards: staff see
+                            // published tasks still open, members what is
+                            // left to hand in.
+                            pill: _isStaff
+                                ? (_openPublishedCount > 0
+                                    ? context.l10n.openTasksCount(_openPublishedCount)
+                                    : null)
+                                : (_leftStatCount > 0
+                                    ? context.l10n.toDoCount(_leftStatCount)
+                                    : null),
                           ),
                         ),
                         RiseIn(
@@ -694,10 +721,10 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                             p,
                             item: _ExploreItem.announcements,
                             icon: Icons.volume_up_outlined,
-                            title: 'Announcements',
+                            title: context.l10n.announcements,
                             subtitle: _role.isStaff
-                                ? 'Post updates for members'
-                                : 'Recent updates from instructors',
+                                ? context.l10n.postUpdates
+                                : context.l10n.recentUpdates,
                           ),
                         ),
                         RiseIn(
@@ -706,7 +733,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                             p,
                             item: _ExploreItem.members,
                             icon: Icons.group_outlined,
-                            title: 'Members',
+                            title: context.l10n.members,
                             subtitle: _membersSubtitle(),
                           ),
                         ),
@@ -728,11 +755,13 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         NexusBackButton(onPressed: () => _popWith()),
         const SizedBox(width: 12),
         Expanded(
-          child: Text('Workspace overview', style: NexusText.title(p)),
+          child: Text(context.l10n.workspaceOverview, style: NexusText.title(p)),
         ),
         GlassIconButton(
           icon: Icon(_isStaff ? Icons.more_vert_rounded : Icons.logout_rounded),
-          tooltip: _isStaff ? 'More actions' : 'Leave workspace',
+          tooltip: _isStaff
+              ? context.l10n.moreActions
+              : context.l10n.leaveWorkspace,
           onPressed: _openActions,
         ),
       ],
@@ -743,9 +772,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     final instructors = _instructorCount;
     final students = (_workspace.studentsCount - instructors).clamp(0, 9999);
     if (_isAdmin) {
-      return '$students Students, $instructors Instructors · manage roles';
+      return '${context.l10n.studentsCount(students)} · '
+          '${context.l10n.instructorsCount(instructors)} · '
+          '${context.l10n.manageRoles}';
     }
-    return '$students Students, $instructors Instructors';
+    return '${context.l10n.studentsCount(students)} · '
+        '${context.l10n.instructorsCount(instructors)}';
   }
 
   // ==================== HERO ====================
@@ -790,7 +822,9 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
             Positioned.fill(
               child: ClassroomArt(
                 theme: classTheme,
-                iconSize: 140,
+                // No big subject icon: the workspace is identified by the
+                // same initials tile as in the lists (below).
+                showIcon: false,
                 shineDelay: const Duration(milliseconds: 500),
               ),
             ),
@@ -811,17 +845,20 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                 children: [
                   Row(
                     children: [
+                      // The workspace's tile from the lists ("TE"), not a
+                      // separate subject icon (it was a shield here).
                       Container(
-                        width: 52,
-                        height: 52,
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: .22),
-                          borderRadius: BorderRadius.circular(18),
+                          borderRadius: BorderRadius.circular(19),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: .6),
+                            width: 1.5,
+                          ),
                         ),
-                        child: Icon(
-                          workspaceAccentFor(_workspace).icon,
-                          color: Colors.white,
-                          size: 24,
+                        child: ClassroomTile(
+                          workspace: _workspace,
+                          size: 52,
+                          radius: 18,
                         ),
                       ),
                       const Spacer(),
@@ -829,7 +866,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                         _heroChip(label: badge),
                       if (_workspace.status == TaskStatus.archived) ...[
                         const SizedBox(width: 6),
-                        _heroChip(label: 'Archived'),
+                        _heroChip(label: context.l10n.archived),
                       ],
                     ],
                   ),
@@ -890,9 +927,8 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          '$students ${students == 1 ? 'student' : 'students'}'
-                          ' · $instructors '
-                          '${instructors == 1 ? 'instructor' : 'instructors'}',
+                          '${context.l10n.studentsCount(students)} · '
+                          '${context.l10n.instructorsCount(instructors)}',
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -906,7 +942,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                           child: GestureDetector(
                             onTap: () {
                               Clipboard.setData(ClipboardData(text: code));
-                              _showMessage('Join code copied.');
+                              _showMessage(context.l10n.joinCodeCopied);
                             },
                             child: Container(
                               height: 30,
@@ -973,18 +1009,19 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     final List<(IconData, Color, int, String)> stats;
     if (_isStaff) {
       final draftCount = _tasks.where((task) => !task.isDelivered).length;
-      final deliveredCount = _tasks.where((task) => task.isDelivered).length;
+      final publishedCount = _tasks.where((task) => task.isDelivered).length;
       stats = [
-        (Icons.edit_note_rounded, const Color(0xFFF2A93B), draftCount, 'DRAFT'),
+        (Icons.edit_note_rounded, const Color(0xFFF2A93B), draftCount,
+            context.l10n.statDraft.toUpperCase()),
         (Icons.check_circle_outline_rounded, const Color(0xFF2F9E6B),
-            deliveredCount, 'DELIVERED'),
+            publishedCount, context.l10n.statPublished.toUpperCase()),
       ];
     } else {
       stats = [
         (Icons.pending_actions_outlined, const Color(0xFFF2A93B),
-            _leftStatCount, 'TO DO'),
+            _leftStatCount, context.l10n.statToDo.toUpperCase()),
         (Icons.check_circle_outline_rounded, const Color(0xFF2F9E6B),
-            _rightStatCount, 'COMPLETED'),
+            _rightStatCount, context.l10n.statCompleted.toUpperCase()),
       ];
     }
 

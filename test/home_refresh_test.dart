@@ -309,7 +309,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
-      expect(find.text('task not found'), findsOneWidget);
+      // A friendly message, not the server's raw "task not found" (C10).
+      expect(
+        find.text('We couldn’t find that. It may have been removed.'),
+        findsOneWidget,
+      );
       // Home re-fetches afterwards (the task list may have changed).
       expect(service.calls, hasLength(2));
       await completeLatest(tester, homeData());

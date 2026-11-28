@@ -8,6 +8,7 @@ import 'package:open_filex/open_filex.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 /// Result of a task edit. Maps to `PUT /api/v1/tasks/{taskId}`
 /// (title, description, deadline, points, visibility, materials).
@@ -157,7 +158,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
     final pickedTime = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(base),
-      helpText: 'Pick a deadline time',
+      helpText: context.l10n.pickADeadlineTime,
     );
     if (pickedTime == null || !mounted) return;
 
@@ -232,7 +233,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(content: Text('Could not get a download URL.')),
+            SnackBar(content: Text(context.l10n.couldNotGetADownloadUrl)),
           );
         return;
       }
@@ -272,7 +273,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Could not open the file.')),
+          SnackBar(content: Text(context.l10n.couldNotOpenTheFile)),
         );
     }
   }
@@ -287,7 +288,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Pick a deadline in the future.')),
+          SnackBar(content: Text(context.l10n.pickADeadlineInTheFuture)),
         );
       return;
     }
@@ -330,7 +331,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Could not upload the files.')),
+          SnackBar(content: Text(context.l10n.couldNotUploadTheFiles)),
         );
     }
   }
@@ -347,15 +348,15 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             NexusSheetHeader(
-              title: 'Edit task',
+              title: context.l10n.editTask,
               onClose: _saving ? null : () => Navigator.pop(context),
             ),
             const SizedBox(height: 18),
             NexusField(
-              label: 'Title',
+              label: context.l10n.title,
               child: NexusInput(
                 controller: _titleController,
-                hintText: 'Task title',
+                hintText: context.l10n.taskTitle,
                 enabled: !_saving,
                 textInputAction: TextInputAction.next,
                 onChanged: (_) => setState(() {}),
@@ -363,10 +364,10 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
             ),
             const SizedBox(height: 16),
             NexusField(
-              label: 'Description',
+              label: context.l10n.description,
               child: NexusArea(
                 controller: _descriptionController,
-                hintText: 'Task description',
+                hintText: context.l10n.taskDescription,
                 enabled: !_saving,
                 minLines: 3,
                 maxLines: 6,
@@ -374,9 +375,9 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
             ),
             const SizedBox(height: 16),
             NexusField(
-              label: 'Deadline',
-              helper: 'Deadline must be in the future.',
-              error: deadlinePast ? 'Deadline must be in the future.' : null,
+              label: context.l10n.deadline,
+              helper: context.l10n.deadlineMustBeInTheFuture,
+              error: deadlinePast ? context.l10n.deadlineMustBeInTheFuture : null,
               child: NexusPickerField(
                 text: _deadline == null
                     ? 'mm/dd/yyyy'
@@ -392,7 +393,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
               children: [
                 Expanded(
                   child: NexusField(
-                    label: 'Points',
+                    label: context.l10n.points,
                     child: NexusStepper(
                       controller: _pointsController,
                       enabled: !_saving,
@@ -403,9 +404,9 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: NexusField(
-                    label: 'Visibility',
+                    label: context.l10n.visibility,
                     child: NexusSegmentedTabs(
-                      labels: const ['Public', 'Private'],
+                      labels: [context.l10n.visibilityPublic, context.l10n.visibilityPrivate],
                       selected: _visibility == 'PRIVATE' ? 1 : 0,
                       onChanged: (i) {
                         if (_saving) return;
@@ -418,7 +419,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
             ),
             const SizedBox(height: 16),
             NexusField(
-              label: 'Attachments',
+              label: context.l10n.attachments,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -439,7 +440,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                           ? 'File ${i + 1}'
                           : _materials[i].fileName,
                       caption: _sizeLabel(_materials[i].sizeBytes).isEmpty
-                          ? 'Uploaded · Tap to open'
+                          ? context.l10n.uploadedTapToOpen
                           : '${_sizeLabel(_materials[i].sizeBytes)} · Tap to open',
                       onTap: _saving ? null : () => _openMaterial(_materials[i]),
                       trailing: Row(
@@ -447,7 +448,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                         children: [
                           NexusSmallIconButton(
                             icon: Icons.download_rounded,
-                            tooltip: 'Download file',
+                            tooltip: context.l10n.downloadFile,
                             onPressed: _saving
                                 ? null
                                 : () => _openMaterial(_materials[i]),
@@ -455,7 +456,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                           const SizedBox(width: 6),
                           NexusSmallIconButton(
                             icon: Icons.close_rounded,
-                            tooltip: 'Remove file',
+                            tooltip: context.l10n.removeFile,
                             danger: true,
                             onPressed: _saving
                                 ? null
@@ -474,7 +475,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                         caption: 'New • ${_sizeLabel(_pending[i].size)}',
                         trailing: NexusSmallIconButton(
                           icon: Icons.close_rounded,
-                          tooltip: 'Remove file',
+                          tooltip: context.l10n.removeFile,
                           danger: true,
                           onPressed: _saving
                               ? null
@@ -485,8 +486,8 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                     const SizedBox(height: 8),
                   ],
                   NexusUploadBox(
-                    title: 'Upload files',
-                    caption: 'PDF, images and documents up to 50MB',
+                    title: context.l10n.uploadFiles,
+                    caption: context.l10n.pdfImagesAndDocumentsUpTo2,
                     compact: true,
                     loading: _isPicking,
                     onTap: _saving ? null : _pickFiles,
@@ -499,7 +500,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
               children: [
                 Expanded(
                   child: NexusButton(
-                    label: 'Cancel',
+                    label: context.l10n.cancel,
                     tone: NexusButtonTone.soft,
                     onPressed: _saving ? null : () => Navigator.pop(context),
                   ),
@@ -507,7 +508,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: NexusButton(
-                    label: 'Save changes',
+                    label: context.l10n.saveChanges,
                     leadingIcon: Icons.check_rounded,
                     loading: _saving,
                     onPressed: titleEmpty || _saving || deadlinePast

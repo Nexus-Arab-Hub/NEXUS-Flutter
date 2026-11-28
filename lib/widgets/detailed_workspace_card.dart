@@ -4,6 +4,7 @@ import '../models/workspace_model.dart';
 import 'classroom_theme.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'workspace_cover_image.dart';
+import '../l10n/l10n.dart';
 
 class DetailedWorkspaceCard extends StatelessWidget {
   final WorkspaceModel workspace;
@@ -90,7 +91,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
                                   NexusChip(label: badge, accent: accent),
                                 if (archived)
                                   NexusChip(
-                                    label: 'Archived',
+                                    label: context.l10n.archived,
                                     accent: const Color(0xFF4F6D8F),
                                   ),
                                 Row(
@@ -100,7 +101,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
                                         size: 14, color: p.ink3),
                                     const SizedBox(width: 4),
                                     Text(
-                                      '$members ${members == 1 ? 'member' : 'members'}',
+                                      context.l10n.membersCount(members),
                                       style: NexusText.cap(p),
                                     ),
                                   ],

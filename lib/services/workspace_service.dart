@@ -20,11 +20,22 @@ import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'token_storage.dart';
 import 'user_avatar_cache.dart';
+import '../utils/user_messages.dart';
+import '../l10n/l10n.dart';
+import '../utils/log_redaction.dart';
 
 class WorkspaceServiceException implements Exception {
+  /// What the user is shown. For failed requests this is chosen from the
+  /// HTTP status ([friendlyHttpError]), never the server's raw wording.
   final String message;
 
-  WorkspaceServiceException(this.message);
+  /// HTTP status of the failed request; null for client-side failures.
+  final int? statusCode;
+
+  /// The server's own text, for logs only.
+  final String? serverMessage;
+
+  WorkspaceServiceException(this.message, {this.statusCode, this.serverMessage});
 
   @override
   String toString() => message;
@@ -289,11 +300,27 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('LIST WORKSPACES ERROR: $e');
       throw WorkspaceServiceException('Could not load workspaces.');
     }
+  }
+
+  /// Every workspace of the user, following `has_more` page by page
+  /// (Home used to read only the first 20). [maxPages] stops a server that
+  /// never reports the last page.
+  Future<List<WorkspaceModel>> loadAllWorkspaces({
+    int pageSize = 50,
+    int maxPages = 20,
+  }) async {
+    final all = <WorkspaceModel>[];
+    for (var page = 1; page <= maxPages; page++) {
+      final data = await loadWorkspaces(page: page, pageSize: pageSize);
+      all.addAll(data.workspaces);
+      if (!data.hasMore || data.workspaces.isEmpty) break;
+    }
+    return all;
   }
 
   // ============================================================
@@ -334,7 +361,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('CREATE WORKSPACE ERROR: $e');
       throw WorkspaceServiceException('Could not create the workspace.');
@@ -368,7 +395,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('JOIN WORKSPACE ERROR: $e');
       throw WorkspaceServiceException('Could not join the workspace.');
@@ -399,7 +426,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('GET WORKSPACE ERROR: $e');
       throw WorkspaceServiceException('Could not load the workspace.');
@@ -431,7 +458,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('GET MY ROLE ERROR: $e');
       throw WorkspaceServiceException('Could not load your role.');
@@ -473,7 +500,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE WORKSPACE ERROR: $e');
       throw WorkspaceServiceException('Could not update the workspace.');
@@ -515,7 +542,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('DELETE WORKSPACE ERROR: $e');
       throw WorkspaceServiceException('Could not delete the workspace.');
@@ -565,7 +592,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('LIST ANNOUNCEMENTS ERROR: $e');
       throw WorkspaceServiceException('Could not load announcements.');
@@ -600,7 +627,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('CREATE ANNOUNCEMENT ERROR: $e');
       throw WorkspaceServiceException('Could not post the announcement.');
@@ -656,7 +683,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE ANNOUNCEMENT ERROR: $e');
       throw WorkspaceServiceException('Could not update the announcement.');
@@ -688,7 +715,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('DELETE ANNOUNCEMENT ERROR: $e');
       throw WorkspaceServiceException('Could not delete the announcement.');
@@ -728,7 +755,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('LIST ANNOUNCEMENT COMMENTS ERROR: $e');
       throw WorkspaceServiceException('Could not load comments.');
@@ -767,7 +794,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('ADD ANNOUNCEMENT COMMENT ERROR: $e');
       throw WorkspaceServiceException('Could not post the comment.');
@@ -818,7 +845,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE ANNOUNCEMENT COMMENT ERROR: $e');
       throw WorkspaceServiceException('Could not edit the comment.');
@@ -847,7 +874,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('DELETE ANNOUNCEMENT COMMENT ERROR: $e');
       throw WorkspaceServiceException('Could not delete the comment.');
@@ -1021,7 +1048,7 @@ class WorkspaceService {
       final response = batchResponse!;
       if (response.statusCode < 200 || response.statusCode >= 300) {
         debugPrint('GET USERS SUMMARIES ERROR: ${response.statusCode}');
-        if (kDebugMode) debugPrint('GET USERS SUMMARIES BODY: ${response.body}');
+        if (kDebugMode) debugPrint('GET USERS SUMMARIES BODY: ${redactForLog(response.body)}');
         return result;
       }
 
@@ -1129,7 +1156,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('LIST MEMBERS ERROR: $e');
       throw WorkspaceServiceException('Could not load members.');
@@ -1186,7 +1213,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('SEARCH USERS BY EMAIL ERROR: $e');
       throw WorkspaceServiceException('Could not find a user with that email.');
@@ -1224,7 +1251,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('ADD MEMBER ERROR: $e');
       throw WorkspaceServiceException('Could not add the member.');
@@ -1253,7 +1280,7 @@ class WorkspaceService {
         '$baseUrl/api/v1/workspaces/$workspaceId/members/$pathId',
       );
       debugPrint('UPDATE MEMBER ROLE URL: $uri');
-      if (kDebugMode) debugPrint('UPDATE MEMBER ROLE REQUEST: $body');
+      if (kDebugMode) debugPrint('UPDATE MEMBER ROLE REQUEST: ${redactForLog(body)}');
       final response = await _client
           .put(uri, headers: headers, body: body)
           .timeout(const Duration(seconds: 15));
@@ -1279,7 +1306,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE MEMBER ROLE ERROR: $e');
       throw WorkspaceServiceException('Could not change the role.');
@@ -1325,7 +1352,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('REMOVE MEMBER ERROR: $e');
       throw WorkspaceServiceException('Could not remove the member.');
@@ -1411,6 +1438,23 @@ class WorkspaceService {
         .tasks;
   }
 
+  /// Every task of [workspaceId], following `has_more` (Home used to read
+  /// only the first 10, so later deadlines never showed).
+  Future<List<WorkspaceTask>> listAllTasks(
+    String workspaceId, {
+    int pageSize = 50,
+    int maxPages = 20,
+  }) async {
+    final all = <WorkspaceTask>[];
+    for (var page = 1; page <= maxPages; page++) {
+      final data =
+          await listTasksPage(workspaceId, page: page, pageSize: pageSize);
+      all.addAll(data.tasks);
+      if (!data.hasMore || data.tasks.isEmpty) break;
+    }
+    return all;
+  }
+
   Future<TaskListResponse> listTasksPage(
     String workspaceId, {
     int page = 1,
@@ -1436,7 +1480,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('LIST TASKS ERROR: $e');
       throw WorkspaceServiceException('Could not load tasks.');
@@ -1461,7 +1505,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('GET TASK ERROR: $e');
       throw WorkspaceServiceException('Could not load the task.');
@@ -1544,7 +1588,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('CREATE TASK ERROR: $e');
       throw WorkspaceServiceException('Could not create the task.');
@@ -1612,7 +1656,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE TASK ERROR: $e');
       throw WorkspaceServiceException('Could not update the task.');
@@ -1660,7 +1704,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('PUBLISH TASK ERROR: $e');
       throw WorkspaceServiceException('Could not deliver the task.');
@@ -1683,7 +1727,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('DELETE TASK ERROR: $e');
       throw WorkspaceServiceException('Could not delete the task.');
@@ -1728,7 +1772,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('SUBMIT TASK ERROR: $e');
       throw WorkspaceServiceException('Could not submit the task.');
@@ -1754,7 +1798,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('GET MY SUBMISSION ERROR: $e');
       return null;
@@ -1785,7 +1829,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('LIST SUBMISSIONS ERROR: $e');
       throw WorkspaceServiceException('Could not load submissions.');
@@ -1809,7 +1853,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('GET SUBMISSION ERROR: $e');
       throw WorkspaceServiceException('Could not load the submission.');
@@ -1842,7 +1886,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE SUBMISSION ERROR: $e');
       throw WorkspaceServiceException('Could not update the submission.');
@@ -1889,7 +1933,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('GRADE SUBMISSION ERROR: $e');
       throw WorkspaceServiceException('Could not grade the submission.');
@@ -1975,7 +2019,7 @@ class WorkspaceService {
         'size_bytes': sizeBytes,
       });
       debugPrint('$label URL REQUEST: $uri  (file key: $key)');
-      if (kDebugMode) debugPrint('$label URL REQUEST BODY: $body');
+      if (kDebugMode) debugPrint('$label URL REQUEST BODY: ${redactForLog(body)}');
 
       response = method == 'PUT'
           ? await _client
@@ -1989,10 +2033,9 @@ class WorkspaceService {
 
       if (response.statusCode == 404 &&
           response.body.toLowerCase().contains('page not found')) {
-        throw WorkspaceServiceException(
-          'File upload is not available on this server '
-          '($method $path returned 404). Pull the latest backend and restart the gateway.',
-        );
+        debugPrint('$label: $method $path returned 404 (route missing on the gateway)');
+        throw WorkspaceServiceException(currentL10n().errorUploadUnavailable,
+            statusCode: 404);
       }
       if (response.statusCode >= 200 && response.statusCode < 300) {
         break; // accepted — parse below
@@ -2006,8 +2049,12 @@ class WorkspaceService {
               errText.contains('file name') ||
               errText.contains('required'));
       if (!isFileNameProblem) {
+        final raw = _extractError(response);
+        debugPrint('$label: ${_friendlyFileServiceError(raw)}');
         throw WorkspaceServiceException(
-          _friendlyFileServiceError(_extractError(response)),
+          friendlyHttpError(response.statusCode, raw),
+          statusCode: response.statusCode,
+          serverMessage: raw,
         );
       }
       debugPrint(
@@ -2019,10 +2066,16 @@ class WorkspaceService {
     if (response == null ||
         response.statusCode < 200 ||
         response.statusCode >= 300) {
-      throw WorkspaceServiceException(
-        'Could not request the upload link '
+      debugPrint(
+        '$label: upload link failed '
         '(HTTP ${response?.statusCode ?? 'no response'}): '
         '${response == null ? 'the server did not respond' : _friendlyFileServiceError(_extractError(response))}',
+      );
+      throw WorkspaceServiceException(
+        response == null
+            ? friendlyNetworkError()
+            : friendlyHttpError(response.statusCode, _extractError(response)),
+        statusCode: response?.statusCode,
       );
     }
 
@@ -2034,9 +2087,8 @@ class WorkspaceService {
         (decoded['upload_url'] ?? decoded['uploadUrl'] ?? '').toString().trim();
 
     if (assetId.isEmpty || uploadUrl.isEmpty) {
-      throw WorkspaceServiceException(
-        'The server did not return an upload URL.',
-      );
+      debugPrint('$label: no asset_id / upload_url in the response');
+      throw WorkspaceServiceException(currentL10n().errorUploadFailed);
     }
 
     return _PresignedUploadUrl(assetId: assetId, uploadUrl: uploadUrl);
@@ -2068,9 +2120,9 @@ class WorkspaceService {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       // MinIO's XML body names the exact cause
       // (SignatureDoesNotMatch / AccessDenied / NoSuchBucket / ...).
-      if (kDebugMode) debugPrint('UPLOAD ASSET PUT BODY: ${response.body}');
-      throw WorkspaceServiceException(
-          'Could not upload the file (HTTP ${response.statusCode}). See the MinIO error above.');
+      if (kDebugMode) debugPrint('UPLOAD ASSET PUT BODY: ${redactForLog(response.body)}');
+      throw WorkspaceServiceException(currentL10n().errorUploadFailed,
+          statusCode: response.statusCode);
     }
   }
 
@@ -2123,9 +2175,8 @@ class WorkspaceService {
         // Defense: package:http throws for statusCode < 100.
         final statusCode = responseStream.statusCode;
         if (statusCode < 100) {
-          throw WorkspaceServiceException(
-            'The file server returned an invalid response (HTTP $statusCode).',
-          );
+          debugPrint('STORAGE: invalid HTTP status $statusCode');
+          throw WorkspaceServiceException(currentL10n().errorServer);
         }
         final bytes = await responseStream
             .fold<BytesBuilder>(
@@ -2144,10 +2195,8 @@ class WorkspaceService {
           headers: responseHeaders,
         );
       } on SocketException {
-        throw WorkspaceServiceException(
-          'Could not reach the file server (${ApiConfig.storageBridgeHost}:${uri.port}). '
-          'Is MinIO running on the PC (port ${uri.port})?',
-        );
+        debugPrint('STORAGE: could not reach the storage bridge at port ${uri.port}');
+        throw WorkspaceServiceException(friendlyNetworkError());
       } finally {
         client.close(force: true);
       }
@@ -2206,10 +2255,8 @@ class WorkspaceService {
         statusCode = response.statusCode;
         body = await response.transform(utf8.decoder).join();
       } on SocketException {
-        throw WorkspaceServiceException(
-          'Could not reach the file server (${ApiConfig.storageBridgeHost}:${uri.port}). '
-          'Is MinIO running on the PC (port ${uri.port})?',
-        );
+        debugPrint('STORAGE: could not reach the storage bridge at port ${uri.port}');
+        throw WorkspaceServiceException(friendlyNetworkError());
       } on HttpException {
         throw WorkspaceServiceException(
           watchdog.isActive
@@ -2255,9 +2302,9 @@ class WorkspaceService {
 
     debugPrint('UPLOAD ASSET PUT STATUS: $statusCode ($length bytes, streamed)');
     if (statusCode < 200 || statusCode >= 300) {
-      if (kDebugMode) debugPrint('UPLOAD ASSET PUT BODY: $body');
-      throw WorkspaceServiceException(
-          'Could not upload the file (HTTP $statusCode). See the MinIO error above.');
+      if (kDebugMode) debugPrint('UPLOAD ASSET PUT BODY: ${redactForLog(body)}');
+      throw WorkspaceServiceException(currentL10n().errorUploadFailed,
+          statusCode: statusCode);
     }
   }
 
@@ -2276,8 +2323,9 @@ class WorkspaceService {
 
     Future<void> save(Stream<List<int>> data, int status) async {
       if (status < 200 || status >= 300) {
-        throw WorkspaceServiceException(
-            'Could not download the file (HTTP $status).');
+        debugPrint('STORAGE: download failed (HTTP $status)');
+        throw WorkspaceServiceException(currentL10n().errorDownloadFailed,
+            statusCode: status);
       }
       final sink = partial.openWrite();
       try {
@@ -2376,8 +2424,9 @@ class WorkspaceService {
       '(${response.bodyBytes.length} bytes)',
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw WorkspaceServiceException(
-          'Could not download the file (HTTP ${response.statusCode}).');
+      debugPrint('STORAGE: download failed (HTTP ${response.statusCode})');
+      throw WorkspaceServiceException(currentL10n().errorDownloadFailed,
+          statusCode: response.statusCode);
     }
     return response.bodyBytes;
   }
@@ -2483,10 +2532,7 @@ class WorkspaceService {
     } catch (e) {
       debugPrint('GET ASSET URL ERROR: $e');
       if (strict) {
-        throw WorkspaceServiceException(
-          'Could not load the file info from the server. '
-          'Check that the backend services are running.',
-        );
+        throw WorkspaceServiceException(currentL10n().errorDownloadFailed);
       }
       return null;
     }
@@ -2546,7 +2592,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPLOAD ASSET ERROR: $e');
       throw WorkspaceServiceException('Could not upload the file.');
@@ -2597,7 +2643,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPLOAD AVATAR ERROR: $e');
       throw WorkspaceServiceException('Could not upload the photo.');
@@ -2659,7 +2705,8 @@ class WorkspaceService {
     _debugResponse('GET USER AVATAR $userId', response);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw WorkspaceServiceException(
-        'Could not load the profile (${response.statusCode}).',
+        friendlyHttpError(response.statusCode, _extractError(response)),
+        statusCode: response.statusCode,
       );
     }
 
@@ -2760,7 +2807,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('LIST TASK COMMENTS ERROR: $e');
       throw WorkspaceServiceException('Could not load comments.');
@@ -2821,7 +2868,7 @@ class WorkspaceService {
       final body = jsonEncode({
         'content': content.trim(),
       });
-      if (kDebugMode) debugPrint('ADD TASK COMMENT REQUEST: $body');
+      if (kDebugMode) debugPrint('ADD TASK COMMENT REQUEST: ${redactForLog(body)}');
 
       final response = await _client
           .post(
@@ -2852,7 +2899,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('ADD TASK COMMENT ERROR: $e');
       throw WorkspaceServiceException('Could not post the comment.');
@@ -2903,7 +2950,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE TASK COMMENT ERROR: $e');
       throw WorkspaceServiceException('Could not edit the comment.');
@@ -2929,7 +2976,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('DELETE TASK COMMENT ERROR: $e');
       throw WorkspaceServiceException('Could not delete the comment.');
@@ -3007,7 +3054,7 @@ class WorkspaceService {
     } on WorkspaceServiceException {
       rethrow;
     } on http.ClientException {
-      throw WorkspaceServiceException('Could not connect to the server.');
+      throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('$label ERROR: $e');
       throw WorkspaceServiceException('Request failed.');
@@ -3097,7 +3144,12 @@ class WorkspaceService {
 
   void _ensureSuccess(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw WorkspaceServiceException(_extractError(response));
+      final raw = _extractError(response);
+      throw WorkspaceServiceException(
+        friendlyHttpError(response.statusCode, raw),
+        statusCode: response.statusCode,
+        serverMessage: raw,
+      );
     }
   }
 
@@ -3105,7 +3157,7 @@ class WorkspaceService {
     debugPrint('$operation STATUS: ${response.statusCode}');
     // Bodies carry personal data and presigned URLs: debug builds only.
     if (kDebugMode) {
-      debugPrint('$operation BODY: ${_printableBody(response)}');
+      debugPrint('$operation BODY: ${redactForLog(_printableBody(response))}');
     }
   }
 

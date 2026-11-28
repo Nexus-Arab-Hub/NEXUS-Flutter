@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import '../services/user_avatar_cache.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../utils/user_messages.dart';
+import '../l10n/l10n.dart';
 
 /// Searches users by username or email (ChatService.searchUsers).
 typedef UserSearch = Future<List<ChatUserSummary>> Function(String query);
@@ -164,12 +166,7 @@ class _AddConversationMemberSheetState
     ]);
   }
 
-  static String _messageOf(Object error) {
-    final text = error.toString().trim();
-    return text.isEmpty || text.startsWith('Instance of')
-        ? 'Could not search users.'
-        : text;
-  }
+  static String _messageOf(Object error) => userMessageFor(error);
 
   String _label(ChatUserSummary user) =>
       user.displayName.trim().isNotEmpty ? user.displayName : user.username;
@@ -179,11 +176,11 @@ class _AddConversationMemberSheetState
 
     final confirmed = await showNexusConfirmDialog(
       context,
-      title: 'Add member?',
+      title: context.l10n.addMember2,
       message: 'Add ${_label(user)}'
           '${user.username.isNotEmpty && user.displayName.isNotEmpty ? ' (${user.username})' : ''}'
           ' to this group?',
-      confirmLabel: 'Add',
+      confirmLabel: context.l10n.add,
       icon: Icons.person_add_alt_1_rounded,
     );
 
@@ -223,7 +220,7 @@ class _AddConversationMemberSheetState
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 NexusSheetHeader(
-                  title: 'Add member',
+                  title: context.l10n.addMember,
                   onClose: _adding ? null : () => Navigator.maybePop(context),
                 ),
                 const SizedBox(height: 14),
@@ -277,7 +274,7 @@ class _AddConversationMemberSheetState
                 color: p.ink,
               ),
               decoration: InputDecoration(
-                hintText: 'Search by username or email',
+                hintText: context.l10n.searchByUsernameOrEmail,
                 hintStyle: TextStyle(color: p.ink3, fontSize: 15),
                 border: InputBorder.none,
                 isDense: true,
@@ -329,7 +326,7 @@ class _AddConversationMemberSheetState
         );
       case _Phase.loading:
         return _results.isEmpty
-            ? _message(p, 'Searching…')
+            ? _message(p, context.l10n.searching)
             : _buildList(p, dimmed: true);
       case _Phase.empty:
         return _message(
@@ -344,14 +341,14 @@ class _AddConversationMemberSheetState
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                _searchError ?? 'Could not search users.',
+                _searchError ?? context.l10n.couldNotSearchUsers,
                 textAlign: TextAlign.center,
                 style: NexusText.small(p),
               ),
               const SizedBox(height: 12),
               NexusButton(
                 key: const ValueKey('add-member-retry'),
-                label: 'Retry',
+                label: context.l10n.retry,
                 leadingIcon: Icons.refresh_rounded,
                 tone: NexusButtonTone.soft,
                 compact: true,
@@ -396,7 +393,7 @@ class _AddConversationMemberSheetState
               selected: false,
               title: label,
               caption: existing
-                  ? 'Already a member'
+                  ? context.l10n.alreadyAMember
                   : (user.username.isNotEmpty && user.displayName.isNotEmpty
                       ? user.username
                       : null),

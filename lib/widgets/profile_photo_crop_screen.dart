@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'image_framing.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 /// Full-screen profile photo crop editor (the WhatsApp pattern).
 ///
@@ -133,15 +134,15 @@ class _ProfilePhotoCropScreenState extends State<ProfilePhotoCropScreen> {
                 child: Row(
                   children: [
                     IconButton(
-                      tooltip: 'Cancel',
+                      tooltip: context.l10n.cancel,
                       color: Colors.white,
                       onPressed: _saving ? null : () => Navigator.pop(context),
                       icon: const Icon(Icons.close_rounded),
                     ),
                     const SizedBox(width: 4),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Crop profile photo',
+                        context.l10n.cropProfilePhoto,
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 18,
@@ -157,8 +158,7 @@ class _ProfilePhotoCropScreenState extends State<ProfilePhotoCropScreen> {
                   builder: (context, constraints) {
                     final crop = ProfilePhotoCropScreen.cropRectFor(constraints.biggest);
                     return Semantics(
-                      label: 'Photo crop area. Drag to move the photo, '
-                          'pinch to zoom.',
+                      label: context.l10n.cropAreaLabel,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onScaleStart: (d) => _onScaleStart(d, crop),
@@ -191,7 +191,7 @@ class _ProfilePhotoCropScreenState extends State<ProfilePhotoCropScreen> {
                         ),
                       )
                     : Text(
-                        'Drag to move · Pinch to zoom',
+                        context.l10n.dragToMovePinchToZoom,
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: .7),
@@ -205,7 +205,7 @@ class _ProfilePhotoCropScreenState extends State<ProfilePhotoCropScreen> {
                     TextButton(
                       style: controlStyle,
                       onPressed: _saving ? null : () => Navigator.pop(context),
-                      child: const Text('Cancel'),
+                      child: Text(context.l10n.cancel),
                     ),
                     TextButton(
                       style: controlStyle,
@@ -214,13 +214,13 @@ class _ProfilePhotoCropScreenState extends State<ProfilePhotoCropScreen> {
                           : () => setState(
                                 () => _framing = const ImageFraming(),
                               ),
-                      child: const Text('Reset'),
+                      child: Text(context.l10n.reset),
                     ),
                     const Spacer(),
                     SizedBox(
                       width: 132,
                       child: NexusButton(
-                        label: 'Done',
+                        label: context.l10n.done,
                         leadingIcon: Icons.check_rounded,
                         loading: _saving,
                         onPressed: _saving ? null : _done,

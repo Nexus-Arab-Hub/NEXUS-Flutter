@@ -7,6 +7,8 @@ import 'package:open_filex/open_filex.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../utils/user_messages.dart';
+import '../l10n/l10n.dart';
 
 /// Result returned to the Tasks list when this page pops, so the parent can
 /// keep the task's submission state in sync (mark submitted / refresh status).
@@ -124,7 +126,7 @@ class _MemberEditSubmissionScreenState
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e.toString();
+        _error = userMessageFor(e);
       });
     }
   }
@@ -151,20 +153,18 @@ class _MemberEditSubmissionScreenState
 
   String get _statusText {
     final status = _mySubmission?.status.trim() ?? '';
-    if (status.isEmpty) return 'Not submitted';
+    if (status.isEmpty) return context.l10n.subTabNotSubmitted;
     return status.toUpperCase();
   }
 
   String _deadlineText() => _deadline == null
-      ? 'No due date'
+      ? context.l10n.noDueDate
       : (_pastDeadline
           ? 'Due ${_formatDateTime(_deadline!)} (passed)'
           : 'Due ${_formatDateTime(_deadline!)}');
 
-  String _pointsText() => _task.points > 0 ? '${_task.points} Points' : '0 Points';
-
   String _visibilityText() =>
-      _task.visibility.toUpperCase() == 'PRIVATE' ? 'Private' : 'Public';
+      _task.visibility.toUpperCase() == 'PRIVATE' ? context.l10n.visibilityPrivate : context.l10n.visibilityPublic;
 
   // -------------------------------------------------------------------------
   // Attachment actions (REAL uploads via the shared presigned flow)
@@ -213,7 +213,7 @@ class _MemberEditSubmissionScreenState
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not upload the file.');
+      _showMessage(context.l10n.couldNotUploadTheFile);
     }
   }
 
@@ -263,7 +263,7 @@ class _MemberEditSubmissionScreenState
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not upload the file.');
+      _showMessage(context.l10n.couldNotUploadTheFile);
     }
   }
 
@@ -281,7 +281,7 @@ class _MemberEditSubmissionScreenState
   Future<void> _openAttachment(_EditableAttachment attachment) async {
     final assetId = attachment.data.assetId;
     if (assetId.trim().isEmpty) {
-      _showMessage('This file has no asset id yet.');
+      _showMessage(context.l10n.thisFileHasNoAssetId);
       return;
     }
     try {
@@ -291,7 +291,7 @@ class _MemberEditSubmissionScreenState
       );
       if (!mounted) return;
       if (info == null || info.url.isEmpty) {
-        _showMessage('Could not resolve the download link.');
+        _showMessage(context.l10n.couldNotResolveTheDownloadLink);
         return;
       }
       await _downloadAndOpen(info);
@@ -300,7 +300,7 @@ class _MemberEditSubmissionScreenState
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not open the file.');
+      _showMessage(context.l10n.couldNotOpenTheFile);
     }
   }
 
@@ -317,9 +317,7 @@ class _MemberEditSubmissionScreenState
       final result = await OpenFilex.open(file.path);
       if (mounted && result.type != ResultType.done) {
         _showMessage(
-          'Downloaded to ${file.path}\n'
-          'Could not open it automatically '
-          '(${result.message.isEmpty ? 'unknown error' : result.message}).',
+          context.l10n.couldNotOpenAutomatically,
         );
       }
     } on WorkspaceServiceException catch (e) {
@@ -327,7 +325,7 @@ class _MemberEditSubmissionScreenState
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not download the file.');
+      _showMessage(context.l10n.couldNotDownloadTheFile);
     }
   }
 
@@ -429,7 +427,7 @@ class _MemberEditSubmissionScreenState
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _showMessage('Could not update the submission.');
+      _showMessage(context.l10n.couldNotUpdateTheSubmission);
     }
   }
 
@@ -468,11 +466,11 @@ class _MemberEditSubmissionScreenState
                   NexusBackButton(onPressed: _popWithResult),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Text('Edit submission', style: NexusText.title(p)),
+                    child: Text(context.l10n.editSubmission, style: NexusText.title(p)),
                   ),
                   if (!_loading && _error == null && _canSave)
                     NexusButton(
-                      label: 'Save changes',
+                      label: context.l10n.saveChanges,
                       compact: true,
                       loading: _saving,
                       onPressed: _saving ? null : _save,
@@ -499,7 +497,7 @@ class _MemberEditSubmissionScreenState
                     Expanded(
                       child: Center(
                         child: NexusErrorCard(
-                          title: 'Could not load your submission',
+                          title: context.l10n.couldNotLoadYourSubmission,
                           message: _error!,
                           onRetry: _load,
                         ),
@@ -557,7 +555,7 @@ class _MemberEditSubmissionScreenState
                   runSpacing: 6,
                   children: [
                     NexusToneChip(
-                      label: _task.isDelivered ? 'Delivered' : 'Draft',
+                      label: _task.isDelivered ? context.l10n.stagePublished : context.l10n.stageDraft,
                       tone: _task.isDelivered ? NexusTone.mint : NexusTone.amber,
                     ),
                     NexusToneChip(
@@ -567,7 +565,7 @@ class _MemberEditSubmissionScreenState
                   ],
                 ),
               ),
-              NexusPointsChip(label: _pointsText().toLowerCase()),
+              NexusPointsChip(points: _task.points),
             ],
           ),
           const SizedBox(height: 10),
@@ -590,7 +588,7 @@ class _MemberEditSubmissionScreenState
           const SizedBox(height: 10),
           Text(
             description.isEmpty
-                ? 'Update your submitted work before the deadline.'
+                ? context.l10n.updateYourSubmittedWorkBeforeThe
                 : description,
             style: NexusText.small(p),
           ),
@@ -602,11 +600,11 @@ class _MemberEditSubmissionScreenState
   NexusToneChip _statusChip() {
     final status = _mySubmission?.status.toUpperCase() ?? '';
     return switch (status) {
-      'GRADED' => const NexusToneChip(label: 'Graded', tone: NexusTone.mint),
-      'SUBMITTED' => const NexusToneChip(label: 'Submitted', tone: NexusTone.blue),
-      'RETURNED' => const NexusToneChip(label: 'Returned', tone: NexusTone.amber),
-      'DRAFT' => const NexusToneChip(label: 'Draft', tone: NexusTone.neutral),
-      _ => const NexusToneChip(label: 'Not submitted', tone: NexusTone.neutral),
+      'GRADED' => NexusToneChip(label: context.l10n.subStatGraded, tone: NexusTone.mint),
+      'SUBMITTED' => NexusToneChip(label: context.l10n.subStatSubmitted, tone: NexusTone.blue),
+      'RETURNED' => NexusToneChip(label: context.l10n.stageReturned, tone: NexusTone.amber),
+      'DRAFT' => NexusToneChip(label: context.l10n.statDraft, tone: NexusTone.neutral),
+      _ => NexusToneChip(label: context.l10n.subTabNotSubmitted, tone: NexusTone.neutral),
     };
   }
 
@@ -618,7 +616,7 @@ class _MemberEditSubmissionScreenState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const NexusOverLabel('Existing submission'),
+          NexusOverLabel(context.l10n.existingSubmission),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -628,13 +626,13 @@ class _MemberEditSubmissionScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('You', style: NexusText.strong(p)),
+                    Text(context.l10n.you, style: NexusText.strong(p)),
                     Text(
                       submission?.submittedAt != null
                           ? 'Submitted ${_formatDateTime(submission!.submittedAt!)}'
                           : (_task.deliveredAt != null
                               ? 'Task published ${_formatDateTime(_task.deliveredAt!)}'
-                              : 'Not submitted yet'),
+                              : context.l10n.stripNotSubmitted),
                       style: NexusText.cap(p),
                     ),
                   ],
@@ -684,7 +682,7 @@ class _MemberEditSubmissionScreenState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'My work',
+          context.l10n.myWork,
           style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w800,
@@ -701,9 +699,9 @@ class _MemberEditSubmissionScreenState
           const SizedBox(height: 10),
         ],
         if (_attachments.isEmpty) ...[
-          const NexusInfoBanner(
-            title: 'Add at least one file',
-            text: 'You need at least one attachment before you can save.',
+          NexusInfoBanner(
+            title: context.l10n.addAtLeastOneFile,
+            text: context.l10n.youNeedAtLeastOneAttachment,
             tone: NexusTone.danger,
             icon: Icons.error_outline_rounded,
           ),
@@ -711,8 +709,8 @@ class _MemberEditSubmissionScreenState
         ],
         if (!_isLocked)
           NexusUploadBox(
-            title: 'Add attachment',
-            caption: 'Tap to add another file to your submission.',
+            title: context.l10n.addAttachment,
+            caption: context.l10n.tapToAddAnotherFileTo,
             loading: _saving,
             onTap: _saving ? null : _pickAndUpload,
           ),
@@ -723,13 +721,13 @@ class _MemberEditSubmissionScreenState
   Widget _editableAttachmentTile(NexusPalette p, int index) {
     final attachment = _attachments[index];
     final name =
-        attachment.data.fileName.isEmpty ? 'File' : attachment.data.fileName;
+        attachment.data.fileName.isEmpty ? context.l10n.file : attachment.data.fileName;
     final style = nexusFileStyle(name);
     final solid = nexusToneSolid(style.tone, p);
     final size = _sizeLabel(attachment.data.fileSize);
     final meta = attachment.isNew
-        ? (size.isEmpty ? 'New' : 'New • $size')
-        : (size.isEmpty ? 'Submitted file' : size);
+        ? (size.isEmpty ? context.l10n.newLabel : 'New • $size')
+        : (size.isEmpty ? context.l10n.submittedFile : size);
 
     return GlassSurface(
       radius: 20,
@@ -774,20 +772,20 @@ class _MemberEditSubmissionScreenState
             runSpacing: 6,
             children: [
               NexusMiniButton(
-                label: 'Download',
+                label: context.l10n.download,
                 icon: Icons.download_rounded,
                 tone: NexusTone.blue,
                 onPressed: _saving ? null : () => _openAttachment(attachment),
               ),
               NexusMiniButton(
-                label: 'Replace',
+                label: context.l10n.replace,
                 icon: Icons.swap_horiz_rounded,
                 tone: NexusTone.amber,
                 onPressed:
                     _isLocked || _saving ? null : () => _replaceAt(index),
               ),
               NexusMiniButton(
-                label: 'Remove',
+                label: context.l10n.remove,
                 icon: Icons.delete_outline_rounded,
                 tone: NexusTone.danger,
                 onPressed: _isLocked || _saving ? null : () => _removeAt(index),
@@ -801,25 +799,25 @@ class _MemberEditSubmissionScreenState
 
   Widget _lockedHint() {
     if (_isGraded) {
-      return const NexusInfoBanner(
-        title: 'Graded',
-        text: 'This submission has been graded and is now read-only.',
+      return NexusInfoBanner(
+        title: context.l10n.subStatGraded,
+        text: context.l10n.thisSubmissionHasBeenGradedAnd,
         tone: NexusTone.mint,
         icon: Icons.check_circle_outline_rounded,
       );
     }
     if (_pastDeadline) {
-      return const NexusInfoBanner(
-        title: 'Locked — Deadline passed',
-        text: 'The deadline has passed. This submission is now read-only.',
+      return NexusInfoBanner(
+        title: context.l10n.lockedDeadlinePassed,
+        text: context.l10n.theDeadlineHasPassedThisSubmission,
         tone: NexusTone.danger,
         icon: Icons.lock_outline_rounded,
       );
     }
     if (_attachments.isEmpty) return const SizedBox.shrink();
-    return const NexusInfoBanner(
-      title: 'Loading…',
-      text: 'Please wait while your submission loads.',
+    return NexusInfoBanner(
+      title: context.l10n.loading,
+      text: context.l10n.pleaseWaitWhileYourSubmissionLoads,
       tone: NexusTone.neutral,
       icon: Icons.hourglass_empty_rounded,
     );

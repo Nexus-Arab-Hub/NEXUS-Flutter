@@ -13,6 +13,7 @@ import 'login_screen.dart';
 import 'workspace_screen.dart';
 import 'chat_screen.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 class MainLayout extends StatefulWidget {
   const MainLayout({super.key});
@@ -117,8 +118,8 @@ class _MainLayoutState extends State<MainLayout> {
 
     if (!mounted) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(
-        content: Text('Your session has expired. Please log in again.'),
+      SnackBar(
+        content: Text(context.l10n.yourSessionHasExpiredPleaseLog),
       ),
     );
     Navigator.of(context).pushAndRemoveUntil(
@@ -225,8 +226,22 @@ class _MainLayoutState extends State<MainLayout> {
     _activateTab((_pageController.page ?? index.toDouble()).round());
   }
 
+  /// System Back on Workspaces or Chats returns to Home instead of closing
+  /// the app (it used to exit from any tab); Back on Home exits as before.
+  bool get _canExitOnBack => _currentIndex == 0 && _tapTarget == null;
+
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      canPop: _canExitOnBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_onTabTapped(0));
+      },
+      child: _buildShell(context),
+    );
+  }
+
+  Widget _buildShell(BuildContext context) {
     return NexusBackdrop(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -302,18 +317,16 @@ class ChatTabBar extends StatelessWidget {
   });
 
   static const _items = [
-    (label: 'Home', icon: Icons.home_outlined, active: Icons.home_rounded),
-    (
-      label: 'Workspaces',
-      icon: Icons.layers_outlined,
-      active: Icons.layers_rounded,
-    ),
-    (
-      label: 'Chats',
-      icon: Icons.chat_bubble_outline_rounded,
-      active: Icons.chat_bubble_rounded,
-    ),
+    (icon: Icons.home_outlined, active: Icons.home_rounded),
+    (icon: Icons.layers_outlined, active: Icons.layers_rounded),
+    (icon: Icons.chat_bubble_outline_rounded, active: Icons.chat_bubble_rounded),
   ];
+
+  static String _labelOf(BuildContext context, int index) => switch (index) {
+        0 => context.l10n.tabHome,
+        1 => context.l10n.tabWorkspaces,
+        _ => context.l10n.tabChats,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -396,8 +409,8 @@ class ChatTabBar extends StatelessWidget {
       builder: (context, unread, _) => Semantics(
         button: true,
         selected: selected,
-        label: item.label,
-        value: unread ? 'Unread messages' : null,
+        label: _labelOf(context, index),
+        value: unread ? context.l10n.unreadMessagesHint : null,
         child: InkWell(
           customBorder: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(21),
@@ -431,7 +444,7 @@ class ChatTabBar extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          item.label,
+                          _labelOf(context, index),
                           textAlign: TextAlign.center,
                           style: NexusText.cap(p).copyWith(color: foreground),
                         ),

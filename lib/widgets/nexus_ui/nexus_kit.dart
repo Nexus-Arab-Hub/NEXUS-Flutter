@@ -8,6 +8,7 @@ import 'nexus_controls.dart';
 import 'nexus_glass.dart';
 import 'nexus_palette.dart';
 import 'nexus_widgets.dart';
+import '../../l10n/l10n.dart';
 
 // =============================================================================
 // Shared pieces for the workspace pages (tasks, submissions, announcements,
@@ -232,9 +233,11 @@ class NexusToneChip extends StatelessWidget {
 
 /// `.pts` — star + points on a soft maroon pill.
 class NexusPointsChip extends StatelessWidget {
-  const NexusPointsChip({super.key, required this.label, this.onHero = false});
+  const NexusPointsChip({super.key, required this.points, this.onHero = false});
 
-  final String label;
+  /// Shown as "10 points" / "١٠ درجات". The pill used to be a star icon
+  /// with a bare number, which read as a rating.
+  final int points;
 
   /// Amber pill used on top of the maroon hero.
   final bool onHero;
@@ -254,20 +257,13 @@ class NexusPointsChip extends StatelessWidget {
         color: bg,
         borderRadius: BorderRadius.circular(onHero ? 999 : 10),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.star_border_rounded, size: 15, color: fg),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: fg,
-            ),
-          ),
-        ],
+      child: Text(
+        context.l10n.pointsCount(points),
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w800,
+          color: fg,
+        ),
       ),
     );
   }
@@ -660,8 +656,11 @@ class NexusBrandIconButton extends StatelessWidget {
     final enabled = onPressed != null && !loading;
     return Tooltip(
       message: tooltip,
+      excludeFromSemantics: true,
       child: Semantics(
+        container: true,
         button: true,
+        enabled: enabled,
         label: tooltip,
         child: PressScale(
           enabled: enabled,
@@ -1173,7 +1172,7 @@ class NexusErrorCard extends StatelessWidget {
             ),
             const SizedBox(height: 18),
             NexusButton(
-              label: 'Retry',
+              label: context.l10n.retry,
               leadingIcon: Icons.refresh_rounded,
               compact: true,
               onPressed: onRetry,
@@ -1804,7 +1803,7 @@ class NexusStepper extends StatelessWidget {
         children: [
           NexusSmallIconButton(
             icon: Icons.remove_rounded,
-            tooltip: 'Fewer points',
+            tooltip: context.l10n.fewerPoints,
             onPressed: enabled ? () => _set(_value - step) : null,
           ),
           Expanded(
@@ -1829,7 +1828,7 @@ class NexusStepper extends StatelessWidget {
           ),
           NexusSmallIconButton(
             icon: Icons.add_rounded,
-            tooltip: 'More points',
+            tooltip: context.l10n.morePoints,
             onPressed: enabled ? () => _set(_value + step) : null,
           ),
         ],
@@ -2027,7 +2026,7 @@ class NexusSheetHeader extends StatelessWidget {
         const SizedBox(width: 12),
         GlassIconButton(
           icon: const Icon(Icons.close_rounded),
-          tooltip: 'Close',
+          tooltip: context.l10n.close,
           onPressed: onClose,
         ),
       ],
@@ -2378,7 +2377,7 @@ class NexusCommentBubble extends StatelessWidget {
                     children: [
                       if (onEdit != null)
                         _LinkButton(
-                          label: 'Edit',
+                          label: context.l10n.edit,
                           color: p.isDark ? const Color(0xFFF08AA0) : p.primary,
                           onTap: onEdit!,
                         ),
@@ -2386,7 +2385,7 @@ class NexusCommentBubble extends StatelessWidget {
                         const SizedBox(width: 14),
                       if (onDelete != null)
                         _LinkButton(
-                          label: 'Delete',
+                          label: context.l10n.delete,
                           color: p.isDark
                               ? const Color(0xFFFFB4AB)
                               : const Color(0xFFB3261E),
@@ -2502,7 +2501,7 @@ class NexusComposer extends StatelessWidget {
         const SizedBox(width: 8),
         NexusBrandIconButton(
           icon: Icons.send_rounded,
-          tooltip: 'Send comment',
+          tooltip: context.l10n.sendComment,
           loading: sending,
           onPressed: enabled ? onSend : null,
         ),
@@ -2739,13 +2738,13 @@ Future<bool?> showNexusDeleteDialog(
   BuildContext context, {
   required String title,
   required String message,
-  String confirmLabel = 'Delete',
+  String? confirmLabel,
 }) {
   return showNexusConfirmDialog(
     context,
     title: title,
     message: message,
-    confirmLabel: confirmLabel,
+    confirmLabel: confirmLabel ?? context.l10n.delete,
     icon: Icons.delete_outline_rounded,
     danger: true,
   );

@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/workspace_model.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'workspace_cover_image.dart';
+import '../l10n/l10n.dart';
 
 class EditWorkspaceResult {
   final String name;
@@ -69,7 +70,7 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open the cover image.')),
+          SnackBar(content: Text(context.l10n.couldNotOpenTheCoverImage)),
         );
       }
     } finally {
@@ -106,7 +107,7 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
               children: [
                 Expanded(
                   child: Text(
-                    'Edit workspace',
+                    context.l10n.editWorkspace,
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
@@ -119,26 +120,26 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
               ],
             ),
             const SizedBox(height: 18),
-            const NexusFieldLabel('Workspace name'),
+            NexusFieldLabel(context.l10n.workspaceName),
             const SizedBox(height: 8),
             NexusTextArea(
               controller: _nameController,
-              hintText: 'Workspace name',
+              hintText: context.l10n.workspaceName,
               minLines: 1,
               maxLines: 1,
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 16),
-            const NexusFieldLabel('Description'),
+            NexusFieldLabel(context.l10n.description),
             const SizedBox(height: 8),
             NexusTextArea(
               controller: _descriptionController,
-              hintText: 'What is this workspace for?',
+              hintText: context.l10n.whatIsThisWorkspaceFor,
               minLines: 3,
               maxLines: 6,
             ),
             const SizedBox(height: 16),
-            const NexusFieldLabel('Cover image'),
+            NexusFieldLabel(context.l10n.coverImage),
             const SizedBox(height: 8),
             PressScale(
               pressedScale: .98,
@@ -170,14 +171,14 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
                                     color: Colors.white.withValues(alpha: .8),
                                     borderRadius: BorderRadius.circular(999),
                                   ),
-                                  child: const Row(
+                                  child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(Icons.image_outlined,
                                           size: 14, color: Color(0xFF1B1D22)),
                                       SizedBox(width: 6),
                                       Text(
-                                        'Tap to change the cover',
+                                        context.l10n.tapToChangeTheCover,
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w700,
@@ -199,7 +200,7 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
               children: [
                 Expanded(
                   child: NexusButton(
-                    label: 'Cancel',
+                    label: context.l10n.cancel,
                     tone: NexusButtonTone.soft,
                     onPressed: () => Navigator.pop(context),
                   ),
@@ -207,7 +208,7 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: NexusButton(
-                    label: 'Save changes',
+                    label: context.l10n.saveChanges,
                     leadingIcon: Icons.check_rounded,
                     onPressed: nameEmpty ? null : _submit,
                   ),

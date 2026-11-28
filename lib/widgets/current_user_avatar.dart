@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../screens/profile_screen.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
+import '../l10n/l10n.dart';
+import 'nexus_ui/nexus_ui.dart';
 
 /// Shared in-memory photo for every app-bar avatar.
 class CurrentUserAvatarStore {
@@ -66,6 +68,7 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
     super.initState();
     CurrentUserAvatarStore.ensureLoaded();
     CurrentUserAvatarStore.photo.addListener(_onChange);
+    CurrentUserProfileStore.profile.addListener(_onChange);
   }
 
   void _onChange() {
@@ -75,6 +78,7 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
   @override
   void dispose() {
     CurrentUserAvatarStore.photo.removeListener(_onChange);
+    CurrentUserProfileStore.profile.removeListener(_onChange);
     super.dispose();
   }
 
@@ -92,7 +96,14 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
     final bytes = CurrentUserAvatarStore.photo.value;
     final size = widget.radius * 2;
 
-    return ClipOval(
+    // One accessible "Profile" button with its own bounds; the initials
+    // text inside is not read out (it merged into the page's root node).
+    return Semantics(
+      container: true,
+      button: widget.openProfile,
+      label: context.l10n.profile,
+      excludeSemantics: true,
+      child: ClipOval(
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -110,10 +121,39 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
           ),
         ),
       ),
+      ),
     );
   }
 
+  /// No photo: the user's initials on their own tone, exactly as member
+  /// lists show them ("AL" there, a generic person icon here before).
+  /// The icon remains only until the profile is known.
   Widget _defaultPhoto(double size) {
+    final profile = CurrentUserProfileStore.profile.value;
+    if (profile != null) {
+      final name = profile.displayName.trim().isNotEmpty
+          ? profile.displayName
+          : profile.username;
+      final initials = nexusInitials(name);
+      if (initials.trim().isNotEmpty) {
+        // Maroon, like the "You" row in member lists.
+        final c = nexusToneColors(NexusTone.maroon, NexusScope.of(context));
+        return ColoredBox(
+          color: c.bg,
+          child: Center(
+            child: Text(
+              initials,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: widget.radius * .62,
+                fontWeight: FontWeight.w800,
+                color: c.fg,
+              ),
+            ),
+          ),
+        );
+      }
+    }
     return ColoredBox(
       color: const Color(0xFFD8E4EB),
       child: Center(

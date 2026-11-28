@@ -10,6 +10,8 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import 'edit_profile_screen.dart';
 import 'login_screen.dart';
 import 'privacy_settings_screen.dart';
+import '../utils/user_messages.dart';
+import '../l10n/l10n.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, this.userService});
@@ -153,15 +155,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // CLEAN ERROR MESSAGE
   // ============================================================
 
-  String _cleanErrorMessage(Object error) {
-    final message = error.toString();
-
-    if (message.startsWith('Exception: ')) {
-      return message.substring('Exception: '.length);
-    }
-
-    return message;
-  }
+  String _cleanErrorMessage(Object error) => userMessageFor(error);
 
   // ============================================================
   // LOGOUT
@@ -172,9 +166,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final confirmed = await showNexusConfirmDialog(
       context,
-      title: 'Log out',
-      message: 'Are you sure you want to log out?',
-      confirmLabel: 'Log out',
+      title: context.l10n.logOut,
+      message: context.l10n.areYouSureYouWantTo,
+      confirmLabel: context.l10n.logOut,
       icon: Icons.logout_rounded,
       danger: true,
     );
@@ -326,13 +320,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
         NexusFloatingSurface(
           child: IconButton(
             style: IconButton.styleFrom(minimumSize: const Size.square(48)),
-            tooltip: 'Back',
+            tooltip: context.l10n.back,
             onPressed: () => Navigator.maybePop(context),
             icon: const BackButtonIcon(),
           ),
         ),
         const SizedBox(width: 12),
-        Expanded(child: Text('Profile', style: NexusText.title(p))),
+        Expanded(child: Text(context.l10n.profile, style: NexusText.title(p))),
         const NexusFloatingSurface(child: NexusThemeToggle()),
       ],
     );
@@ -372,7 +366,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    'Could not load your profile',
+                    context.l10n.couldNotLoadYourProfile,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 17,
@@ -388,7 +382,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   const SizedBox(height: 18),
                   NexusButton(
-                    label: 'Retry',
+                    label: context.l10n.retry,
                     leadingIcon: Icons.refresh_rounded,
                     compact: true,
                     onPressed: _loadProfile,
@@ -464,7 +458,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         const SizedBox(height: 16),
         Text(
-          displayName.isEmpty ? 'New User' : displayName,
+          displayName.isEmpty ? context.l10n.newUser : displayName,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 28,
@@ -494,14 +488,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Text(
-            bio.isEmpty ? 'No bio yet.' : bio,
+            bio.isEmpty ? context.l10n.noBioYet : bio,
             textAlign: TextAlign.center,
             style: NexusText.body(p),
           ),
         ),
         const SizedBox(height: 18),
         NexusButton(
-          label: 'Edit profile',
+          label: context.l10n.editProfile,
           leadingIcon: Icons.edit_outlined,
           compact: true,
           onPressed: _openEditProfile,
@@ -523,13 +517,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
       interactive: true,
       child: Row(
         children: [
-          _buildStat(p, value: _user?.friendsCount ?? 0, label: 'Friends'),
+          _buildStat(p, value: _user?.friendsCount ?? 0, label: context.l10n.friends),
           _statDivider(p),
-          _buildStat(p, value: _user?.followersCount ?? 0, label: 'Followers'),
+          _buildStat(p, value: _user?.followersCount ?? 0, label: context.l10n.followers),
           _statDivider(p),
-          _buildStat(p, value: _user?.followingCount ?? 0, label: 'Following'),
+          _buildStat(p, value: _user?.followingCount ?? 0, label: context.l10n.following),
           _statDivider(p),
-          _buildStat(p, value: _user?.postsCount ?? 0, label: 'Posts'),
+          _buildStat(p, value: _user?.postsCount ?? 0, label: context.l10n.posts),
         ],
       ),
     );
@@ -555,14 +549,60 @@ class _ProfileScreenState extends State<ProfileScreen> {
         const SizedBox(height: 10),
         const ChatThemePicker(),
         const SizedBox(height: 10),
+        // Arabic (right-to-left) or English; follows the phone by default.
+        ValueListenableBuilder<Locale?>(
+          valueListenable: AppLocaleController.locale,
+          builder: (context, locale, _) => NexusActionRow(
+            icon: Icons.translate_rounded,
+            title: context.l10n.language,
+            subtitle: switch (locale?.languageCode) {
+              'ar' => context.l10n.languageArabic,
+              'en' => context.l10n.languageEnglish,
+              _ => context.l10n.languageSystem,
+            },
+            onTap: _chooseLanguage,
+          ),
+        ),
+        const SizedBox(height: 10),
         NexusActionRow(
           icon: Icons.shield_outlined,
-          title: 'Privacy & Visibility',
-          subtitle: 'Who sees your avatar, phone and email',
+          title: context.l10n.privacyVisibility,
+          subtitle: context.l10n.privacySubtitle,
           onTap: _openPrivacy,
         ),
       ],
     );
+  }
+
+  Future<void> _chooseLanguage() async {
+    final l10n = context.l10n;
+    final choice = await showNexusActionSheet<String>(
+      context,
+      title: l10n.language,
+      actions: [
+        NexusSheetAction(
+          value: 'system',
+          icon: Icons.phone_android_rounded,
+          label: l10n.languageSystem,
+          caption: l10n.languageSystemCaption,
+          tone: NexusTone.neutral,
+        ),
+        NexusSheetAction(
+          value: 'en',
+          icon: Icons.translate_rounded,
+          label: l10n.languageEnglish,
+          tone: NexusTone.blue,
+        ),
+        NexusSheetAction(
+          value: 'ar',
+          icon: Icons.translate_rounded,
+          label: l10n.languageArabic,
+          tone: NexusTone.maroon,
+        ),
+      ],
+    );
+    if (choice == null) return;
+    await AppLocaleController.set(choice == 'system' ? null : Locale(choice));
   }
 
   // ============================================================
@@ -572,8 +612,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildLogoutButton() {
     return NexusActionRow(
       icon: Icons.logout_rounded,
-      title: 'Log Out',
-      subtitle: 'You can sign back in any time',
+      title: context.l10n.logOut2,
+      subtitle: context.l10n.youCanSignBackInAny,
       danger: true,
       loading: _isLoggingOut,
       onTap: _isLoggingOut ? null : _onLogout,

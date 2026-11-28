@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
+import '../l10n/l10n.dart';
 
 /// Full-screen player for a video sent in a chat. Plays a local file (the
 /// chat downloads/caches the asset first, exactly like opening any other
@@ -180,7 +181,7 @@ class _ChatVideoPlayerScreenState extends State<ChatVideoPlayerScreen> {
                     child: Row(
                       children: [
                         IconButton(
-                          tooltip: 'Close',
+                          tooltip: context.l10n.close,
                           icon: const Icon(Icons.close_rounded,
                               color: Colors.white),
                           onPressed: () => Navigator.of(context).maybePop(),

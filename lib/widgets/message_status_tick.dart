@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 /// The tick shown for one of my messages: the single rule used by the chat
 /// bubble and by the Chat List, so both always agree.
@@ -24,15 +25,15 @@ MessageTick messageTickFor(
 }) {
   return switch (status) {
     ChatMessageStatus.pending =>
-      const MessageTick(Icons.schedule_rounded, 'Pending'),
-    ChatMessageStatus.sent => const MessageTick(Icons.done_rounded, 'Sent'),
+      MessageTick(Icons.schedule_rounded, currentL10n().tickPending),
+    ChatMessageStatus.sent => MessageTick(Icons.done_rounded, currentL10n().tickSent),
     ChatMessageStatus.delivered =>
-      const MessageTick(Icons.done_all_rounded, 'Delivered'),
+      MessageTick(Icons.done_all_rounded, currentL10n().tickDelivered),
     ChatMessageStatus.read => isGroup || readReceiptsEnabled
-        ? const MessageTick(Icons.done_all_rounded, 'Read', isRead: true)
-        : const MessageTick(Icons.done_all_rounded, 'Delivered'),
+        ? MessageTick(Icons.done_all_rounded, currentL10n().tickRead, isRead: true)
+        : MessageTick(Icons.done_all_rounded, currentL10n().tickDelivered),
     ChatMessageStatus.failed =>
-      const MessageTick(Icons.error_outline_rounded, 'Send failed'),
+      MessageTick(Icons.error_outline_rounded, currentL10n().tickFailed),
   };
 }
 

@@ -313,8 +313,13 @@ void main() {
           mimeType: 'video/mp4',
           file: file,
         ),
-        throwsA(isA<ChatServiceException>().having(
-            (e) => e.message, 'message', contains('413'))),
+        // The status travels as data; the message is for the user (C10:
+        // it used to read "Could not upload the file (HTTP 413). See the
+        // MinIO error above.").
+        throwsA(isA<ChatServiceException>()
+            .having((e) => e.statusCode, 'statusCode', 413)
+            .having((e) => e.message, 'message',
+                'Couldn’t upload the file. Please try again.')),
       );
       await service.dispose();
     });
@@ -332,7 +337,8 @@ void main() {
           file: file,
         ),
         throwsA(isA<ChatServiceException>().having((e) => e.message,
-            'message', 'Could not connect to the server.')),
+            'message',
+                'Couldn’t reach the server. Check your connection and try again.')),
       );
       await service.dispose();
     });
@@ -434,8 +440,10 @@ void main() {
           presignedUrl: storageUrl,
           target: target,
         ),
-        throwsA(isA<WorkspaceServiceException>().having(
-            (e) => e.message, 'message', contains('403'))),
+        throwsA(isA<WorkspaceServiceException>()
+            .having((e) => e.statusCode, 'statusCode', 403)
+            .having((e) => e.message, 'message',
+                'Couldn’t open the file. Please try again.')),
       );
       expect(await target.exists(), isFalse);
       expect(await File('${target.path}.part').exists(), isFalse);

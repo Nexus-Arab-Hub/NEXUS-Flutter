@@ -11,6 +11,8 @@ import '../services/workspace_service.dart';
 import '../widgets/create_announcement_sheet.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
+import '../utils/date_formatting.dart';
 
 class _AnnouncementCacheEntry {
   final List<AnnouncementModel> announcements;
@@ -371,7 +373,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     if (cached != null && cached.trim().isNotEmpty) {
       return cached.trim();
     }
-    return 'Staff';
+    return context.l10n.staff;
   }
 
   Future<void> _resolveCreatorNames(List<AnnouncementModel> items) async {
@@ -408,7 +410,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       );
       if (!mounted) return;
       if (info == null || info.url.isEmpty) {
-        _showMessage('Could not get a download URL.');
+        _showMessage(context.l10n.couldNotGetADownloadUrl);
         return;
       }
 
@@ -437,7 +439,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not open the file.');
+      _showMessage(context.l10n.couldNotOpenTheFile);
     } finally {
       if (mounted) setState(() => _openingAsset = false);
     }
@@ -474,7 +476,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       });
       _persistCache();
       _resolveCreatorNames([created]);
-      _showMessage('Announcement posted.');
+      _showMessage(context.l10n.announcementPosted);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _isPosting = false);
@@ -482,7 +484,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _isPosting = false);
-      _showMessage('Could not post the announcement.');
+      _showMessage(context.l10n.couldNotPostTheAnnouncement);
     }
   }
 
@@ -524,13 +526,13 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         }).toList();
       });
       _persistCache();
-      _showMessage('Announcement updated.');
+      _showMessage(context.l10n.announcementUpdated);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not update the announcement.');
+      _showMessage(context.l10n.couldNotUpdateTheAnnouncement);
     }
   }
 
@@ -559,10 +561,9 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     if (!_canDelete(item)) return;
     final ok = await _showDeleteConfirmDialog(
       context,
-      title: 'Delete Announcement?',
+      title: context.l10n.deleteAnnouncement,
       body:
-          'This action cannot be undone. All comments and '
-          'attachments will also be removed.',
+          context.l10n.deleteAnnouncementBody,
     );
     if (ok != true || !mounted) return;
 
@@ -618,16 +619,16 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
                       RiseIn(
                         offsetY: 8,
                         child: NexusTopRow(
-                          title: 'Announcements',
+                          title: context.l10n.announcements,
                           subtitle: widget.workspaceTitle.trim().isEmpty
-                              ? 'Workspace announcements'
+                              ? context.l10n.workspaceAnnouncements
                               : widget.workspaceTitle.trim(),
                           onBack: () => Navigator.pop(context),
                           trailing: [
                             if (_canManage)
                               NexusBrandIconButton(
                                 icon: Icons.add_rounded,
-                                tooltip: 'Create announcement',
+                                tooltip: context.l10n.createAnnouncement,
                                 onPressed: _isPosting ? null : _openCreate,
                               )
                             else
@@ -664,7 +665,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       return [
         RiseIn(
           child: NexusErrorCard(
-            title: 'Could not load announcements',
+            title: context.l10n.couldNotLoadAnnouncements,
             message: _errorMessage!,
             onRetry: _load,
           ),
@@ -678,18 +679,20 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     _revealFocusSoon();
 
     return [
+      // The pinned section shows only when something is pinned; an empty
+      // "No pinned announcement" card used to take space on every visit.
+      if (pinned != null) ...[
       RiseIn(
         delay: const Duration(milliseconds: 60),
         child: Row(
           children: [
             Icon(Icons.push_pin_rounded, size: 16, color: pinInk),
             const SizedBox(width: 6),
-            NexusOverLabel('Pinned', color: pinInk),
+            NexusOverLabel(context.l10n.pinned, color: pinInk),
           ],
         ),
       ),
       const SizedBox(height: 10),
-      if (pinned != null)
         RiseIn(
           delay: const Duration(milliseconds: 100),
           child: _focusable(
@@ -709,18 +712,13 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             ),
             p,
           ),
-        )
-      else
-        GlassSurface(
-          radius: 22,
-          padding: const EdgeInsets.all(16),
-          child: Text('No pinned announcement', style: NexusText.small(p)),
         ),
       const SizedBox(height: 22),
+      ],
       RiseIn(
         delay: const Duration(milliseconds: 140),
         child: Text(
-          'Recent announcements',
+          context.l10n.recentAnnouncements,
           style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w800,
@@ -730,11 +728,11 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       ),
       const SizedBox(height: 10),
       if (recent.isEmpty)
-        const NexusEmptyCard(
+        NexusEmptyCard(
           icon: Icons.campaign_outlined,
           tone: NexusTone.blue,
-          title: 'No announcements yet',
-          text: 'Updates from your instructors will appear here.',
+          title: context.l10n.noAnnouncementsYet,
+          text: context.l10n.updatesFromYourInstructorsWillAppear,
         )
       else
         for (var i = 0; i < recent.length; i++)
@@ -766,7 +764,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       if (_hasMore) ...[
         const SizedBox(height: 4),
         NexusGlassButton(
-          label: 'Load more',
+          label: context.l10n.loadMore,
           loading: _isLoadingMore,
           onPressed: _isLoadingMore ? null : _loadMore,
         ),
@@ -814,27 +812,27 @@ class AnnouncementCard extends StatelessWidget {
   Widget? _menu(NexusPalette p) {
     if (!(canEdit || canDelete || canPin)) return null;
     final menu = NexusMenuButton<_AnnouncementMenu>(
-      tooltip: 'More actions',
+      tooltip: currentL10n().moreActions,
       iconColor: pinnedStyle ? Colors.white : null,
       items: [
         if (canEdit)
-          const NexusMenuItem(
+          NexusMenuItem(
             value: _AnnouncementMenu.edit,
             icon: Icons.edit_outlined,
-            label: 'Edit',
+            label: currentL10n().edit,
           ),
         // No Unpin: the backend has no unpin endpoint.
         if (canPin)
-          const NexusMenuItem(
+          NexusMenuItem(
             value: _AnnouncementMenu.pin,
             icon: Icons.push_pin_outlined,
-            label: 'Pin',
+            label: currentL10n().pin,
           ),
         if (canDelete)
-          const NexusMenuItem(
+          NexusMenuItem(
             value: _AnnouncementMenu.delete,
             icon: Icons.delete_outline_rounded,
-            label: 'Delete',
+            label: currentL10n().delete,
             danger: true,
           ),
       ],
@@ -866,7 +864,7 @@ class AnnouncementCard extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 220),
               child: NexusToneChip(
                 label: material.fileName.trim().isEmpty
-                    ? 'File'
+                    ? currentL10n().file
                     : material.fileName,
                 tone: pinnedStyle ? NexusTone.hero : NexusTone.neutral,
                 icon: Icons.attach_file_rounded,
@@ -880,11 +878,11 @@ class AnnouncementCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final name = authorName.trim().isEmpty ? 'Staff' : authorName.trim();
+    final name = authorName.trim().isEmpty ? context.l10n.staff : authorName.trim();
     final count = announcement.commentsCount;
     final countText = count > 0
-        ? '$count ${count == 1 ? 'comment' : 'comments'}'
-        : 'No comments yet';
+        ? context.l10n.commentsCount(count)
+        : context.l10n.noCommentsYet;
 
     if (pinnedStyle) {
       return NexusHeroCard(
@@ -937,8 +935,8 @@ class AnnouncementCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                const NexusToneChip(
-                  label: 'Pinned',
+                NexusToneChip(
+                  label: context.l10n.pinned,
                   tone: NexusTone.hero,
                   icon: Icons.push_pin_rounded,
                 ),
@@ -997,8 +995,8 @@ class AnnouncementCard extends StatelessWidget {
                         ),
                       ),
                       const Spacer(),
-                      const Text(
-                        'Add comment',
+                      Text(
+                        context.l10n.addComment,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
@@ -1086,7 +1084,7 @@ class AnnouncementCard extends StatelessWidget {
                         Text(countText, style: NexusText.cap(p)),
                         const Spacer(),
                         Text(
-                          'Add comment',
+                          context.l10n.addComment,
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -1107,27 +1105,8 @@ class AnnouncementCard extends StatelessWidget {
     );
   }
 
-  String _formatDateTime(DateTime date) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    final local = date.toLocal();
-    final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
-    final minute = local.minute.toString().padLeft(2, '0');
-    final period = local.hour >= 12 ? 'PM' : 'AM';
-    return '${months[local.month - 1]} ${local.day}, ${local.year} • $hour12:$minute $period';
-  }
+  String _formatDateTime(DateTime date) =>
+      formatActivityTime(date, currentL10n());
 }
 
 enum _AnnouncementMenu { edit, pin, delete }
@@ -1204,7 +1183,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     if (comment.userName.trim().isNotEmpty) return comment.userName.trim();
     final cached = _names[comment.userId];
     if (cached != null && cached.trim().isNotEmpty) return cached.trim();
-    return 'Member';
+    return context.l10n.member;
   }
 
   Future<void> _resolveNames(List<AnnouncementComment> items) async {
@@ -1352,8 +1331,8 @@ class _CommentsSheetState extends State<_CommentsSheet> {
   Future<void> _deleteComment(AnnouncementComment comment) async {
     final ok = await _showDeleteConfirmDialog(
       context,
-      title: 'Delete Comment?',
-      body: 'This action cannot be undone.',
+      title: context.l10n.deleteComment,
+      body: context.l10n.thisActionCannotBeUndone,
     );
     if (ok != true || !mounted) return;
 
@@ -1373,34 +1352,15 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     }
   }
 
-  String _formatClock(DateTime date) {
-    final local = date.toLocal();
-    final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
-    final minute = local.minute.toString().padLeft(2, '0');
-    final period = local.hour >= 12 ? 'PM' : 'AM';
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${months[local.month - 1]} ${local.day} • $hour12:$minute $period';
-  }
+  String _formatClock(DateTime date) =>
+      formatActivityTime(date, context.l10n);
 
   String _commentTime(AnnouncementComment comment) {
     final date = comment.createdAt;
     if (date == null) return '';
     final local = date.toLocal();
     final diff = DateTime.now().difference(local);
-    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 1) return context.l10n.timeJustNow;
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
     return _formatClock(date);
@@ -1437,10 +1397,10 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                   padding: const EdgeInsets.symmetric(vertical: 28),
                   child: Column(
                     children: [
-                      Text('No comments yet', style: NexusText.title(p)),
+                      Text(context.l10n.noCommentsYet, style: NexusText.title(p)),
                       const SizedBox(height: 6),
                       Text(
-                        'Be the first to start the conversation.',
+                        context.l10n.beTheFirstToStartThe,
                         textAlign: TextAlign.center,
                         style: NexusText.small(p),
                       ),
@@ -1473,7 +1433,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
                   child: NexusTopRow(
-                    title: 'Comments (${visible.length})',
+                    title: context.l10n.commentsHeader(visible.length),
                     onBack: () => Navigator.pop(context),
                   ),
                 ),
@@ -1488,8 +1448,8 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (a.isPinned) ...[
-                              const NexusToneChip(
-                                label: 'Pinned',
+                              NexusToneChip(
+                                label: context.l10n.pinned,
                                 tone: NexusTone.maroon,
                                 icon: Icons.push_pin_rounded,
                               ),
@@ -1517,7 +1477,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                   ),
                   child: NexusComposer(
                     controller: _controller,
-                    hintText: 'Add a comment',
+                    hintText: context.l10n.addAComment,
                     floating: true,
                     sending: _sending && _editingId == null,
                     onSend: _sending ? null : _send,
@@ -1573,14 +1533,14 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     NexusButton(
-                      label: 'Cancel',
+                      label: context.l10n.cancel,
                       tone: NexusButtonTone.soft,
                       compact: true,
                       onPressed: _cancelEdit,
                     ),
                     const SizedBox(width: 8),
                     NexusButton(
-                      label: 'Save',
+                      label: context.l10n.save,
                       compact: true,
                       loading: _sending,
                       onPressed: _sending ? null : () => _saveEdit(comment),

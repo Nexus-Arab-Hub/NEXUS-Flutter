@@ -201,7 +201,9 @@ void main() {
       expect(target.workspace.myRole, WorkspaceRole.member);
     });
 
-    test('removed from the workspace: the server error is surfaced', () async {
+    // C10: the user sees a plain message chosen by status, not the
+    // server's raw wording ("permission denied", "task not found").
+    test('removed from the workspace: a permission message is surfaced', () async {
       await expectLater(
         resolveTaskTarget(
           backend(
@@ -211,11 +213,12 @@ void main() {
           deadline(),
         ),
         throwsA(isA<TaskTargetException>()
-            .having((e) => e.message, 'message', 'permission denied')),
+            .having((e) => e.message, 'message',
+                'You don’t have permission to do that.')),
       );
     });
 
-    test('deleted task: the server error is surfaced', () async {
+    test('deleted task: a not-found message is surfaced', () async {
       await expectLater(
         resolveTaskTarget(
           backend(
@@ -225,7 +228,8 @@ void main() {
           deadline(),
         ),
         throwsA(isA<TaskTargetException>()
-            .having((e) => e.message, 'message', 'task not found')),
+            .having((e) => e.message, 'message',
+                'We couldn’t find that. It may have been removed.')),
       );
     });
 
@@ -288,7 +292,10 @@ void main() {
       ('POST', '/api/v1/tasks/t1/comments', null),
       ('POST', '/api/v1/submissions/s1/grade', null),
       ('POST', '/api/v1/announcements/a1/comments', null),
-      ('POST', '/api/v1/workspaces/w1/members', null),
+      // Member changes have their own kind (the overview reloads on them;
+      // Home ignores them).
+      ('POST', '/api/v1/workspaces/w1/members', AppDataChange.members),
+      ('PUT', '/api/v1/workspaces/w1/members/u1/role', AppDataChange.members),
       ('POST', '/api/v1/workspaces/w1/assets/upload', null),
       ('POST', '/api/v1/users/search', null),
     ];

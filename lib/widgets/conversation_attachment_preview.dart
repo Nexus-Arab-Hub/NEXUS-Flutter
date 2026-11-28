@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../services/chat_media_preview.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 Future<bool> confirmConversationAttachment(
   BuildContext context, {
@@ -40,7 +41,7 @@ Future<bool> confirmConversationAttachment(
       return AlertDialog(
         backgroundColor: palette.ground,
         scrollable: true,
-        title: const Text('Send attachment?'),
+        title: Text(context.l10n.sendAttachment),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -86,7 +87,7 @@ Future<bool> confirmConversationAttachment(
             Text(name, style: NexusText.strong(palette)),
             const SizedBox(height: 4),
             Text(
-              '${mimeType == 'application/octet-stream' ? 'File' : mimeType} · ${_sizeLabel(size)}',
+              '${mimeType == 'application/octet-stream' ? context.l10n.file : mimeType} · ${_sizeLabel(size)}',
               style: NexusText.small(palette),
             ),
           ],
@@ -94,9 +95,9 @@ Future<bool> confirmConversationAttachment(
         actions: [
           TextButton(
             onPressed: () => close(false),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
-          FilledButton(onPressed: () => close(true), child: const Text('Send')),
+          FilledButton(onPressed: () => close(true), child: Text(context.l10n.send)),
         ],
       );
     },

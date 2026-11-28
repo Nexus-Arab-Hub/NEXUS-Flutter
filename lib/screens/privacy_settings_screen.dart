@@ -4,9 +4,14 @@ import 'package:flutter/material.dart';
 
 import '../services/user_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 class PrivacySettingsScreen extends StatefulWidget {
   const PrivacySettingsScreen({super.key});
+
+  /// Phone-number visibility is offered only once the app collects and
+  /// shows phone numbers; today it has neither.
+  static const bool phoneNumbersSupported = false;
 
   @override
   State<PrivacySettingsScreen> createState() =>
@@ -54,12 +59,10 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   // VISIBILITY OPTIONS (label <-> int mapping)
   // ------------------------------------------------------------
 
-  static const List<String> _visibilityLabels = [
-    'Everyone',
-    'Friends',
-    'Contacts',
-    'Nobody',
-  ];
+  static List<String> get _visibilityLabels {
+    final l = currentL10n();
+    return [l.visEveryone, l.visFriends, l.visContacts, l.visNobody];
+  }
 
   String _labelFor(int value) {
     if (value < 0 || value >= _visibilityLabels.length) {
@@ -206,7 +209,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
         applyLocally(previousValue);
       });
 
-      _showError('Could not save this setting.');
+      _showError(context.l10n.couldNotSaveThisSetting);
     } finally {
       if (mounted) {
         setState(() {
@@ -273,7 +276,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
         applyLocally(previousValue);
       });
 
-      _showError('Could not save this setting.');
+      _showError(context.l10n.couldNotSaveThisSetting);
     } finally {
       if (mounted) {
         setState(() {
@@ -310,7 +313,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            'Privacy & visibility',
+                            context.l10n.privacyVisibility2,
                             style: NexusText.title(p),
                           ),
                         ),
@@ -361,7 +364,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    'Could not load privacy settings',
+                    context.l10n.couldNotLoadPrivacySettings,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 17,
@@ -377,7 +380,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   ),
                   const SizedBox(height: 18),
                   NexusButton(
-                    label: 'Retry',
+                    label: context.l10n.retry,
                     leadingIcon: Icons.refresh_rounded,
                     compact: true,
                     onPressed: _loadSettings,
@@ -402,7 +405,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
               const SizedBox(height: 20),
               RiseIn(
                 delay: const Duration(milliseconds: 80),
-                child: const _SectionLabel('Profile visibility'),
+                child: _SectionLabel(context.l10n.profileVisibility),
               ),
               const SizedBox(height: 10),
               RiseIn(
@@ -410,7 +413,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 child: _buildVisibilityCard(
                   icon: Icons.person_outline_rounded,
                   accent: const Color(0xFFE0466A),
-                  title: 'Profile avatar',
+                  title: context.l10n.profileAvatar,
                   fieldKey: 'avatar',
                   value: _avatarVisibility,
                   onChanged: (value) {
@@ -423,13 +426,18 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   },
                 ),
               ),
+              // The app has no phone number to show yet (sign-up is by
+              // email and no screen displays one), so its visibility row
+              // stays hidden until phone numbers exist. The stored setting
+              // is kept and sent back unchanged.
+              if (PrivacySettingsScreen.phoneNumbersSupported) ...[
               const SizedBox(height: 12),
               RiseIn(
                 delay: const Duration(milliseconds: 150),
                 child: _buildVisibilityCard(
                   icon: Icons.person_outline_rounded,
                   accent: const Color(0xFF2F9E6B),
-                  title: 'Phone number',
+                  title: context.l10n.phoneNumber,
                   fieldKey: 'phone',
                   value: _phoneVisibility,
                   onChanged: (value) {
@@ -442,13 +450,14 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   },
                 ),
               ),
+              ],
               const SizedBox(height: 12),
               RiseIn(
                 delay: const Duration(milliseconds: 190),
                 child: _buildVisibilityCard(
                   icon: Icons.person_outline_rounded,
                   accent: const Color(0xFF5B8DEF),
-                  title: 'Email address',
+                  title: context.l10n.emailAddress,
                   fieldKey: 'email',
                   value: _emailVisibility,
                   onChanged: (value) {
@@ -464,7 +473,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
               const SizedBox(height: 20),
               RiseIn(
                 delay: const Duration(milliseconds: 220),
-                child: const _SectionLabel('Interactions'),
+                child: _SectionLabel(context.l10n.interactions),
               ),
               const SizedBox(height: 10),
               RiseIn(
@@ -472,7 +481,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 child: _buildSwitchCard(
                   icon: Icons.done_all_rounded,
                   accent: const Color(0xFF2F9E6B),
-                  title: 'Read receipts',
+                  title: context.l10n.readReceipts,
                   description:
                       "Let others see when you've read their messages.",
                   fieldKey: 'readReceipts',
@@ -493,9 +502,9 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 child: _buildSwitchCard(
                   icon: Icons.search_rounded,
                   accent: const Color(0xFF5B8DEF),
-                  title: 'Discoverability',
+                  title: context.l10n.discoverability,
                   description:
-                      'Allow users to find you by searching your @username.',
+                      context.l10n.allowUsersToFindYouBy,
                   fieldKey: 'findByUsername',
                   value: _findByUsername,
                   onChanged: (value) {
@@ -564,8 +573,8 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
-                      'Your digital footprint',
+                    Text(
+                      context.l10n.yourDigitalFootprint,
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
@@ -574,9 +583,8 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    const Text(
-                      'Control who sees your personal information and '
-                      'activity across the network.',
+                    Text(
+                      context.l10n.privacyIntro,
                       style: TextStyle(
                         fontSize: 13,
                         height: 1.45,
@@ -638,7 +646,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                         Text(title, style: NexusText.strong(p)),
                         const SizedBox(height: 2),
                         Text(
-                          'Choose who can see this information.',
+                          context.l10n.chooseWhoCanSeeThisInformation,
                           style: NexusText.cap(p),
                         ),
                       ],

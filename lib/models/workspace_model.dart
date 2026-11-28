@@ -141,8 +141,12 @@ bool isAssetIdLike(String value) {
 class WorkspaceData {
   final List<WorkspaceModel> workspaces;
 
+  /// The server has more pages (ListWorkspacesResponse.has_more).
+  final bool hasMore;
+
   WorkspaceData({
     required this.workspaces,
+    this.hasMore = false,
   });
 
   factory WorkspaceData.fromJson(Map<String, dynamic> json) {
@@ -159,6 +163,7 @@ class WorkspaceData {
           .whereType<Map>()
           .map((e) => WorkspaceModel.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
+      hasMore: json['has_more'] == true || json['hasMore'] == true,
     );
   }
 }

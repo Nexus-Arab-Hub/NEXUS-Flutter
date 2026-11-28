@@ -1,3 +1,7 @@
+import 'package:intl/intl.dart';
+
+import '../l10n/app_localizations.dart';
+
 // Small, dependency-free date/time formatting helpers.
 // Kept separate so models and widgets can share the same logic.
 
@@ -78,3 +82,77 @@ bool isDeadlineUrgent(DateTime dueDate) {
   final diff = dueDate.difference(DateTime.now());
   return !diff.isNegative && diff.inHours <= 24;
 }
+
+// ------------------------------------------------------------------
+// Locale-aware formats (Arabic / English). One format per purpose, used
+// on every screen: activity time is relative, deadlines are absolute with
+// a time, and the Home date is short enough not to be cut off.
+// ------------------------------------------------------------------
+
+/// "Fri, Nov 28" / "الجمعة، ٢٨ نوفمبر". Replaces "Today is Friday, Nov 28th",
+/// which was truncated on a 1080 px phone.
+String formatShortDate(DateTime date, String locale) =>
+    _format((l) => DateFormat.MMMEd(l), locale, date);
+
+/// [make] for [locale], or for intl's built-in default locale when that
+/// locale's date data isn't loaded (screens pumped without the app's
+/// localization delegates, e.g. in widget tests). The app itself loads
+/// English and Arabic data through GlobalMaterialLocalizations.
+String _format(
+  DateFormat Function(String? locale) make,
+  String locale,
+  DateTime date,
+) {
+  try {
+    return make(locale).format(date);
+  } catch (_) {
+    return make(null).format(date);
+  }
+}
+
+/// "11:58 PM" / "١١:٥٨ م".
+String formatTimeOfDay(DateTime date, String locale) =>
+    _format((l) => DateFormat.jm(l), locale, date.toLocal());
+
+/// Deadlines always show date and time: "Sun, Nov 23 · 11:58 PM"; the
+/// year is added when it isn't the current one.
+String formatDeadlineDate(DateTime date, String locale, {DateTime? now}) {
+  final local = date.toLocal();
+  final thisYear = (now ?? DateTime.now()).year == local.year;
+  final day = thisYear
+      ? _format((l) => DateFormat.MMMEd(l), locale, local)
+      : _format((l) => DateFormat.yMMMEd(l), locale, local);
+  return '$day · ${formatTimeOfDay(local, locale)}';
+}
+
+/// Activity (posted, sent, graded): "Just now", "5 min ago", "3 hours ago",
+/// "Yesterday", "4 days ago", then the date ("Nov 22", or "Nov 22, 2025").
+String formatActivityTime(
+  DateTime time,
+  AppLocalizations l10n, {
+  DateTime? now,
+}) {
+  final at = now ?? DateTime.now();
+  final local = time.toLocal();
+  final diff = at.difference(local);
+  if (diff.inMinutes < 1) return l10n.timeJustNow;
+  if (diff.inMinutes < 60) return l10n.timeMinutesAgo(diff.inMinutes);
+  if (diff.inHours < 24) return l10n.timeHoursAgo(diff.inHours);
+  if (diff.inDays < 2) return l10n.timeYesterday;
+  if (diff.inDays < 7) return l10n.timeDaysAgo(diff.inDays);
+  return at.year == local.year
+      ? _format((l) => DateFormat.MMMd(l), l10n.localeName, local)
+      : _format((l) => DateFormat.yMMMd(l), l10n.localeName, local);
+}
+
+/// Time left until [dueDate]: "Overdue", "5 hours left", "3 days left".
+String formatTimeLeft(DateTime dueDate, AppLocalizations l10n, {DateTime? now}) {
+  final diff = dueDate.difference(now ?? DateTime.now());
+  if (diff.isNegative) return l10n.stageOverdue;
+  if (diff.inHours < 24) return l10n.timeHoursLeft(diff.inHours);
+  return l10n.timeDaysLeft(diff.inDays);
+}
+
+/// "NOV" / "نوفمبر" for the deadline date tile.
+String formatMonthShort(DateTime date, String locale) =>
+    _format((l) => DateFormat.MMM(l), locale, date).toUpperCase();

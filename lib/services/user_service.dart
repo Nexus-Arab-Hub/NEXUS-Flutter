@@ -11,6 +11,8 @@ import '../local_storage/models/user_row.dart';
 import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'token_storage.dart';
+import '../utils/log_redaction.dart';
+import '../l10n/l10n.dart';
 
 // ============================================================
 // USER SERVICE EXCEPTION
@@ -627,13 +629,13 @@ class UserService {
     } on UserServiceException {
       rethrow;
     } on http.ClientException {
-      throw UserServiceException('Could not connect to the server.');
+      throw UserServiceException(currentL10n().errorNetwork);
     } on FormatException {
       throw UserServiceException(
         'Invalid response received from the server.',
       );
     } catch (e) {
-      throw UserServiceException('Could not connect to the server.');
+      throw UserServiceException(currentL10n().errorNetwork);
     }
   }
 
@@ -882,7 +884,7 @@ class UserService {
     // write them to device logs outside debug builds.
     if (kDebugMode) {
       debugPrint(
-        '$operation BODY: ${response.body}',
+        '$operation BODY: ${redactForLog(response.body)}',
       );
     }
   }

@@ -131,7 +131,10 @@ void main() {
     expect(r.ids, unorderedEquals(['offline', 'server-error']));
   });
 
-  test('staff (admin / moderator) keep their deadlines and are not looked up',
+  // C3: staff grade tasks, they don't hand them in, so a workspace's tasks
+  // are never an admin's or moderator's deadlines (Home used to list them,
+  // overdue ones as "due this week").
+  test('staff (admin / moderator) get no deadlines and are not looked up',
       () async {
     for (final role in ['ADMIN', 'MODERATOR']) {
       final r = await load(
@@ -139,7 +142,7 @@ void main() {
         tasks: [task('t1')],
         mine: (id) async => fail('staff do not submit ($id)'),
       );
-      expect(r.ids, ['t1'], reason: role);
+      expect(r.ids, isEmpty, reason: role);
     }
   });
 }

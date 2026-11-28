@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'main_layout.dart';
+import '../l10n/l10n.dart';
 
 class RestoreAccountOtpScreen extends StatefulWidget {
   final String email;
@@ -122,7 +123,7 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
 
     if (otp.length != 6) {
       setState(() {
-        _validationError = 'Please enter the 6-digit verification code.';
+        _validationError = context.l10n.enterSixDigitCode;
         _otpState = OtpVisualState.error;
         _shake++;
       });
@@ -146,7 +147,7 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
       setState(() => _otpState = OtpVisualState.success);
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Account restored successfully.')),
+        SnackBar(content: Text(context.l10n.accountRestoredSuccessfully)),
       );
 
       await Future<void>.delayed(const Duration(milliseconds: 380));
@@ -185,7 +186,7 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
   @override
   Widget build(BuildContext context) {
     return NexusOtpPage(
-      titleFirst: 'Confirm account',
+      titleFirst: context.l10n.confirmAccount,
       titleSecond: 'restore.',
       destination: widget.email,
       controllers: _controllers,
@@ -193,7 +194,7 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
       onOtpChanged: _onOtpChanged,
       isLoading: _isLoading,
       onBack: () => Navigator.pop(context),
-      actionLabel: 'Confirm restore',
+      actionLabel: context.l10n.confirmRestore,
       actionIcon: Icons.restore_rounded,
       onAction: _onVerify,
       remainingSeconds: _remainingSeconds,

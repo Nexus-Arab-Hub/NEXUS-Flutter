@@ -8,6 +8,7 @@ import '../services/workspace_service.dart';
 import '../utils/bounded_concurrency.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 /// Workspace Members page — wired to:
 ///   GET    /api/v1/workspaces/{id}/members
@@ -24,9 +25,13 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 class MembersScreen extends StatefulWidget {
   final WorkspaceModel workspace;
 
+  /// For tests; the screen makes its own otherwise.
+  final WorkspaceService? service;
+
   const MembersScreen({
     super.key,
     required this.workspace,
+    this.service,
   });
 
   @override
@@ -53,7 +58,7 @@ class _MembersScreenState extends State<MembersScreen> {
   @override
   void initState() {
     super.initState();
-    _service = WorkspaceService();
+    _service = widget.service ?? WorkspaceService();
     PrivacySettingsStore.ensureLoaded();
     PrivacySettingsStore.notifier.addListener(_onPrivacyChanged);
     _load();
@@ -219,14 +224,33 @@ class _MembersScreenState extends State<MembersScreen> {
     );
   }
 
+  /// The only admin can't leave (the server refuses, and the workspace
+  /// would have nobody to run it). With every member loaded the screen can
+  /// tell, so it explains what to do instead of offering Leave.
+  bool get _isLastAdmin =>
+      _isAdmin &&
+      !_hasMore &&
+      !_members.any((m) => !m.isYou && m.role.isAdmin);
+
   Future<void> _onLeave() async {
+    final l10n = context.l10n;
+    if (_isLastAdmin) {
+      final others = _members.where((m) => !m.isYou).length;
+      await showNexusConfirmDialog(
+        context,
+        title: l10n.promoteAdminFirstTitle,
+        message:
+            others > 0 ? l10n.promoteAdminFirst : l10n.onlyMemberCannotLeave,
+        confirmLabel: l10n.ok,
+        icon: Icons.admin_panel_settings_outlined,
+      );
+      return;
+    }
     final ok = await showNexusConfirmDialog(
       context,
-      title: 'Leave workspace',
-      message: _isAdmin
-          ? 'If you are the last admin you must promote someone else before leaving.'
-          : 'You will lose access until you join again with the invite code.',
-      confirmLabel: 'Leave',
+      title: l10n.leaveWorkspace,
+      message: _isAdmin ? l10n.leaveWorkspaceAdmin : l10n.leaveWorkspaceMember,
+      confirmLabel: l10n.leave,
       icon: Icons.logout_rounded,
       danger: true,
     );
@@ -247,9 +271,9 @@ class _MembersScreenState extends State<MembersScreen> {
 
     final ok = await showNexusConfirmDialog(
       context,
-      title: 'Remove member',
-      message: 'Remove ${member.displayName} from this workspace?',
-      confirmLabel: 'Remove',
+      title: context.l10n.removeMember2,
+      message: context.l10n.removeFromWorkspace(member.displayName),
+      confirmLabel: context.l10n.remove,
       icon: Icons.person_remove_outlined,
       danger: true,
     );
@@ -317,7 +341,7 @@ class _MembersScreenState extends State<MembersScreen> {
                   RiseIn(
                     offsetY: 8,
                     child: NexusTopRow(
-                      title: 'Workspace members',
+                      title: context.l10n.workspaceMembers,
                       onBack: () => Navigator.pop(context),
                       trailing: const [CurrentUserAvatar(radius: 20)],
                     ),
@@ -326,7 +350,7 @@ class _MembersScreenState extends State<MembersScreen> {
                   RiseIn(
                     delay: const Duration(milliseconds: 60),
                     child: NexusDisplayHeader(
-                      title: 'Members',
+                      title: context.l10n.members,
                       subtitle:
                           '${_members.length} members in ${widget.workspace.title}',
                     ),
@@ -339,7 +363,7 @@ class _MembersScreenState extends State<MembersScreen> {
                         if (_isAdmin) ...[
                           Expanded(
                             child: NexusButton(
-                              label: 'Invite',
+                              label: context.l10n.invite,
                               leadingIcon: Icons.person_add_alt_1_rounded,
                               onPressed: _onInvite,
                             ),
@@ -348,7 +372,7 @@ class _MembersScreenState extends State<MembersScreen> {
                         ],
                         Expanded(
                           child: NexusGlassButton(
-                            label: 'Code',
+                            label: context.l10n.code,
                             icon: Icons.qr_code_2_rounded,
                             onPressed: _openCodeDialog,
                           ),
@@ -360,7 +384,7 @@ class _MembersScreenState extends State<MembersScreen> {
                   ..._body(p),
                   const SizedBox(height: 12),
                   NexusButton(
-                    label: 'Leave workspace',
+                    label: context.l10n.leaveWorkspace,
                     leadingIcon: Icons.logout_rounded,
                     tone: NexusButtonTone.soft,
                     onPressed: _onLeave,
@@ -382,7 +406,7 @@ class _MembersScreenState extends State<MembersScreen> {
     if (_error != null && _members.isEmpty) {
       return [
         NexusErrorCard(
-          title: 'Could not load members',
+          title: context.l10n.couldNotLoadMembers,
           message: _error!,
           onRetry: _load,
         ),
@@ -390,12 +414,12 @@ class _MembersScreenState extends State<MembersScreen> {
     }
 
     if (_members.isEmpty) {
-      return const [
+      return [
         NexusEmptyCard(
           icon: Icons.group_outlined,
           tone: NexusTone.blue,
-          title: 'No members yet',
-          text: 'Share the workspace code so classmates can join.',
+          title: context.l10n.noMembersYet,
+          text: context.l10n.shareTheWorkspaceCodeSoClassmates,
         ),
       ];
     }
@@ -423,7 +447,7 @@ class _MembersScreenState extends State<MembersScreen> {
 
   Widget _loadMoreButton() {
     return NexusGlassButton(
-      label: 'Load more',
+      label: context.l10n.loadMore,
       loading: _loadingMore,
       onPressed: _loadingMore ? null : () => _load(more: true),
     );
@@ -482,8 +506,8 @@ class _MemberCard extends StatelessWidget {
                     ),
                     if (member.isYou) ...[
                       const SizedBox(width: 6),
-                      const NexusToneChip(
-                        label: 'You',
+                      NexusToneChip(
+                        label: context.l10n.you,
                         tone: NexusTone.neutral,
                         small: true,
                       ),
@@ -519,36 +543,36 @@ class _MemberCard extends StatelessWidget {
       WorkspaceRole.member => NexusTone.neutral,
     };
     final label = switch (role) {
-      WorkspaceRole.admin => 'Admin',
-      WorkspaceRole.moderator => 'Moderator',
-      WorkspaceRole.member => 'Member',
+      WorkspaceRole.admin => currentL10n().admin,
+      WorkspaceRole.moderator => currentL10n().moderator,
+      WorkspaceRole.member => currentL10n().member,
     };
     return NexusToneChip(label: label, tone: tone);
   }
 
   Widget _menu() {
     return NexusMenuButton<String>(
-      tooltip: 'Member actions',
-      items: const [
+      tooltip: currentL10n().memberActions,
+      items: [
         NexusMenuItem(
           value: 'admin',
           icon: Icons.shield_outlined,
-          label: 'Make admin',
+          label: currentL10n().makeAdmin,
         ),
         NexusMenuItem(
           value: 'moderator',
           icon: Icons.verified_user_outlined,
-          label: 'Make moderator',
+          label: currentL10n().makeModerator,
         ),
         NexusMenuItem(
           value: 'member',
           icon: Icons.person_outline_rounded,
-          label: 'Make member',
+          label: currentL10n().makeMember,
         ),
         NexusMenuItem(
           value: 'remove',
           icon: Icons.person_remove_outlined,
-          label: 'Remove',
+          label: currentL10n().remove,
           danger: true,
         ),
       ],
@@ -656,7 +680,7 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
         if (!mounted) return;
         setState(() {
           _isLoading = false;
-          _errorMessage = 'No user found with that email address.';
+          _errorMessage = context.l10n.noUserWithEmail;
         });
         return;
       }
@@ -708,16 +732,16 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             NexusSheetHeader(
-              title: 'Add member',
+              title: context.l10n.addMember,
               onClose: _isLoading ? null : () => Navigator.pop(context),
             ),
             const SizedBox(height: 18),
             NexusField(
-              label: 'Email',
+              label: context.l10n.email,
               error: _errorMessage,
               child: NexusInput(
                 controller: _controller,
-                hintText: 'name@university.edu',
+                hintText: context.l10n.nameUniversityEdu,
                 icon: Icons.mail_outline_rounded,
                 enabled: !_isLoading,
                 error: _errorMessage != null,
@@ -733,9 +757,9 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
             ),
             const SizedBox(height: 16),
             NexusField(
-              label: 'Role',
+              label: context.l10n.role,
               child: NexusSegmentedTabs(
-                labels: const ['Member', 'Moderator', 'Admin'],
+                labels: [context.l10n.member, context.l10n.moderator, context.l10n.admin],
                 selected: switch (_role) {
                   WorkspaceRole.member => 0,
                   WorkspaceRole.moderator => 1,
@@ -758,7 +782,7 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
               children: [
                 Expanded(
                   child: NexusButton(
-                    label: 'Cancel',
+                    label: context.l10n.cancel,
                     tone: NexusButtonTone.soft,
                     onPressed:
                         _isLoading ? null : () => Navigator.pop(context),
@@ -767,7 +791,7 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: NexusButton(
-                    label: 'Add',
+                    label: context.l10n.add,
                     leadingIcon: Icons.person_add_alt_1_rounded,
                     loading: _isLoading,
                     onPressed: _isLoading ? null : _submit,
@@ -803,7 +827,7 @@ class _WorkspaceCodeDialog extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             NexusSheetHeader(
-              title: 'Workspace code',
+              title: context.l10n.workspaceCode,
               onClose: () => Navigator.pop(context),
             ),
             const SizedBox(height: 16),
@@ -860,8 +884,8 @@ class _WorkspaceCodeDialog extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  const Text(
-                    'Share this code so classmates can join this workspace.',
+                  Text(
+                    context.l10n.shareThisCodeSoClassmatesCan,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 13,
@@ -877,7 +901,7 @@ class _WorkspaceCodeDialog extends StatelessWidget {
               children: [
                 Expanded(
                   child: NexusButton(
-                    label: 'Close',
+                    label: context.l10n.close,
                     tone: NexusButtonTone.soft,
                     onPressed: () => Navigator.pop(context),
                   ),
@@ -885,7 +909,7 @@ class _WorkspaceCodeDialog extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: NexusButton(
-                    label: 'Copy code',
+                    label: context.l10n.copyCode,
                     leadingIcon: Icons.copy_rounded,
                     onPressed: () async {
                       final raw =
@@ -897,9 +921,9 @@ class _WorkspaceCodeDialog extends StatelessWidget {
                       messenger
                         ?..hideCurrentSnackBar()
                         ..showSnackBar(
-                          const SnackBar(
+                          SnackBar(
                             behavior: SnackBarBehavior.floating,
-                            content: Text('Code copied'),
+                            content: Text(context.l10n.codeCopied),
                           ),
                         );
                     },
@@ -948,7 +972,7 @@ class _MemberCandidatePickerState extends State<MemberCandidatePicker> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             NexusSheetHeader(
-              title: 'Confirm member',
+              title: context.l10n.confirmMember,
               onClose: () => Navigator.pop(context),
             ),
             const SizedBox(height: 8),
@@ -956,8 +980,7 @@ class _MemberCandidatePickerState extends State<MemberCandidatePicker> {
               multiple
                   ? '${widget.candidates.length} users match '
                       '“${widget.email}”. Select the person to add:'
-                  : 'Is this the person you want to add for '
-                      '“${widget.email}”?',
+                  : context.l10n.confirmAddMemberBody(widget.email),
               style: NexusText.small(p),
             ),
             const SizedBox(height: 12),
@@ -980,7 +1003,7 @@ class _MemberCandidatePickerState extends State<MemberCandidatePicker> {
               children: [
                 Expanded(
                   child: NexusButton(
-                    label: 'Cancel',
+                    label: context.l10n.cancel,
                     tone: NexusButtonTone.soft,
                     onPressed: () => Navigator.pop(context),
                   ),
@@ -988,7 +1011,7 @@ class _MemberCandidatePickerState extends State<MemberCandidatePicker> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: NexusButton(
-                    label: 'Add',
+                    label: context.l10n.add,
                     leadingIcon: Icons.check_rounded,
                     onPressed: _selected == null
                         ? null

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 
 /// Kinds of server-side data the app changed itself.
-enum AppDataChange { workspaces, tasks, announcements }
+enum AppDataChange { workspaces, tasks, announcements, members }
 
 /// In-process notifications that data shown elsewhere (e.g. Home) changed.
 ///
@@ -57,7 +57,13 @@ class AppDataEvents {
               return AppDataChange.tasks;
             case 'announcements':
               return AppDataChange.announcements;
+            case 'members':
+              return AppDataChange.members;
           }
+        }
+        // Role changes and removals: /workspaces/{id}/members/{user}...
+        if (path.length > 3 && path[2] == 'members') {
+          return AppDataChange.members;
         }
         return null;
       case 'tasks':

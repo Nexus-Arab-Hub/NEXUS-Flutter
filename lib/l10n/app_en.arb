@@ -1,0 +1,1087 @@
+{
+  "@@locale": "en",
+  "appTitle": "Nexus Academic System",
+  "retry": "Retry",
+  "cancel": "Cancel",
+  "close": "Close",
+  "back": "Back",
+  "done": "Done",
+  "save": "Save",
+  "reset": "Reset",
+  "seeAll": "See all",
+  "showLess": "Show less",
+  "showAllCount": "Show all ({count})",
+  "@showAllCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "somethingWentWrong": "Something went wrong.",
+  "somethingWentWrongTryAgain": "Something went wrong. Please try again.",
+  "notifications": "Notifications",
+  "tabHome": "Home",
+  "tabWorkspaces": "Workspaces",
+  "tabChats": "Chats",
+  "helloName": "Hello, {name}",
+  "@helloName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "helloNoName": "Hello!",
+  "readyToExcel": "Ready to excel today?",
+  "allCaughtUp": "You’re all caught up",
+  "noDeadlinesNow": "No deadlines right now. New tasks will show up here.",
+  "deadlinesDueSoon": "{count, plural, =1{1 deadline due soon} other{{count} deadlines due soon}}",
+  "@deadlinesDueSoon": {
+    "description": "Home hero title: open deadlines in the next 7 days.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deadlinesOverdueTitle": "{count, plural, =1{1 overdue deadline} other{{count} overdue deadlines}}",
+  "@deadlinesOverdueTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deadlinesUpcoming": "{count, plural, =1{1 upcoming deadline} other{{count} upcoming deadlines}}",
+  "@deadlinesUpcoming": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overdueCount": "{count} overdue",
+  "@overdueCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dueSoonCount": "{count} due soon",
+  "@dueSoonCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deadlinesCount": "{count, plural, =1{1 deadline} other{{count} deadlines}}",
+  "@deadlinesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workspacesCount": "{count, plural, =1{1 workspace} other{{count} workspaces}}",
+  "@workspacesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nextTaskSummary": "Next: {task} · {deadlines} across {workspaces}",
+  "@nextTaskSummary": {
+    "placeholders": {
+      "task": {
+        "type": "String"
+      },
+      "deadlines": {
+        "type": "String"
+      },
+      "workspaces": {
+        "type": "String"
+      }
+    }
+  },
+  "nextTask": "Next: {task}",
+  "@nextTask": {
+    "placeholders": {
+      "task": {
+        "type": "String"
+      }
+    }
+  },
+  "nextDeadline": "Next deadline",
+  "yourWorkspaces": "Your workspaces",
+  "noWorkspacesYet": "No workspaces yet. Join one with a code or create your own.",
+  "upcomingDeadlines": "Upcoming deadlines",
+  "openTask": "Open task",
+  "announcements": "Announcements",
+  "noNewAnnouncements": "No new announcements right now.",
+  "openAnnouncement": "Open announcement",
+  "stageDraft": "Draft",
+  "stagePublished": "Published",
+  "stageClosed": "Closed",
+  "stageTodo": "To do",
+  "stageDueSoon": "Due soon",
+  "stageOverdue": "Overdue",
+  "stageSubmitted": "Submitted",
+  "stageGraded": "Graded",
+  "stageReturned": "Returned",
+  "timeJustNow": "Just now",
+  "timeMinutesAgo": "{count, plural, =1{1 min ago} other{{count} min ago}}",
+  "@timeMinutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timeHoursAgo": "{count, plural, =1{1 hour ago} other{{count} hours ago}}",
+  "@timeHoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timeYesterday": "Yesterday",
+  "timeDaysAgo": "{count, plural, =1{1 day ago} other{{count} days ago}}",
+  "@timeDaysAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timeHoursLeft": "{count, plural, =0{Less than an hour left} =1{1 hour left} other{{count} hours left}}",
+  "@timeHoursLeft": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timeDaysLeft": "{count, plural, =1{1 day left} other{{count} days left}}",
+  "@timeDaysLeft": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dueOn": "Due {date}",
+  "@dueOn": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "pointsCount": "{count, plural, =1{1 point} other{{count} points}}",
+  "@pointsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "privacySubtitle": "Who sees your avatar and email",
+  "errorSessionExpired": "Your session has ended. Please sign in again.",
+  "errorNoPermission": "You don’t have permission to do that.",
+  "errorNotFound": "We couldn’t find that. It may have been removed.",
+  "errorConflict": "That already exists or was already done.",
+  "errorTryAgainLater": "The server is busy. Please try again in a moment.",
+  "errorServer": "The server ran into a problem. Please try again later.",
+  "errorNetwork": "Couldn’t reach the server. Check your connection and try again.",
+  "joinWorkspace": "Join workspace",
+  "joinCodeHelp": "Ask your instructor or workspace admin for the code.",
+  "joinCodeLabel": "8-character join code",
+  "join": "Join",
+  "joinCodeNotFound": "No workspace uses this code. Check it with your instructor.",
+  "joinAlreadyMember": "You’re already a member of this workspace.",
+  "joinedWorkspace": "Joined {name}.",
+  "@joinedWorkspace": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "createWorkspaceFailed": "Couldn’t create the workspace. {reason}",
+  "@createWorkspaceFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "createdWorkspace": "Created {name}.",
+  "@createdWorkspace": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "errorUploadUnavailable": "File uploads aren’t available right now. Please try again later.",
+  "errorUploadFailed": "Couldn’t upload the file. Please try again.",
+  "errorDownloadFailed": "Couldn’t open the file. Please try again.",
+  "messageStillSending": "This message is still being sent. Try again in a moment.",
+  "messageAlreadyDeleted": "This message was already deleted.",
+  "messageCannotDelete": "This message can no longer be deleted.",
+  "couldNotDeleteMessage": "Couldn’t delete the message.",
+  "ok": "OK",
+  "leaveWorkspace": "Leave workspace",
+  "leave": "Leave",
+  "leaveWorkspaceMember": "You will lose access until you join again with the invite code.",
+  "leaveWorkspaceAdmin": "Another admin will keep running this workspace.",
+  "promoteAdminFirstTitle": "Promote an admin first",
+  "promoteAdminFirst": "You’re the only admin. Make another member an admin from their ⋮ menu, then leave.",
+  "onlyMemberCannotLeave": "You’re the only member. To close this workspace, delete it from the workspace menu instead.",
+  "attachTitle": "Attach",
+  "attachCamera": "Camera",
+  "attachCameraCaption": "Take a photo",
+  "attachGallery": "Gallery",
+  "attachGalleryCaption": "Photos and videos",
+  "attachDocument": "Document",
+  "attachDocumentCaption": "PDF, Office files and more",
+  "couldNotReadFile": "Couldn’t read the file.",
+  "couldNotOpenCamera": "Couldn’t open the camera.",
+  "attachFile": "Attach file",
+  "unreadMessagesCount": "{count, plural, =0{No unread messages} =1{1 unread message} other{{count} unread messages}}",
+  "@unreadMessagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tabChatTitle": "Chat",
+  "itemsCount": "{count, plural, =0{No items} =1{1 item} other{{count} items}}",
+  "@itemsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchMatchPosition": "{index} of {count, plural, =1{1 match} other{{count} matches}}",
+  "@searchMatchPosition": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchTypeToSearch": "Type to search messages",
+  "searchNoMatches": "No matching messages",
+  "commentsCount": "{count, plural, =0{No comments} =1{1 comment} other{{count} comments}}",
+  "@commentsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "membersCount": "{count, plural, =1{1 member} other{{count} members}}",
+  "@membersCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectedCount": "{count} selected",
+  "@selectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "studentsCount": "{count, plural, =1{1 student} other{{count} students}}",
+  "@studentsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "instructorsCount": "{count, plural, =1{1 instructor} other{{count} instructors}}",
+  "@instructorsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pendingOfflineCount": "{count, plural, =1{1 message waiting to send} other{{count} messages waiting to send}}",
+  "@pendingOfflineCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workspacesActiveArchived": "{active} active · {archived} archived",
+  "@workspacesActiveArchived": {
+    "placeholders": {
+      "active": {
+        "type": "int"
+      },
+      "archived": {
+        "type": "int"
+      }
+    }
+  },
+  "loadingWorkspaces": "Loading your workspaces…",
+  "dueSoonAndAnnouncements": "{dueSoon} · {announcements}",
+  "@dueSoonAndAnnouncements": {
+    "placeholders": {
+      "dueSoon": {
+        "type": "String"
+      },
+      "announcements": {
+        "type": "String"
+      }
+    }
+  },
+  "announcementsCount": "{count, plural, =0{No announcements} =1{1 announcement} other{{count} announcements}}",
+  "@announcementsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dueSoonTasksCount": "{count, plural, =0{Nothing due soon} =1{1 task due soon or overdue} other{{count} tasks due soon or overdue}}",
+  "@dueSoonTasksCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "directConversation": "Direct conversation",
+  "manageRoles": "manage roles",
+  "moreActions": "More actions",
+  "activity": "Activity",
+  "activityIntro": "Deadlines and announcements from your workspaces.",
+  "couldNotLoadNotifications": "Couldn’t load notifications",
+  "notificationsEmpty": "Upcoming deadlines and new announcements will show up here.",
+  "dueSoonSection": "Due soon & overdue",
+  "pinned": "Pinned",
+  "visibilityPublic": "Public",
+  "visibilityPrivate": "Private",
+  "todayAt": "Today · {time}",
+  "@todayAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "stripOverdue": "The deadline has passed and nothing was submitted.",
+  "stripGraded": "Graded — view your feedback",
+  "stripReturned": "Returned — update your work",
+  "stripSubmitted": "Submitted — awaiting feedback",
+  "stripNotSubmitted": "Not submitted yet",
+  "tabAllTasks": "All tasks",
+  "editTask": "Edit task",
+  "editTaskCaption": "Title, deadline, points, visibility, files",
+  "publishTask": "Publish",
+  "publishTaskCaption": "Members can see it and submit work",
+  "viewSubmissions": "View submissions",
+  "viewSubmissionsCaption": "Grade and return student work",
+  "deleteTask": "Delete task",
+  "deleteTaskCaption": "The task and its comments will be removed",
+  "statDraft": "Draft",
+  "statPublished": "Published",
+  "statToDo": "To do",
+  "statCompleted": "Completed",
+  "openTasksCount": "{count} open",
+  "@openTasksCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tasksAndAssignments": "Tasks & Assignments",
+  "manageDeadlines": "Manage deadlines and deliverables",
+  "postUpdates": "Post updates for members",
+  "recentUpdates": "Recent updates from instructors",
+  "members": "Members",
+  "explore": "Explore",
+  "workspaceOverview": "Workspace overview",
+  "toDoCount": "{count} to do",
+  "@toDoCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "viewDeadlinesSubmit": "View deadlines and submit work",
+  "subTabAll": "All",
+  "subTabGraded": "Graded",
+  "subTabNotGraded": "To grade",
+  "subTabNotSubmitted": "Missing",
+  "subStatSubmitted": "Submitted",
+  "subStatGraded": "Graded",
+  "subStatTotalSubmissions": "Submissions",
+  "subRingSubmitted": "submitted",
+  "subRingGraded": "graded",
+  "subOfStudents": "{submitted} of {students}",
+  "@subOfStudents": {
+    "placeholders": {
+      "submitted": {
+        "type": "int"
+      },
+      "students": {
+        "type": "int"
+      }
+    }
+  },
+  "subNoneNotSubmitted": "Everyone has submitted",
+  "subNoneNotSubmittedBody": "Every student in this workspace handed in this task.",
+  "subMembersUnavailable": "Couldn’t load the member list, so students who haven’t submitted aren’t shown.",
+  "subNoGraded": "No graded submissions",
+  "subNoGradedBody": "Submissions you grade will appear here.",
+  "subNoUngraded": "No ungraded submissions",
+  "subNoUngradedBody": "All submissions have been graded.",
+  "subNoneYet": "No submissions yet",
+  "subNoneYetBody": "Student submissions will appear here once they’ve been submitted.",
+  "couldNotLoadSubmissions": "Couldn’t load submissions",
+  "submissionManagement": "Submission management",
+  "errorFileTooLarge": "This file is too large to upload.",
+  "yourSessionHasExpiredPleaseLog": "Your session has expired. Please log in again.",
+  "noWorkspacesFound": "No workspaces found",
+  "joinOneWithACodeOr": "Join one with a code or create your own.",
+  "addAWorkspace": "Add a workspace",
+  "enterACodeFromYourInstructor": "Enter a code from your instructor",
+  "create": "Create",
+  "startANewWorkspaceAndInvite": "Start a new workspace and invite others",
+  "couldNotRefreshWorkspaces": "Could not refresh workspaces",
+  "joinOrCreateAWorkspace": "Join or create a workspace",
+  "noConversationsFound": "No conversations found.",
+  "tryAnotherNameOrStartA": "Try another name or start a new chat.",
+  "youReOfflineShowingSavedChats": "You’re offline. Showing saved chats.",
+  "couldNotLoadChats": "Could not load chats",
+  "newConversation": "New Conversation",
+  "searchConversations": "Search conversations...",
+  "filter": "Filter",
+  "profile": "Profile",
+  "couldNotLoadYourProfile": "Could not load your profile",
+  "logOut": "Log out",
+  "areYouSureYouWantTo": "Are you sure you want to log out?",
+  "editProfile": "Edit profile",
+  "friends": "Friends",
+  "followers": "Followers",
+  "following": "Following",
+  "posts": "Posts",
+  "privacyVisibility": "Privacy & Visibility",
+  "logOut2": "Log Out",
+  "youCanSignBackInAny": "You can sign back in any time",
+  "editProfile2": "Edit Profile",
+  "deactivateAccount": "Deactivate Account",
+  "deactivate": "Deactivate",
+  "changeProfilePhoto": "Change profile photo",
+  "displayName": "Display Name",
+  "yourName": "Your name",
+  "username": "Username",
+  "username2": "username",
+  "bio": "Bio",
+  "tellPeopleALittleAboutYourself": "Tell people a little about yourself",
+  "dateOfBirth": "Date of Birth",
+  "couldNotLoadYourProfile2": "Could not load your profile.",
+  "profilePhotoUpdated": "Profile photo updated.",
+  "couldNotOpenThisPhoto": "Could not open this photo.",
+  "displayNameCannotBeEmpty": "Display name cannot be empty.",
+  "usernameCannotBeEmpty": "Username cannot be empty.",
+  "bioCannotBeLongerThan150": "Bio cannot be longer than 150 characters.",
+  "profileSavedSuccessfully": "Profile saved successfully.",
+  "couldNotSaveYourProfile": "Could not save your profile.",
+  "couldNotDetermineYourAccountContact": "Could not determine your account contact info. Please try again.",
+  "couldNotStartAccountDeactivation": "Could not start account deactivation.",
+  "accountActions": "Account Actions",
+  "privacyVisibility2": "Privacy & visibility",
+  "couldNotLoadPrivacySettings": "Could not load privacy settings",
+  "yourDigitalFootprint": "Your digital footprint",
+  "chooseWhoCanSeeThisInformation": "Choose who can see this information.",
+  "profileAvatar": "Profile avatar",
+  "phoneNumber": "Phone number",
+  "emailAddress": "Email address",
+  "readReceipts": "Read receipts",
+  "discoverability": "Discoverability",
+  "allowUsersToFindYouBy": "Allow users to find you by searching your @username.",
+  "couldNotSaveThisSetting": "Could not save this setting.",
+  "profileVisibility": "Profile visibility",
+  "interactions": "Interactions",
+  "recordingVoiceMessage": "Recording voice message...",
+  "retryAll": "Retry all",
+  "stickers": "Stickers",
+  "message": "Message",
+  "cancelRecording": "Cancel recording",
+  "sendVoiceMessage": "Send voice message",
+  "cancelReply": "Cancel reply",
+  "couldNotOpenTheCoverImage": "Could not open the cover image.",
+  "createWorkspace": "Create workspace",
+  "aSpaceForYourCourseClub": "A space for your course, club, or study group.",
+  "tapToUploadCover": "Tap to upload cover",
+  "eGAdvancedPhysics101": "e.g. Advanced Physics 101",
+  "whatIsThisWorkspaceFor": "What is this workspace for?",
+  "workspaceName": "Workspace name",
+  "description": "Description",
+  "coverImage": "Cover image",
+  "cropProfilePhoto": "Crop profile photo",
+  "dragToMovePinchToZoom": "Drag to move · Pinch to zoom",
+  "unreadMessagesHint": "Unread messages",
+  "recentAnnouncements": "Recent announcements",
+  "addComment": "Add comment",
+  "noCommentsYet": "No comments yet",
+  "beTheFirstToStartThe": "Be the first to start the conversation.",
+  "deleteAnnouncement": "Delete Announcement?",
+  "createAnnouncement": "Create announcement",
+  "couldNotLoadAnnouncements": "Could not load announcements",
+  "noAnnouncementsYet": "No announcements yet",
+  "updatesFromYourInstructorsWillAppear": "Updates from your instructors will appear here.",
+  "loadMore": "Load more",
+  "edit": "Edit",
+  "pin": "Pin",
+  "delete": "Delete",
+  "deleteComment": "Delete Comment?",
+  "thisActionCannotBeUndone": "This action cannot be undone.",
+  "addAComment": "Add a comment",
+  "couldNotGetADownloadUrl": "Couldn’t prepare the download link.",
+  "couldNotOpenTheFile": "Could not open the file.",
+  "announcementPosted": "Announcement posted.",
+  "couldNotPostTheAnnouncement": "Could not post the announcement.",
+  "announcementUpdated": "Announcement updated.",
+  "couldNotUpdateTheAnnouncement": "Could not update the announcement.",
+  "learnShareGrowTogether": "Learn · Share · Grow together",
+  "gettingThingsReady": "Getting things ready…",
+  "searchConversation": "Search conversation",
+  "copyText": "Copy text",
+  "openAttachment": "Open attachment",
+  "makeSticker": "Make sticker",
+  "retrySend": "Retry send",
+  "reply": "Reply",
+  "deleteMessage": "Delete message",
+  "moreMessageActions": "More message actions",
+  "couldNotLoadMessages": "Could not load messages",
+  "jumpToLatest": "Jump to latest",
+  "onlySentMessagesCanBeDeleted": "Only messages that were sent can be deleted for you.",
+  "couldNotDeleteTheMessage": "Could not delete the message.",
+  "originalMessageIsNotAvailable": "Original message is not available.",
+  "originalMessageIsNotAvailableIn": "Original message is not available in this chat.",
+  "couldNotSendTheSticker": "Could not send the sticker.",
+  "openThePhotoFirstThenTry": "Open the photo first, then try again.",
+  "savedToMyStickers": "Saved to My stickers.",
+  "theStickerIsStillLoadingTry": "The sticker is still loading, try again.",
+  "couldNotUpdateFavourites": "Could not update favourites.",
+  "couldNotReadTheFile": "Could not read the file.",
+  "loadingVideo": "Loading video...",
+  "videoIsNotAvailableYet": "Video is not available yet.",
+  "microphonePermissionIsRequiredToRecord": "Microphone permission is required to record voice.",
+  "couldNotStartVoiceRecording": "Could not start voice recording.",
+  "couldNotFinishVoiceRecording": "Could not finish voice recording.",
+  "voiceRecordingDiscarded": "Voice recording discarded.",
+  "noVoiceFileWasCreated": "No voice file was created.",
+  "theVoiceRecordingIsEmptyIf": "The voice recording is empty. Check that your microphone works and try again.",
+  "voiceMessageIsStillPreparing": "Voice message is still preparing.",
+  "couldNotPlayVoiceMessageIf": "Couldn’t play the voice message. Check your volume and try again.",
+  "localFileNoLongerExistsCannot": "The file is no longer on this device, so it can’t be sent again.",
+  "noDirectConversationActionsAreAvailable": "No direct conversation actions are available for your current role.",
+  "conversationInformation": "Conversation information",
+  "dangerZone": "Danger zone",
+  "sticker": "Sticker",
+  "removeMember": "Remove member?",
+  "remove": "Remove",
+  "deleteConversation": "Delete conversation?",
+  "thisWillPermanentlyDeleteThisConversation": "This will permanently delete this conversation for all members. This action cannot be undone.",
+  "conversationInfo": "Conversation info",
+  "email": "Email",
+  "phone": "Phone",
+  "title": "Title",
+  "update": "Update",
+  "addMember": "Add member",
+  "makeAdmin": "Make admin",
+  "makeMember": "Make member",
+  "you": "You",
+  "changeRoleOrRemove": "Change role or remove",
+  "titleCannotBeEmpty": "Title cannot be empty.",
+  "conversationInformationUpdated": "Conversation information updated.",
+  "couldNotRenderImage": "Could not render image",
+  "imagePreviewNotAvailable": "Image preview not available",
+  "searchSharedContent": "Search shared content…",
+  "open": "Open",
+  "copyLink": "Copy link",
+  "openInExternalViewer": "Open in external viewer",
+  "couldNotOpenLink": "Could not open link.",
+  "yourAccountHasBeenDeleted": "Your account has been deleted.",
+  "confirmDeletion": "Confirm deletion",
+  "nexus": "Nexus",
+  "academicSystem": "Academic System",
+  "signInWithYourUniversityCredentials": "Sign in with your university credentials",
+  "restoreMyAccount": "Restore my account",
+  "studentUniversityEdu": "student@university.edu",
+  "continueAction": "Continue",
+  "universityEmail": "University email",
+  "editSubmission": "Edit submission",
+  "myWork": "My work",
+  "saveChanges": "Save changes",
+  "couldNotLoadYourSubmission": "Could not load your submission",
+  "addAtLeastOneFile": "Add at least one file",
+  "youNeedAtLeastOneAttachment": "You need at least one attachment before you can save.",
+  "addAttachment": "Add attachment",
+  "tapToAddAnotherFileTo": "Tap to add another file to your submission.",
+  "download": "Download",
+  "replace": "Replace",
+  "thisSubmissionHasBeenGradedAnd": "This submission has been graded and is now read-only.",
+  "lockedDeadlinePassed": "Locked — Deadline passed",
+  "theDeadlineHasPassedThisSubmission": "The deadline has passed. This submission is now read-only.",
+  "loading": "Loading…",
+  "pleaseWaitWhileYourSubmissionLoads": "Please wait while your submission loads.",
+  "couldNotUploadTheFile": "Could not upload the file.",
+  "thisFileHasNoAssetId": "This file hasn’t finished uploading yet.",
+  "couldNotResolveTheDownloadLink": "Could not resolve the download link.",
+  "couldNotDownloadTheFile": "Could not download the file.",
+  "couldNotUpdateTheSubmission": "Could not update the submission.",
+  "existingSubmission": "Existing submission",
+  "saveGrade": "Save Grade",
+  "attachments": "Attachments",
+  "noAttachments": "No attachments",
+  "noSubmissionsYet": "No submissions yet.",
+  "myWork2": "My Work",
+  "uploadSubmission": "Upload Submission",
+  "addAtLeastOneFileTo": "Add at least one file to submit.",
+  "note": "Note",
+  "noteIsKeptOnThisScreen": "The note stays on this screen and isn’t sent with your submission.",
+  "mySubmission": "My Submission",
+  "gradeFeedback": "Grade & Feedback",
+  "theDeadlineHasPassedYouCan": "The deadline has passed. You can no longer submit or edit your work.",
+  "noFilesAttachedYetAddAt": "No files attached yet. Add at least one to continue.",
+  "grade": "Grade",
+  "feedbackOptional": "Feedback (optional)",
+  "addANoteForYourInstructor": "Add a note for your instructor...",
+  "addAtLeastOneAttachment": "Add at least one attachment.",
+  "submissionReturnedByYourInstructorUpdate": "Submission returned by your instructor. Update it.",
+  "draftSaved": "Draft saved.",
+  "couldNotSubmitTheTask": "Could not submit the task.",
+  "couldNotLoadTheSubmissions": "Could not load the submissions.",
+  "enterAValidGrade": "Enter a valid grade.",
+  "gradeSaved": "Grade saved.",
+  "couldNotGradeTheSubmission": "Could not grade the submission.",
+  "invalidDownloadLink": "Invalid download link.",
+  "shareThisCodeSoClassmatesCan": "Share this code so classmates can join this workspace.",
+  "codeCopied": "Code copied",
+  "removeMember2": "Remove member",
+  "workspaceMembers": "Workspace members",
+  "invite": "Invite",
+  "code": "Code",
+  "couldNotLoadMembers": "Could not load members",
+  "noMembersYet": "No members yet",
+  "shareTheWorkspaceCodeSoClassmates": "Share the workspace code so classmates can join.",
+  "memberActions": "Member actions",
+  "makeModerator": "Make moderator",
+  "nameUniversityEdu": "name@university.edu",
+  "role": "Role",
+  "add": "Add",
+  "workspaceCode": "Workspace code",
+  "copyCode": "Copy code",
+  "confirmMember": "Confirm member",
+  "newConversation2": "New conversation",
+  "direct": "Direct",
+  "group": "Group",
+  "eGSeniorSeminarCohortB": "e.g., Senior Seminar Cohort B",
+  "summaryOfObjectivesTopicFocusOr": "Summary of objectives, topic focus, or collaboration scope...",
+  "searchUsersByNameOrUsername": "Search users by name or username...",
+  "conversationType": "Conversation type",
+  "suggestedUsers": "Suggested users",
+  "verifyCode": "Verify code",
+  "accountRestoredSuccessfully": "Account restored successfully.",
+  "confirmRestore": "Confirm restore",
+  "enterYourUniversityEmailToReactivate": "Enter your university email to reactivate your account",
+  "sendRestoreCode": "Send restore code",
+  "couldNotOpenThePhoto": "Could not open the photo.",
+  "couldNotCreateTheSticker": "Could not create the sticker.",
+  "pinchToZoomAndDragTo": "Pinch to zoom and drag to move the photo.",
+  "shape": "Shape",
+  "whiteOutline": "White outline",
+  "caption": "Caption",
+  "createSticker": "Create sticker",
+  "addTextOptional": "Add text (optional)",
+  "saveSend": "Save & send",
+  "preparingPreviews": "Preparing previews…",
+  "noImagesToImport": "No images to import.",
+  "savePack": "Save Pack",
+  "myPack": "My pack",
+  "frameSticker": "Frame sticker",
+  "reviewStickerPack": "Review sticker pack",
+  "packName": "Pack name",
+  "unreadableImage": "Unreadable image",
+  "noAttachments2": "No attachments.",
+  "gradeSubmission": "Grade submission",
+  "score": "Score",
+  "enterScore": "Enter score",
+  "feedbackComments": "Feedback comments",
+  "addConstructiveFeedback": "Add constructive feedback...",
+  "submitGrade": "Submit grade",
+  "couldNotLoadMoreSubmissions": "Could not load more submissions.",
+  "submissionGraded": "Submission graded.",
+  "toUpdateYourFilesUseEdit": "To update your files, use “Edit submission” from the task menu (⋮).",
+  "deliverTask": "Publish task",
+  "deliverThisTaskToAllMembers": "Publish this task to all members? They will be able to submit their work.",
+  "deliver": "Publish",
+  "taskDetails": "Task details",
+  "uploadFiles": "Upload files",
+  "upTo50mbEach": "Up to 50MB each",
+  "removeFile": "Remove file",
+  "deadlinePassed": "Deadline passed",
+  "theDeadlineHasPassedYouCan2": "The deadline has passed. You can no longer submit.",
+  "returnedByYourInstructor": "Returned by your instructor.",
+  "submissionSent": "Submission sent.",
+  "theDeadlineHasPassedThisSubmission2": "The deadline has passed — this submission can no longer be updated.",
+  "addAtLeastOneFileBefore": "Add at least one file before submitting.",
+  "thisTaskIsAlreadyDelivered": "This task is already published.",
+  "couldNotDeliverTheTask": "Couldn’t publish the task.",
+  "deleteTask2": "Delete Task?",
+  "workspaceTasks": "Workspace tasks",
+  "tasks": "Tasks",
+  "newTask": "New task",
+  "couldNotLoadTasks": "Could not load tasks",
+  "loadMoreTasks": "Load more tasks",
+  "createFirstTask": "Create first task",
+  "updateYourFilesBeforeTheDeadline": "Update your files before the deadline",
+  "taskActions": "Task actions",
+  "taskDeliveredToMembers": "Task published to members.",
+  "comments": "Comments",
+  "taskCreated": "Task created.",
+  "couldNotCreateTheTask": "Could not create the task.",
+  "taskDeleted": "Task deleted.",
+  "couldNotDeleteTheTask": "Could not delete the task.",
+  "taskUpdated": "Task updated.",
+  "couldNotUpdateTheTask": "Could not update the task.",
+  "workspaceActions": "Workspace actions",
+  "retrySavingWorkspaceChanges": "Retry saving workspace changes",
+  "deleteWorkspace": "Delete Workspace",
+  "thisPermanentlyDeletesTheWorkspaceMembers": "This permanently deletes the workspace, members, tasks, and announcements. This cannot be undone.",
+  "leaveWorkspace2": "Leave Workspace",
+  "editWorkspace": "Edit workspace",
+  "nameDescriptionAndCover": "Name, description and cover",
+  "rejoinLaterWithTheInviteCode": "Rejoin later with the invite code.",
+  "deleteWorkspace2": "Delete workspace",
+  "removesMembersTasksAndAnnouncements": "Removes members, tasks and announcements.",
+  "archived": "Archived",
+  "joinCodeCopied": "Join code copied.",
+  "addMember2": "Add member?",
+  "searchByUsernameOrEmail": "Search by username or email",
+  "chatBubbleColor": "Chat bubble color",
+  "yourMessageBubblesInAllChats": "Your message bubbles in all chats on this device.",
+  "sendAttachment": "Send attachment?",
+  "send": "Send",
+  "retrySend2": "Retry Send",
+  "deleteMessage2": "Delete Message",
+  "deleteMessage3": "Delete message?",
+  "deleteForEveryone": "Delete for everyone",
+  "removesThisMessageForAllParticipants": "Removes this message for all participants.",
+  "deleteForMe": "Delete for me",
+  "thisMessageWasDeleted": "This message was deleted",
+  "couldNotOpenTheLink": "Could not open the link.",
+  "jumpToRepliedMessage": "Jump to replied message",
+  "closeSearch": "Close search",
+  "searchInThisConversation": "Search in this conversation",
+  "adminModeratorAccessOnly": "Admin/Moderator access only",
+  "enterTitle": "Enter title...",
+  "content": "Content",
+  "writeYourAnnouncement": "Write your announcement...",
+  "pdfImagesAndDocumentsUpTo": "PDF, images, and documents up to 50MB.",
+  "couldNotUploadTheFiles": "Could not upload the files.",
+  "pickADeadlineInTheFuture": "Pick a deadline in the future.",
+  "taskTitle": "Task title",
+  "taskDescription": "Task description",
+  "deadline": "Deadline",
+  "deadlineMustBeInTheFuture": "Deadline must be in the future.",
+  "points": "Points",
+  "visibility": "Visibility",
+  "downloadFile": "Download file",
+  "pdfImagesAndDocumentsUpTo2": "PDF, images and documents up to 50MB",
+  "tapToChangeTheCover": "Tap to change the cover",
+  "zoomOut": "Zoom out",
+  "zoomIn": "Zoom in",
+  "createTask": "Create task",
+  "loading2": "Loading",
+  "fewerPoints": "Fewer points",
+  "morePoints": "More points",
+  "sendComment": "Send comment",
+  "enterThe6DigitVerificationCode": "Enter the 6-digit verification code we sent to",
+  "pasteCode": "Paste code",
+  "resendCode": "Resend code",
+  "verificationCode": "Verification code",
+  "darkMode": "Dark mode",
+  "appliesToEveryRedesignedScreen": "Applies to the whole app",
+  "clearSearch": "Clear search",
+  "couldNotOpenThoseFiles": "Could not open those files.",
+  "deleteSticker": "Delete sticker",
+  "deleteSticker2": "Delete sticker?",
+  "itWillBeRemovedFromThis": "It will be removed from this device.",
+  "favourites": "Favourites",
+  "recent": "Recent",
+  "importPack": "Import pack",
+  "deletePack": "Delete pack",
+  "deleteAnnouncementBody": "This action cannot be undone. All comments and attachments will also be removed.",
+  "deactivateConfirmBody": "Are you sure you want to deactivate your account? You can restore it later by logging in again.",
+  "deactivateSubtitle": "This will deactivate your account. You can restore it by logging in again.",
+  "confirmAddMemberBody": "Is this the person you want to add for “{email}”?",
+  "@confirmAddMemberBody": {
+    "placeholders": {
+      "email": {
+        "type": "String"
+      }
+    }
+  },
+  "couldNotOpenAutomatically": "Couldn’t open the file automatically. Try downloading it instead.",
+  "typeAtLeastChars": "{count, plural, =1{Type at least 1 character to search.} other{Type at least {count} characters to search.}}",
+  "@typeAtLeastChars": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "otpServerError": "Something went wrong on our side. Please try again in a moment.",
+  "privacyIntro": "Control who sees your personal information and activity across the network.",
+  "restoreIntro": "We’ll send a 6-digit code. Your workspaces and chats come back exactly as you left them.",
+  "taskHasNoPoints": "This task has no points set, so a score can’t be submitted until it has points.",
+  "deleteTaskBody": "This action cannot be undone. The task and its comments will be removed.",
+  "deleteForMeBody": "Removes it from your chat history on this device only. Other participants still see it.",
+  "cropAreaLabel": "Photo crop area. Drag to move the photo, pinch to zoom.",
+  "noFavouritesYet": "No favourites yet.\nLong-press any sticker and tap “Add to favourites”.",
+  "failedToLoadConversationMessages": "Couldn’t load the messages.",
+  "chatError": "Chat error",
+  "theMessageCouldNotBeDeleted": "The message could not be deleted.",
+  "couldNotSendTheMessage": "Could not send the message.",
+  "addedToFavourites": "Added to favourites.",
+  "removedFromFavourites": "Removed from favourites.",
+  "attachment": "Attachment",
+  "couldNotSendTheFile": "Could not send the file.",
+  "video": "Video",
+  "couldNotOpenTheVideo": "Could not open the video.",
+  "couldNotSendTheVoiceMessage": "Could not send the voice message.",
+  "today": "Today",
+  "closeSelection": "Close selection",
+  "startTheConversation": "Start the conversation",
+  "checkingForMessages": "Checking for messages…",
+  "noMessagesYetPickAStarter": "No messages yet. Pick a starter or write your own.",
+  "conversation": "Conversation",
+  "unknownSender": "Unknown sender",
+  "deleteUnavailable": "Delete unavailable",
+  "messageIsNotSentYet": "Message is not sent yet",
+  "removeFromFavourites": "Remove from favourites",
+  "addToFavourites": "Add to favourites",
+  "uploadFailed": "Upload failed",
+  "notSent": "Not sent",
+  "repliedMessage": "Replied message",
+  "photoUnavailableTapToRetry": "Photo unavailable · Tap to retry",
+  "preparingPhoto": "Preparing photo…",
+  "loadingPhoto": "Loading photo…",
+  "photoUploadFailed": "Photo upload failed",
+  "uploadingPhoto": "Uploading photo…",
+  "documentUploadFailed": "Document upload failed",
+  "uploadingDocument": "Uploading document...",
+  "pauseVoiceMessage": "Pause voice message",
+  "playVoiceMessage": "Play voice message",
+  "voiceUploadFailed": "Voice upload failed",
+  "preparingVoiceUpload": "Preparing voice upload...",
+  "videoUploadFailed": "Video upload failed",
+  "uploadingVideo": "Uploading video...",
+  "member": "Member",
+  "couldNotOpenFile": "Could not open file.",
+  "failedToDownloadFile": "Couldn’t download the file.",
+  "groupMedia": "Group media",
+  "trySearchingWithADifferentTerm": "Try searching with a different term",
+  "stickersSentInThisChatWill": "Stickers sent in this chat will appear here.",
+  "photosAndVideosSentInThis": "Photos and videos sent in this chat will appear here.",
+  "noMatchingDocuments": "No matching documents",
+  "noDocumentsSharedYet": "No documents shared yet",
+  "pdfsSpreadsheetsAndFilesSentIn": "PDFs, spreadsheets, and files sent in this chat will appear here.",
+  "noMatchingLinks": "No matching links",
+  "noLinksSharedYet": "No links shared yet",
+  "webLinksAndUrlsSentIn": "Web links and URLs sent in this chat will appear here.",
+  "contact": "Contact",
+  "couldNotLoadConversationDetails": "Could not load conversation details.",
+  "sharedMedia": "Shared media",
+  "couldNotUpdateTheConversation": "Could not update the conversation.",
+  "couldNotRemoveTheMember": "Could not remove the member.",
+  "couldNotChangeTheRole": "Could not change the role.",
+  "couldNotDeleteTheConversation": "Could not delete the conversation.",
+  "notAvailableOffline": "Not available offline",
+  "sharedStickers": "Shared stickers",
+  "mediaLinksAndDocs": "Media, links and docs",
+  "deletingRemovesThisConversationAndIts": "Deleting removes this conversation and its messages for all members.",
+  "deleteThisDirectConversationForBoth": "Delete this direct conversation for both people.",
+  "deleteConversation2": "Delete conversation",
+  "noDueDate": "No due date",
+  "noDeadline": "No deadline",
+  "noDescriptionProvidedForThisTask": "No description provided for this task.",
+  "thisTaskIsAlreadyDelivered2": "This task is already published.",
+  "readyToShare": "Ready to share?",
+  "membersCanSeeItAndSubmit": "Members can see it and submit their work.",
+  "membersCanTSeeThisTask": "Members can’t see this task until you publish it.",
+  "file": "File",
+  "submitTask": "Submit task",
+  "resubmitSubmission": "Resubmit Submission",
+  "submitSubmission": "Submit Submission",
+  "submissionResubmitted": "Submission resubmitted.",
+  "submissionSubmitted": "Submission submitted.",
+  "student": "Student",
+  "taskDetails2": "Task Details",
+  "noSubmissionTime": "No submission time",
+  "gradeSubmission2": "Grade Submission",
+  "submitTask2": "Submit Task",
+  "resubmitUpdateSubmission": "Resubmit / Update Submission",
+  "resubmit": "Resubmit",
+  "submit": "Submit",
+  "updateYourSubmittedWorkBeforeThe": "Update your submitted work before the deadline.",
+  "newLabel": "New",
+  "submittedFile": "Submitted file",
+  "manageWorkspaceDeliverables": "Manage workspace deliverables.",
+  "viewAndSubmitYourDeliverables": "View and submit your deliverables.",
+  "noDrafts": "No drafts",
+  "allCaughtUp2": "All caught up",
+  "newTasksStayHereUntilYou": "New tasks stay here until you publish them.",
+  "noPendingTasksForYouRight": "No pending tasks for you right now.",
+  "noTasksYet": "No tasks yet",
+  "nothingHereYet": "Nothing here yet",
+  "createYourFirstTaskToGet": "Create your first task to get started.",
+  "tasksYouHaveSubmittedWillAppear": "Tasks you have submitted will appear here.",
+  "tasksYourInstructorPublishesWillAppear": "Tasks your instructor publishes will appear here.",
+  "task": "Task",
+  "couldNotSaveTheWorkspaceChanges": "Could not save the workspace changes.",
+  "restoreWorkspace": "Restore Workspace",
+  "archiveWorkspace": "Archive Workspace",
+  "restoreThisWorkspaceSoMembersCan": "Restore this workspace so members can see it again?",
+  "archivedWorkspacesAreHiddenFromThe": "Archived workspaces are hidden from the Active list. You can restore them later.",
+  "restore": "Restore",
+  "archive": "Archive",
+  "ifYouAreTheLastAdmin": "If you’re the only admin, make someone else an admin before leaving.",
+  "restoreWorkspace2": "Restore workspace",
+  "archiveWorkspace2": "Archive workspace",
+  "showItInTheActiveList": "Show it in the Active list again.",
+  "hiddenFromActiveRestoreItAny": "Hidden from Active. Restore it any time.",
+  "regrade": "Regrade",
+  "couldNotCreateTheConversation": "Could not create the conversation.",
+  "titleIsRequired": "Title is required.",
+  "selectOneUser": "Select one user",
+  "selectAtLeastTwoUsers": "Select at least two users",
+  "searchForAUserToAdd": "Search for a user to add.",
+  "noUsersFound": "No users found.",
+  "admin": "Admin",
+  "moderator": "Moderator",
+  "staff": "Staff",
+  "workspaceAnnouncements": "Workspace announcements",
+  "pickADeadlineTime": "Pick a deadline time",
+  "uploadedTapToOpen": "Uploaded · Tap to open",
+  "tooManyAttemptsPleaseWaitA": "Too many attempts. Please wait a moment and try again.",
+  "thisCodeHasExpiredRequestA": "This code has expired. Request a new one below.",
+  "tooManyIncorrectAttemptsRequestA": "Too many incorrect attempts. Request a new code below.",
+  "pleaseWaitALittleBeforeRequesting": "Please wait a little before requesting another code.",
+  "noStickersHereYet": "No stickers here yet.",
+  "editAnnouncement": "Edit announcement",
+  "postAnnouncement": "Post announcement",
+  "couldNotSearchUsers": "Could not search users.",
+  "alreadyAMember": "Already a member",
+  "applyFraming": "Apply framing",
+  "couldNotSaveThePackTry": "Could not save the pack. Try again.",
+  "active": "Active",
+  "searchByNameOrInstructor": "Search by name or instructor",
+  "uploadingPhoto2": "Uploading photo...",
+  "tapThePhotoToChangeIt": "Tap the photo to change it",
+  "selectDate": "Select date",
+  "newUser": "New User",
+  "noBioYet": "No bio yet.",
+  "welcome": "Welcome",
+  "confirmAccount": "Confirm account",
+  "confirmingThisCodeWillPermanentlyDelete": "Confirming this code will permanently delete your account.",
+  "noMessagesYet": "No messages yet",
+  "top": "Top",
+  "bottom": "Bottom",
+  "visEveryone": "Everyone",
+  "visFriends": "Friends",
+  "visContacts": "Contacts",
+  "visNobody": "Nobody",
+  "tickPending": "Pending",
+  "tickSent": "Sent",
+  "tickDelivered": "Delivered",
+  "tickRead": "Read",
+  "tickFailed": "Send failed",
+  "enterSixDigitCode": "Please enter the 6-digit verification code.",
+  "enterYourEmail": "Please enter your email.",
+  "enterUniversityEmail": "Please enter your university email.",
+  "commentsHeader": "Comments ({count})",
+  "@commentsHeader": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sayHiTo": "Say hi to {name}",
+  "@sayHiTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removeFromConversation": "Remove {name} from this conversation?",
+  "@removeFromConversation": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removeFromWorkspace": "Remove {name} from this workspace?",
+  "@removeFromWorkspace": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "currentRole": "Current role: {role}",
+  "@currentRole": {
+    "placeholders": {
+      "role": {
+        "type": "String"
+      }
+    }
+  },
+  "linkCopied": "Link copied to clipboard",
+  "noUserWithEmail": "No user found with that email address.",
+  "searching": "Searching…",
+  "replyingToMessage": "Replying to message",
+  "replyingTo": "Replying to {name}",
+  "@replyingTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "language": "Language",
+  "languageSystem": "Phone’s language",
+  "languageSystemCaption": "Arabic or English, as your phone is set",
+  "languageEnglish": "English",
+  "languageArabic": "العربية"
+}

@@ -35,6 +35,8 @@ import 'notification_service.dart';
 import 'token_storage.dart';
 import 'user_avatar_cache.dart';
 import 'workspace_service.dart';
+import '../l10n/l10n.dart';
+import '../utils/log_redaction.dart';
 
 const String frameTypeSendMessage = 'SEND_MESSAGE';
 
@@ -559,11 +561,12 @@ class ChatService {
 
   static String deleteMessageUnavailableReason(ChatMessage message) {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-      return 'This message was already deleted.';
+      return currentL10n().messageAlreadyDeleted;
     }
 
+    // No sequence number yet: the server hasn't confirmed the message.
     if (message.seqId == null) {
-      return 'Only sent messages can be deleted after the server assigns a sequence id.';
+      return currentL10n().messageStillSending;
     }
 
     return '';
@@ -675,7 +678,59 @@ class ChatService {
     return _workspace.getUserPublicInfo(userId);
   }
 
+  /// Names (and with them photo ids) fetched in the last
+  /// [userNamesFreshFor] are reused instead of asked for again. Opening the
+  /// app used to send one /users/summaries request per conversation, most
+  /// of them for the same people (often only the user themself), seconds
+  /// apart. The window is short so renames and new photos still show soon.
+  static const Duration userNamesFreshFor = Duration(seconds: 60);
+  static final Map<String, ({String name, DateTime at})> _recentUserNames = {};
+  static Future<void>? _userNamesQueue;
+
+  @visibleForTesting
+  static void debugClearUserNamesCache() {
+    _recentUserNames.clear();
+    _userNamesQueue = null;
+  }
+
   Future<Map<String, String>> getUserNamesBatch(List<String> userIds) async {
+    // One lookup at a time: calls made together (one per conversation on
+    // launch) then find what the first one fetched instead of all asking.
+    final previous = _userNamesQueue;
+    final done = Completer<void>();
+    final mine = done.future;
+    _userNamesQueue = mine;
+    try {
+      if (previous != null) await previous;
+      final now = DateTime.now();
+      final result = <String, String>{};
+      final missing = <String>[];
+      for (final raw in userIds) {
+        final id = raw.trim();
+        if (id.isEmpty || result.containsKey(id) || missing.contains(id)) {
+          continue;
+        }
+        final hit = _recentUserNames[id];
+        if (hit != null && now.difference(hit.at) < userNamesFreshFor) {
+          result[id] = hit.name;
+        } else {
+          missing.add(id);
+        }
+      }
+      if (missing.isEmpty) return result;
+      final fetched = await _fetchUserNamesBatch(missing);
+      final at = DateTime.now();
+      fetched.forEach((id, name) {
+        _recentUserNames[id] = (name: name, at: at);
+      });
+      return {...result, ...fetched};
+    } finally {
+      done.complete();
+      if (identical(_userNamesQueue, mine)) _userNamesQueue = null;
+    }
+  }
+
+  Future<Map<String, String>> _fetchUserNamesBatch(List<String> userIds) async {
     final result = <String, String>{};
     final ids = userIds
         .map((id) => id.trim())
@@ -1240,9 +1295,9 @@ class ChatService {
     } on ChatServiceException {
       rethrow;
     } on WorkspaceServiceException catch (e) {
-      throw ChatServiceException(e.message);
+      throw ChatServiceException(e.message, statusCode: e.statusCode);
     } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('CHAT UPLOAD ERROR: $e');
       throw ChatServiceException('Could not upload the file.');
@@ -1345,9 +1400,9 @@ class ChatService {
     } on ChatServiceException {
       rethrow;
     } on WorkspaceServiceException catch (e) {
-      throw ChatServiceException(e.message);
+      throw ChatServiceException(e.message, statusCode: e.statusCode);
     } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('CHAT DOWNLOAD ERROR: $e');
       throw ChatServiceException('Could not download the file.');
@@ -1449,7 +1504,7 @@ class ChatService {
           expectedBytes: info.sizeBytes,
         );
       } on WorkspaceServiceException catch (e) {
-        throw ChatServiceException(e.message);
+        throw ChatServiceException(e.message, statusCode: e.statusCode);
       }
     } else {
       final bytes = await fetchPresignedBytes(info.url);
@@ -1629,9 +1684,9 @@ class ChatService {
     } on ChatServiceException {
       rethrow;
     } on WorkspaceServiceException catch (e) {
-      throw ChatServiceException(e.message);
+      throw ChatServiceException(e.message, statusCode: e.statusCode);
     } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('SEARCH USERS ERROR: $e');
       throw ChatServiceException('Could not search users.');
@@ -1713,7 +1768,7 @@ class ChatService {
     } on ChatServiceException {
       rethrow;
     } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('CREATE CONVERSATION ERROR: $e');
       throw ChatServiceException('Could not create the conversation.');
@@ -2337,7 +2392,7 @@ class ChatService {
     } on ChatServiceException {
       rethrow;
     } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE CONVERSATION ERROR: $e');
       throw ChatServiceException('Could not update the conversation.');
@@ -2360,7 +2415,7 @@ class ChatService {
     } on ChatServiceException {
       rethrow;
     } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('DELETE CONVERSATION ERROR: $e');
       throw ChatServiceException('Could not delete the conversation.');
@@ -2401,7 +2456,7 @@ class ChatService {
     } on ChatServiceException {
       rethrow;
     } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('ADD CONVERSATION USERS ERROR: $e');
       throw ChatServiceException('Could not add members.');
@@ -2441,7 +2496,7 @@ class ChatService {
     } on ChatServiceException {
       rethrow;
     } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('REMOVE CONVERSATION USERS ERROR: $e');
       throw ChatServiceException('Could not remove members.');
@@ -2471,7 +2526,7 @@ class ChatService {
     } on ChatServiceException {
       rethrow;
     } on http.ClientException {
-      throw ChatServiceException('Could not connect to the server.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE CONVERSATION MEMBER ROLE ERROR: $e');
       throw ChatServiceException('Could not change the role.');
@@ -3603,7 +3658,8 @@ class ChatService {
 
     final encoded = jsonEncode(frame);
 
-    debugPrint('CHAT WS OUT: $encoded');
+    // Frames carry message text: logged with content and ids' owners masked.
+    debugPrint('CHAT WS OUT: ${redactForLog(encoded)}');
 
     socket.add(encoded);
 
@@ -4547,9 +4603,7 @@ class ChatService {
     }
 
     if (seqId <= 0) {
-      throw ChatServiceException(
-        'Only sent messages can be deleted after the server assigns a sequence id.',
-      );
+      throw ChatServiceException(currentL10n().messageStillSending);
     }
 
     // Cache pre-deletion snapshot for local rollback if DELETE_FAILED occurs
@@ -4758,7 +4812,7 @@ class ChatService {
     // Bodies carry message content, personal data and presigned URLs:
     // debug builds only.
     if (kDebugMode) {
-      debugPrint('$operation BODY: ${_printableBody(response)}');
+      debugPrint('$operation BODY: ${redactForLog(_printableBody(response))}');
     }
   }
 

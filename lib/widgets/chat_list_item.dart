@@ -8,6 +8,7 @@ import 'conversation_avatar.dart';
 import 'cover_resize_image.dart';
 import 'message_status_tick.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 /// One conversation row on the Chats page (glass card from the design).
 /// Same inputs as before: the conversation, its photo and the tap action.
@@ -31,7 +32,7 @@ class ChatListItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final name = chat.name.isEmpty ? 'Conversation' : chat.name;
+    final name = chat.name.isEmpty ? context.l10n.conversation : chat.name;
     final unread = chat.hasUnread;
 
     return Padding(
@@ -99,7 +100,7 @@ class ChatListItem extends StatelessWidget {
                               Expanded(
                                 child: Text(
                                   chat.lastMessage.trim().isEmpty
-                                      ? 'No messages yet'
+                                      ? context.l10n.noMessagesYet
                                       : chatMediaPreviewLabel(
                                               chat.lastMessage) ??
                                           chat.lastMessage,

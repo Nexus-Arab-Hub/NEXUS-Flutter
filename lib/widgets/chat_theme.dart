@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 /// The device-wide appearance used in conversations.
 class ChatTheme {
@@ -189,7 +190,7 @@ class _ChatThemePickerState extends State<ChatThemePicker> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Chat bubble color', style: NexusText.strong(p)),
+                      Text(context.l10n.chatBubbleColor, style: NexusText.strong(p)),
                       const SizedBox(height: 2),
                       Text(kChatThemes[current].name, style: NexusText.cap(p)),
                     ],
@@ -215,7 +216,7 @@ class _ChatThemePickerState extends State<ChatThemePicker> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Your message bubbles in all chats on this device.',
+            context.l10n.yourMessageBubblesInAllChats,
             style: NexusText.cap(p),
           ),
           const SizedBox(height: 12),

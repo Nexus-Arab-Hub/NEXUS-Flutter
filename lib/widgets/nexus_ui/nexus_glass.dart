@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import 'nexus_motion.dart';
 import 'nexus_palette.dart';
+import '../../l10n/l10n.dart';
 
 /// Saturation boost applied to whatever is behind the glass, like the
 /// `saturate(190%)` in the design's backdrop filter.
@@ -457,7 +458,7 @@ class NexusListSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     return Semantics(
-      label: 'Loading',
+      label: context.l10n.loading2,
       child: Column(children: List.generate(5, (_) => Container(
         height: 76,
         margin: const EdgeInsets.only(bottom: 12),

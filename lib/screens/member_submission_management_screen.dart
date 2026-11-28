@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
+import '../l10n/l10n.dart';
 
 /// An attachment on the member's submission. API mapping:
 /// `submission.attachments[].file_name`; sent as `{asset_id, file_type,
@@ -244,17 +245,14 @@ class _MemberSubmissionManagementScreenState
   bool get _canSubmit => !_hasSubmission && !_pastDeadline;
 
   String _deadlineText() => _deadline == null
-      ? 'No due date'
+      ? context.l10n.noDueDate
       : (_pastDeadline
           ? 'Due ${_formatDateTime(_deadline!)} (passed)'
           : 'Due ${_formatDateTime(_deadline!)}');
 
-  String _pointsText() => widget.task.points > 0
-      ? '${widget.task.points} Points'
-      : '0 Points';
 
   String _visibilityText() =>
-      widget.task.visibility.toUpperCase() == 'PRIVATE' ? 'Private' : 'Public';
+      widget.task.visibility.toUpperCase() == 'PRIVATE' ? context.l10n.visibilityPrivate : context.l10n.visibilityPublic;
 
   // -------------------------------------------------------------------------
   // Member: load my submission
@@ -309,7 +307,7 @@ class _MemberSubmissionManagementScreenState
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (context) => _SubmissionSheet(
-        title: isResubmit ? 'Resubmit Submission' : 'Submit Submission',
+        title: isResubmit ? context.l10n.resubmitSubmission : context.l10n.submitSubmission,
         initialAttachments: _mySubmission?.attachments ?? const [],
       ),
     );
@@ -319,7 +317,7 @@ class _MemberSubmissionManagementScreenState
     final allChoices = selection.pending.isNotEmpty ||
         selection.existing.isNotEmpty;
     if (!allChoices) {
-      _showMessage('Add at least one attachment.');
+      _showMessage(context.l10n.addAtLeastOneAttachment);
       return;
     }
 
@@ -377,12 +375,12 @@ class _MemberSubmissionManagementScreenState
         _showMessage(
             'Submitted — graded ${_formatGrade(result.grade, widget.task.points.toDouble())}.');
       } else if (result.isReturned) {
-        _showMessage('Submission returned by your instructor. Update it.');
+        _showMessage(context.l10n.submissionReturnedByYourInstructorUpdate);
       } else if (result.isDraft) {
-        _showMessage('Draft saved.');
+        _showMessage(context.l10n.draftSaved);
       } else {
         _showMessage(
-            isResubmit ? 'Submission resubmitted.' : 'Submission submitted.');
+            isResubmit ? context.l10n.submissionResubmitted : context.l10n.submissionSubmitted);
       }
 
       // Let the Tasks list refresh this task's badge.
@@ -397,7 +395,7 @@ class _MemberSubmissionManagementScreenState
     } catch (_) {
       if (!mounted) return;
       setState(() => _submitting = false);
-      _showMessage('Could not submit the task.');
+      _showMessage(context.l10n.couldNotSubmitTheTask);
     }
   }
 
@@ -420,7 +418,7 @@ class _MemberSubmissionManagementScreenState
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingSubmissions = false);
-      _showMessage('Could not load the submissions.');
+      _showMessage(context.l10n.couldNotLoadTheSubmissions);
     }
   }
 
@@ -441,7 +439,7 @@ class _MemberSubmissionManagementScreenState
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: 'Grade',
+                labelText: context.l10n.grade,
                 hintText: '0 - ${widget.task.points}',
                 border: const OutlineInputBorder(),
               ),
@@ -451,8 +449,8 @@ class _MemberSubmissionManagementScreenState
               controller: feedbackController,
               minLines: 2,
               maxLines: 4,
-              decoration: const InputDecoration(
-                labelText: 'Feedback (optional)',
+              decoration: InputDecoration(
+                labelText: context.l10n.feedbackOptional,
                 border: OutlineInputBorder(),
               ),
             ),
@@ -461,12 +459,12 @@ class _MemberSubmissionManagementScreenState
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              'Save Grade',
+            child: Text(
+              context.l10n.saveGrade,
               style: TextStyle(
                 color: Color(0xFF7D0418),
                 fontWeight: FontWeight.w600,
@@ -481,7 +479,7 @@ class _MemberSubmissionManagementScreenState
 
     final grade = double.tryParse(gradeController.text.trim());
     if (grade == null) {
-      _showMessage('Enter a valid grade.');
+      _showMessage(context.l10n.enterAValidGrade);
       return;
     }
 
@@ -494,7 +492,7 @@ class _MemberSubmissionManagementScreenState
       );
       if (!mounted) return;
       setState(() => _grading = false);
-      _showMessage('Grade saved.');
+      _showMessage(context.l10n.gradeSaved);
       _loadSubmissions();
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
@@ -503,12 +501,12 @@ class _MemberSubmissionManagementScreenState
     } catch (_) {
       if (!mounted) return;
       setState(() => _grading = false);
-      _showMessage('Could not grade the submission.');
+      _showMessage(context.l10n.couldNotGradeTheSubmission);
     }
   }
 
   String _memberName(String userId) =>
-      _memberNames[userId] ?? (userId.isEmpty ? 'Student' : userId);
+      _memberNames[userId] ?? (userId.isEmpty ? context.l10n.student : userId);
 
   // -------------------------------------------------------------------------
   // Files (open / download — same as the user photo URL flow)
@@ -516,7 +514,7 @@ class _MemberSubmissionManagementScreenState
 
   Future<void> _openAsset(String assetId) async {
     if (assetId.trim().isEmpty) {
-      _showMessage('This file has no asset id yet.');
+      _showMessage(context.l10n.thisFileHasNoAssetId);
       return;
     }
     try {
@@ -526,12 +524,12 @@ class _MemberSubmissionManagementScreenState
       );
       if (!mounted) return;
       if (info == null || info.url.isEmpty) {
-        _showMessage('Could not resolve the download link.');
+        _showMessage(context.l10n.couldNotResolveTheDownloadLink);
         return;
       }
       final uri = Uri.tryParse(info.url);
       if (uri == null) {
-        _showMessage('Invalid download link.');
+        _showMessage(context.l10n.invalidDownloadLink);
         return;
       }
       // Presigned with a Docker-internal host (minio-service) → fetch the
@@ -543,14 +541,14 @@ class _MemberSubmissionManagementScreenState
       }
       final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!ok && mounted) {
-        _showMessage('Could not open the file.');
+        _showMessage(context.l10n.couldNotOpenTheFile);
       }
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not open the file.');
+      _showMessage(context.l10n.couldNotOpenTheFile);
     }
   }
 
@@ -568,9 +566,7 @@ class _MemberSubmissionManagementScreenState
       if (mounted && result.type != ResultType.done) {
         // open_filex's OpenResult.message is a non-nullable String.
         _showMessage(
-          'Downloaded to ${file.path}\n'
-          'Could not open it automatically '
-          '(${result.message.isEmpty ? 'unknown error' : result.message}).',
+          context.l10n.couldNotOpenAutomatically,
         );
       }
     } on WorkspaceServiceException catch (e) {
@@ -578,7 +574,7 @@ class _MemberSubmissionManagementScreenState
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not download the file.');
+      _showMessage(context.l10n.couldNotDownloadTheFile);
     }
   }
 
@@ -631,7 +627,7 @@ class _MemberSubmissionManagementScreenState
           children: [
 
             Text(
-              staff ? 'Submissions' : 'Task Details',
+              staff ? context.l10n.subStatTotalSubmissions : context.l10n.taskDetails2,
               style: const TextStyle(
                 color: Color(0xFF1A1C1E),
                 fontWeight: FontWeight.w600,
@@ -717,7 +713,7 @@ class _MemberSubmissionManagementScreenState
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _metaBadge(
-                text: widget.task.isDelivered ? 'Delivered' : 'Draft',
+                text: widget.task.isDelivered ? context.l10n.stagePublished : context.l10n.stageDraft,
                 background: widget.task.isDelivered
                     ? const Color(0xFFE9E8EB)
                     : const Color(0xFFE3E2E5),
@@ -730,8 +726,8 @@ class _MemberSubmissionManagementScreenState
                 foreground: const Color(0xFF343D46),
               ),
               _metaBadge(
-                text: _pointsText(),
-                icon: Icons.star_rounded,
+                text: context.l10n.pointsCount(widget.task.points),
+                icon: Icons.scoreboard_outlined,
                 background: const Color(0xFFE3E2E5),
                 foreground: const Color(0xFF343D46),
               ),
@@ -798,7 +794,7 @@ class _MemberSubmissionManagementScreenState
 
   Widget _descriptionCard() {
     final description = widget.task.description.trim().isEmpty
-        ? 'No description provided for this task.'
+        ? context.l10n.noDescriptionProvidedForThisTask
         : widget.task.description;
     return Container(
       width: double.infinity,
@@ -821,7 +817,7 @@ class _MemberSubmissionManagementScreenState
   List<_TaskMaterial> get _materials => [
         for (final m in widget.task.materials)
           _TaskMaterial(
-            title: m.fileName.isEmpty ? 'File' : m.fileName,
+            title: m.fileName.isEmpty ? context.l10n.file : m.fileName,
             subtitle: m.sizeBytes > 0 ? _sizeLabel(m.sizeBytes) : '',
             icon: _iconForMime(m.fileType),
             color: _colorForMime(m.fileType),
@@ -833,8 +829,8 @@ class _MemberSubmissionManagementScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Attachments',
+        Text(
+          context.l10n.attachments,
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
@@ -850,8 +846,8 @@ class _MemberSubmissionManagementScreenState
               color: const Color(0xFFF4F3F6),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: const Text(
-              'No attachments',
+            child: Text(
+              context.l10n.noAttachments,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
             ),
@@ -924,7 +920,7 @@ class _MemberSubmissionManagementScreenState
   void _openMaterial(_TaskMaterial material) {
     // Find the real material by title and open its asset.
     for (final m in widget.task.materials) {
-      final title = m.fileName.isEmpty ? 'File' : m.fileName;
+      final title = m.fileName.isEmpty ? context.l10n.file : m.fileName;
       if (title == material.title) {
         _openAsset(m.assetId);
         return;
@@ -967,12 +963,12 @@ class _MemberSubmissionManagementScreenState
               color: const Color(0xFFF4F3F6),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: const Column(
+            child: Column(
               children: [
                 Icon(Icons.inbox_outlined, size: 26, color: Color(0xFF9AA0A6)),
                 SizedBox(height: 8),
                 Text(
-                  'No submissions yet.',
+                  context.l10n.noSubmissionsYet,
                   style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
                 ),
               ],
@@ -1017,7 +1013,7 @@ class _MemberSubmissionManagementScreenState
                     const SizedBox(height: 2),
                     Text(
                       submission.submittedAt == null
-                          ? 'No submission time'
+                          ? context.l10n.noSubmissionTime
                           : 'Submitted ${_formatDateTime(submission.submittedAt!)}',
                       style: const TextStyle(
                         fontSize: 12,
@@ -1115,7 +1111,7 @@ class _MemberSubmissionManagementScreenState
                 shape: const StadiumBorder(),
               ),
               child: Text(
-                graded ? 'Graded' : 'Grade Submission',
+                graded ? context.l10n.subStatGraded : context.l10n.gradeSubmission2,
                 style: const TextStyle(
                     fontSize: 13, fontWeight: FontWeight.w600),
               ),
@@ -1134,8 +1130,8 @@ class _MemberSubmissionManagementScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'My Work',
+        Text(
+          context.l10n.myWork2,
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
@@ -1149,7 +1145,7 @@ class _MemberSubmissionManagementScreenState
         const SizedBox(height: 16),
         if (_canSubmit)
           _primaryButton(
-            label: _submitting ? 'Uploading…' : 'Submit Task',
+            label: _submitting ? 'Uploading…' : context.l10n.submitTask2,
             onPressed: _submitting ? () {} : _openSubmissionSheet,
           )
         else
@@ -1185,8 +1181,8 @@ class _MemberSubmissionManagementScreenState
                 size: 22, color: Colors.white),
           ),
           const SizedBox(height: 12),
-          const Text(
-            'Upload Submission',
+          Text(
+            context.l10n.uploadSubmission,
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w600,
@@ -1194,8 +1190,8 @@ class _MemberSubmissionManagementScreenState
             ),
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Add at least one file to submit.',
+          Text(
+            context.l10n.addAtLeastOneFileTo,
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: Color(0xFF838786), height: 1.4),
           ),
@@ -1208,8 +1204,8 @@ class _MemberSubmissionManagementScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Note',
+        Text(
+          context.l10n.note,
           style: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w500,
@@ -1222,7 +1218,7 @@ class _MemberSubmissionManagementScreenState
           minLines: 3,
           maxLines: 5,
           decoration: InputDecoration(
-            hintText: 'Add a note for your instructor...',
+            hintText: context.l10n.addANoteForYourInstructor,
             hintStyle: const TextStyle(color: Color(0xFF9AA0A6), fontSize: 14),
             filled: true,
             fillColor: const Color(0xFFF3F4F6),
@@ -1235,8 +1231,8 @@ class _MemberSubmissionManagementScreenState
           ),
         ),
         const SizedBox(height: 4),
-        const Text(
-          'Note is kept on this screen only — the backend has no note field yet.',
+        Text(
+          context.l10n.noteIsKeptOnThisScreen,
           style: TextStyle(fontSize: 11, color: Color(0xFF838786)),
         ),
       ],
@@ -1254,8 +1250,8 @@ class _MemberSubmissionManagementScreenState
       children: [
         _lockBanner(),
         const SizedBox(height: 16),
-        const Text(
-          'My Submission',
+        Text(
+          context.l10n.mySubmission,
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
@@ -1267,15 +1263,15 @@ class _MemberSubmissionManagementScreenState
         const SizedBox(height: 20),
         if (_canResubmit)
           _primaryButton(
-            label: _submitting ? 'Uploading…' : 'Resubmit / Update Submission',
+            label: _submitting ? 'Uploading…' : context.l10n.resubmitUpdateSubmission,
             onPressed: _submitting ? () {} : _openSubmissionSheet,
           )
         else
           _lockedHint(),
         if (submission.isGraded) ...[
           const SizedBox(height: 16),
-          const Text(
-            'Grade & Feedback',
+          Text(
+            context.l10n.gradeFeedback,
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w600,
@@ -1299,7 +1295,7 @@ class _MemberSubmissionManagementScreenState
     final IconData icon;
 
     if (graded) {
-      title = 'Graded';
+      title = context.l10n.subStatGraded;
       subtitle = 'This submission has been graded and is now read-only.';
       bg = const Color(0xFFDCEFDD);
       fg = const Color(0xFF2E7D32);
@@ -1377,8 +1373,8 @@ class _MemberSubmissionManagementScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'You',
+                    Text(
+                      context.l10n.you,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -1554,13 +1550,13 @@ class _MemberSubmissionManagementScreenState
         color: const Color(0xFFEEEDEF),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: const Row(
+      child: Row(
         children: [
           Icon(Icons.lock_outline_rounded, size: 18, color: Color(0xFF556066)),
           SizedBox(width: 10),
           Expanded(
             child: Text(
-              'The deadline has passed. You can no longer submit or edit your work.',
+              context.l10n.theDeadlineHasPassedYouCan,
               style: TextStyle(fontSize: 12.5, color: Color(0xFF556066)),
             ),
           ),
@@ -1731,8 +1727,8 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                 shrinkWrap: true,
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                 children: [
-                  const Text(
-                    'Attachments',
+                  Text(
+                    context.l10n.attachments,
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
@@ -1741,10 +1737,10 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                   ),
                   const SizedBox(height: 8),
                   if (!_canConfirm)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.symmetric(vertical: 16),
                       child: Text(
-                        'No files attached yet. Add at least one to continue.',
+                        context.l10n.noFilesAttachedYetAddAt,
                         textAlign: TextAlign.center,
                         style:
                             TextStyle(fontSize: 13, color: Color(0xFF838786)),
@@ -1764,7 +1760,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                   OutlinedButton.icon(
                     onPressed: _addFile,
                     icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Add attachment'),
+                    label: Text(context.l10n.addAttachment),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFF7D0418),
                       side: const BorderSide(color: Color(0xFFC9CDD1)),
@@ -1794,7 +1790,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                     shape: const StadiumBorder(),
                   ),
                   child: Text(
-                    widget.title.contains('Resubmit') ? 'Resubmit' : 'Submit',
+                    widget.title.contains(context.l10n.resubmit) ? context.l10n.resubmit : context.l10n.submit,
                     style: const TextStyle(
                         fontSize: 15, fontWeight: FontWeight.w600),
                   ),
@@ -1824,7 +1820,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
           ),
           const SizedBox(width: 6),
           Text(
-            a.fileName.isEmpty ? 'File' : a.fileName,
+            a.fileName.isEmpty ? context.l10n.file : a.fileName,
             style: const TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,

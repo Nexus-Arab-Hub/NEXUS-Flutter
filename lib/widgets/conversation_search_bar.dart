@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 class ConversationSearchBar extends StatelessWidget {
   final TextEditingController controller;
@@ -28,10 +29,10 @@ class ConversationSearchBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasMatches = matchCount > 0;
     final helperText = controller.text.trim().isEmpty
-        ? 'Type to search messages'
+        ? context.l10n.searchTypeToSearch
         : hasMatches
-            ? '${currentMatchIndex + 1} of $matchCount matches'
-            : 'No matching messages';
+            ? context.l10n.searchMatchPosition(currentMatchIndex + 1, matchCount)
+            : context.l10n.searchNoMatches;
 
     final p = NexusScope.of(context);
 
@@ -77,7 +78,7 @@ class ConversationSearchBar extends StatelessWidget {
               IconButton(
                 onPressed: onClose,
                 icon: Icon(Icons.chevron_left_rounded, color: p.ink, size: 28),
-                tooltip: 'Close search',
+                tooltip: context.l10n.closeSearch,
               ),
               Expanded(
                 child: Container(
@@ -104,7 +105,7 @@ class ConversationSearchBar extends StatelessWidget {
                             fontWeight: FontWeight.w500,
                           ),
                           decoration: InputDecoration(
-                            hintText: 'Search in this conversation',
+                            hintText: context.l10n.searchInThisConversation,
                             hintStyle: TextStyle(
                               color: p.ink3,
                               fontSize: 15,

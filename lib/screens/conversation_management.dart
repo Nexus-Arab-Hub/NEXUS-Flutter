@@ -10,6 +10,7 @@ import '../services/user_service.dart';
 import '../widgets/add_conversation_member_sheet.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'conversation_media_screen.dart';
+import '../l10n/l10n.dart';
 
 /// Role-change rules mirroring the messaging service's UpdateMemberRole:
 /// only group conversations, only an admin/owner may change roles, never
@@ -138,7 +139,7 @@ class _ConversationManagementScreenState
     final chatName = _chat.name.trim();
     if (chatName.isNotEmpty) return chatName;
 
-    return 'Contact';
+    return context.l10n.contact;
   }
 
   String get _directUsername {
@@ -297,7 +298,7 @@ class _ConversationManagementScreenState
         _showSnackBar(
           e is ChatServiceException
               ? e.message
-              : 'Could not load conversation details.',
+              : context.l10n.couldNotLoadConversationDetails,
         );
       }
       return false;
@@ -362,7 +363,7 @@ class _ConversationManagementScreenState
           (
             at: item.createdAt,
             tab: ConversationMediaTab.stickers,
-            label: 'Sticker',
+            label: context.l10n.sticker,
             media: item,
           ),
       ]..sort((a, b) => b.at.compareTo(a.at));
@@ -370,7 +371,7 @@ class _ConversationManagementScreenState
         for (final entry in entries.take(3))
           _SharedItemPreview(
             tab: entry.tab,
-            label: entry.label.isNotEmpty ? entry.label : 'Shared media',
+            label: entry.label.isNotEmpty ? entry.label : context.l10n.sharedMedia,
             isVideo: entry.media?.isVideo ?? false,
             thumbnail: entry.media == null
                 ? null
@@ -405,7 +406,7 @@ class _ConversationManagementScreenState
     final title = _titleController.text.trim();
 
     if (title.isEmpty) {
-      _showSnackBar('Title cannot be empty.');
+      _showSnackBar(context.l10n.titleCannotBeEmpty);
       return;
     }
 
@@ -428,14 +429,14 @@ class _ConversationManagementScreenState
         );
       });
 
-      _showSnackBar('Conversation information updated.');
+      _showSnackBar(context.l10n.conversationInformationUpdated);
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSavingInfo = false);
       _showSnackBar(
         e is ChatServiceException
             ? e.message
-            : 'Could not update the conversation.',
+            : context.l10n.couldNotUpdateTheConversation,
       );
     }
   }
@@ -503,9 +504,9 @@ class _ConversationManagementScreenState
 
     final confirmed = await showNexusConfirmDialog(
       context,
-      title: 'Remove member?',
-      message: 'Remove ${member.displayName} from this conversation?',
-      confirmLabel: 'Remove',
+      title: context.l10n.removeMember,
+      message: context.l10n.removeFromConversation(member.displayName),
+      confirmLabel: context.l10n.remove,
       icon: Icons.person_remove_outlined,
       danger: true,
     );
@@ -529,7 +530,7 @@ class _ConversationManagementScreenState
       _showSnackBar('${member.displayName} removed.');
     } catch (e) {
       _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not remove the member.',
+        e is ChatServiceException ? e.message : currentL10n().couldNotRemoveTheMember,
       );
     }
   }
@@ -576,7 +577,7 @@ class _ConversationManagementScreenState
       _showSnackBar('${member.displayName} role changed to ${newRole.label}.');
     } catch (e) {
       _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not change the role.',
+        e is ChatServiceException ? e.message : context.l10n.couldNotChangeTheRole,
       );
     }
   }
@@ -587,10 +588,10 @@ class _ConversationManagementScreenState
     // Hard delete for all members — the backend has no archive state.
     final confirmed = await showNexusConfirmDialog(
       context,
-      title: 'Delete conversation?',
+      title: context.l10n.deleteConversation,
       message:
-          'This will permanently delete this conversation for all members. This action cannot be undone.',
-      confirmLabel: 'Delete',
+          context.l10n.thisWillPermanentlyDeleteThisConversation,
+      confirmLabel: context.l10n.delete,
       icon: Icons.delete_outline_rounded,
       danger: true,
     );
@@ -609,7 +610,7 @@ class _ConversationManagementScreenState
       _showSnackBar(
         e is ChatServiceException
             ? e.message
-            : 'Could not delete the conversation.',
+            : context.l10n.couldNotDeleteTheConversation,
       );
     }
   }
@@ -633,7 +634,7 @@ class _ConversationManagementScreenState
   }
 
   String get _headerName => _isGroup
-      ? (_chat.name.trim().isEmpty ? 'Group' : _chat.name.trim())
+      ? (_chat.name.trim().isEmpty ? context.l10n.group : _chat.name.trim())
       : _directDisplayName;
 
   @override
@@ -651,7 +652,7 @@ class _ConversationManagementScreenState
                 RiseIn(
                   offsetY: 8,
                   child: NexusTopRow(
-                    title: 'Conversation info',
+                    title: context.l10n.conversationInfo,
                     onBack: () => Navigator.maybePop(context),
                   ),
                 ),
@@ -730,7 +731,7 @@ class _ConversationManagementScreenState
                   ] else if (!_isGroup) ...[
                     const SizedBox(height: 14),
                     Text(
-                      'No direct conversation actions are available for your current role.',
+                      context.l10n.noDirectConversationActionsAreAvailable,
                       textAlign: TextAlign.center,
                       style: NexusText.small(p),
                     ),
@@ -807,11 +808,13 @@ class _ConversationManagementScreenState
           runSpacing: 6,
           children: [
             NexusToneChip(
-              label: _isGroup ? '${_members.length} members' : 'Direct conversation',
+              label: _isGroup
+                  ? context.l10n.membersCount(_members.length)
+                  : context.l10n.directConversation,
               tone: NexusTone.neutral,
             ),
             NexusToneChip(
-              label: 'Current role: ${_currentUserRole.label}',
+              label: context.l10n.currentRole(_currentUserRole.label),
               tone: _isAdminLike ? NexusTone.solid : NexusTone.maroon,
               icon: Icons.shield_outlined,
             ),
@@ -853,28 +856,28 @@ class _DirectContactInfoSection extends StatelessWidget {
       final v = value.trim();
       if (v.isNotEmpty) return v;
       if (detailsKnown) return emptyText;
-      return refreshFailed ? 'Not available offline' : '…';
+      return refreshFailed ? context.l10n.notAvailableOffline : '…';
     }
 
     final rows = <Widget>[
       _DirectInfoRow(
         icon: Icons.info_outline_rounded,
         tone: NexusTone.maroon,
-        label: 'Bio',
+        label: context.l10n.bio,
         value: shown(bio, 'No bio yet.'),
         maxLines: 3,
       ),
       _DirectInfoRow(
         icon: Icons.mail_outline_rounded,
         tone: NexusTone.blue,
-        label: 'Email',
+        label: context.l10n.email,
         value: shown(email, 'Not shared'),
       ),
       if (showPhone)
         _DirectInfoRow(
           icon: Icons.phone_outlined,
           tone: NexusTone.mint,
-          label: 'Phone',
+          label: context.l10n.phone,
           value: shown(phoneNumber, 'Not shared'),
         ),
     ];
@@ -967,7 +970,7 @@ class _ConversationInformationSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Conversation information',
+            context.l10n.conversationInformation,
             style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.w800,
@@ -976,7 +979,7 @@ class _ConversationInformationSection extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           NexusField(
-            label: 'Title',
+            label: context.l10n.title,
             child: NexusInput(
               controller: titleController,
               enabled: canUpdate,
@@ -984,7 +987,7 @@ class _ConversationInformationSection extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           NexusField(
-            label: 'Description',
+            label: context.l10n.description,
             child: NexusArea(
               controller: descriptionController,
               enabled: canUpdate,
@@ -995,7 +998,7 @@ class _ConversationInformationSection extends StatelessWidget {
           if (canUpdate) ...[
             const SizedBox(height: 14),
             NexusButton(
-              label: 'Update',
+              label: context.l10n.update,
               leadingIcon: Icons.save_outlined,
               loading: isSaving,
               onPressed: isSaving ? null : onUpdate,
@@ -1048,7 +1051,7 @@ class _MediaLinksDocsSection extends StatelessWidget {
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
               onTap: () => onTap(previews.first.tab),
               title: Text(
-                onlyStickers ? 'Shared stickers' : 'Media, links and docs',
+                onlyStickers ? context.l10n.sharedStickers : context.l10n.mediaLinksAndDocs,
                 style: NexusText.strong(p),
               ),
               trailing: NexusToneChip(label: '$count', tone: NexusTone.maroon),
@@ -1178,7 +1181,7 @@ class _MembersSection extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Members',
+                    context.l10n.members,
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
@@ -1195,7 +1198,7 @@ class _MembersSection extends StatelessWidget {
             if (canAddMembers)
               NexusButton(
                 key: const ValueKey('open-add-member'),
-                label: 'Add member',
+                label: context.l10n.addMember,
                 leadingIcon: Icons.group_add_outlined,
                 tone: NexusButtonTone.soft,
                 compact: true,
@@ -1246,7 +1249,7 @@ class _MemberTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     final name = member.displayName.trim().isEmpty
-        ? (member.username.trim().isEmpty ? 'Member' : member.username)
+        ? (member.username.trim().isEmpty ? context.l10n.member : member.username)
         : member.displayName;
     final handle = member.username.trim().isEmpty
         ? ''
@@ -1260,24 +1263,24 @@ class _MemberTile extends StatelessWidget {
     };
 
     final items = <NexusMenuItem<String>>[
-      if (canUpdateRole) ...const [
+      if (canUpdateRole) ...[
         // Backend roles are member|admin|owner only (no moderator).
         NexusMenuItem(
           value: 'admin',
           icon: Icons.shield_outlined,
-          label: 'Make admin',
+          label: context.l10n.makeAdmin,
         ),
         NexusMenuItem(
           value: 'member',
           icon: Icons.person_outline_rounded,
-          label: 'Make member',
+          label: context.l10n.makeMember,
         ),
       ],
       if (canRemove)
-        const NexusMenuItem(
+        NexusMenuItem(
           value: 'remove',
           icon: Icons.person_remove_outlined,
-          label: 'Remove',
+          label: context.l10n.remove,
           danger: true,
         ),
     ];
@@ -1311,8 +1314,8 @@ class _MemberTile extends StatelessWidget {
                     ),
                     if (member.isMe) ...[
                       const SizedBox(width: 6),
-                      const NexusToneChip(
-                        label: 'You',
+                      NexusToneChip(
+                        label: context.l10n.you,
                         tone: NexusTone.neutral,
                         small: true,
                       ),
@@ -1333,7 +1336,7 @@ class _MemberTile extends StatelessWidget {
           NexusToneChip(label: member.role.label, tone: roleTone),
           if (items.isNotEmpty)
             NexusMenuButton<String>(
-              tooltip: 'Change role or remove',
+              tooltip: context.l10n.changeRoleOrRemove,
               items: items,
               onSelected: (value) {
                 switch (value) {
@@ -1386,7 +1389,7 @@ class _DangerZoneSection extends StatelessWidget {
               Icon(Icons.warning_amber_rounded, color: danger, size: 20),
               const SizedBox(width: 8),
               Text(
-                'Danger zone',
+                context.l10n.dangerZone,
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w800,
@@ -1398,15 +1401,15 @@ class _DangerZoneSection extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             isGroup
-                ? 'Deleting removes this conversation and its messages for all members.'
-                : 'Delete this direct conversation for both people.',
+                ? context.l10n.deletingRemovesThisConversationAndIts
+                : context.l10n.deleteThisDirectConversationForBoth,
             style: NexusText.small(p).copyWith(
               color: p.isDark ? const Color(0xFFF4EEF1) : const Color(0xFF4A0D18),
             ),
           ),
           const SizedBox(height: 12),
           NexusButton(
-            label: isDeleting ? 'Deleting...' : 'Delete conversation',
+            label: isDeleting ? 'Deleting...' : context.l10n.deleteConversation2,
             leadingIcon: Icons.delete_outline_rounded,
             tone: NexusButtonTone.danger,
             loading: isDeleting,

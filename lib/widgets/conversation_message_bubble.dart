@@ -11,6 +11,7 @@ import 'chat_theme.dart';
 import 'message_status_tick.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'swipe_to_reply.dart';
+import '../l10n/l10n.dart';
 
 class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
@@ -292,7 +293,7 @@ class ConversationMessageBubble extends StatelessWidget {
     final name = message.senderName.trim();
     if (name.isNotEmpty) return name;
     final username = message.senderUsername.trim();
-    return username.isEmpty ? 'Unknown sender' : username;
+    return username.isEmpty ? currentL10n().unknownSender : username;
   }
 
   /// A sticker: an image attachment whose name starts with `sticker_`.
@@ -379,19 +380,19 @@ class ConversationMessageBubble extends StatelessWidget {
 
   String? get _deleteDisabledReason {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
-      return 'This message was already deleted.';
+      return currentL10n().messageAlreadyDeleted;
     }
 
     if (message.canDeleteUnsentMessage) {
-      return onDeleteUnsent == null ? 'Delete unavailable' : null;
+      return onDeleteUnsent == null ? currentL10n().deleteUnavailable : null;
     }
 
     if (message.seqId == null) {
-      return 'Message is not sent yet';
+      return currentL10n().messageIsNotSentYet;
     }
 
     if (onDeleteMessage == null) {
-      return 'Delete unavailable';
+      return currentL10n().deleteUnavailable;
     }
 
     return null;
@@ -467,8 +468,8 @@ class ConversationMessageBubble extends StatelessWidget {
                       ),
                       title: Text(
                         isFavourite
-                            ? 'Remove from favourites'
-                            : 'Add to favourites',
+                            ? context.l10n.removeFromFavourites
+                            : context.l10n.addToFavourites,
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
@@ -486,8 +487,8 @@ class ConversationMessageBubble extends StatelessWidget {
                       Icons.auto_awesome_outlined,
                       color: kChatAccentColor,
                     ),
-                    title: const Text(
-                      'Make sticker',
+                    title: Text(
+                      context.l10n.makeSticker,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -508,8 +509,8 @@ class ConversationMessageBubble extends StatelessWidget {
                       Icons.refresh_rounded,
                       color: kChatAccentColor,
                     ),
-                    title: const Text(
-                      'Retry Send',
+                    title: Text(
+                      context.l10n.retrySend2,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -527,7 +528,7 @@ class ConversationMessageBubble extends StatelessWidget {
                     color: canDelete ? palette.danger : palette.ink3,
                   ),
                   title: Text(
-                    'Delete Message',
+                    context.l10n.deleteMessage2,
                     style: TextStyle(
                       color: canDelete ? palette.ink : palette.ink3,
                       fontSize: 15,
@@ -829,7 +830,7 @@ void showConversationDeleteChoice(
                       child: Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: Text(
-                          'Delete message?',
+                          context.l10n.deleteMessage3,
                           style: TextStyle(
                             color: palette.ink,
                             fontSize: 16,
@@ -845,15 +846,15 @@ void showConversationDeleteChoice(
                           Icons.delete_forever_outlined,
                           color: palette.danger,
                         ),
-                        title: const Text(
-                          'Delete for everyone',
+                        title: Text(
+                          context.l10n.deleteForEveryone,
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        subtitle: const Text(
-                          'Removes this message for all participants.',
+                        subtitle: Text(
+                          context.l10n.removesThisMessageForAllParticipants,
                           style: TextStyle(fontSize: 12),
                         ),
                         onTap: () {
@@ -868,16 +869,15 @@ void showConversationDeleteChoice(
                         Icons.visibility_off_outlined,
                         color: forMeAvailable ? palette.danger : palette.ink3,
                       ),
-                      title: const Text(
-                        'Delete for me',
+                      title: Text(
+                        context.l10n.deleteForMe,
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      subtitle: const Text(
-                        'Removes it from your chat history on this device only. '
-                        'Other participants still see it.',
+                      subtitle: Text(
+                        context.l10n.deleteForMeBody,
                         style: TextStyle(fontSize: 12),
                       ),
                       onTap: forMeAvailable
@@ -892,7 +892,7 @@ void showConversationDeleteChoice(
                       style: TextButton.styleFrom(
                         foregroundColor: palette.accent,
                       ),
-                      child: const Text('Cancel'),
+                      child: Text(context.l10n.cancel),
                     ),
                   ],
                 ),
@@ -1012,8 +1012,8 @@ class _SenderMetaLine extends StatelessWidget {
                   fontWeight: FontWeight.w500,
                 ),
               ),
-            const TextSpan(
-              text: 'You',
+            TextSpan(
+              text: context.l10n.you,
               style: TextStyle(
                 color: Color(0xFF111315),
                 fontSize: 11,
@@ -1082,7 +1082,10 @@ class _BubbleFooter extends StatelessWidget {
       isGroup: isGroup,
       readReceiptsEnabled: readReceiptsEnabled,
     );
-    final statusInk = tick.isRead ? const Color(0xFFFFDBA6) : ink;
+    // Read is the Chat List's blue: on the maroon bubble (and the dark pill
+    // over media) it stands apart from the white Sent / Delivered ticks.
+    // The pale amber used before was hard to tell from white.
+    final statusInk = tick.isRead ? kChatListReadTickColor : ink;
 
     final content = Row(
       mainAxisSize: MainAxisSize.min,
@@ -1092,7 +1095,13 @@ class _BubbleFooter extends StatelessWidget {
             fontWeight: FontWeight.w600, height: 1.15)),
         if (outgoing) ...[
           const SizedBox(width: 4),
-          Icon(tick.icon, semanticLabel: tick.label, size: 13, color: statusInk),
+          Icon(
+            tick.icon,
+            key: const ValueKey('bubble-tick'),
+            semanticLabel: tick.label,
+            size: 15,
+            color: statusInk,
+          ),
         ],
       ],
     );
@@ -1129,8 +1138,8 @@ class _FailureActionLine extends StatelessWidget {
     // is UNCONFIRMED, not that delivery failed — the server may still have
     // persisted it, and the repair sync may recover the message to SENT.
     final failureText = message.attachment?.uploadState == ChatUploadState.failed
-        ? 'Upload failed'
-        : 'Not sent';
+        ? context.l10n.uploadFailed
+        : context.l10n.notSent;
     final canRetry = message.isEligibleForRetry();
     final canDelete = message.canDeleteUnsentMessage && onDelete != null;
 
@@ -1156,8 +1165,8 @@ class _FailureActionLine extends StatelessWidget {
                 color: const Color(0xFFF7DDE2),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Text(
-                'Retry',
+              child: Text(
+                context.l10n.retry,
                 style: TextStyle(
                   color: kChatAccentColor,
                   fontSize: 10,
@@ -1178,8 +1187,8 @@ class _FailureActionLine extends StatelessWidget {
                 color: const Color(0xFFF7DDE2),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Text(
-                'Delete',
+              child: Text(
+                context.l10n.delete,
                 style: TextStyle(
                   color: kChatAccentColor,
                   fontSize: 10,
@@ -1206,7 +1215,7 @@ class _DeletedMessageContent extends StatelessWidget {
         Icon(Icons.block_rounded, color: p.ink3, size: 15),
         const SizedBox(width: 6),
         Text(
-          'This message was deleted',
+          context.l10n.thisMessageWasDeleted,
           style: TextStyle(
             color: p.ink3,
             fontSize: 12.5,
@@ -1254,7 +1263,7 @@ class _BubbleReplyPreview extends StatelessWidget {
         children: [
           Text(
             reply.senderName.trim().isEmpty
-                ? 'Replied message'
+                ? context.l10n.repliedMessage
                 : reply.senderName,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -1286,7 +1295,7 @@ class _BubbleReplyPreview extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'Jump to replied message',
+      label: context.l10n.jumpToRepliedMessage,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
@@ -1375,8 +1384,8 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
 
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not open the link.'),
+        SnackBar(
+          content: Text(context.l10n.couldNotOpenTheLink),
           behavior: SnackBarBehavior.floating,
           backgroundColor: kChatAccentColor,
         ),
@@ -1450,10 +1459,10 @@ class _ImageAttachmentContentState extends State<_ImageAttachmentContent> {
             const SizedBox(height: 8),
             Text(
               (failed || corrupt)
-                  ? 'Photo unavailable · Tap to retry'
+                  ? context.l10n.photoUnavailableTapToRetry
                   : uploading
-                  ? 'Preparing photo…'
-                  : 'Loading photo…',
+                  ? context.l10n.preparingPhoto
+                  : context.l10n.loadingPhoto,
               textAlign: TextAlign.center,
             ),
           ],
@@ -1497,8 +1506,8 @@ class _ImageAttachmentContentState extends State<_ImageAttachmentContent> {
                     isUploading: uploading,
                     isFailed: failed,
                   progress: attachment.uploadProgress,
-                  failedLabel: 'Photo upload failed',
-                    uploadingLabel: 'Uploading photo…',
+                  failedLabel: context.l10n.photoUploadFailed,
+                    uploadingLabel: context.l10n.uploadingPhoto,
                   ),
                 ),
             ],
@@ -1599,8 +1608,8 @@ class _DocumentAttachmentCard extends StatelessWidget {
                 isUploading: isUploading,
                 isFailed: isFailed,
                 progress: attachment.uploadProgress,
-                failedLabel: 'Document upload failed',
-                uploadingLabel: 'Uploading document...',
+                failedLabel: context.l10n.documentUploadFailed,
+                uploadingLabel: context.l10n.uploadingDocument,
               ),
           ],
         ),
@@ -1737,7 +1746,7 @@ class _AttachmentCard extends StatelessWidget {
                 isUploading: isUploading,
                 isFailed: isFailed,
                 progress: attachment.uploadProgress,
-                failedLabel: 'Upload failed',
+                failedLabel: context.l10n.uploadFailed,
                 uploadingLabel: 'Uploading...',
               ),
           ],
@@ -2070,8 +2079,8 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                       ? Icons.pause_circle_filled
                       : Icons.play_circle_fill,
                   semanticLabel: widget.isPlaying
-                      ? 'Pause voice message'
-                      : 'Play voice message',
+                      ? context.l10n.pauseVoiceMessage
+                      : context.l10n.playVoiceMessage,
                   color: canPlay
                       ? (widget.message.isMe
                             ? Colors.white
@@ -2141,7 +2150,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
           ),
           const SizedBox(height: 5),
           Text(
-            isFailed ? 'Voice upload failed' : 'Preparing voice upload...',
+            isFailed ? context.l10n.voiceUploadFailed : context.l10n.preparingVoiceUpload,
             style: TextStyle(
               color: isFailed ? kChatAccentColor : const Color(0xFF68737A),
               fontSize: 10.5,
@@ -2157,7 +2166,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
 String _formatTimestamp(BuildContext context, DateTime timestamp, bool isLocalOnly) {
   final difference = DateTime.now().difference(timestamp);
   if (isLocalOnly && !difference.isNegative && difference.inMinutes < 10) {
-    return 'Just now';
+    return context.l10n.timeJustNow;
   }
   return MaterialLocalizations.of(context).formatTimeOfDay(
     TimeOfDay.fromDateTime(timestamp.toLocal()),
@@ -2479,7 +2488,7 @@ String _displayAttachmentName(ChatAttachment attachment) {
     return assetId;
   }
 
-  return 'Attachment';
+  return currentL10n().attachment;
 }
 
 String _documentMetaLabel(ChatAttachment attachment) {
@@ -2631,7 +2640,7 @@ class _VideoAttachmentCard extends StatelessWidget {
                           ),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-                            child: Text(meta.isEmpty ? 'Video' : meta,
+                            child: Text(meta.isEmpty ? context.l10n.video : meta,
                               style: const TextStyle(color: Colors.white, fontSize: 10.5)),
                           ),
                         ),
@@ -2645,8 +2654,8 @@ class _VideoAttachmentCard extends StatelessWidget {
                   isUploading: isUploading,
                   isFailed: isFailed,
                   progress: attachment.uploadProgress,
-                  failedLabel: 'Video upload failed',
-                  uploadingLabel: 'Uploading video...',
+                  failedLabel: context.l10n.videoUploadFailed,
+                  uploadingLabel: context.l10n.uploadingVideo,
                 ),
             ],
           ),

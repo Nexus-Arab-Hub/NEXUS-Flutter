@@ -9,6 +9,7 @@ import 'nexus_glass.dart';
 import 'nexus_motion.dart';
 import 'nexus_palette.dart';
 import 'nexus_theme_controller.dart';
+import '../../l10n/l10n.dart';
 
 /// Avatar wrapped in a slowly spinning conic ring
 /// (pink → amber → blue → maroon), as in the design's header.
@@ -521,12 +522,12 @@ class NexusDarkModeRow extends StatelessWidget {
       valueListenable: NexusThemeController.instance,
       builder: (context, isDark, _) => NexusActionRow(
         icon: isDark ? Icons.dark_mode_rounded : Icons.dark_mode_outlined,
-        title: 'Dark mode',
-        subtitle: 'Applies to every redesigned screen',
+        title: context.l10n.darkMode,
+        subtitle: context.l10n.appliesToEveryRedesignedScreen,
         onTap: NexusThemeController.instance.toggle,
         trailing: NexusSwitch(
           value: isDark,
-          semanticLabel: 'Dark mode',
+          semanticLabel: context.l10n.darkMode,
           onChanged: (_) => NexusThemeController.instance.toggle(),
         ),
       ),
@@ -542,7 +543,7 @@ Future<bool?> showNexusConfirmDialog(
   required String message,
   required String confirmLabel,
   required IconData icon,
-  String cancelLabel = 'Cancel',
+  String? cancelLabel,
   bool danger = false,
 }) {
   final palette = NexusScope.of(context);
@@ -601,7 +602,7 @@ Future<bool?> showNexusConfirmDialog(
                         children: [
                           Expanded(
                             child: NexusButton(
-                              label: cancelLabel,
+                              label: cancelLabel ?? context.l10n.cancel,
                               tone: NexusButtonTone.soft,
                               onPressed: () =>
                                   Navigator.pop(dialogContext, false),
@@ -720,7 +721,7 @@ class NexusSegmentedTabs extends StatelessWidget {
                           selected: i == selected,
                           label: labels[i],
                           value: counts != null && i < counts!.length
-                              ? '${counts![i]} items'
+                              ? context.l10n.itemsCount(counts![i])
                               : null,
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
@@ -850,7 +851,7 @@ class NexusSearchBar extends StatelessWidget {
                   ),
                   if (hasQuery && onClear != null)
                     IconButton(
-                      tooltip: 'Clear search',
+                      tooltip: context.l10n.clearSearch,
                       onPressed: onClear,
                       icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
                     )
@@ -1079,7 +1080,7 @@ class NexusCloseButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return GlassIconButton(
       icon: const Icon(Icons.close_rounded),
-      tooltip: 'Close',
+      tooltip: context.l10n.close,
       onPressed: onPressed,
     );
   }

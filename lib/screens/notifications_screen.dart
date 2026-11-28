@@ -7,6 +7,10 @@ import '../navigation/task_navigation.dart';
 import '../services/home_service.dart';
 import '../services/workspace_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
+import '../models/task_status.dart';
+import '../utils/date_formatting.dart';
+import '../utils/user_messages.dart';
 
 /// Activity feed opened from the bell icon (Home / Workspaces / Chats).
 ///
@@ -76,15 +80,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (mounted) unawaited(_load());
   }
 
+  /// Overdue and due-soon deadlines, by the same rule as Home's hero
+  /// (TaskStage): overdue = past its deadline (no matter how long ago),
+  /// due soon = within 7 days. This list used to drop anything overdue by
+  /// more than 3 days, so Home said "1 overdue" while this said "0".
   List<DeadlineItem> _dueSoon(HomeData data) {
     final now = DateTime.now();
-    final from = now.subtract(const Duration(days: 3));
-    final to = now.add(const Duration(days: 7));
     return data.upcomingDeadlines
-        .where((d) =>
-            !(d.task?.isDone ?? false) &&
-            d.dueDate.isAfter(from) &&
-            d.dueDate.isBefore(to))
+        .where((d) => !(d.task?.isDone ?? false))
+        .where((d) {
+          final stage = deadlineStage(d.dueDate, now: now);
+          return stage == TaskStage.overdue || stage == TaskStage.dueSoon;
+        })
         .toList()
       ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
   }
@@ -114,7 +121,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   RiseIn(
                     offsetY: 8,
                     child: NexusTopRow(
-                      title: 'Notifications',
+                      title: context.l10n.notifications,
                       onBack: () => Navigator.pop(context),
                     ),
                   ),
@@ -122,10 +129,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   RiseIn(
                     delay: const Duration(milliseconds: 60),
                     child: NexusDisplayHeader(
-                      title: 'Activity',
+                      title: context.l10n.activity,
                       subtitle: data == null
-                          ? 'Deadlines and announcements from your workspaces.'
-                          : '${dueSoon.length} due soon · ${announcements.length} announcements',
+                          ? context.l10n.activityIntro
+                          : context.l10n.dueSoonAndAnnouncements(
+                              context.l10n.dueSoonTasksCount(dueSoon.length),
+                              context.l10n.announcementsCount(
+                                announcements.length,
+                              ),
+                            ),
                     ),
                   ),
                   const SizedBox(height: 18),
@@ -136,26 +148,25 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     )
                   else if (_error != null && data == null)
                     NexusErrorCard(
-                      title: 'Could not load notifications',
+                      title: context.l10n.couldNotLoadNotifications,
                       message: _error is HomeServiceException
                           ? (_error as HomeServiceException).message
-                          : 'Something went wrong.',
+                          : userMessageFor(_error!),
                       onRetry: () {
                         setState(() => _loading = true);
                         unawaited(_load());
                       },
                     )
                   else if (dueSoon.isEmpty && announcements.isEmpty)
-                    const NexusEmptyCard(
+                    NexusEmptyCard(
                       icon: Icons.notifications_none_rounded,
                       tone: NexusTone.mint,
-                      title: 'You’re all caught up',
-                      text:
-                          'Upcoming deadlines and new announcements will show up here.',
+                      title: context.l10n.allCaughtUp,
+                      text: context.l10n.notificationsEmpty,
                     )
                   else ...[
                     if (dueSoon.isNotEmpty) ...[
-                      const NexusSectionHeader(title: 'Due soon'),
+                      NexusSectionHeader(title: context.l10n.dueSoonSection),
                       const SizedBox(height: 10),
                       for (var i = 0; i < dueSoon.length; i++)
                         RiseIn(
@@ -176,9 +187,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                             subtitle: [
                               if (dueSoon[i].workspaceName.isNotEmpty)
                                 dueSoon[i].workspaceName,
-                              dueSoon[i].dueDate.isBefore(DateTime.now())
-                                  ? 'Overdue'
-                                  : dueSoon[i].timeRemainingLabel,
+                              formatTimeLeft(dueSoon[i].dueDate, context.l10n),
+                              formatDeadlineDate(
+                                dueSoon[i].dueDate,
+                                context.l10n.localeName,
+                              ),
                             ].join(' · '),
                             busy: _openingId == dueSoon[i].id,
                             onTap: dueSoon[i].canOpen
@@ -189,7 +202,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       const SizedBox(height: 18),
                     ],
                     if (announcements.isNotEmpty) ...[
-                      const NexusSectionHeader(title: 'Announcements'),
+                      NexusSectionHeader(title: context.l10n.announcements),
                       const SizedBox(height: 10),
                       for (var i = 0; i < announcements.length; i++)
                         RiseIn(
@@ -202,7 +215,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                             tone: NexusTone.blue,
                             title: announcements[i].title,
                             subtitle:
-                                '${announcements[i].category} · ${announcements[i].postedAgoLabel}',
+                                '${announcements[i].category} · ${formatActivityTime(announcements[i].postedAt, context.l10n)}',
                             body: announcements[i].body.trim().isEmpty
                                 ? null
                                 : announcements[i].body.trim(),

@@ -8,6 +8,7 @@ import '../screens/sticker_creator_screen.dart';
 import '../screens/sticker_pack_import_screen.dart';
 import '../services/sticker_store.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 /// Opens the sticker panel. Resolves with the sticker to send (or null).
 Future<StickerItem?> showStickerPicker(BuildContext context) {
@@ -116,7 +117,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('Could not open those files.')),
+          SnackBar(content: Text(context.l10n.couldNotOpenThoseFiles)),
         );
       }
     }
@@ -158,8 +159,8 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                     ),
                     title: Text(
                       isFavourite
-                          ? 'Remove from favourites'
-                          : 'Add to favourites',
+                          ? context.l10n.removeFromFavourites
+                          : context.l10n.addToFavourites,
                       style: NexusText.strong(p),
                     ),
                     onTap: () => Navigator.pop(ctx, 'favourite'),
@@ -168,7 +169,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                     ListTile(
                       leading: Icon(Icons.delete_outline_rounded,
                           color: p.danger),
-                      title: Text('Delete sticker',
+                      title: Text(context.l10n.deleteSticker,
                           style: NexusText.strong(p)),
                       onTap: () => Navigator.pop(ctx, 'delete'),
                     ),
@@ -185,7 +186,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
         content: Text(
-          added ? 'Added to favourites.' : 'Removed from favourites.',
+          added ? context.l10n.addedToFavourites : context.l10n.removedFromFavourites,
         ),
       ));
     } else if (action == 'delete') {
@@ -197,16 +198,16 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete sticker?'),
-        content: const Text('It will be removed from this device.'),
+        title: Text(context.l10n.deleteSticker2),
+        content: Text(context.l10n.itWillBeRemovedFromThis),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
+            child: Text(context.l10n.delete),
           ),
         ],
       ),
@@ -257,7 +258,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                     children: [
                       _TabChip(
                         selected: _onFavourites,
-                        tooltip: 'Favourites',
+                        tooltip: context.l10n.favourites,
                         onTap: () =>
                             setState(() => _selectedPackId = _favouritesId),
                         child: const Icon(Icons.star_rounded,
@@ -266,7 +267,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                       if (_recents.isNotEmpty)
                         _TabChip(
                           selected: _selectedPackId == null,
-                          tooltip: 'Recent',
+                          tooltip: context.l10n.recent,
                           onTap: () => setState(() => _selectedPackId = null),
                           child: Icon(Icons.history_rounded, color: p.ink2),
                         ),
@@ -287,7 +288,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                         ),
                       _TabChip(
                         selected: false,
-                        tooltip: 'Import pack',
+                        tooltip: context.l10n.importPack,
                         onTap: _import,
                         child: Icon(
                           Icons.file_download_outlined,
@@ -304,16 +305,16 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                       Expanded(
                         child: Text(
                           _onFavourites
-                              ? 'Favourites'
+                              ? context.l10n.favourites
                               : _selectedPackId == null
-                                  ? 'Recent'
+                                  ? context.l10n.recent
                                   : (pack?.name ?? ''),
                           style: NexusText.strong(p),
                         ),
                       ),
                       if (pack != null && pack.id.startsWith('pack:'))
                         IconButton(
-                          tooltip: 'Delete pack',
+                          tooltip: context.l10n.deletePack,
                           icon: Icon(
                             Icons.delete_outline_rounded,
                             color: p.ink3,
@@ -324,7 +325,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                         onPressed: _create,
                         icon: Icon(Icons.add_rounded, color: p.primary),
                         label: Text(
-                          'Create',
+                          context.l10n.create,
                           style: TextStyle(
                             color: p.primary,
                             fontWeight: FontWeight.w800,
@@ -343,9 +344,8 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                             padding: const EdgeInsets.symmetric(horizontal: 32),
                             child: Text(
                               _onFavourites
-                                  ? 'No favourites yet.\nLong-press any '
-                                      'sticker and tap "Add to favourites".'
-                                  : 'No stickers here yet.',
+                                  ? context.l10n.noFavouritesYet
+                                  : context.l10n.noStickersHereYet,
                               textAlign: TextAlign.center,
                               style: NexusText.small(p),
                             ),
@@ -459,7 +459,7 @@ class _CreateTile extends StatelessWidget {
             Icon(Icons.add_photo_alternate_outlined, color: p.primary),
             const SizedBox(height: 4),
             Text(
-              'Create',
+              context.l10n.create,
               style: TextStyle(
                 color: p.primary,
                 fontSize: 11,

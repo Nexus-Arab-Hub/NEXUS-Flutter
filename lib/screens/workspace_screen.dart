@@ -14,6 +14,7 @@ import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
+import '../l10n/l10n.dart';
 
 class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({
@@ -38,9 +39,9 @@ enum WorkspaceFilter { active, archived, all }
 
 extension on WorkspaceFilter {
   String get label => switch (this) {
-        WorkspaceFilter.active => 'Active',
-        WorkspaceFilter.archived => 'Archived',
-        WorkspaceFilter.all => 'All',
+        WorkspaceFilter.active => currentL10n().active,
+        WorkspaceFilter.archived => currentL10n().archived,
+        WorkspaceFilter.all => currentL10n().subTabAll,
       };
 }
 
@@ -182,20 +183,20 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   Future<void> _openAddMenu() async {
     final choice = await showNexusActionSheet<_AddChoice>(
       context,
-      title: 'Add a workspace',
-      actions: const [
+      title: context.l10n.addAWorkspace,
+      actions: [
         NexusSheetAction(
           value: _AddChoice.join,
           icon: Icons.login_rounded,
-          label: 'Join',
-          caption: 'Enter a code from your instructor',
+          label: context.l10n.join,
+          caption: context.l10n.enterACodeFromYourInstructor,
           tone: NexusTone.blue,
         ),
         NexusSheetAction(
           value: _AddChoice.create,
           icon: Icons.add_rounded,
-          label: 'Create',
-          caption: 'Start a new workspace and invite others',
+          label: context.l10n.create,
+          caption: context.l10n.startANewWorkspaceAndInvite,
           tone: NexusTone.maroon,
         ),
       ],
@@ -210,37 +211,24 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   }
 
   Future<void> _openJoinSheet() async {
-    final code = await showModalBottomSheet<String>(
+    // The sheet runs the request itself (spinner, inline error, code kept)
+    // and closes only once joined.
+    final joined = await showModalBottomSheet<WorkspaceModel>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => const JoinWorkspaceSheet(),
+      builder: (context) => JoinWorkspaceSheet(onJoin: _service.joinWorkspace),
     );
-
-    if (code == null || !mounted) return;
-
-    try {
-      final joined = await _service.joinWorkspace(code);
-
-      if (!mounted) return;
-
-      setState(() {
-        final exists = _workspaces.any((w) => w.id == joined.id);
-        _workspaces = exists
-            ? _workspaces.map((w) => w.id == joined.id ? joined : w).toList()
-            : [joined, ..._workspaces];
-        _filter = _filterShowing(joined);
-      });
-
-      _showMessage('Joined ${joined.title}.');
-      await _openOverview(joined);
-    } on WorkspaceServiceException catch (e) {
-      if (!mounted) return;
-      _showMessage(e.message);
-    } catch (_) {
-      if (!mounted) return;
-      _showMessage('Could not join the workspace.');
-    }
+    if (joined == null || !mounted) return;
+    setState(() {
+      final exists = _workspaces.any((w) => w.id == joined.id);
+      _workspaces = exists
+          ? _workspaces.map((w) => w.id == joined.id ? joined : w).toList()
+          : [joined, ..._workspaces];
+      _filter = _filterShowing(joined);
+    });
+    _showMessage(context.l10n.joinedWorkspace(joined.title));
+    await _openOverview(joined);
   }
 
   Future<void> _openOverview(WorkspaceModel workspace, {
@@ -271,46 +259,37 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   }
 
   Future<void> _openCreateSheet() async {
-    final result = await showModalBottomSheet<CreateWorkspaceResult>(
+    // Like Join: the sheet creates the workspace itself and closes only on
+    // success, so a failure keeps the name, description and cover.
+    final done = await showModalBottomSheet<CreatedWorkspace>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => const CreateWorkspaceSheet(),
+      builder: (context) => CreateWorkspaceSheet(
+        onCreate: (form) => _service.createWorkspace(
+          name: form.name,
+          description: form.description,
+        ),
+      ),
     );
-
-    if (result == null || !mounted) return;
-
-    try {
-      final created = await _service.createWorkspace(
-        name: result.name,
-        description: result.description,
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        _workspaces = [created, ..._workspaces];
-        _filter = _filterShowing(created);
-      });
-
-      _showMessage('Workspace created.');
-      await _openOverview(
-        created,
-        initialEdit: result.coverFile == null
-            ? null
-            : EditWorkspaceResult(
-                name: result.name,
-                description: result.description,
-                coverFile: result.coverFile,
-              ),
-      );
-    } on WorkspaceServiceException catch (e) {
-      if (!mounted) return;
-      _showMessage(e.message);
-    } catch (_) {
-      if (!mounted) return;
-      _showMessage('Could not create the workspace.');
-    }
+    if (done == null || !mounted) return;
+    final created = done.workspace;
+    final result = done.form;
+    setState(() {
+      _workspaces = [created, ..._workspaces];
+      _filter = _filterShowing(created);
+    });
+    _showMessage(context.l10n.createdWorkspace(created.title));
+    await _openOverview(
+      created,
+      initialEdit: result.coverFile == null
+          ? null
+          : EditWorkspaceResult(
+              name: result.name,
+              description: result.description,
+              coverFile: result.coverFile,
+            ),
+    );
   }
 
   void _showMessage(String message) {
@@ -367,16 +346,19 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   Widget _buildHeader(BuildContext context) {
     final p = NexusScope.of(context);
     final subtitle = _isLoading
-        ? 'Loading your workspaces…'
-        : '$_activeCount active · $_archivedCount archived';
+        ? context.l10n.loadingWorkspaces
+        : context.l10n.workspacesActiveArchived(_activeCount, _archivedCount);
     return Row(
       children: [
         Expanded(
-          child: Column(
+          child: Semantics(
+            container: true,
+            header: true,
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Workspaces',
+                context.l10n.tabWorkspaces,
                 style: TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w800,
@@ -389,10 +371,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               Text(subtitle, style: NexusText.small(p)),
             ],
           ),
+          ),
         ),
         NexusBadgeIconButton(
           icon: Icons.notifications_none_rounded,
-          tooltip: 'Notifications',
+          tooltip: context.l10n.notifications,
           onPressed: () => Navigator.push(
             context,
             nexusPushRoute((context) => const NotificationsScreen()),
@@ -446,7 +429,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                   ),
                   const SizedBox(height: 18),
                   NexusButton(
-                    label: 'Retry',
+                    label: context.l10n.retry,
                     leadingIcon: Icons.refresh_rounded,
                     compact: true,
                     onPressed: _loadWorkspaces,
@@ -466,7 +449,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       slivers: [
         if (_errorMessage != null)
           SliverToBoxAdapter(child: NexusErrorCard(
-            title: 'Could not refresh workspaces', message: _errorMessage!,
+            title: context.l10n.couldNotRefreshWorkspaces, message: _errorMessage!,
             onRetry: _loadWorkspaces,
           )),
         SliverToBoxAdapter(
@@ -479,7 +462,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 RiseIn(
                   delay: const Duration(milliseconds: 60),
                   child: NexusSearchBar(
-                    hint: 'Search by name or instructor',
+                    hint: context.l10n.searchByNameOrInstructor,
                     query: _searchText,
                     onTap: _openSearch,
                     onClear: () => setState(() => _searchText = ''),
@@ -534,7 +517,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'No workspaces found',
+                          context.l10n.noWorkspacesFound,
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -543,7 +526,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Join one with a code or create your own.',
+                          context.l10n.joinOneWithACodeOr,
                           textAlign: TextAlign.center,
                           style: NexusText.small(p),
                         ),
@@ -617,11 +600,14 @@ class _AddButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     return Semantics(
+      // Its own node: without it the label merged into the page's root.
+      container: true,
       button: true,
-      label: 'Join or create a workspace',
+      label: context.l10n.joinOrCreateAWorkspace,
       excludeSemantics: true,
       child: Tooltip(
-        message: 'Join or create a workspace',
+        message: context.l10n.joinOrCreateAWorkspace,
+        excludeFromSemantics: true,
         child: PressScale(
           pressedScale: .9,
           child: Container(

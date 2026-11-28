@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 class NewConversationScreen extends StatefulWidget {
   const NewConversationScreen({
@@ -63,6 +64,24 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   void initState() {
     super.initState();
     _loadCurrentUser();
+    // A group needs a name: Create enables as it is typed.
+    _titleController.addListener(_onTitleChanged);
+  }
+
+  void _onTitleChanged() {
+    if (mounted && _conversationType == ChatType.group) setState(() {});
+  }
+
+  /// Create is enabled only for a selection the server will accept: one
+  /// person for a direct chat, two or more and a name for a group. It used
+  /// to look enabled with nobody selected and only complain after a tap.
+  bool get _canCreate {
+    if (_isCreating) return false;
+    if (_conversationType == ChatType.direct) {
+      return _selectedMembers.length == 1;
+    }
+    return _selectedMembers.length >= 2 &&
+        _titleController.text.trim().isNotEmpty;
   }
 
   Future<void> _loadCurrentUser() async {
@@ -74,6 +93,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _titleController.removeListener(_onTitleChanged);
     _titleController.dispose();
     _descriptionController.dispose();
     _memberSearchController.dispose();
@@ -348,7 +368,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
           content: Text(
             e is ChatServiceException
                 ? e.message
-                : 'Could not create the conversation.',
+                : context.l10n.couldNotCreateTheConversation,
           ),
           backgroundColor: kChatAccentColor,
           behavior: SnackBarBehavior.floating,
@@ -380,16 +400,16 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            'New conversation',
+                            context.l10n.newConversation2,
                             style: NexusText.title(p),
                           ),
                         ),
                         NexusButton(
-                          label: 'Create',
+                          label: context.l10n.create,
                           trailingIcon: Icons.check_rounded,
                           compact: true,
                           loading: _isCreating,
-                          onPressed: _isCreating ? null : _createConversation,
+                          onPressed: _canCreate ? _createConversation : null,
                         ),
                       ],
                     ),
@@ -408,14 +428,14 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                const NexusOverLabel('Conversation type'),
+                                NexusOverLabel(context.l10n.conversationType),
                                 const SizedBox(height: 8),
                                 Row(
                                   children: [
                                     Expanded(
                                       child: _TypeCard(
                                         icon: Icons.person_outline_rounded,
-                                        label: 'Direct',
+                                        label: context.l10n.direct,
                                         selected: !isGroup,
                                         onTap: () => _setConversationType(
                                           ChatType.direct,
@@ -426,7 +446,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                                     Expanded(
                                       child: _TypeCard(
                                         icon: Icons.groups_outlined,
-                                        label: 'Group',
+                                        label: context.l10n.group,
                                         selected: isGroup,
                                         onTap: () => _setConversationType(
                                           ChatType.group,
@@ -588,7 +608,7 @@ class _GroupInfoFields extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const NexusOverLabel('Title'),
+        NexusOverLabel(context.l10n.title),
         const SizedBox(height: 8),
         TextFormField(
           controller: titleController,
@@ -600,7 +620,7 @@ class _GroupInfoFields extends StatelessWidget {
             color: p.ink,
           ),
           decoration: InputDecoration(
-            hintText: 'e.g., Senior Seminar Cohort B',
+            hintText: context.l10n.eGSeniorSeminarCohortB,
             hintStyle: TextStyle(fontSize: 15, color: p.ink3),
             filled: true,
             fillColor: p.inputFill,
@@ -618,18 +638,18 @@ class _GroupInfoFields extends StatelessWidget {
           ),
           validator: (value) {
             if ((value ?? '').trim().isEmpty) {
-              return 'Title is required.';
+              return context.l10n.titleIsRequired;
             }
             return null;
           },
         ),
         const SizedBox(height: 16),
-        const NexusOverLabel('Description'),
+        NexusOverLabel(context.l10n.description),
         const SizedBox(height: 8),
         NexusArea(
           controller: descriptionController,
           hintText:
-              'Summary of objectives, topic focus, or collaboration scope...',
+              context.l10n.summaryOfObjectivesTopicFocusOr,
           minLines: 3,
           maxLines: 5,
         ),
@@ -673,15 +693,15 @@ class _MembersSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     final hint = conversationType == ChatType.direct
-        ? 'Select one user'
-        : 'Select at least two users';
+        ? context.l10n.selectOneUser
+        : context.l10n.selectAtLeastTwoUsers;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
-            const Expanded(child: NexusOverLabel('Members')),
+            Expanded(child: NexusOverLabel(context.l10n.members)),
             Text(hint, style: NexusText.cap(p)),
           ],
         ),
@@ -706,7 +726,7 @@ class _MembersSection extends StatelessWidget {
         ],
         NexusInput(
           controller: searchController,
-          hintText: 'Search users by name or username...',
+          hintText: context.l10n.searchUsersByNameOrUsername,
           icon: Icons.search_rounded,
           onChanged: onSearchChanged,
           suffix: isSearching
@@ -732,22 +752,20 @@ class _MembersSection extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 14),
-        const NexusOverLabel('Suggested users'),
+        NexusOverLabel(context.l10n.suggestedUsers),
         const SizedBox(height: 8),
         if (filteredUsers.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),
             child: Text(
               searchText.trim().isEmpty
-                  ? 'Search for a user to add.'
+                  ? context.l10n.searchForAUserToAdd
                   : searchText.trim().length <
                           NewConversationScreen.minQueryLength
-                      ? 'Type at least '
-                          '${NewConversationScreen.minQueryLength} '
-                          'characters to search.'
+                      ? context.l10n.typeAtLeastChars(NewConversationScreen.minQueryLength)
                       : isSearching
-                          ? 'Searching...'
-                          : 'No users found.',
+                          ? context.l10n.searching
+                          : context.l10n.noUsersFound,
               textAlign: TextAlign.center,
               style: NexusText.small(p),
             ),

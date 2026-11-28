@@ -11,16 +11,18 @@ class HomeData {
   
   final List<DeadlineItem> upcomingDeadlines;
   final List<Announcement> announcements;
-  
+
+  /// Every workspace the aggregate loaded. Home's "Your workspaces" strip
+  /// reuses it instead of fetching the same list a second time.
+  final List<WorkspaceModel> workspaces;
 
   HomeData({
     required this.userName,
     required this.avatarUrl,
     required this.hasUnreadNotifications,
-    
     required this.upcomingDeadlines,
     required this.announcements,
-
+    this.workspaces = const [],
   });
 
   HomeData copyWith({String? userName}) => HomeData(
@@ -29,6 +31,7 @@ class HomeData {
         hasUnreadNotifications: hasUnreadNotifications,
         upcomingDeadlines: upcomingDeadlines,
         announcements: announcements,
+        workspaces: workspaces,
       );
 
   factory HomeData.fromJson(Map<String, dynamic> json) {

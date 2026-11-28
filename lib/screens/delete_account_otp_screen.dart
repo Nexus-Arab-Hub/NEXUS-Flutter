@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'login_screen.dart';
+import '../l10n/l10n.dart';
 
 class DeleteAccountOtpScreen extends StatefulWidget {
   final String? email;
@@ -147,7 +148,7 @@ class _DeleteAccountOtpScreenState extends State<DeleteAccountOtpScreen> {
 
     if (otp.length != 6) {
       setState(() {
-        _validationError = 'Please enter the 6-digit verification code.';
+        _validationError = context.l10n.enterSixDigitCode;
         _otpState = OtpVisualState.error;
         _shake++;
       });
@@ -171,8 +172,8 @@ class _DeleteAccountOtpScreenState extends State<DeleteAccountOtpScreen> {
 
       // Account deleted + local tokens cleared inside verifyDeleteOtp().
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Your account has been deleted.'),
+        SnackBar(
+          content: Text(context.l10n.yourAccountHasBeenDeleted),
         ),
       );
 
@@ -216,17 +217,17 @@ class _DeleteAccountOtpScreenState extends State<DeleteAccountOtpScreen> {
   @override
   Widget build(BuildContext context) {
     return NexusOtpPage(
-      titleFirst: 'Confirm account',
+      titleFirst: context.l10n.confirmAccount,
       titleSecond: 'deletion.',
       danger: true,
-      warning: 'Confirming this code will permanently delete your account.',
+      warning: context.l10n.confirmingThisCodeWillPermanentlyDelete,
       destination: _destination,
       controllers: _controllers,
       focusNodes: _focusNodes,
       onOtpChanged: _onOtpChanged,
       isLoading: _isLoading,
       onBack: () => Navigator.pop(context),
-      actionLabel: 'Confirm deletion',
+      actionLabel: context.l10n.confirmDeletion,
       actionIcon: Icons.delete_outline_rounded,
       onAction: _onVerify,
       remainingSeconds: _remainingSeconds,

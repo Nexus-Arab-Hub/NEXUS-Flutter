@@ -9,6 +9,7 @@ import '../services/workspace_service.dart';
 import '../utils/bounded_concurrency.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 /// Result of a grading action from the grade sheet.
 class _GradeSheetResult {
@@ -19,7 +20,7 @@ class _GradeSheetResult {
 }
 
 /// Filter tabs for the submissions list (All / Graded / Not Graded).
-enum _SubmissionTab { all, graded, notGraded }
+enum _SubmissionTab { all, graded, notGraded, notSubmitted }
 
 /// Submission Management page (ADMIN / MODERATOR only) — fully connected.
 ///
@@ -42,10 +43,14 @@ class SubmissionManagementScreen extends StatefulWidget {
   final WorkspaceModel workspace;
   final WorkspaceTask task;
 
+  /// For tests; the screen makes its own otherwise.
+  final WorkspaceService? service;
+
   const SubmissionManagementScreen({
     super.key,
     required this.workspace,
     required this.task,
+    this.service,
   });
 
   @override
@@ -81,6 +86,25 @@ class _SubmissionManagementScreenState
   /// Number of graded submissions (for the "Graded" stat card).
   int get _gradedCount => _submissions.where((s) => s.isGraded).length;
 
+  /// Workspace members with the student role: everyone expected to hand
+  /// in a published task (visibility doesn't restrict who submits). Null
+  /// when the member list couldn't be loaded; the screen then says so
+  /// instead of guessing.
+  List<WorkspaceMember>? _students;
+
+  /// Submissions actually handed in (a DRAFT one is not).
+  Iterable<TaskSubmission> get _handedIn => _submissions.where((s) => !s.isDraft);
+
+  /// Students with no handed-in submission. The page used to show only
+  /// who submitted, with "100%" meaning 1 of 1 submissions graded while
+  /// 2 of 3 students had not submitted at all.
+  List<WorkspaceMember> get _notSubmitted {
+    final students = _students;
+    if (students == null) return const [];
+    final done = _handedIn.map((s) => s.userId.trim()).toSet();
+    return students.where((m) => !done.contains(m.userId.trim())).toList();
+  }
+
   _SubmissionTab _tab = _SubmissionTab.all;
 
   /// The submissions shown for the active filter tab.
@@ -92,13 +116,15 @@ class _SubmissionManagementScreenState
         return _submissions.where((s) => s.isGraded).toList();
       case _SubmissionTab.notGraded:
         return _submissions.where((s) => !s.isGraded).toList();
+      case _SubmissionTab.notSubmitted:
+        return const [];
     }
   }
 
   @override
   void initState() {
     super.initState();
-    _service = WorkspaceService();
+    _service = widget.service ?? WorkspaceService();
     _load();
   }
 
@@ -121,12 +147,18 @@ class _SubmissionManagementScreenState
     // Pull-to-refresh retries the per-submission details fetch (attachments).
     _detailsFetched.clear();
     try {
-      final res =
-          await _service.listSubmissions(widget.task.id, page: 1, pageSize: 50);
+      // Every page: the counts and the "Not submitted" list need all of
+      // them. Members load at the same time (optional: on failure the
+      // screen says the missing list is unavailable).
+      final results = await Future.wait<Object?>([
+        _loadAllSubmissions(),
+        _loadStudents(),
+      ]);
       if (!mounted) return;
       setState(() {
-        _submissions = res.submissions;
-        _hasMore = res.hasMore;
+        _submissions = results[0] as List<TaskSubmission>;
+        _students = results[1] as List<WorkspaceMember>?;
+        _hasMore = false;
         _page = 1;
         _loading = false;
       });
@@ -145,6 +177,39 @@ class _SubmissionManagementScreenState
         _loading = false;
         _error = 'Could not load submissions.';
       });
+    }
+  }
+
+  Future<List<TaskSubmission>> _loadAllSubmissions() async {
+    final all = <TaskSubmission>[];
+    for (var page = 1; page <= 20; page++) {
+      final res = await _service.listSubmissions(
+        widget.task.id,
+        page: page,
+        pageSize: 50,
+      );
+      all.addAll(res.submissions);
+      if (!res.hasMore || res.submissions.isEmpty) break;
+    }
+    return all;
+  }
+
+  Future<List<WorkspaceMember>?> _loadStudents() async {
+    try {
+      final all = <WorkspaceMember>[];
+      for (var page = 1; page <= 20; page++) {
+        final res = await _service.listMembers(
+          widget.workspace.id,
+          page: page,
+          pageSize: 100,
+        );
+        all.addAll(res.members);
+        if (!res.hasMore || res.members.isEmpty) break;
+      }
+      return all.where((m) => !m.role.isStaff).toList();
+    } catch (e) {
+      debugPrint('SUBMISSIONS: members unavailable: ${e.runtimeType}');
+      return null;
     }
   }
 
@@ -168,7 +233,7 @@ class _SubmissionManagementScreenState
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingMore = false);
-      _showMessage('Could not load more submissions.');
+      _showMessage(context.l10n.couldNotLoadMoreSubmissions);
     }
   }
 
@@ -181,8 +246,13 @@ class _SubmissionManagementScreenState
   ///  2. full attachments    → GET /submissions/{id} when the list omitted them
   Future<void> _enrich() async {
     // 1) Names for users we don't know yet.
-    final missing = _submissions
-        .map((s) => s.userId.trim())
+    // Names for submitters and for students who haven't submitted (the
+    // member list carries ids and roles, not names).
+    final missing = [
+      ..._submissions.map((s) => s.userId),
+      ..._notSubmitted.map((m) => m.userId),
+    ]
+        .map((id) => id.trim())
         .where((id) => id.isNotEmpty && !_names.containsKey(id))
         .toSet()
         .toList();
@@ -234,8 +304,11 @@ class _SubmissionManagementScreenState
   }
 
   Future<void> _loadPhotos() async {
-    final ids = _submissions
-        .map((s) => s.userId.trim())
+    final ids = [
+      ..._submissions.map((s) => s.userId),
+      ..._notSubmitted.map((m) => m.userId),
+    ]
+        .map((id) => id.trim())
         .where((id) => id.isNotEmpty && !_photos.containsKey(id))
         .toSet()
         .toList();
@@ -261,7 +334,7 @@ class _SubmissionManagementScreenState
     if (own.isNotEmpty) return own;
     final resolved = _names[s.userId.trim()];
     if (resolved != null && resolved.trim().isNotEmpty) return resolved.trim();
-    return 'Student';
+    return context.l10n.student;
   }
 
   // ---------------------------------------------------------------------------
@@ -308,7 +381,7 @@ class _SubmissionManagementScreenState
         }
         _grading = false;
       });
-      _showMessage('Submission graded.');
+      _showMessage(context.l10n.submissionGraded);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _grading = false);
@@ -316,7 +389,7 @@ class _SubmissionManagementScreenState
     } catch (_) {
       if (!mounted) return;
       setState(() => _grading = false);
-      _showMessage('Could not grade the submission.');
+      _showMessage(context.l10n.couldNotGradeTheSubmission);
     }
   }
 
@@ -327,7 +400,7 @@ class _SubmissionManagementScreenState
   Future<void> _downloadAttachment(SubmissionAttachment attachment) async {
     final assetId = attachment.assetId.trim();
     if (assetId.isEmpty) {
-      _showMessage('This file has no asset id yet.');
+      _showMessage(context.l10n.thisFileHasNoAssetId);
       return;
     }
     try {
@@ -337,7 +410,7 @@ class _SubmissionManagementScreenState
       );
       if (!mounted) return;
       if (info == null || info.url.isEmpty) {
-        _showMessage('Could not resolve the download link.');
+        _showMessage(context.l10n.couldNotResolveTheDownloadLink);
         return;
       }
       final bytes = await _service.fetchPresignedBytes(info.url);
@@ -351,9 +424,7 @@ class _SubmissionManagementScreenState
       final result = await OpenFilex.open(file.path);
       if (mounted && result.type != ResultType.done) {
         _showMessage(
-          'Downloaded to ${file.path}\n'
-          'Could not open it automatically '
-          '(${result.message.isEmpty ? 'unknown error' : result.message}).',
+          context.l10n.couldNotOpenAutomatically,
         );
       }
     } on WorkspaceServiceException catch (e) {
@@ -361,7 +432,7 @@ class _SubmissionManagementScreenState
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not download the file.');
+      _showMessage(context.l10n.couldNotDownloadTheFile);
     }
   }
 
@@ -423,11 +494,27 @@ class _SubmissionManagementScreenState
   // UI
   // ---------------------------------------------------------------------------
 
-  static const List<_SubmissionTab> _tabOrder = [
-    _SubmissionTab.all,
-    _SubmissionTab.graded,
-    _SubmissionTab.notGraded,
-  ];
+  /// "Not submitted" only when the member list is known.
+  List<_SubmissionTab> get _tabOrder => [
+        _SubmissionTab.all,
+        _SubmissionTab.graded,
+        _SubmissionTab.notGraded,
+        if (_students != null) _SubmissionTab.notSubmitted,
+      ];
+
+  int _countFor(_SubmissionTab tab) => switch (tab) {
+        _SubmissionTab.all => _submissions.length,
+        _SubmissionTab.graded => _gradedCount,
+        _SubmissionTab.notGraded => _submissions.length - _gradedCount,
+        _SubmissionTab.notSubmitted => _notSubmitted.length,
+      };
+
+  String _tabLabel(_SubmissionTab tab) => switch (tab) {
+        _SubmissionTab.all => context.l10n.subTabAll,
+        _SubmissionTab.graded => context.l10n.subTabGraded,
+        _SubmissionTab.notGraded => context.l10n.subTabNotGraded,
+        _SubmissionTab.notSubmitted => context.l10n.subTabNotSubmitted,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -441,9 +528,9 @@ class _SubmissionManagementScreenState
             final top = RiseIn(
               offsetY: 8,
               child: NexusTopRow(
-                title: 'Submission management',
+                title: context.l10n.submissionManagement,
                 subtitle: widget.task.points > 0
-                    ? '${widget.task.title} · ${widget.task.points} points'
+                    ? '${widget.task.title} · ${context.l10n.pointsCount(widget.task.points)}'
                     : widget.task.title,
                 onBack: () => Navigator.pop(context),
                 trailing: const [CurrentUserAvatar(radius: 20)],
@@ -468,7 +555,7 @@ class _SubmissionManagementScreenState
                     Expanded(
                       child: Center(
                         child: NexusErrorCard(
-                          title: 'Could not load submissions',
+                          title: context.l10n.couldNotLoadSubmissions,
                           message: _error!,
                           onRetry: _load,
                         ),
@@ -497,13 +584,23 @@ class _SubmissionManagementScreenState
                   RiseIn(
                     delay: const Duration(milliseconds: 120),
                     child: NexusSegmentedTabs(
-                      labels: const ['All', 'Graded', 'Not graded'],
+                      labels: [for (final t in _tabOrder) _tabLabel(t)],
+                      counts: [for (final t in _tabOrder) _countFor(t)],
                       selected: _tabOrder.indexOf(_tab),
                       onChanged: (i) => setState(() => _tab = _tabOrder[i]),
                     ),
                   ),
+                  if (_students == null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      context.l10n.subMembersUnavailable,
+                      style: NexusText.cap(NexusScope.of(context)),
+                    ),
+                  ],
                   const SizedBox(height: 16),
-                  if (submissions.isEmpty)
+                  if (_tab == _SubmissionTab.notSubmitted)
+                    ..._notSubmittedList()
+                  else if (submissions.isEmpty)
                     RiseIn(
                       child: _emptySubmissions(
                         _submissions.isEmpty ? null : _tab,
@@ -525,7 +622,7 @@ class _SubmissionManagementScreenState
                   if (_hasMore) ...[
                     const SizedBox(height: 4),
                     NexusGlassButton(
-                      label: 'Load more',
+                      label: context.l10n.loadMore,
                       loading: _loadingMore,
                       onPressed: _loadingMore ? null : _loadMore,
                     ),
@@ -540,28 +637,65 @@ class _SubmissionManagementScreenState
   }
 
   Widget _heroHeader() {
-    final total = _totalCount;
+    final l10n = context.l10n;
+    final students = _students;
     final graded = _gradedCount;
-    final share = total == 0 ? 0.0 : graded / total;
+    // With the member list: the share of students who handed in.
+    // Without it: the share of submissions graded, labelled as such.
+    final handedInStudents = students == null
+        ? 0
+        : _handedIn.map((s) => s.userId.trim()).toSet().length;
+    final double share;
+    final String ringCaption;
+    if (students != null) {
+      share = students.isEmpty ? 0 : handedInStudents / students.length;
+      ringCaption = l10n.subRingSubmitted;
+    } else {
+      share = _totalCount == 0 ? 0 : graded / _totalCount;
+      ringCaption = l10n.subRingGraded;
+    }
     return NexusHeroCard(
       child: Row(
+        // Top-aligned so both numbers sit on one line even when a label
+        // wraps (they used to sit at different heights).
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           NexusProgressRing(
-            value: share,
+            value: share.clamp(0.0, 1.0),
             size: 84,
-            center: Text(
-              '${(share * 100).round()}%',
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-              ),
+            center: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${(share * 100).round()}%',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+                Text(
+                  ringCaption,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: nexusOnHero,
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(width: 16),
-          Expanded(child: _heroStat('$total', 'Total submissions')),
+          Expanded(
+            child: students != null
+                ? _heroStat(
+                    l10n.subOfStudents(handedInStudents, students.length),
+                    l10n.subStatSubmitted,
+                  )
+                : _heroStat('$_totalCount', l10n.subStatTotalSubmissions),
+          ),
           const SizedBox(width: 10),
-          Expanded(child: _heroStat('$graded', 'Graded')),
+          Expanded(child: _heroStat('$graded', l10n.subStatGraded)),
         ],
       ),
     );
@@ -573,6 +707,8 @@ class _SubmissionManagementScreenState
       children: [
         Text(
           value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontSize: 28,
             fontWeight: FontWeight.w800,
@@ -591,6 +727,58 @@ class _SubmissionManagementScreenState
     );
   }
 
+  String _studentName(WorkspaceMember m) {
+    final resolved = _names[m.userId.trim()];
+    if (resolved != null && resolved.trim().isNotEmpty) return resolved.trim();
+    final own = m.name.trim();
+    return own.isNotEmpty ? own : context.l10n.student;
+  }
+
+  /// Students who haven't handed in (the "Not submitted" tab).
+  List<Widget> _notSubmittedList() {
+    final missing = _notSubmitted;
+    if (missing.isEmpty) {
+      return [
+        NexusEmptyCard(
+          icon: Icons.task_alt_rounded,
+          tone: NexusTone.mint,
+          title: context.l10n.subNoneNotSubmitted,
+          text: context.l10n.subNoneNotSubmittedBody,
+        ),
+      ];
+    }
+    final p = NexusScope.of(context);
+    return [
+      for (final m in missing)
+        Padding(
+          key: ValueKey('not-submitted-${m.userId}'),
+          padding: const EdgeInsets.only(bottom: 10),
+          child: GlassSurface(
+            radius: 24,
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                _avatar(m.userId, _studentName(m)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _studentName(m),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: NexusText.strong(p),
+                  ),
+                ),
+                NexusToneChip(
+                  label: context.l10n.subTabNotSubmitted,
+                  tone: NexusTone.neutral,
+                ),
+              ],
+            ),
+          ),
+        ),
+    ];
+  }
+
   /// Empty state tuned to the active tab (or the whole list when [tab] is
   /// null, i.e. no submissions at all).
   Widget _emptySubmissions(_SubmissionTab? tab) {
@@ -598,18 +786,18 @@ class _SubmissionManagementScreenState
     final String body;
     switch (tab) {
       case _SubmissionTab.graded:
-        heading = 'No graded submissions';
-        body = 'Submissions you grade will appear here.';
+        heading = context.l10n.subNoGraded;
+        body = context.l10n.subNoGradedBody;
         break;
       case _SubmissionTab.notGraded:
-        heading = 'No ungraded submissions';
-        body = 'All submissions have been graded.';
+        heading = context.l10n.subNoUngraded;
+        body = context.l10n.subNoUngradedBody;
         break;
       case _SubmissionTab.all:
+      case _SubmissionTab.notSubmitted:
       case null:
-        heading = 'No submissions yet';
-        body =
-            'Student submissions will appear here once they\'ve been submitted.';
+        heading = context.l10n.subNoneYet;
+        body = context.l10n.subNoneYetBody;
         break;
     }
     return NexusEmptyCard(
@@ -696,7 +884,7 @@ class _SubmissionManagementScreenState
                 children: [
                   Expanded(
                     child: submission.attachments.isEmpty
-                        ? Text('No attachments', style: NexusText.cap(p))
+                        ? Text(context.l10n.noAttachments, style: NexusText.cap(p))
                         : Wrap(
                             spacing: 8,
                             runSpacing: 8,
@@ -708,7 +896,7 @@ class _SubmissionManagementScreenState
                   ),
                   const SizedBox(width: 8),
                   NexusButton(
-                    label: submission.isGraded ? 'Regrade' : 'Grade',
+                    label: submission.isGraded ? context.l10n.regrade : context.l10n.grade,
                     leadingIcon: submission.isGraded
                         ? Icons.refresh_rounded
                         : Icons.edit_note_rounded,
@@ -729,14 +917,14 @@ class _SubmissionManagementScreenState
   String _statusSubtitle(TaskSubmission submission) {
     if (submission.isGraded) {
       final at = submission.gradedAt ?? submission.submittedAt;
-      return at != null ? 'Graded ${_formatDateTime(at)}' : 'Graded';
+      return at != null ? 'Graded ${_formatDateTime(at)}' : context.l10n.subStatGraded;
     }
     if (submission.isReturned) {
       final at = submission.submittedAt;
-      return at != null ? 'Returned • submitted ${_formatDateTime(at)}' : 'Returned';
+      return at != null ? 'Returned • submitted ${_formatDateTime(at)}' : context.l10n.stageReturned;
     }
     final at = submission.submittedAt;
-    return at != null ? 'Submitted ${_formatDateTime(at)}' : 'Submitted';
+    return at != null ? 'Submitted ${_formatDateTime(at)}' : context.l10n.subStatSubmitted;
   }
 
   Widget _avatar(String userId, String name) {
@@ -755,9 +943,9 @@ class _SubmissionManagementScreenState
           label: 'Graded: ${_formatGrade(submission.grade, widget.task.points)}',
           tone: NexusTone.mint,
         ),
-      'RETURNED' => const NexusToneChip(label: 'Returned', tone: NexusTone.amber),
-      'DRAFT' => const NexusToneChip(label: 'Draft', tone: NexusTone.neutral),
-      _ => const NexusToneChip(label: 'Submitted', tone: NexusTone.blue),
+      'RETURNED' => NexusToneChip(label: context.l10n.stageReturned, tone: NexusTone.amber),
+      'DRAFT' => NexusToneChip(label: context.l10n.statDraft, tone: NexusTone.neutral),
+      _ => NexusToneChip(label: context.l10n.subStatSubmitted, tone: NexusTone.blue),
     };
   }
 
@@ -784,7 +972,7 @@ class _SubmissionManagementScreenState
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 150),
               child: Text(
-                attachment.fileName.isEmpty ? 'File' : attachment.fileName,
+                attachment.fileName.isEmpty ? context.l10n.file : attachment.fileName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 softWrap: false,
@@ -809,7 +997,7 @@ class _SubmissionManagementScreenState
 class _GradeSubmissionSheet extends StatefulWidget {
   final TaskSubmission submission;
 
-  /// Resolved member name (payload → users/summaries → 'Student').
+  /// Resolved member name (payload → users/summaries → context.l10n.student).
   final String studentName;
 
   final int maxGrade;
@@ -884,18 +1072,18 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
       child: Builder(builder: (context) {
         final p = NexusScope.of(context);
         final chip = switch (submission.status.toUpperCase()) {
-          'GRADED' => const NexusToneChip(label: 'Graded', tone: NexusTone.mint),
+          'GRADED' => NexusToneChip(label: context.l10n.subStatGraded, tone: NexusTone.mint),
           'RETURNED' =>
-            const NexusToneChip(label: 'Returned', tone: NexusTone.amber),
-          'DRAFT' => const NexusToneChip(label: 'Draft', tone: NexusTone.neutral),
-          _ => const NexusToneChip(label: 'Submitted', tone: NexusTone.blue),
+            NexusToneChip(label: context.l10n.stageReturned, tone: NexusTone.amber),
+          'DRAFT' => NexusToneChip(label: context.l10n.statDraft, tone: NexusTone.neutral),
+          _ => NexusToneChip(label: context.l10n.subStatSubmitted, tone: NexusTone.blue),
         };
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             NexusSheetHeader(
-              title: 'Grade submission',
+              title: context.l10n.gradeSubmission,
               onClose: () => Navigator.pop(context),
             ),
             const SizedBox(height: 16),
@@ -933,9 +1121,9 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
             ),
             const SizedBox(height: 16),
             NexusField(
-              label: 'Attachments',
+              label: context.l10n.attachments,
               child: submission.attachments.isEmpty
-                  ? Text('No attachments.', style: NexusText.small(p))
+                  ? Text(context.l10n.noAttachments2, style: NexusText.small(p))
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -948,7 +1136,7 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
             ),
             const SizedBox(height: 16),
             NexusField(
-              label: 'Score',
+              label: context.l10n.score,
               error: invalid
                   ? 'Enter a valid grade from 0 to ${widget.maxGrade}.'
                   : null,
@@ -957,7 +1145,7 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
                 children: [
                   NexusInput(
                     controller: _gradeController,
-                    hintText: 'Enter score',
+                    hintText: context.l10n.enterScore,
                     big: true,
                     error: invalid,
                     keyboardType:
@@ -975,26 +1163,25 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
             ),
             const SizedBox(height: 16),
             NexusField(
-              label: 'Feedback comments',
+              label: context.l10n.feedbackComments,
               child: NexusArea(
                 controller: _feedbackController,
-                hintText: 'Add constructive feedback...',
+                hintText: context.l10n.addConstructiveFeedback,
                 minLines: 3,
                 maxLines: 6,
               ),
             ),
             if (widget.maxGrade <= 0) ...[
               const SizedBox(height: 12),
-              const NexusStatusStrip(
-                text: 'This task has no points configured — a score cannot '
-                    'be submitted until the task has points.',
+              NexusStatusStrip(
+                text: context.l10n.taskHasNoPoints,
                 tone: NexusTone.amber,
                 icon: Icons.info_outline_rounded,
               ),
             ],
             const SizedBox(height: 20),
             NexusButton(
-              label: 'Submit grade',
+              label: context.l10n.submitGrade,
               leadingIcon: Icons.check_rounded,
               onPressed: _canSubmit ? _submit : null,
             ),
@@ -1008,7 +1195,7 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
     final resolved = widget.studentName.trim();
     if (resolved.isNotEmpty) return resolved;
     final own = submission.userName.trim();
-    return own.isEmpty ? 'Student' : own;
+    return own.isEmpty ? context.l10n.student : own;
   }
 
   Widget _gradeAttachmentTile(SubmissionAttachment attachment) {
@@ -1016,7 +1203,7 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
       attachment.fileType,
       attachment.fileName,
     );
-    final name = attachment.fileName.isEmpty ? 'File' : attachment.fileName;
+    final name = attachment.fileName.isEmpty ? context.l10n.file : attachment.fileName;
     final size = nexusFileSize(attachment.fileSize);
     return NexusFileTile(
       name: name,

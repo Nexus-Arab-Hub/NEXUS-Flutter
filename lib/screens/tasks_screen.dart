@@ -13,6 +13,9 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import 'member_edit_submission_screen.dart';
 import 'submission_management_screen.dart';
 import 'task_details_screen.dart';
+import '../l10n/l10n.dart';
+import '../models/task_status.dart';
+import '../utils/date_formatting.dart';
 
 /// Filter tabs for the Tasks page. Each is mutually exclusive (a single
 /// active chip at a time), local UI state only — no API request.
@@ -331,7 +334,7 @@ class _TasksScreenState extends State<TasksScreen> {
 
       if (created.id.isEmpty) {
         await _load();
-        _showMessage('Task created.');
+        _showMessage(currentL10n().taskCreated);
         return;
       }
 
@@ -359,13 +362,13 @@ class _TasksScreenState extends State<TasksScreen> {
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
       }
-      _showMessage('Task created.');
+      _showMessage(context.l10n.taskCreated);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not create the task.');
+      _showMessage(context.l10n.couldNotCreateTheTask);
     }
   }
 
@@ -405,22 +408,21 @@ class _TasksScreenState extends State<TasksScreen> {
               );
             }
           });
-          _showMessage('Task delivered to members.');
+          _showMessage(context.l10n.taskDeliveredToMembers);
         } on WorkspaceServiceException catch (e) {
           if (!mounted) return;
           _showMessage(e.message);
         } catch (_) {
           if (!mounted) return;
-          _showMessage('Could not deliver the task.');
+          _showMessage(context.l10n.couldNotDeliverTheTask);
         }
         break;
       case _TaskCardAction.delete:
         final ok = await _showDeleteConfirmDialog(
           context,
-          title: 'Delete Task?',
+          title: context.l10n.deleteTask2,
           body:
-              'This action cannot be undone. The task and its comments '
-              'will be removed.',
+              context.l10n.deleteTaskBody,
         );
         if (ok != true || !mounted) return;
 
@@ -431,13 +433,13 @@ class _TasksScreenState extends State<TasksScreen> {
             _tasks.removeWhere((t) => t.id == task.id);
             _commentCounts.remove(task.id);
           });
-          _showMessage('Task deleted.');
+          _showMessage(context.l10n.taskDeleted);
         } on WorkspaceServiceException catch (e) {
           if (!mounted) return;
           _showMessage(e.message);
         } catch (_) {
           if (!mounted) return;
-          _showMessage('Could not delete the task.');
+          _showMessage(context.l10n.couldNotDeleteTheTask);
         }
         break;
       case _TaskCardAction.viewSubmissions:
@@ -510,13 +512,13 @@ class _TasksScreenState extends State<TasksScreen> {
           );
         }
       });
-      _showMessage('Task updated.');
+      _showMessage(context.l10n.taskUpdated);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
-      _showMessage('Could not update the task.');
+      _showMessage(context.l10n.couldNotUpdateTheTask);
     }
   }
 
@@ -618,7 +620,7 @@ class _TasksScreenState extends State<TasksScreen> {
     if (!mounted) return;
 
     if (result != null && result.delivered) {
-      _showMessage('Task delivered to members.');
+      _showMessage(context.l10n.taskDeliveredToMembers);
       return;
     }
   }
@@ -782,8 +784,8 @@ class _TasksScreenState extends State<TasksScreen> {
   // ---------------------------------------------------------------------------
 
   List<String> get _tabLabels => _isStaff
-      ? const ['All tasks', 'Draft', 'Delivered']
-      : const ['All tasks', 'To do', 'Submitted'];
+      ? [context.l10n.tabAllTasks, context.l10n.stageDraft, context.l10n.stagePublished]
+      : [context.l10n.tabAllTasks, context.l10n.stageTodo, context.l10n.stageSubmitted];
 
   @override
   Widget build(BuildContext context) {
@@ -806,7 +808,7 @@ class _TasksScreenState extends State<TasksScreen> {
                     offsetY: 8,
                     child: NexusTopRow(
                       title: widget.workspace.title,
-                      subtitle: 'Workspace tasks',
+                      subtitle: context.l10n.workspaceTasks,
                       onBack: () => Navigator.pop(context),
                       trailing: const [CurrentUserAvatar(radius: 20)],
                     ),
@@ -815,13 +817,13 @@ class _TasksScreenState extends State<TasksScreen> {
                   RiseIn(
                     delay: const Duration(milliseconds: 60),
                     child: NexusDisplayHeader(
-                      title: 'Tasks',
+                      title: context.l10n.tasks,
                       subtitle: _isStaff
-                          ? 'Manage workspace deliverables.'
-                          : 'View and submit your deliverables.',
+                          ? context.l10n.manageWorkspaceDeliverables
+                          : context.l10n.viewAndSubmitYourDeliverables,
                       action: _isStaff
                           ? NexusButton(
-                              label: 'New task',
+                              label: context.l10n.newTask,
                               leadingIcon: Icons.add_rounded,
                               compact: true,
                               onPressed: _openNewTask,
@@ -864,7 +866,7 @@ class _TasksScreenState extends State<TasksScreen> {
       return [
         RiseIn(
           child: NexusErrorCard(
-            title: 'Could not load tasks',
+            title: context.l10n.couldNotLoadTasks,
             message: _errorMessage!,
             onRetry: _load,
           ),
@@ -905,7 +907,7 @@ class _TasksScreenState extends State<TasksScreen> {
     if (!_hasMore) return const SizedBox.shrink();
 
     return NexusGlassButton(
-      label: 'Load more tasks',
+      label: context.l10n.loadMoreTasks,
       icon: Icons.refresh_rounded,
       loading: _isLoadingMore,
       onPressed: _isLoadingMore ? null : _loadMore,
@@ -917,22 +919,22 @@ class _TasksScreenState extends State<TasksScreen> {
     final String copy;
     switch (tab) {
       case _TasksTab.todo:
-        heading = _isStaff ? 'No drafts' : 'All caught up';
+        heading = _isStaff ? context.l10n.noDrafts : context.l10n.allCaughtUp2;
         copy = _isStaff
-            ? 'New tasks stay here until you deliver them.'
-            : 'No pending tasks for you right now.';
+            ? context.l10n.newTasksStayHereUntilYou
+            : context.l10n.noPendingTasksForYouRight;
         break;
       case _TasksTab.delivered:
-        heading = _isStaff ? 'No tasks yet' : 'Nothing here yet';
+        heading = _isStaff ? context.l10n.noTasksYet : context.l10n.nothingHereYet;
         copy = _isStaff
-            ? 'Create your first task to get started.'
-            : 'Tasks you have submitted will appear here.';
+            ? context.l10n.createYourFirstTaskToGet
+            : context.l10n.tasksYouHaveSubmittedWillAppear;
         break;
       case _TasksTab.all:
-        heading = _isStaff ? 'No tasks yet' : 'Nothing here yet';
+        heading = _isStaff ? context.l10n.noTasksYet : context.l10n.nothingHereYet;
         copy = _isStaff
-            ? 'Create your first task to get started.'
-            : 'Tasks your instructor publishes will appear here.';
+            ? context.l10n.createYourFirstTaskToGet
+            : context.l10n.tasksYourInstructorPublishesWillAppear;
         break;
     }
 
@@ -943,7 +945,7 @@ class _TasksScreenState extends State<TasksScreen> {
       text: copy,
       action: _isStaff
           ? NexusButton(
-              label: 'Create first task',
+              label: context.l10n.createFirstTask,
               leadingIcon: Icons.add_rounded,
               compact: true,
               onPressed: _openNewTask,
@@ -1040,149 +1042,158 @@ class _TaskCard extends StatelessWidget {
     return _isDueToday ? const Color(0xFFE0466A) : const Color(0xFF7A1426);
   }
 
-  List<Widget> _chips() {
+  /// This card's status in the shared vocabulary (TaskStage), the same as
+  /// Home, Notifications and the overview. The card used to show
+  /// "Delivered" and a "Published" banner for the same thing.
+  TaskStage get _stage => taskStage(task, manager: isStaff);
+
+  NexusToneChip _stageChip(BuildContext context) {
+    final l10n = context.l10n;
+    switch (_stage) {
+      case TaskStage.draft:
+        // A draft whose deadline already passed was never published.
+        return NexusToneChip(
+          label: l10n.stageDraft,
+          tone: _deadlinePassed ? NexusTone.danger : NexusTone.amber,
+          icon: _deadlinePassed ? Icons.timer_off_outlined : null,
+        );
+      case TaskStage.published:
+        return NexusToneChip(label: l10n.stagePublished, tone: NexusTone.mint);
+      case TaskStage.closed:
+        return NexusToneChip(label: l10n.stageClosed, tone: NexusTone.neutral);
+      case TaskStage.todo:
+        return NexusToneChip(label: l10n.stageTodo, tone: NexusTone.neutral);
+      case TaskStage.dueSoon:
+        return NexusToneChip(label: l10n.stageDueSoon, tone: NexusTone.pink);
+      case TaskStage.overdue:
+        return NexusToneChip(
+          label: l10n.stageOverdue,
+          tone: NexusTone.danger,
+          icon: Icons.timer_off_outlined,
+        );
+      case TaskStage.submitted:
+        return NexusToneChip(label: l10n.stageSubmitted, tone: NexusTone.blue);
+      case TaskStage.graded:
+        return NexusToneChip(label: l10n.stageGraded, tone: NexusTone.mint);
+      case TaskStage.returned:
+        return NexusToneChip(label: l10n.stageReturned, tone: NexusTone.amber);
+    }
+  }
+
+  List<Widget> _chips(BuildContext context) {
+    final l10n = context.l10n;
     final isPrivate = task.visibility.toUpperCase() == 'PRIVATE';
     final chips = <Widget>[
       NexusToneChip(
-        label: isPrivate ? 'Private' : 'Public',
+        label: isPrivate ? l10n.visibilityPrivate : l10n.visibilityPublic,
         tone: NexusTone.neutral,
         icon: isPrivate ? Icons.lock_outline_rounded : Icons.public_rounded,
       ),
+      _stageChip(context),
     ];
 
-    if (isStaff) {
-      if (_isMissed) {
-        chips.add(const NexusToneChip(
-          label: 'Missed',
-          tone: NexusTone.danger,
-          icon: Icons.timer_off_outlined,
-        ));
-      } else {
-        chips.add(NexusToneChip(
-          label: _isDelivered ? 'Delivered' : 'Draft',
-          tone: _isDelivered ? NexusTone.mint : NexusTone.amber,
-        ));
-      }
-    } else if (_memberMissed) {
-      chips.add(const NexusToneChip(label: 'Missed', tone: NexusTone.danger));
-    } else if (_status == 'GRADED') {
-      chips.add(const NexusToneChip(label: 'Graded', tone: NexusTone.mint));
-    } else if (_status == 'RETURNED') {
-      chips.add(const NexusToneChip(label: 'Returned', tone: NexusTone.amber));
-    } else if (_memberHasSubmitted) {
-      chips.add(const NexusToneChip(label: 'Submitted', tone: NexusTone.blue));
-    }
-
-    // Deadline chip — every role ("Today" when due today; hidden when the
-    // task has no deadline).
-    if (task.deadline != null) {
-      if (_isDueToday) {
-        chips.add(const NexusToneChip(
-          label: 'Today',
-          tone: NexusTone.pink,
-          icon: Icons.schedule_rounded,
-        ));
-      } else {
-        chips.add(NexusToneChip(
-          label: _formatMonthDay(task.deadline!),
-          tone: _isDelivered && !_deadlinePassed
-              ? NexusTone.blue
-              : NexusTone.neutral,
-        ));
-      }
+    // Deadline chip, with the time: "Today · 11:58 PM" or
+    // "Sun, Nov 23 · 11:58 PM" (it used to be "Nov 23" with no time).
+    final deadline = task.deadline;
+    if (deadline != null) {
+      final local = deadline.toLocal();
+      chips.add(NexusToneChip(
+        label: _isDueToday
+            ? l10n.todayAt(formatTimeOfDay(local, l10n.localeName))
+            : formatDeadlineDate(local, l10n.localeName),
+        tone: _isDueToday
+            ? NexusTone.pink
+            : (_isDelivered && !_deadlinePassed
+                ? NexusTone.blue
+                : NexusTone.neutral),
+        icon: Icons.schedule_rounded,
+      ));
     }
     return chips;
   }
 
-  /// Status strip under the description (null = none).
-  ({String text, NexusTone tone, IconData icon})? _statusStrip() {
-    if (isStaff) {
-      if (!_isDelivered) return null;
-      return (
-        text: task.deliveredAt != null
-            ? 'Published ${_formatMonthDay(task.deliveredAt!)}'
-            : 'Published',
-        tone: NexusTone.mint,
-        icon: Icons.check_circle_outline_rounded,
-      );
+  /// Guidance under a member's description (null = none). Instructors get
+  /// none: their chip already says Draft / Published / Closed.
+  ({String text, NexusTone tone, IconData icon})? _statusStrip(
+    BuildContext context,
+  ) {
+    if (isStaff) return null;
+    final l10n = context.l10n;
+    switch (_stage) {
+      case TaskStage.overdue:
+        return (
+          text: l10n.stripOverdue,
+          tone: NexusTone.danger,
+          icon: Icons.timer_off_outlined,
+        );
+      case TaskStage.graded:
+        return (
+          text: l10n.stripGraded,
+          tone: NexusTone.mint,
+          icon: Icons.verified_outlined,
+        );
+      case TaskStage.returned:
+        return (
+          text: l10n.stripReturned,
+          tone: NexusTone.amber,
+          icon: Icons.undo_rounded,
+        );
+      case TaskStage.submitted:
+        return (
+          text: l10n.stripSubmitted,
+          tone: NexusTone.blue,
+          icon: Icons.check_circle_outline_rounded,
+        );
+      default:
+        return (
+          text: l10n.stripNotSubmitted,
+          tone: NexusTone.amber,
+          icon: Icons.schedule_rounded,
+        );
     }
-    if (_memberMissed) {
-      return (
-        text: 'Deadline has passed — no submission.',
-        tone: NexusTone.danger,
-        icon: Icons.timer_off_outlined,
-      );
-    }
-    if (_status == 'GRADED') {
-      return (
-        text:
-            'Graded — ${task.submitted ? 'view your feedback' : 'feedback available'}',
-        tone: NexusTone.mint,
-        icon: Icons.verified_outlined,
-      );
-    }
-    if (_status == 'RETURNED') {
-      return (
-        text: 'Returned — update your work',
-        tone: NexusTone.amber,
-        icon: Icons.undo_rounded,
-      );
-    }
-    if (task.submitted || _status == 'SUBMITTED') {
-      return (
-        text:
-            'Submitted — ${task.deliveredAt != null ? _formatMonthDay(task.deliveredAt!) : 'awaiting feedback'}',
-        tone: NexusTone.blue,
-        icon: Icons.check_circle_outline_rounded,
-      );
-    }
-    return (
-      text: 'Not submitted yet',
-      tone: NexusTone.amber,
-      icon: Icons.schedule_rounded,
-    );
   }
 
   Future<void> _openMenu(BuildContext context) async {
     final actions = <NexusSheetAction<_TaskCardAction>>[];
     if (isStaff) {
-      actions.add(const NexusSheetAction(
+      final l10n = context.l10n;
+      actions.add(NexusSheetAction(
         value: _TaskCardAction.edit,
         icon: Icons.edit_outlined,
-        label: 'Edit task',
-        caption: 'Title, deadline, points, visibility, files',
+        label: l10n.editTask,
+        caption: l10n.editTaskCaption,
         tone: NexusTone.blue,
       ));
       if (!_isDelivered) {
-        actions.add(const NexusSheetAction(
+        actions.add(NexusSheetAction(
           value: _TaskCardAction.deliver,
           icon: Icons.send_rounded,
-          label: 'Mark as delivered',
-          caption: 'Members can see it and submit work',
+          label: l10n.publishTask,
+          caption: l10n.publishTaskCaption,
           tone: NexusTone.mint,
         ));
       } else {
-        actions.add(const NexusSheetAction(
+        actions.add(NexusSheetAction(
           value: _TaskCardAction.viewSubmissions,
           icon: Icons.inbox_outlined,
-          label: 'View submissions',
-          caption: 'Grade and return student work',
+          label: l10n.viewSubmissions,
+          caption: l10n.viewSubmissionsCaption,
           tone: NexusTone.amber,
         ));
       }
-      actions.add(const NexusSheetAction(
+      actions.add(NexusSheetAction(
         value: _TaskCardAction.delete,
         icon: Icons.delete_outline_rounded,
-        label: 'Delete task',
-        caption: 'The task and its comments will be removed',
+        label: l10n.deleteTask,
+        caption: l10n.deleteTaskCaption,
         danger: true,
       ));
     } else if (_memberCanEditSubmission) {
-      actions.add(const NexusSheetAction(
+      actions.add(NexusSheetAction(
         value: _TaskCardAction.editSubmission,
         icon: Icons.edit_note_rounded,
-        label: 'Edit submission',
-        caption: 'Update your files before the deadline',
+        label: context.l10n.editSubmission,
+        caption: context.l10n.updateYourFilesBeforeTheDeadline,
         tone: NexusTone.maroon,
       ));
     }
@@ -1190,11 +1201,11 @@ class _TaskCard extends StatelessWidget {
 
     final picked = await showNexusActionSheet<_TaskCardAction>(
       context,
-      title: task.title.isEmpty ? 'Task' : task.title,
-      subtitle: 'Task actions',
+      title: task.title.isEmpty ? context.l10n.task : task.title,
+      subtitle: context.l10n.taskActions,
       banner: isStaff && _isDelivered
-          ? const NexusStatusStrip(
-              text: 'Task delivered to members.',
+          ? NexusStatusStrip(
+              text: context.l10n.taskDeliveredToMembers,
               tone: NexusTone.mint,
               icon: Icons.check_circle_outline_rounded,
             )
@@ -1207,7 +1218,7 @@ class _TaskCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final strip = _statusStrip();
+    final strip = _statusStrip(context);
 
     return Semantics(
       button: true,
@@ -1228,13 +1239,13 @@ class _TaskCard extends StatelessWidget {
                       child: Wrap(
                         spacing: 6,
                         runSpacing: 6,
-                        children: _chips(),
+                        children: _chips(context),
                       ),
                     ),
                     if (_hasMenu)
                       NexusSmallIconButton(
                         icon: Icons.more_vert_rounded,
-                        tooltip: 'Task actions',
+                        tooltip: context.l10n.taskActions,
                         ghost: true,
                         onPressed: () => _openMenu(context),
                       ),
@@ -1287,8 +1298,8 @@ class _TaskCard extends StatelessWidget {
                             const SizedBox(width: 5),
                             Text(
                               commentCount > 0
-                                  ? '$commentCount ${commentCount == 1 ? 'comment' : 'comments'}'
-                                  : 'Add comment',
+                                  ? context.l10n.commentsCount(commentCount)
+                                  : context.l10n.addComment,
                               style: NexusText.cap(p),
                             ),
                           ],
@@ -1296,7 +1307,7 @@ class _TaskCard extends StatelessWidget {
                       ),
                     ),
                     const Spacer(),
-                    NexusPointsChip(label: '${task.points}'),
+                    NexusPointsChip(points: task.points),
                   ],
                 ),
               ],
@@ -1383,8 +1394,8 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     if (comment.userName.trim().isNotEmpty) return comment.userName.trim();
     final cached = _names[comment.userId];
     if (cached != null && cached.trim().isNotEmpty) return cached.trim();
-    if (_isMine(comment)) return 'You';
-    return 'Member';
+    if (_isMine(comment)) return context.l10n.you;
+    return context.l10n.member;
   }
 
   Future<void> _resolveNames(List<WorkspaceTaskComment> items) async {
@@ -1532,8 +1543,8 @@ class _CommentsSheetState extends State<_CommentsSheet> {
   Future<void> _delete(WorkspaceTaskComment comment) async {
     final ok = await _showDeleteConfirmDialog(
       context,
-      title: 'Delete Comment?',
-      body: 'This action cannot be undone.',
+      title: context.l10n.deleteComment,
+      body: context.l10n.thisActionCannotBeUndone,
     );
     if (ok != true || !mounted) return;
 
@@ -1596,7 +1607,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             NexusSheetHeader(
-              title: 'Comments',
+              title: context.l10n.comments,
               subtitle: widget.task.title,
               badge: NexusToneChip(
                 label: '${visible.length}',
@@ -1625,10 +1636,10 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('No comments yet', style: NexusText.title(p)),
+          Text(context.l10n.noCommentsYet, style: NexusText.title(p)),
           const SizedBox(height: 6),
           Text(
-            'Be the first to start the conversation.',
+            context.l10n.beTheFirstToStartThe,
             textAlign: TextAlign.center,
             style: NexusText.small(p),
           ),
@@ -1650,7 +1661,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     if (date == null) return '';
     final local = date.toLocal();
     final diff = DateTime.now().difference(local);
-    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 1) return context.l10n.timeJustNow;
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
     return _formatClock(date);
@@ -1693,14 +1704,14 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     NexusButton(
-                      label: 'Cancel',
+                      label: context.l10n.cancel,
                       tone: NexusButtonTone.soft,
                       compact: true,
                       onPressed: _cancelEdit,
                     ),
                     const SizedBox(width: 8),
                     NexusButton(
-                      label: 'Save',
+                      label: context.l10n.save,
                       compact: true,
                       loading: _sending,
                       onPressed: _sending ? null : () => _saveEdit(comment),
@@ -1734,5 +1745,3 @@ const _months = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ];
 
-String _formatMonthDay(DateTime date) =>
-    '${_months[date.toLocal().month - 1]} ${date.toLocal().day}';

@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
+import '../models/workspace_model.dart';
+import '../utils/user_messages.dart';
 
 class CreateWorkspaceResult {
   final String name;
@@ -17,8 +20,21 @@ class CreateWorkspaceResult {
   });
 }
 
+/// What the create sheet closes with when it created the workspace itself.
+class CreatedWorkspace {
+  const CreatedWorkspace(this.workspace, this.form);
+  final WorkspaceModel workspace;
+  final CreateWorkspaceResult form;
+}
+
 class CreateWorkspaceSheet extends StatefulWidget {
-  const CreateWorkspaceSheet({super.key});
+  const CreateWorkspaceSheet({super.key, this.onCreate});
+
+  /// Creates the workspace. The sheet stays open while it runs, keeps the
+  /// name, description and cover on failure and shows the reason inline;
+  /// on success it closes with the created workspace and the form. It
+  /// used to close first and report a failure later, with the form lost.
+  final Future<WorkspaceModel> Function(CreateWorkspaceResult form)? onCreate;
 
   @override
   State<CreateWorkspaceSheet> createState() => _CreateWorkspaceSheetState();
@@ -31,6 +47,8 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
 
   XFile? _coverFile;
   bool _isPicking = false;
+  bool _creating = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -60,7 +78,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open the cover image.')),
+          SnackBar(content: Text(context.l10n.couldNotOpenTheCoverImage)),
         );
       }
     } finally {
@@ -72,21 +90,39 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
     }
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final name = _nameController.text.trim();
-
-    if (name.isEmpty) {
+    if (name.isEmpty || _creating) {
       return;
     }
 
-    Navigator.pop(
-      context,
-      CreateWorkspaceResult(
-        name: name,
-        description: _descriptionController.text.trim(),
-        coverFile: _coverFile,
-      ),
+    final form = CreateWorkspaceResult(
+      name: name,
+      description: _descriptionController.text.trim(),
+      coverFile: _coverFile,
     );
+    final onCreate = widget.onCreate;
+    if (onCreate == null) {
+      Navigator.pop(context, form);
+      return;
+    }
+
+    setState(() {
+      _creating = true;
+      _error = null;
+    });
+    try {
+      final created = await onCreate(form);
+      if (mounted) {
+        Navigator.pop(context, CreatedWorkspace(created, form));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _creating = false;
+        _error = userMessageFor(e, l10n: context.l10n);
+      });
+    }
   }
 
   @override
@@ -108,7 +144,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Create workspace',
+                        context.l10n.createWorkspace,
                         style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
@@ -118,7 +154,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'A space for your course, club, or study group.',
+                        context.l10n.aSpaceForYourCourseClub,
                         style: NexusText.small(p),
                       ),
                     ],
@@ -129,26 +165,26 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
               ],
             ),
             const SizedBox(height: 18),
-            const NexusFieldLabel('Workspace name'),
+            NexusFieldLabel(context.l10n.workspaceName),
             const SizedBox(height: 8),
             NexusTextArea(
               controller: _nameController,
-              hintText: 'e.g. Advanced Physics 101',
+              hintText: context.l10n.eGAdvancedPhysics101,
               minLines: 1,
               maxLines: 1,
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 16),
-            const NexusFieldLabel('Description'),
+            NexusFieldLabel(context.l10n.description),
             const SizedBox(height: 8),
             NexusTextArea(
               controller: _descriptionController,
-              hintText: 'What is this workspace for?',
+              hintText: context.l10n.whatIsThisWorkspaceFor,
               minLines: 3,
               maxLines: 4,
             ),
             const SizedBox(height: 16),
-            const NexusFieldLabel('Cover image'),
+            NexusFieldLabel(context.l10n.coverImage),
             const SizedBox(height: 8),
             PressScale(
               pressedScale: .98,
@@ -191,7 +227,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                                     ),
                               const SizedBox(height: 10),
                               Text(
-                                'Tap to upload cover',
+                                context.l10n.tapToUploadCover,
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
@@ -213,11 +249,27 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                 ),
               ),
             ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  key: const ValueKey('create-error'),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: p.danger,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
             NexusButton(
-              label: 'Create workspace',
+              label: context.l10n.createWorkspace,
               leadingIcon: Icons.add_rounded,
-              onPressed: nameEmpty ? null : _submit,
+              loading: _creating,
+              onPressed: nameEmpty || _creating ? null : _submit,
             ),
           ],
         );

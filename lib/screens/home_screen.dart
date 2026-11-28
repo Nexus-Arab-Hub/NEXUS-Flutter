@@ -19,6 +19,8 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import 'announcements_screen.dart';
 import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
+import '../l10n/l10n.dart';
+import '../models/task_status.dart';
 
 class HomeScreen extends StatefulWidget {
   /// Defaults to [ApiHomeService].
@@ -96,11 +98,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _changesSub = AppDataEvents.changes.listen((_) => _onDataChanged());
+    // Member changes do not affect anything Home shows.
+    _changesSub = AppDataEvents.changes
+        .where((c) => c != AppDataChange.members)
+        .listen((_) => _onDataChanged());
     CurrentUserProfileStore.profile.addListener(_onProfileChanged);
     widget.shownSignal?.addListener(_onShown);
     unawaited(_refresh());
-    unawaited(_loadWorkspaceStrip());
   }
 
   @override
@@ -126,7 +130,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _changeDebounce?.cancel();
     _changeDebounce = Timer(HomeScreen.changeDebounce, () {
       unawaited(_refresh());
-      unawaited(_loadWorkspaceStrip());
     });
   }
 
@@ -169,10 +172,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final fresh = await _service.fetchHomeData();
       if (!mounted || generation != _generation) return;
+      // The strip shows the workspaces this same fetch loaded (it used to
+      // request the list again on its own).
+      await ClassroomColors.prepare(fresh.workspaces);
+      if (!mounted || generation != _generation) return;
       // The profile store may hold a newer name than this fetch saw.
       final name = CurrentUserProfileStore.displayName;
       setState(() {
         _data = name == null ? fresh : fresh.copyWith(userName: name);
+        _stripWorkspaces = fresh.workspaces
+            .where((w) => w.status != TaskStatus.archived)
+            .toList();
+        _stripLoading = false;
         _error = null;
         _initialLoading = false;
         _loadedAt = _now();
@@ -184,6 +195,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // the error state.
         if (_data == null) _error = e;
         _initialLoading = false;
+        _stripLoading = false;
       });
     } finally {
       _inFlight = null;
@@ -221,26 +233,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) unawaited(_refresh());
   }
 
-  Future<void> _loadWorkspaceStrip() async {
-    try {
-      final data = await _workspaceService.loadWorkspaces();
-      await ClassroomColors.prepare(data.workspaces);
-      if (!mounted) return;
-      setState(() {
-        _stripWorkspaces = data.workspaces
-            .where((w) => w.status != TaskStatus.archived)
-            .toList();
-        _stripLoading = false;
-      });
-    } catch (_) {
-      // Optional section: keep whatever was shown before.
-      if (mounted) setState(() => _stripLoading = false);
-    }
-  }
-
-  Future<void> _pullToRefresh() async {
-    await Future.wait([_refresh(), _loadWorkspaceStrip()]);
-  }
+  Future<void> _pullToRefresh() => _refresh();
 
   /// Opens [announcement] in its workspace's announcements, scrolled to it.
   /// The page needs the viewer's role there (it decides edit / pin /
@@ -281,7 +274,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         (context) => WorkspaceOverviewScreen(workspace: workspace),
       ),
     );
-    if (mounted) unawaited(_loadWorkspaceStrip());
+    if (mounted) unawaited(_refresh());
   }
 
 
@@ -366,7 +359,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildErrorState(BuildContext context, Object? error) {
     final message = error is HomeServiceException
         ? error.message
-        : 'Something went wrong. Please try again.';
+        : context.l10n.somethingWentWrongTryAgain;
     final p = NexusScope.of(context);
 
     return Center(
@@ -389,7 +382,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'Something went wrong.',
+                  context.l10n.somethingWentWrong,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 17,
@@ -405,7 +398,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 18),
                 NexusButton(
-                  label: 'Retry',
+                  label: context.l10n.retry,
                   leadingIcon: Icons.refresh_rounded,
                   compact: true,
                   onPressed: _retryLoad,
@@ -450,19 +443,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildHeader({required String userName, required bool hasUnread}) {
     return Builder(builder: (context) {
       final p = NexusScope.of(context);
+      // Same header layout as Workspaces and Chats: title on the leading
+      // side, Notifications then the user's avatar (opens Profile) on the
+      // trailing side. Home used to put the avatar first and add a
+      // dark-mode switch the other tabs lack (it stays in Profile).
       return Row(
         children: [
-          const NexusAvatarRing(
-            size: 52,
-            child: CurrentUserAvatar(radius: 23),
-          ),
-          const SizedBox(width: 12),
           Expanded(
-            child: Column(
+            child: Semantics(
+              container: true,
+              header: true,
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Hello, $userName',
+                  userName.trim().isEmpty
+                      ? context.l10n.helloNoName
+                      : context.l10n.helloName(userName),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -474,21 +471,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text('Ready to excel today?', style: NexusText.small(p)),
+                Text(context.l10n.readyToExcel, style: NexusText.small(p)),
               ],
+            ),
             ),
           ),
           const SizedBox(width: 8),
-          const NexusThemeToggle(),
-          const SizedBox(width: 8),
           NexusBadgeIconButton(
             icon: Icons.notifications_none_rounded,
-            tooltip: 'Notifications',
+            tooltip: context.l10n.notifications,
             showBadge: hasUnread,
             onPressed: () => Navigator.push(
               context,
               nexusPushRoute((context) => const NotificationsScreen()),
             ),
+          ),
+          const SizedBox(width: 10),
+          const NexusAvatarRing(
+            size: 46,
+            ringWidth: 2.5,
+            child: CurrentUserAvatar(radius: 20),
           ),
         ],
       );
@@ -502,37 +504,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }) {
     return Builder(builder: (context) {
       final p = NexusScope.of(context);
+      final l10n = context.l10n;
       final now = _now();
-      final weekStart = DateTime(now.year, now.month, now.day)
-          .subtract(Duration(days: now.weekday - 1));
-      final weekEnd = weekStart.add(const Duration(days: 7));
-      // Everything in the hero comes from the real deadlines (no fake
-      // "week %"): count due this week, the next one and how close it is.
-      final sorted = [...deadlines]
+      // Same buckets as Notifications and the task screens (TaskStage):
+      // overdue = past its deadline, due soon = within 7 days. An overdue
+      // task used to be counted as "this week".
+      final counts =
+          DeadlineCounts.of(deadlines.map((d) => d.dueDate), now: now);
+      final upcoming = deadlines.where((d) => !d.dueDate.isBefore(now)).toList()
         ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
-      final next = sorted.isEmpty ? null : sorted.first;
-      final dueThisWeek =
-          deadlines.where((d) => d.dueDate.isBefore(weekEnd)).length;
+      final overdueItems = deadlines.where((d) => d.dueDate.isBefore(now)).toList()
+        ..sort((a, b) => b.dueDate.compareTo(a.dueDate));
+      final next = upcoming.isNotEmpty
+          ? upcoming.first
+          : (overdueItems.isNotEmpty ? overdueItems.first : null);
       final workspaceCount = deadlines
           .map((d) => d.workspaceId.isNotEmpty ? d.workspaceId : d.workspaceName)
           .where((k) => k.isNotEmpty)
           .toSet()
           .length;
-      final deadlineWord = deadlines.length == 1 ? 'deadline' : 'deadlines';
-      final workspaceWord = workspaceCount == 1 ? 'workspace' : 'workspaces';
 
       final String title;
       final String subline;
       if (next == null) {
-        title = 'You’re all caught up';
-        subline = 'No deadlines right now. New tasks will show up here.';
+        title = l10n.allCaughtUp;
+        subline = l10n.noDeadlinesNow;
       } else {
-        title = dueThisWeek > 0
-            ? '$dueThisWeek ${dueThisWeek == 1 ? 'deadline' : 'deadlines'} this week'
-            : '${deadlines.length} $deadlineWord coming up';
+        title = counts.dueSoon > 0
+            ? l10n.deadlinesDueSoon(counts.dueSoon)
+            : counts.later > 0
+                ? l10n.deadlinesUpcoming(counts.later)
+                : l10n.deadlinesOverdueTitle(counts.overdue);
         subline = workspaceCount > 0
-            ? 'Next: ${next.title} · ${deadlines.length} $deadlineWord across $workspaceCount $workspaceWord'
-            : 'Next: ${next.title}';
+            ? l10n.nextTaskSummary(
+                next.title,
+                l10n.deadlinesCount(deadlines.length),
+                l10n.workspacesCount(workspaceCount),
+              )
+            : l10n.nextTask(next.title);
       }
       // How close the next deadline is (fuller = sooner), over a 7-day window.
       final progress = next == null
@@ -584,12 +593,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               foreground: Colors.white,
                             ),
                           ),
-                          if (dueThisWeek > 0) ...[
+                          if (counts.overdue > 0 || counts.dueSoon > 0) ...[
                             const SizedBox(width: 8),
                             Flexible(
                               child: _heroChip(
-                                icon: Icons.local_fire_department_outlined,
-                                label: '$dueThisWeek due this week',
+                                icon: counts.overdue > 0
+                                    ? Icons.warning_amber_rounded
+                                    : Icons.local_fire_department_outlined,
+                                label: counts.overdue > 0
+                                    ? l10n.overdueCount(counts.overdue)
+                                    : l10n.dueSoonCount(counts.dueSoon),
                                 background: const Color(0xFFFF7A59),
                                 foreground: const Color(0xFF3A0D05),
                               ),
@@ -623,9 +636,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         const SizedBox(height: 14),
                         Row(
                           children: [
-                            const Expanded(
+                            Expanded(
                               child: Text(
-                                'Next deadline',
+                                l10n.nextDeadline,
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
@@ -634,7 +647,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ),
                             ),
                             Text(
-                              next.timeRemainingLabel,
+                              formatTimeLeft(next.dueDate, l10n, now: now),
                               style: const TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w800,
@@ -738,8 +751,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           NexusSectionHeader(
-            title: 'Your workspaces',
-            actionLabel: 'See all',
+            title: context.l10n.yourWorkspaces,
+            actionLabel: context.l10n.seeAll,
             onAction: () {},
           ),
           const SizedBox(height: 10),
@@ -784,7 +797,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             )
           else if (_stripWorkspaces.isEmpty)
             _buildEmptyRow(
-              'No workspaces yet. Join one with a code or create your own.',
+              context.l10n.noWorkspacesYet,
               Icons.layers_outlined,
             )
           else
@@ -851,7 +864,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // "View all" destination.
         RiseIn(
           delay: const Duration(milliseconds: 60),
-          child: const NexusSectionHeader(title: 'Upcoming deadlines'),
+          child: NexusSectionHeader(title: context.l10n.upcomingDeadlines),
         ),
         const SizedBox(height: 10),
         // Static summary of the deadlines below (it also covers the empty
@@ -859,7 +872,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         RiseIn(
           delay: const Duration(milliseconds: 100),
           child: _buildHero(
-            dateText: formatGreetingDate(DateTime.now()),
+            dateText: formatShortDate(_now(), context.l10n.localeName),
             deadlines: deadlines,
           ),
         ),
@@ -882,10 +895,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   ];
 
   Widget _deadlineItem(DeadlineItem deadline, int index) {
-    final isUrgent = deadline.isUrgent;
+    final now = _now();
+    final isOverdue = deadline.dueDate.isBefore(now);
+    final isUrgent = isOverdue || deadline.isUrgent;
     final isOpening = _openingDeadlineId == deadline.id;
     return Builder(builder: (context) {
       final p = NexusScope.of(context);
+      final l10n = context.l10n;
       final accent = isUrgent
           ? const Color(0xFFE0466A)
           : _dateTileColors[index % _dateTileColors.length];
@@ -941,7 +957,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            deadline.monthLabel.toUpperCase(),
+                            formatMonthShort(deadline.dueDate, l10n.localeName),
                             style: const TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
@@ -988,7 +1004,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 const SizedBox(width: 4),
                                 Flexible(
                                   child: Text(
-                                    deadline.timeRemainingLabel,
+                                    // Time left and the due time itself,
+                                    // e.g. "Overdue · 11:58 PM".
+                                    '${formatTimeLeft(deadline.dueDate, l10n, now: now)} · '
+                                    '${formatTimeOfDay(deadline.dueDate, l10n.localeName)}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -1034,7 +1053,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 Icons.arrow_forward_rounded,
                                 size: 18,
                                 color: deadline.canOpen ? p.softInk : p.ink3,
-                                semanticLabel: 'Open task',
+                                semanticLabel: context.l10n.openTask,
                               ),
                             ),
                     ),
@@ -1062,12 +1081,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           // The only action is revealing the rest of the list here; with
           // nothing more to show there is no action at all.
           child: NexusSectionHeader(
-            title: 'Announcements',
+            title: context.l10n.announcements,
             actionLabel: !hasMore
                 ? null
                 : _showAllAnnouncements
-                    ? 'Show less'
-                    : 'Show all (${announcements.length})',
+                    ? context.l10n.showLess
+                    : context.l10n.showAllCount(announcements.length),
             onAction: !hasMore
                 ? null
                 : () => setState(
@@ -1080,7 +1099,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           RiseIn(
             delay: const Duration(milliseconds: 340),
             child: _buildEmptyRow(
-              'No new announcements right now.',
+              context.l10n.noNewAnnouncements,
               Icons.campaign_outlined,
             ),
           )
@@ -1122,7 +1141,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 const SizedBox(width: 8),
                 const Spacer(),
-                Text(announcement.postedAgoLabel, style: NexusText.cap(p)),
+                Text(
+                  formatActivityTime(announcement.postedAt, context.l10n),
+                  style: NexusText.cap(p),
+                ),
                 if (canOpen) ...[
                   const SizedBox(width: 6),
                   AnimatedSwitcher(
@@ -1142,7 +1164,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             key: const ValueKey('arrow'),
                             size: 20,
                             color: p.ink3,
-                            semanticLabel: 'Open announcement',
+                            semanticLabel: context.l10n.openAnnouncement,
                           ),
                   ),
                 ],

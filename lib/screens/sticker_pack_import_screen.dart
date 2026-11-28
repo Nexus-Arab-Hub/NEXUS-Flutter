@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../services/sticker_store.dart';
 import '../widgets/image_framing.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 class StickerPackImportScreen extends StatefulWidget {
   const StickerPackImportScreen({super.key, required this.files});
@@ -27,7 +28,7 @@ class _PackImage {
 
 class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
   static const _fit = BoxFit.contain;
-  final _name = TextEditingController(text: 'My pack');
+  final _name = TextEditingController(text: currentL10n().myPack);
   late final _images = widget.files.map(_PackImage.new).toList();
   bool _loading = true;
   bool _opening = false;
@@ -81,8 +82,8 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
         final framing = await Navigator.of(context).push<ImageFraming>(
           MaterialPageRoute(
             builder: (_) => ImageFramingScreen(
-              title: 'Frame sticker',
-              saveLabel: 'Apply framing',
+              title: context.l10n.frameSticker,
+              saveLabel: context.l10n.applyFraming,
               image: image,
               fit: _fit,
               initialFraming: entry.framing,
@@ -156,7 +157,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
         _saving = false;
         _error = error is FormatException
             ? error.message
-            : 'Could not save the pack. Try again.';
+            : context.l10n.couldNotSaveThePackTry;
       });
     }
   }
@@ -183,7 +184,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       NexusTopRow(
-                        title: 'Review sticker pack',
+                        title: context.l10n.reviewStickerPack,
                         onBack: () => Navigator.maybePop(context),
                       ),
                       const SizedBox(height: 12),
@@ -194,7 +195,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                         style: TextStyle(color: p.ink),
                         cursorColor: p.primary,
                         decoration: InputDecoration(
-                          labelText: 'Pack name',
+                          labelText: context.l10n.packName,
                           labelStyle: TextStyle(color: p.ink2),
                           counterStyle: TextStyle(color: p.ink2),
                           enabledBorder: OutlineInputBorder(
@@ -211,14 +212,14 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                         child: _loading
                             ? Center(
                                 child: Text(
-                                  'Preparing previews…',
+                                  context.l10n.preparingPreviews,
                                   style: TextStyle(color: p.ink),
                                 ),
                               )
                             : _images.isEmpty
                             ? Center(
                                 child: Text(
-                                  'No images to import.',
+                                  context.l10n.noImagesToImport,
                                   style: TextStyle(color: p.ink),
                                 ),
                               )
@@ -261,7 +262,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                                                 Icons.broken_image_outlined,
                                                 color: p.danger,
                                                 semanticLabel:
-                                                    'Unreadable image',
+                                                    context.l10n.unreadableImage,
                                               ),
                                             ),
                                           ),
@@ -303,7 +304,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                                 ? null
                                 : () => Navigator.pop(context),
                             style: TextButton.styleFrom(foregroundColor: p.ink),
-                            child: const Text('Cancel'),
+                            child: Text(context.l10n.cancel),
                           ),
                           FilledButton(
                             onPressed: canSave ? _save : null,
@@ -311,7 +312,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                               backgroundColor: p.primary,
                               foregroundColor: Colors.white,
                             ),
-                            child: const Text('Save Pack'),
+                            child: Text(context.l10n.savePack),
                           ),
                         ],
                       ),

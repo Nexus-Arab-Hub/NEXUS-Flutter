@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 class ConversationComposer extends StatefulWidget {
   final TextEditingController controller;
@@ -162,7 +163,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
               children: [
                 if (widget.onStickerPressed != null)
                   IconButton(
-                    tooltip: 'Stickers',
+                    tooltip: context.l10n.stickers,
                     style: actionSize,
                     onPressed: widget.onStickerPressed,
                     icon: Icon(Icons.emoji_emotions_outlined, color: p.ink2),
@@ -182,7 +183,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                       fontWeight: FontWeight.w500,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Message',
+                      hintText: context.l10n.message,
                       hintStyle: TextStyle(color: p.ink3),
                       border: InputBorder.none,
                       isDense: true,
@@ -200,7 +201,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                 ),
                 if (widget.onAttachmentPressed != null)
                   IconButton(
-                    tooltip: 'Attach file',
+                    tooltip: context.l10n.attachFile,
                     style: actionSize,
                     onPressed: widget.onAttachmentPressed,
                     icon: Icon(Icons.attach_file_rounded, color: p.ink2),
@@ -262,7 +263,7 @@ class _RecordingControlsBar extends StatelessWidget {
           child: Row(
             children: [
               Tooltip(
-                message: 'Cancel recording',
+                message: context.l10n.cancelRecording,
                 child: Material(
                   color: danger.bg,
                   borderRadius: BorderRadius.circular(15),
@@ -309,7 +310,7 @@ class _RecordingControlsBar extends StatelessWidget {
               const SizedBox(width: 10),
               NexusBrandIconButton(
                 icon: Icons.send_rounded,
-                tooltip: 'Send voice message',
+                tooltip: context.l10n.sendVoiceMessage,
                 size: 48,
                 onPressed: onSend == null
                     ? null
@@ -321,7 +322,7 @@ class _RecordingControlsBar extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        Text('Recording voice message...', style: NexusText.cap(p)),
+        Text(context.l10n.recordingVoiceMessage, style: NexusText.cap(p)),
       ],
     );
   }
@@ -430,7 +431,7 @@ class _PendingOfflineBanner extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              '$pendingCount pending offline messages',
+              context.l10n.pendingOfflineCount(pendingCount),
               style: TextStyle(
                 color: c.fg,
                 fontSize: 13,
@@ -447,7 +448,7 @@ class _PendingOfflineBanner extends StatelessWidget {
                 fontWeight: FontWeight.w800,
               ),
             ),
-            child: const Text('Retry all'),
+            child: Text(context.l10n.retryAll),
           ),
         ],
       ),
@@ -492,8 +493,8 @@ class _ComposerReplyPreview extends StatelessWidget {
                           children: [
                             Text(
                               reply.senderName.trim().isEmpty
-                                  ? 'Replying to message'
-                                  : 'Replying to ${reply.senderName}',
+                                  ? context.l10n.replyingToMessage
+                                  : context.l10n.replyingTo(reply.senderName),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: NexusText.cap(p).copyWith(color: p.accent),
@@ -516,7 +517,7 @@ class _ComposerReplyPreview extends StatelessWidget {
               onPressed: onCancel,
               style: IconButton.styleFrom(minimumSize: const Size.square(48)),
               icon: Icon(Icons.close_rounded, size: 18, color: p.ink2),
-              tooltip: 'Cancel reply',
+              tooltip: context.l10n.cancelReply,
             ),
           ],
         ),

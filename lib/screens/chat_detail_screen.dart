@@ -39,6 +39,8 @@ import '../widgets/sticker_picker_sheet.dart';
 import 'chat_video_player_screen.dart';
 import 'sticker_creator_screen.dart';
 import 'conversation_management.dart';
+import '../l10n/l10n.dart';
+import 'package:image_picker/image_picker.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final ChatConversation chat;
@@ -517,7 +519,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         // _buildMessagesArea): cached messages are never replaced by it.
         _errorMessage = e is ChatServiceException
             ? e.message
-            : 'Failed to load conversation messages.';
+            : context.l10n.failedToLoadConversationMessages;
       });
     }
   }
@@ -1788,11 +1790,11 @@ final assetId = attachment.assetId.trim();
         // reappears, then tell the user. A generic ERROR unrelated to
         // deletion just shows its message.
         final message =
-            (frame['message'] ?? frame['code'] ?? 'Chat error').toString();
+            (frame['message'] ?? frame['code'] ?? context.l10n.chatError).toString();
         _showSnackBar(
           type == 'DELETE_FAILED'
               ? (message == 'Chat error'
-                  ? 'The message could not be deleted.'
+                  ? context.l10n.theMessageCouldNotBeDeleted
                   : message)
               : message,
         );
@@ -1906,7 +1908,7 @@ final assetId = attachment.assetId.trim();
 
       _showSnackBar(
         code.trim().isEmpty
-            ? 'Could not send the message.'
+            ? currentL10n().couldNotSendTheMessage
             : 'Could not send the message ($code).',
       );
     } else if (failed) {
@@ -2081,7 +2083,7 @@ final assetId = attachment.assetId.trim();
 
     final seqId = message.seqId;
     if (seqId == null) {
-      _showSnackBar('Only sent messages can be deleted for you.');
+      _showSnackBar(context.l10n.onlySentMessagesCanBeDeleted);
       return;
     }
 
@@ -2091,12 +2093,12 @@ final assetId = attachment.assetId.trim();
         seqId: seqId,
       );
       if (!hidden) {
-        if (mounted) _showSnackBar('Could not delete the message.');
+        if (mounted) _showSnackBar(context.l10n.couldNotDeleteTheMessage);
         return;
       }
     } catch (e) {
       debugPrint('CHAT_DIAG: delete for me failed: $e');
-      if (mounted) _showSnackBar('Could not delete the message.');
+      if (mounted) _showSnackBar(context.l10n.couldNotDeleteTheMessage);
       return;
     }
 
@@ -2128,7 +2130,7 @@ final assetId = attachment.assetId.trim();
     if (!_canDeleteForEveryone(message)) {
       final reason = ChatService.deleteMessageUnavailableReason(message).trim();
       _showSnackBar(
-        reason.isEmpty ? 'This message can no longer be deleted.' : reason,
+        reason.isEmpty ? context.l10n.messageCannotDelete : reason,
       );
       return;
     }
@@ -2136,9 +2138,7 @@ final assetId = attachment.assetId.trim();
     final seqId = message.seqId;
 
     if (seqId == null) {
-      _showSnackBar(
-        'Only sent messages can be deleted after the server assigns a sequence id.',
-      );
+      _showSnackBar(context.l10n.messageStillSending);
       return;
     }
 
@@ -2160,7 +2160,7 @@ final assetId = attachment.assetId.trim();
         _showSnackBar(
           e is ChatServiceException
               ? e.message
-              : 'Could not delete the message.',
+              : context.l10n.couldNotDeleteMessage,
         );
       }
     }
@@ -2467,7 +2467,7 @@ final assetId = attachment.assetId.trim();
     final seqId = reply.seqId;
 
     if (seqId == null) {
-      _showSnackBar('Original message is not available.');
+      _showSnackBar(context.l10n.originalMessageIsNotAvailable);
       return;
     }
 
@@ -2483,7 +2483,7 @@ final assetId = attachment.assetId.trim();
     }
 
     if (targetIndex == -1) {
-      _showSnackBar('Original message is not available in this chat.');
+      _showSnackBar(context.l10n.originalMessageIsNotAvailableIn);
       return;
     }
 
@@ -2627,7 +2627,7 @@ final assetId = attachment.assetId.trim();
       });
 
       _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not send the message.',
+        e is ChatServiceException ? e.message : context.l10n.couldNotSendTheMessage,
       );
     }
   }
@@ -2655,7 +2655,7 @@ final assetId = attachment.assetId.trim();
       );
     } catch (e) {
       debugPrint('STICKERS: send failed: $e');
-      _showSnackBar('Could not send the sticker.');
+      _showSnackBar(currentL10n().couldNotSendTheSticker);
     }
   }
 
@@ -2663,7 +2663,7 @@ final assetId = attachment.assetId.trim();
   Future<void> _makeStickerFrom(ChatMessage message) async {
     final bytes = _inlineImageFor(message);
     if (bytes == null || bytes.isEmpty) {
-      _showSnackBar('Open the photo first, then try again.');
+      _showSnackBar(context.l10n.openThePhotoFirstThenTry);
       return;
     }
     final result = await StickerCreatorScreen.open(
@@ -2674,7 +2674,7 @@ final assetId = attachment.assetId.trim();
     if (result.send) {
       await _sendSticker(result.item);
     } else {
-      _showSnackBar('Saved to My stickers.');
+      _showSnackBar(context.l10n.savedToMyStickers);
     }
   }
 
@@ -2685,18 +2685,18 @@ final assetId = attachment.assetId.trim();
     final bytes = (assetId.isNotEmpty ? _inlineImageBytes[assetId] : null) ??
         _inlineImageBytes[message.localId];
     if (bytes == null || bytes.isEmpty) {
-      _showSnackBar('The sticker is still loading, try again.');
+      _showSnackBar(context.l10n.theStickerIsStillLoadingTry);
       return;
     }
     try {
       final added = await StickerStore.instance.toggleFavouriteBytes(bytes);
       if (!mounted) return;
       _showSnackBar(
-        added ? 'Added to favourites.' : 'Removed from favourites.',
+        added ? context.l10n.addedToFavourites : context.l10n.removedFromFavourites,
       );
     } catch (e) {
       debugPrint('STICKERS: favourite failed: $e');
-      _showSnackBar('Could not update favourites.');
+      _showSnackBar(context.l10n.couldNotUpdateFavourites);
     }
   }
 
@@ -2712,16 +2712,19 @@ final assetId = attachment.assetId.trim();
     ChatReplyPreview? reply;
     late String mimeType;
     try {
-      final result = await FilePicker.platform.pickFiles(withData: kIsWeb);
-      if (!mounted || result == null || result.files.isEmpty) return;
-      picked = result.files.first;
+      // Camera, Gallery or Document first (the paperclip used to open the
+      // system file picker straight away, with no camera or gallery).
+      final choice = await _chooseAttachmentSource();
+      if (!mounted || choice == null) return;
+      picked = await _pickAttachment(choice);
+      if (!mounted || picked == null) return;
       mimeType = _mimeForChatFile(picked);
       final path = kIsWeb ? null : picked.path;
       source = path == null || path.isEmpty ? null : File(path);
       final size = source == null ? picked.bytes?.length ?? 0 : await source.length();
       if (!mounted) return;
       if (size <= 0) {
-        _showSnackBar('Could not read the file.');
+        _showSnackBar(context.l10n.couldNotReadFile);
         return;
       }
       FocusManager.instance.primaryFocus?.unfocus();
@@ -2743,7 +2746,7 @@ final assetId = attachment.assetId.trim();
       }
     } catch (error) {
       debugPrint('CHAT: Could not prepare attachment: ${error.runtimeType}');
-      if (mounted) _showSnackBar('Could not read the file.');
+      if (mounted) _showSnackBar(context.l10n.couldNotReadFile);
       return;
     } finally {
       _pickingAttachment = false;
@@ -2760,6 +2763,72 @@ final assetId = attachment.assetId.trim();
       localPreviewPath: source?.path,
       reply: reply,
     );
+  }
+
+  Future<AttachmentSource?> _chooseAttachmentSource() {
+    final l10n = context.l10n;
+    return showNexusActionSheet<AttachmentSource>(
+      context,
+      title: l10n.attachTitle,
+      actions: [
+        NexusSheetAction(
+          value: AttachmentSource.camera,
+          icon: Icons.photo_camera_outlined,
+          label: l10n.attachCamera,
+          caption: l10n.attachCameraCaption,
+          tone: NexusTone.maroon,
+        ),
+        NexusSheetAction(
+          value: AttachmentSource.gallery,
+          icon: Icons.photo_library_outlined,
+          label: l10n.attachGallery,
+          caption: l10n.attachGalleryCaption,
+          tone: NexusTone.blue,
+        ),
+        NexusSheetAction(
+          value: AttachmentSource.document,
+          icon: Icons.description_outlined,
+          label: l10n.attachDocument,
+          caption: l10n.attachDocumentCaption,
+          tone: NexusTone.amber,
+        ),
+      ],
+    );
+  }
+
+  /// The chosen file as a [PlatformFile] (path + name + size), so every
+  /// source goes through the same confirm-and-send flow below.
+  Future<PlatformFile?> _pickAttachment(AttachmentSource source) async {
+    switch (source) {
+      case AttachmentSource.document:
+        final result = await FilePicker.platform.pickFiles(withData: kIsWeb);
+        if (result == null || result.files.isEmpty) return null;
+        return result.files.first;
+      case AttachmentSource.camera:
+      case AttachmentSource.gallery:
+        final picker = ImagePicker();
+        final XFile? file;
+        try {
+          file = source == AttachmentSource.camera
+              ? await picker.pickImage(
+                  source: ImageSource.camera,
+                  imageQuality: 85,
+                )
+              : await picker.pickMedia(imageQuality: 85);
+        } catch (e) {
+          debugPrint('CHAT: picker failed: ${e.runtimeType}');
+          if (mounted && source == AttachmentSource.camera) {
+            _showSnackBar(context.l10n.couldNotOpenCamera);
+          }
+          return null;
+        }
+        if (file == null) return null;
+        return PlatformFile(
+          path: file.path,
+          name: file.name,
+          size: await file.length(),
+        );
+    }
   }
 
   String _mimeForChatFile(PlatformFile file) {
@@ -2824,11 +2893,11 @@ final assetId = attachment.assetId.trim();
     try {
       sizeBytes = bytes?.length ?? await sourceFile!.length();
     } on FileSystemException {
-      _showSnackBar('Could not read the file.');
+      _showSnackBar(currentL10n().couldNotReadTheFile);
       return;
     }
     if (sizeBytes <= 0) {
-      _showSnackBar('Could not read the file.');
+      _showSnackBar(currentL10n().couldNotReadTheFile);
       return;
     }
 
@@ -2859,14 +2928,14 @@ final assetId = attachment.assetId.trim();
       try {
         await sourceFile!.copy(persistentFile.path);
       } on FileSystemException {
-        _showSnackBar('Could not read the file.');
+        _showSnackBar(currentL10n().couldNotReadTheFile);
         return;
       }
     }
 
     final localMarker = 'local_file:${persistentFile.path}';
     final textContent =
-        fileName.trim().isNotEmpty ? fileName.trim() : 'Attachment';
+        fileName.trim().isNotEmpty ? fileName.trim() : currentL10n().attachment;
 
     // Persist to SQLite as PENDING before upload
     final pendingRow = MessageRow(
@@ -3065,7 +3134,7 @@ final assetId = attachment.assetId.trim();
       });
 
       _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not send the file.',
+        e is ChatServiceException ? e.message : context.l10n.couldNotSendTheFile,
       );
     }
   }
@@ -3099,14 +3168,14 @@ final assetId = attachment.assetId.trim();
             await File(cachedPath).length() > 0) {
           path = cachedPath;
         } else {
-          _showSnackBar('Loading video...');
+          _showSnackBar(currentL10n().loadingVideo);
           final downloaded = await _downloadAttachmentFile(message);
           path = downloaded.localPath;
         }
       }
 
       if (path == null || path.isEmpty || !await File(path).exists()) {
-        _showSnackBar('Video is not available yet.');
+        _showSnackBar(currentL10n().videoIsNotAvailableYet);
         return;
       }
       if (!mounted) return;
@@ -3119,7 +3188,7 @@ final assetId = attachment.assetId.trim();
             file: File(path!),
             title: message.senderName.trim().isNotEmpty && !message.isMe
                 ? message.senderName.trim()
-                : 'Video',
+                : context.l10n.video,
           ),
         ),
       );
@@ -3130,7 +3199,7 @@ final assetId = attachment.assetId.trim();
         }
       } catch (_) {}
       _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not open the video.',
+        e is ChatServiceException ? e.message : currentL10n().couldNotOpenTheVideo,
       );
     } finally {
       _openingVideo = false;
@@ -3196,7 +3265,7 @@ final assetId = attachment.assetId.trim();
       } catch (_) {}
 
       _showSnackBar(
-        e is ChatServiceException ? e.message : 'Could not open the file.',
+        e is ChatServiceException ? e.message : currentL10n().couldNotOpenTheFile,
       );
     }
   }
@@ -3212,7 +3281,7 @@ final assetId = attachment.assetId.trim();
       final status = await Permission.microphone.request();
       if (!mounted) return;
       if (!status.isGranted) {
-        _showSnackBar('Microphone permission is required to record voice.');
+        _showSnackBar(context.l10n.microphonePermissionIsRequiredToRecord);
         return;
       }
 
@@ -3259,7 +3328,7 @@ final assetId = attachment.assetId.trim();
       });
     } catch (e) {
       debugPrint('CHAT_DIAG: start recording failed: $e');
-      _showSnackBar('Could not start voice recording.');
+      _showSnackBar(context.l10n.couldNotStartVoiceRecording);
     } finally {
       _startingRecording = false;
     }
@@ -3293,7 +3362,7 @@ final assetId = attachment.assetId.trim();
       return (path: path, duration: duration, capture: capture);
     } catch (error) {
       debugPrint('CHAT: Could not stop the recorder: ${error.runtimeType}');
-      if (mounted) _showSnackBar('Could not finish voice recording.');
+      if (mounted) _showSnackBar(context.l10n.couldNotFinishVoiceRecording);
       return null;
     } finally {
       _finishingRecording = false;
@@ -3302,7 +3371,7 @@ final assetId = attachment.assetId.trim();
 
   Future<void> _cancelVoiceRecording() async {
     final result = await _finishVoiceRecording(send: false);
-    if (mounted && result != null) _showSnackBar('Voice recording discarded.');
+    if (mounted && result != null) _showSnackBar(context.l10n.voiceRecordingDiscarded);
   }
 
   Future<void> _sendVoiceRecording() async {
@@ -3311,14 +3380,14 @@ final assetId = attachment.assetId.trim();
     if (!mounted || recording == null) return;
     final finalPath = recording.path;
     if (finalPath == null || finalPath.trim().isEmpty) {
-      _showSnackBar('No voice file was created.');
+      _showSnackBar(context.l10n.noVoiceFileWasCreated);
       return;
     }
 
     final voiceFile = File(finalPath);
 
     if (!await voiceFile.exists()) {
-      _showSnackBar('No voice file was created.');
+      _showSnackBar(currentL10n().noVoiceFileWasCreated);
       return;
     }
 
@@ -3326,7 +3395,7 @@ final assetId = attachment.assetId.trim();
 
     if (length <= 0) {
       _showSnackBar(
-        'The voice recording is empty. If you are using an emulator, check the emulator microphone input.',
+        currentL10n().theVoiceRecordingIsEmptyIf,
       );
       return;
     }
@@ -3336,7 +3405,7 @@ final assetId = attachment.assetId.trim();
 
       if (bytes.isEmpty) {
         _showSnackBar(
-          'The voice recording is empty. If you are using an emulator, check the emulator microphone input.',
+          currentL10n().theVoiceRecordingIsEmptyIf,
         );
         return;
       }
@@ -3364,7 +3433,7 @@ final assetId = attachment.assetId.trim();
       _showSnackBar(
         e is ChatServiceException
             ? e.message
-            : 'Could not send the voice message.',
+            : currentL10n().couldNotSendTheVoiceMessage,
       );
     }
   }
@@ -3433,7 +3502,7 @@ final assetId = attachment.assetId.trim();
         _playingVoiceMessageLocalId = null;
         _isVoicePlaying = false;
       });
-      _showSnackBar('Voice message is still preparing.');
+      _showSnackBar(context.l10n.voiceMessageIsStillPreparing);
       return;
     }
 
@@ -3645,8 +3714,8 @@ final assetId = attachment.assetId.trim();
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(d.year, d.month, d.day);
     final diff = today.difference(day).inDays;
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Yesterday';
+    if (diff == 0) return context.l10n.today;
+    if (diff == 1) return context.l10n.timeYesterday;
     if (diff > 1 && diff < 7) return _weekdays[d.weekday - 1];
     if (d.year == now.year) return '${_monthNames[d.month - 1]} ${d.day}';
     return '${_monthNames[d.month - 1]} ${d.day}, ${d.year}';
@@ -3675,7 +3744,7 @@ final assetId = attachment.assetId.trim();
     debugPrint('CHAT_DIAG: voice playback failed: $error');
 
     _showSnackBar(
-      'Could not play voice message. If this only happens on the emulator, check microphone input and speaker output settings.',
+      context.l10n.couldNotPlayVoiceMessageIf,
     );
   }
 
@@ -3694,7 +3763,7 @@ final assetId = attachment.assetId.trim();
       final file = File(filePath);
 
       if (!await file.exists()) {
-        _showSnackBar('Local file no longer exists: cannot retry upload.');
+        _showSnackBar(currentL10n().localFileNoLongerExistsCannot);
         return;
       }
 
@@ -3837,7 +3906,7 @@ final assetId = attachment.assetId.trim();
         });
 
         _showSnackBar(
-          e is ChatServiceException ? e.message : 'Could not upload the file.',
+          e is ChatServiceException ? e.message : context.l10n.couldNotUploadTheFile,
         );
         return;
       }
@@ -4304,7 +4373,7 @@ final assetId = attachment.assetId.trim();
     final selecting = _selectedMessageIds.isNotEmpty;
     final actions = selecting ? _selectionActions(context, p) : [
       IconButton(
-        tooltip: 'Search conversation',
+        tooltip: context.l10n.searchConversation,
         onPressed: _openSearch,
         icon: Icon(Icons.search_rounded, color: p.ink),
       ),
@@ -4317,7 +4386,7 @@ final assetId = attachment.assetId.trim();
           NexusFloatingSurface(
             child: IconButton(
               style: buttonStyle,
-              tooltip: selecting ? 'Close selection' : 'Back',
+              tooltip: selecting ? context.l10n.closeSelection : context.l10n.back,
               onPressed: selecting
                   ? _clearMessageSelection
                   : () => Navigator.maybePop(context),
@@ -4340,7 +4409,7 @@ final assetId = attachment.assetId.trim();
                           child: Semantics(
                             liveRegion: true,
                             child: Text(
-                              '${_selectedMessageIds.length} selected',
+                              context.l10n.selectedCount(_selectedMessageIds.length),
                               style: NexusText.strong(p),
                             ),
                           ),
@@ -4385,7 +4454,7 @@ final assetId = attachment.assetId.trim();
             );
           }),
           icon: Icons.copy_rounded,
-          label: 'Copy text',
+          label: context.l10n.copyText,
         ),
       if (canOpenAttachment)
         NexusMenuItem(
@@ -4397,38 +4466,38 @@ final assetId = attachment.assetId.trim();
             }
           }),
           icon: Icons.open_in_new_rounded,
-          label: 'Open attachment',
+          label: context.l10n.openAttachment,
         ),
       if (canMakeMessageSticker(message, _inlineImageFor(message)))
         NexusMenuItem(
           value: () => _actOnSelectedMessage(id, _makeStickerFrom),
           icon: Icons.auto_awesome_outlined,
-          label: 'Make sticker',
+          label: context.l10n.makeSticker,
         ),
       if (message.isEligibleForRetry())
         NexusMenuItem(
           value: () => _actOnSelectedMessage(id, _retryMessage),
           icon: Icons.refresh_rounded,
-          label: 'Retry send',
+          label: context.l10n.retrySend,
         ),
     ];
 
     return [
       if (message.seqId != null)
         IconButton(
-          tooltip: 'Reply',
+          tooltip: context.l10n.reply,
           onPressed: () => _actOnSelectedMessage(id, _startReply),
           icon: Icon(Icons.reply_rounded, color: p.ink),
         ),
       if (message.seqId != null || message.canDeleteUnsentMessage)
         IconButton(
-          tooltip: 'Delete message',
+          tooltip: context.l10n.deleteMessage,
           onPressed: () => _confirmSelectedDeletion(context, message),
           icon: Icon(Icons.delete_outline_rounded, color: p.danger),
         ),
       if (more.isNotEmpty)
         NexusMenuButton<VoidCallback>(
-          tooltip: 'More message actions',
+          tooltip: context.l10n.moreMessageActions,
           items: more,
           onSelected: (action) => action(),
         ),
@@ -4453,7 +4522,7 @@ final assetId = attachment.assetId.trim();
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: NexusErrorCard(
-            title: 'Could not load messages',
+            title: context.l10n.couldNotLoadMessages,
             message: _errorMessage!,
             onRetry: _loadMessages,
           ),
@@ -4705,7 +4774,7 @@ final assetId = attachment.assetId.trim();
 
   Widget _jumpButton(NexusPalette p, int unseen) {
     return Tooltip(
-      message: 'Jump to latest',
+      message: context.l10n.jumpToLatest,
       child: PressScale(
         pressedScale: .9,
         child: GestureDetector(
@@ -4835,7 +4904,7 @@ final assetId = attachment.assetId.trim();
             ),
             const SizedBox(height: 18),
             Text(
-              name.isEmpty ? 'Start the conversation' : 'Say hi to $name',
+              name.isEmpty ? context.l10n.startTheConversation : context.l10n.sayHiTo(name),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 19,
@@ -4848,8 +4917,8 @@ final assetId = attachment.assetId.trim();
               // Nothing on this phone yet: until the first sync answers we
               // don't know that the chat is empty, so it says so truthfully.
               _initialSyncRunning
-                  ? 'Checking for messages…'
-                  : 'No messages yet. Pick a starter or write your own.',
+                  ? context.l10n.checkingForMessages
+                  : context.l10n.noMessagesYetPickAStarter,
               key: const ValueKey('chat-empty-subtitle'),
               textAlign: TextAlign.center,
               style: NexusText.small(p),
@@ -4902,7 +4971,7 @@ final assetId = attachment.assetId.trim();
     final p = NexusScope.of(context);
     final isGroup = _chat.isGroup;
     final memberCount = _chat.members.length;
-    final name = _chat.name.isEmpty ? 'Conversation' : _chat.name;
+    final name = _chat.name.isEmpty ? context.l10n.conversation : _chat.name;
     return Material(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(18),
@@ -4933,7 +5002,7 @@ final assetId = attachment.assetId.trim();
                     ),
                     if (isGroup && memberCount > 0)
                       Text(
-                        '$memberCount members',
+                        context.l10n.membersCount(memberCount),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: NexusText.cap(p),
@@ -5011,3 +5080,6 @@ String _extensionOf(String fileName) {
 
   return ext;
 }
+
+/// Where a chat attachment comes from (the paperclip chooser).
+enum AttachmentSource { camera, gallery, document }

@@ -12,6 +12,7 @@ import '../services/chat_service.dart';
 import '../services/chat_media_preview.dart';
 import '../services/sticker_store.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 // URL regex matching web links
 final RegExp _urlRegex = RegExp(
@@ -35,7 +36,7 @@ class ConversationMediaItem {
   int get sizeBytes => attachment.sizeBytes;
   DateTime get createdAt => message.createdAt;
   String get senderName =>
-      message.senderName.trim().isNotEmpty ? message.senderName : 'Member';
+      message.senderName.trim().isNotEmpty ? message.senderName : currentL10n().member;
   bool get isMe => message.isMe;
   Duration? get duration => attachment.duration;
 
@@ -93,14 +94,14 @@ class ConversationDocItem {
     if (name.isNotEmpty && name != assetId) return name;
     final text = (message.text ?? '').trim();
     if (text.isNotEmpty && text != assetId) return text;
-    return 'Document';
+    return currentL10n().attachDocument;
   }
 
   String get mimeType => attachment.mimeType.trim();
   int get sizeBytes => attachment.sizeBytes;
   DateTime get createdAt => message.createdAt;
   String get senderName =>
-      message.senderName.trim().isNotEmpty ? message.senderName : 'Member';
+      message.senderName.trim().isNotEmpty ? message.senderName : currentL10n().member;
   bool get isMe => message.isMe;
 
   String get extension => _extensionOf(fileName);
@@ -194,7 +195,7 @@ class ConversationLinkItem {
 
   DateTime get createdAt => message.createdAt;
   String get senderName =>
-      message.senderName.trim().isNotEmpty ? message.senderName : 'Member';
+      message.senderName.trim().isNotEmpty ? message.senderName : currentL10n().member;
 }
 
 String _extensionOf(String fileName) {
@@ -561,12 +562,12 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
       if (result.type != ResultType.done && mounted) {
         _showSnackBar(result.message.isNotEmpty
             ? result.message
-            : 'Could not open file.');
+            : context.l10n.couldNotOpenFile);
       }
     } catch (e) {
       if (mounted) {
         _showSnackBar(
-          e is ChatServiceException ? e.message : 'Failed to download file.',
+          e is ChatServiceException ? e.message : context.l10n.failedToDownloadFile,
         );
       }
     } finally {
@@ -584,10 +585,10 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
         mode: LaunchMode.externalApplication,
       );
       if (!launched && mounted) {
-        _showSnackBar('Could not open link.');
+        _showSnackBar(context.l10n.couldNotOpenLink);
       }
     } catch (e) {
-      if (mounted) _showSnackBar('Could not open link.');
+      if (mounted) _showSnackBar(context.l10n.couldNotOpenLink);
     }
   }
 
@@ -657,7 +658,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                     child: NexusTopRow(
                       title: widget.chat.name.isNotEmpty
                           ? widget.chat.name
-                          : 'Group media',
+                          : context.l10n.groupMedia,
                       subtitle: '$totalItems items shared',
                       onBack: () => Navigator.of(context).pop(),
                     ),
@@ -682,7 +683,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                               cursorColor: p.focusBorder,
                               style: TextStyle(fontSize: 14, color: p.ink),
                               decoration: InputDecoration(
-                                hintText: 'Search shared content…',
+                                hintText: context.l10n.searchSharedContent,
                                 hintStyle:
                                     TextStyle(fontSize: 14, color: p.ink3),
                                 border: InputBorder.none,
@@ -776,10 +777,10 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
             ? 'No matching $type'
             : 'No $type shared yet',
         subtitle: _searchQuery.isNotEmpty
-            ? 'Try searching with a different term'
+            ? context.l10n.trySearchingWithADifferentTerm
             : isStickers
-            ? 'Stickers sent in this chat will appear here.'
-            : 'Photos and videos sent in this chat will appear here.',
+            ? context.l10n.stickersSentInThisChatWill
+            : context.l10n.photosAndVideosSentInThis,
       );
     }
 
@@ -931,11 +932,11 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
       return _buildEmptyState(
         icon: Icons.insert_drive_file_outlined,
         title: _searchQuery.isNotEmpty
-            ? 'No matching documents'
-            : 'No documents shared yet',
+            ? context.l10n.noMatchingDocuments
+            : context.l10n.noDocumentsSharedYet,
         subtitle: _searchQuery.isNotEmpty
-            ? 'Try searching with a different term'
-            : 'PDFs, spreadsheets, and files sent in this chat will appear here.',
+            ? context.l10n.trySearchingWithADifferentTerm
+            : context.l10n.pdfsSpreadsheetsAndFilesSentIn,
       );
     }
 
@@ -1035,7 +1036,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                         style: NexusText.cap(p),
                       ),
                       Text(
-                        'Sent by ${item.isMe ? 'You' : item.senderName}',
+                        'Sent by ${item.isMe ? context.l10n.you : item.senderName}',
                         style: NexusText.cap(p),
                       ),
                     ],
@@ -1053,7 +1054,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                   )
                 else
                   NexusButton(
-                    label: 'Open',
+                    label: context.l10n.open,
                     tone: NexusButtonTone.soft,
                     compact: true,
                     onPressed: open,
@@ -1129,11 +1130,11 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
       return _buildEmptyState(
         icon: Icons.link_rounded,
         title: _searchQuery.isNotEmpty
-            ? 'No matching links'
-            : 'No links shared yet',
+            ? context.l10n.noMatchingLinks
+            : context.l10n.noLinksSharedYet,
         subtitle: _searchQuery.isNotEmpty
-            ? 'Try searching with a different term'
-            : 'Web links and URLs sent in this chat will appear here.',
+            ? context.l10n.trySearchingWithADifferentTerm
+            : context.l10n.webLinksAndUrlsSentIn,
       );
     }
 
@@ -1200,7 +1201,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                       style: NexusText.strong(p).copyWith(color: blue.fg),
                     ),
                     Text(
-                      'Sent by ${item.message.isMe ? 'You' : item.senderName} • $dateLabel',
+                      'Sent by ${item.message.isMe ? context.l10n.you : item.senderName} • $dateLabel',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: NexusText.cap(p),
@@ -1223,13 +1224,13 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
           Row(
             children: [
               NexusButton(
-                label: 'Copy link',
+                label: context.l10n.copyLink,
                 leadingIcon: Icons.copy_rounded,
                 tone: NexusButtonTone.soft,
                 compact: true,
                 onPressed: () => _copyToClipboard(
                   item.url,
-                  'Link copied to clipboard',
+                  context.l10n.linkCopied,
                 ),
               ),
               const SizedBox(width: 8),
@@ -1237,7 +1238,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                 child: SizedBox(
                   width: 110,
                   child: NexusGlassButton(
-                    label: 'Open',
+                    label: context.l10n.open,
                     icon: Icons.open_in_new_rounded,
                     onPressed: () => _openLink(item.launchUrl),
                   ),
@@ -1326,7 +1327,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     if (yesterday.year == dt.year &&
         yesterday.month == dt.month &&
         yesterday.day == dt.day) {
-      return 'Yesterday';
+      return context.l10n.timeYesterday;
     }
 
     const months = [
@@ -1496,7 +1497,7 @@ class _FullScreenMediaViewerState extends State<_FullScreenMediaViewer> {
   @override
   Widget build(BuildContext context) {
     final sender =
-        widget.item.isMe ? 'You' : widget.item.senderName;
+        widget.item.isMe ? context.l10n.you : widget.item.senderName;
     final dateStr =
         '${widget.item.createdAt.month}/${widget.item.createdAt.day}/${widget.item.createdAt.year}';
 
@@ -1529,7 +1530,7 @@ class _FullScreenMediaViewerState extends State<_FullScreenMediaViewer> {
         actions: [
           IconButton(
             icon: const Icon(Icons.open_in_new_rounded),
-            tooltip: 'Open in external viewer',
+            tooltip: context.l10n.openInExternalViewer,
             onPressed: _openExternal,
           ),
         ],
@@ -1544,17 +1545,17 @@ class _FullScreenMediaViewerState extends State<_FullScreenMediaViewer> {
                     child: Image.memory(
                       _bytes!,
                       fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => const Center(
+                      errorBuilder: (_, _, _) => Center(
                         child: Text(
-                          'Could not render image',
+                          context.l10n.couldNotRenderImage,
                           style: TextStyle(color: Colors.white70),
                         ),
                       ),
                     ),
                   )
-                : const Center(
+                : Center(
                     child: Text(
-                      'Image preview not available',
+                      context.l10n.imagePreviewNotAvailable,
                       style: TextStyle(color: Colors.white70),
                     ),
                   ),

@@ -34,6 +34,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Arabic/English UI (gen-l10n, l10n.yaml)
+  flutter_localizations:
+    sdk: flutter
+  intl: any
   http: ^1.2.2
   cupertino_icons: ^1.0.8
   record: ^7.1.1
@@ -97,6 +101,7 @@ flutter_launcher_icons:
 
 # The following section is specific to Flutter packages.
 flutter:
+  generate: true
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

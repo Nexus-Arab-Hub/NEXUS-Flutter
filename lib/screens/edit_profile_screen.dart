@@ -12,6 +12,7 @@ import '../widgets/image_framing.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../widgets/profile_photo_crop_screen.dart';
 import 'delete_account_otp_screen.dart';
+import '../l10n/l10n.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({
@@ -176,7 +177,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         _isLoading = false;
       });
 
-      _showMessage('Could not load your profile.');
+      _showMessage(context.l10n.couldNotLoadYourProfile2);
     }
   }
 
@@ -259,12 +260,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             ),
           ),
         );
-        if (saved != null && mounted) _showMessage('Profile photo updated.');
+        if (saved != null && mounted) _showMessage(context.l10n.profilePhotoUpdated);
       } finally {
         image.dispose();
       }
     } catch (_) {
-      if (mounted) _showMessage('Could not open this photo.');
+      if (mounted) _showMessage(context.l10n.couldNotOpenThisPhoto);
     } finally {
       if (mounted) setState(() => _isUploadingAvatar = false);
     }
@@ -286,17 +287,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     // ==========================================================
 
     if (displayName.isEmpty) {
-      _showMessage('Display name cannot be empty.');
+      _showMessage(context.l10n.displayNameCannotBeEmpty);
       return;
     }
 
     if (username.isEmpty) {
-      _showMessage('Username cannot be empty.');
+      _showMessage(context.l10n.usernameCannotBeEmpty);
       return;
     }
 
     if (bio.length > 150) {
-      _showMessage('Bio cannot be longer than 150 characters.');
+      _showMessage(context.l10n.bioCannotBeLongerThan150);
       return;
     }
 
@@ -318,7 +319,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
       if (!mounted) return;
 
-      _showMessage('Profile saved successfully.');
+      _showMessage(context.l10n.profileSavedSuccessfully);
 
       Navigator.pop(context, true);
     } on UserServiceException catch (e) {
@@ -328,7 +329,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     } catch (_) {
       if (!mounted) return;
 
-      _showMessage('Could not save your profile.');
+      _showMessage(context.l10n.couldNotSaveYourProfile);
     } finally {
       if (mounted) {
         setState(() {
@@ -347,17 +348,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     if (_userEmail == null && _userPhone == null) {
       _showMessage(
-        'Could not determine your account contact info. Please try again.',
+        context.l10n.couldNotDetermineYourAccountContact,
       );
       return;
     }
 
     final confirmed = await showNexusConfirmDialog(
       context,
-      title: 'Deactivate Account',
-      message: 'Are you sure you want to deactivate your account? '
-          'You can restore it later by logging in again.',
-      confirmLabel: 'Deactivate',
+      title: context.l10n.deactivateAccount,
+      message: context.l10n.deactivateConfirmBody,
+      confirmLabel: context.l10n.deactivate,
       icon: Icons.person_off_outlined,
       danger: true,
     );
@@ -395,7 +395,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     } catch (_) {
       if (!mounted) return;
 
-      _showMessage('Could not start account deactivation.');
+      _showMessage(context.l10n.couldNotStartAccountDeactivation);
     } finally {
       if (mounted) {
         setState(() {
@@ -523,14 +523,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            'Edit Profile',
+                            context.l10n.editProfile2,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: NexusText.title(p),
                           ),
                         ),
                         NexusButton(
-                          label: 'Save',
+                          label: context.l10n.save,
                           trailingIcon: Icons.check_rounded,
                           compact: true,
                           loading: _isSaving,
@@ -588,7 +588,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       children: [
         Semantics(
           button: true,
-          label: 'Change profile photo',
+          label: context.l10n.changeProfilePhoto,
           child: GestureDetector(
             onTap: _onChangeAvatar,
             child: Stack(
@@ -632,8 +632,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         const SizedBox(height: 12),
         Text(
           _isUploadingAvatar
-              ? 'Uploading photo...'
-              : 'Tap the photo to change it',
+              ? context.l10n.uploadingPhoto2
+              : context.l10n.tapThePhotoToChangeIt,
           textAlign: TextAlign.center,
           style: NexusText.small(p),
         ),
@@ -694,20 +694,20 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         NexusField(
-          label: 'Display Name',
+          label: context.l10n.displayName,
           child: NexusInput(
             controller: _displayNameController,
-            hintText: 'Your name',
+            hintText: context.l10n.yourName,
             icon: Icons.badge_outlined,
             textInputAction: TextInputAction.next,
           ),
         ),
         const SizedBox(height: 16),
         NexusField(
-          label: 'Username',
+          label: context.l10n.username,
           child: NexusInput(
             controller: _usernameController,
-            hintText: 'username',
+            hintText: context.l10n.username2,
             icon: Icons.alternate_email_rounded,
             textInputAction: TextInputAction.next,
           ),
@@ -717,14 +717,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           valueListenable: _bioController,
           builder: (context, value, child) {
             return NexusField(
-              label: 'Bio',
+              label: context.l10n.bio,
               helper: '${value.text.length} / 150',
               child: child!,
             );
           },
           child: NexusArea(
             controller: _bioController,
-            hintText: 'Tell people a little about yourself',
+            hintText: context.l10n.tellPeopleALittleAboutYourself,
             minLines: 3,
             maxLines: 5,
             maxLength: 150,
@@ -732,10 +732,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         ),
         const SizedBox(height: 16),
         NexusField(
-          label: 'Date of Birth',
+          label: context.l10n.dateOfBirth,
           child: NexusPickerField(
             text: _birthDateController.text.isEmpty
-                ? 'Select date'
+                ? context.l10n.selectDate
                 : _birthDateController.text,
             placeholder: _birthDateController.text.isEmpty,
             icon: Icons.calendar_month_outlined,
@@ -754,13 +754,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const NexusOverLabel('Account Actions'),
+        NexusOverLabel(context.l10n.accountActions),
         const SizedBox(height: 8),
         NexusActionRow(
           icon: Icons.delete_outline_rounded,
-          title: _isDeleting ? 'Deactivating...' : 'Deactivate Account',
-          subtitle: 'This will deactivate your account. You can '
-              'restore it by logging in again.',
+          title: _isDeleting ? 'Deactivating...' : context.l10n.deactivateAccount,
+          subtitle: context.l10n.deactivateSubtitle,
           danger: true,
           loading: _isDeleting,
           onTap: isBusy ? null : _onDeactivateAccount,

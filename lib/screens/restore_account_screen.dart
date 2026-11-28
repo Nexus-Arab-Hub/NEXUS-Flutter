@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'restore_account_otp_screen.dart';
+import '../l10n/l10n.dart';
 
 class RestoreAccountScreen extends StatefulWidget {
   const RestoreAccountScreen({super.key});
@@ -36,7 +37,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
 
     if (email.isEmpty) {
       setState(() {
-        _emailError = 'Please enter your university email.';
+        _emailError = context.l10n.enterUniversityEmail;
         _apiError = null;
       });
       return;
@@ -140,7 +141,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
                 const NexusHeadline(first: 'Restore your', second: 'account.'),
                 const SizedBox(height: 10),
                 Text(
-                  'Enter your university email to reactivate your account',
+                  context.l10n.enterYourUniversityEmailToReactivate,
                   style: NexusText.body(p),
                 ),
               ],
@@ -158,13 +159,13 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const NexusFieldLabel('University email'),
+                  NexusFieldLabel(context.l10n.universityEmail),
                   const SizedBox(height: 8),
                   NexusTextField(
                     controller: _emailController,
                     enabled: !_isLoading,
                     icon: Icons.mail_outline_rounded,
-                    hintText: 'student@university.edu',
+                    hintText: context.l10n.studentUniversityEdu,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.send,
                     autofillHints: const [AutofillHints.email],
@@ -187,7 +188,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
                   ),
                   const SizedBox(height: 16),
                   NexusButton(
-                    label: 'Send restore code',
+                    label: context.l10n.sendRestoreCode,
                     leadingIcon: Icons.send_rounded,
                     loading: _isLoading,
                     onPressed: _isLoading ? null : _onContinue,
@@ -231,8 +232,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'We’ll send a 6-digit code. Your workspaces and '
-                      'chats come back exactly as you left them.',
+                      context.l10n.restoreIntro,
                       style: NexusText.small(p),
                     ),
                   ),

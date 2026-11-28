@@ -93,6 +93,19 @@ void main() {
     expect(frames, 0);
   });
 
+  testWidgets('a primary button rests after its one sheen sweep (C2)',
+      (tester) async {
+    // Its 2.8 s "breathing" glow used to loop forever: measured on the
+    // emulator, Tasks / Profile / Edit Profile drew 42-46 frames a second
+    // with nothing happening.
+    final frames = await framesRequested(
+      tester,
+      Center(child: NexusButton(label: 'Save', onPressed: () {})),
+      settle: const Duration(seconds: 4),
+    );
+    expect(frames, 0);
+  });
+
   testWidgets('a forced sheen sweeps once after its delay, then stops',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(

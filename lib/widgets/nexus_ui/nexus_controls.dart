@@ -8,6 +8,7 @@ import 'nexus_glass.dart';
 import 'nexus_motion.dart';
 import 'nexus_palette.dart';
 import 'nexus_theme_controller.dart';
+import '../../l10n/l10n.dart';
 
 enum NexusButtonTone { primary, danger, soft }
 
@@ -117,9 +118,12 @@ class NexusButton extends StatelessWidget {
           duration: const Duration(milliseconds: 200),
           opacity: onPressed == null && !loading ? .6 : 1,
           child: LoopAnimation(
-            // Soft and disabled buttons have no glow to animate: they are
-            // drawn once instead of on every frame (same look).
-            active: enabled && tone != NexusButtonTone.soft,
+            // Never animates: the glow rests at the middle of what used to
+            // be a 2.8 s "breathing" loop (t = 0 gives b = .5 below). The
+            // loop redrew the button, and the blurred backdrop behind it,
+            // ~45 times a second on every screen with a primary button,
+            // with nothing else happening (measured: Tasks 46 fps idle).
+            active: false,
             duration: const Duration(milliseconds: 2800),
             // breathing glow under the button
             builder: (context, t, child) {
@@ -222,8 +226,11 @@ class GlassIconButton extends StatelessWidget {
     final p = NexusScope.of(context);
     return Tooltip(
       message: tooltip,
+      excludeFromSemantics: true,
       child: Semantics(
+        container: true,
         button: true,
+        enabled: onPressed != null,
         label: tooltip,
         child: PressScale(
           enabled: onPressed != null,
@@ -267,7 +274,7 @@ class NexusBackButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return GlassIconButton(
       icon: const Icon(Icons.chevron_left_rounded, size: 26),
-      tooltip: 'Back',
+      tooltip: context.l10n.back,
       onPressed: onPressed,
     );
   }

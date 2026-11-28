@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/announcement_model.dart';
 import '../services/workspace_service.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
 
 class CreateAnnouncementResult {
   final String title;
@@ -209,7 +210,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _showMessage('Could not upload the files.');
+      _showMessage(context.l10n.couldNotUploadTheFiles);
     }
   }
 
@@ -238,13 +239,13 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
           children: [
             NexusSheetHeader(
               title: widget.isEditing
-                  ? 'Edit announcement'
-                  : 'Create announcement',
+                  ? context.l10n.editAnnouncement
+                  : context.l10n.createAnnouncement,
               onClose: _saving ? null : () => Navigator.pop(context),
-              below: const Align(
+              below: Align(
                 alignment: Alignment.centerLeft,
                 child: NexusToneChip(
-                  label: 'Admin/Moderator access only',
+                  label: context.l10n.adminModeratorAccessOnly,
                   tone: NexusTone.maroon,
                   icon: Icons.shield_outlined,
                 ),
@@ -252,20 +253,20 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
             ),
             const SizedBox(height: 18),
             NexusField(
-              label: 'Title',
+              label: context.l10n.title,
               child: NexusInput(
                 controller: _titleController,
-                hintText: 'Enter title...',
+                hintText: context.l10n.enterTitle,
                 enabled: !_saving,
                 onChanged: (_) => setState(() {}),
               ),
             ),
             const SizedBox(height: 16),
             NexusField(
-              label: 'Content',
+              label: context.l10n.content,
               child: NexusArea(
                 controller: _contentController,
-                hintText: 'Write your announcement...',
+                hintText: context.l10n.writeYourAnnouncement,
                 enabled: !_saving,
                 minLines: 4,
                 maxLines: 8,
@@ -274,13 +275,13 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
             ),
             const SizedBox(height: 16),
             NexusField(
-              label: 'Attachments',
+              label: context.l10n.attachments,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   NexusUploadBox(
-                    title: 'Add attachment',
-                    caption: 'PDF, images, and documents up to 50MB.',
+                    title: context.l10n.addAttachment,
+                    caption: context.l10n.pdfImagesAndDocumentsUpTo,
                     loading: _isPicking,
                     onTap: _saving ? null : _pickFiles,
                   ),
@@ -293,7 +294,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                       caption: _sizeLabel(_materials[i].byteSize),
                       trailing: NexusSmallIconButton(
                         icon: Icons.close_rounded,
-                        tooltip: 'Remove file',
+                        tooltip: context.l10n.removeFile,
                         danger: true,
                         onPressed: _saving
                             ? null
@@ -310,7 +311,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                         caption: 'New • ${_sizeLabel(_pending[i].size)}',
                         trailing: NexusSmallIconButton(
                           icon: Icons.close_rounded,
-                          tooltip: 'Remove file',
+                          tooltip: context.l10n.removeFile,
                           danger: true,
                           onPressed: _saving
                               ? null
@@ -324,7 +325,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
             ),
             const SizedBox(height: 22),
             NexusButton(
-              label: widget.isEditing ? 'Save changes' : 'Post announcement',
+              label: widget.isEditing ? context.l10n.saveChanges : context.l10n.postAnnouncement,
               leadingIcon:
                   widget.isEditing ? Icons.check_rounded : Icons.send_rounded,
               loading: _saving,

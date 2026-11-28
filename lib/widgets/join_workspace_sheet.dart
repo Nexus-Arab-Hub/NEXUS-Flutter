@@ -2,9 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'nexus_ui/nexus_ui.dart';
+import '../l10n/l10n.dart';
+import '../models/workspace_model.dart';
+import '../services/workspace_service.dart';
+import '../utils/user_messages.dart';
 
 class JoinWorkspaceSheet extends StatefulWidget {
-  const JoinWorkspaceSheet({super.key});
+  const JoinWorkspaceSheet({super.key, this.onJoin});
+
+  /// Joins with the code. The sheet stays open while it runs (Join shows a
+  /// spinner), shows a failure inline under the code and keeps the code to
+  /// fix. On success it closes with the joined workspace. It used to close
+  /// first and show the server's raw error ("workspace not found") in a
+  /// snackbar afterwards, with the code gone.
+  final Future<WorkspaceModel> Function(String code)? onJoin;
 
   @override
   State<JoinWorkspaceSheet> createState() => _JoinWorkspaceSheetState();
@@ -12,6 +23,8 @@ class JoinWorkspaceSheet extends StatefulWidget {
 
 class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
   final TextEditingController _codeController = TextEditingController();
+  bool _joining = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -19,14 +32,33 @@ class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final code = _codeController.text.trim().toUpperCase();
 
-    if (code.length != 8) {
+    if (code.length != 8 || _joining) {
       return;
     }
 
-    Navigator.pop(context, code);
+    final onJoin = widget.onJoin;
+    if (onJoin == null) {
+      Navigator.pop(context, code);
+      return;
+    }
+
+    setState(() {
+      _joining = true;
+      _error = null;
+    });
+    try {
+      final joined = await onJoin(code);
+      if (mounted) Navigator.pop(context, joined);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _joining = false;
+        _error = joinErrorMessage(e, context.l10n);
+      });
+    }
   }
 
   @override
@@ -46,7 +78,7 @@ class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
               children: [
                 Expanded(
                   child: Text(
-                    'Join workspace',
+                    context.l10n.joinWorkspace,
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
@@ -55,7 +87,11 @@ class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
                     ),
                   ),
                 ),
-                NexusCloseButton(onPressed: () => Navigator.pop(context)),
+                NexusCloseButton(
+                  onPressed: () {
+                    if (!_joining) Navigator.pop(context);
+                  },
+                ),
               ],
             ),
             const SizedBox(height: 16),
@@ -75,7 +111,7 @@ class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
                   const SizedBox(width: 14),
                   Expanded(
                     child: Text(
-                      'Ask your instructor or workspace admin for the code.',
+                      context.l10n.joinCodeHelp,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -87,18 +123,43 @@ class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
               ),
             ),
             const SizedBox(height: 18),
-            const NexusFieldLabel('8-character join code'),
+            NexusFieldLabel(context.l10n.joinCodeLabel),
             const SizedBox(height: 10),
             _CodeBoxes(
               controller: _codeController,
-              onChanged: () => setState(() {}),
+              onChanged: () => setState(() => _error = null),
               onSubmitted: _submit,
             ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Semantics(
+                liveRegion: true,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.error_outline_rounded, size: 18, color: p.danger),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        key: const ValueKey('join-error'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: p.danger,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
             NexusButton(
-              label: 'Join',
+              label: context.l10n.join,
               leadingIcon: Icons.login_rounded,
-              onPressed: canJoin ? _submit : null,
+              loading: _joining,
+              onPressed: canJoin && !_joining ? _submit : null,
             ),
           ],
         );
@@ -257,4 +318,17 @@ class UpperCaseTextFormatter extends TextInputFormatter {
       selection: newValue.selection,
     );
   }
+}
+
+/// The join failure in words the user can act on.
+String joinErrorMessage(Object error, AppLocalizations l10n) {
+  if (error is WorkspaceServiceException) {
+    switch (error.statusCode) {
+      case 404:
+        return l10n.joinCodeNotFound;
+      case 409:
+        return l10n.joinAlreadyMember;
+    }
+  }
+  return userMessageFor(error, l10n: l10n);
 }

@@ -129,8 +129,9 @@ void main() {
     expect(find.text('Announcements'), findsOneWidget);
     expect(find.text('View all'), findsNothing, reason: 'it did nothing');
     expect(find.text('Open'), findsNothing, reason: 'it did nothing');
-    // The week summary is part of the deadlines section.
-    expect(find.textContaining('deadlines this week'), findsOneWidget);
+    // The summary is part of the deadlines section ("due soon" = the next
+    // 7 days, the same rule as Notifications; overdue is counted apart).
+    expect(find.textContaining('deadlines due soon'), findsOneWidget);
     // Deadline cards keep their existing key and tap target.
     expect(find.byKey(const ValueKey('deadline-w1-t1')), findsOneWidget);
     expect(find.byKey(const ValueKey('deadline-w1-t2')), findsOneWidget);
@@ -179,7 +180,10 @@ void main() {
     await settle(tester);
 
     expect(find.byType(AnnouncementsScreen), findsNothing);
-    expect(find.text('Could not connect to the server.'), findsOneWidget);
+    expect(
+      find.text('Couldn’t reach the server. Check your connection and try again.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an announcement without a workspace is a static summary',

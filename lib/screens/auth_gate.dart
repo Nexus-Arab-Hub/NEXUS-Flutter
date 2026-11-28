@@ -9,6 +9,7 @@ import '../services/token_storage.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'login_screen.dart';
 import 'main_layout.dart';
+import '../l10n/l10n.dart';
 
 /// Decides where to send the user on app launch:
 /// - No tokens at all → LoginScreen
@@ -343,7 +344,7 @@ class _NexusSplash extends StatelessWidget {
             delay: const Duration(milliseconds: 900),
             offsetY: 10,
             child: Text(
-              'Learn · Share · Grow together',
+              context.l10n.learnShareGrowTogether,
               style: NexusText.small(p).copyWith(
                 fontWeight: FontWeight.w600,
                 letterSpacing: .3,
@@ -370,7 +371,7 @@ class _NexusSplash extends StatelessWidget {
                   ),
                   const SizedBox(width: 10),
                   Text(
-                    'Getting things ready…',
+                    context.l10n.gettingThingsReady,
                     style: NexusText.cap(p).copyWith(
                       fontWeight: FontWeight.w700,
                     ),
