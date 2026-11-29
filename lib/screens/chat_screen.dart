@@ -537,10 +537,34 @@ class _ChatScreenState extends State<ChatScreen> {
     unawaited(_refreshAfterReturn());
   }
 
+  /// Same flow as "Add a workspace": pick Direct or Group first, then the
+  /// create page opens already set to that type.
   Future<void> _openNewConversation() async {
+    final type = await showNexusActionSheet<ChatType>(
+      context,
+      title: context.l10n.newConversation,
+      actions: [
+        NexusSheetAction(
+          value: ChatType.direct,
+          icon: Icons.person_outline_rounded,
+          label: context.l10n.direct,
+          caption: context.l10n.directChatCaption,
+          tone: NexusTone.blue,
+        ),
+        NexusSheetAction(
+          value: ChatType.group,
+          icon: Icons.groups_outlined,
+          label: context.l10n.group,
+          caption: context.l10n.groupChatCaption,
+          tone: NexusTone.maroon,
+        ),
+      ],
+    );
+    if (!mounted || type == null) return;
+
     final created = await Navigator.push(
       context,
-      nexusPushRoute((context) => const NewConversationScreen(),
+      nexusPushRoute((context) => NewConversationScreen(initialType: type),
       ),
     );
 

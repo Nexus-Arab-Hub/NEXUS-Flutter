@@ -4591,6 +4591,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not open the chat. Try again.'**
   String get couldNotOpenTheChat;
+
+  /// No description provided for @newDirectChat.
+  ///
+  /// In en, this message translates to:
+  /// **'New direct chat'**
+  String get newDirectChat;
+
+  /// No description provided for @newGroupChat.
+  ///
+  /// In en, this message translates to:
+  /// **'New group'**
+  String get newGroupChat;
+
+  /// No description provided for @directChatCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat one-to-one with someone'**
+  String get directChatCaption;
+
+  /// No description provided for @groupChatCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Create a group and add people'**
+  String get groupChatCaption;
 }
 
 class _AppLocalizationsDelegate

@@ -17,10 +17,9 @@ import 'package:record/record.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
-import '../navigation/chat_route.dart';
+import '../navigation/direct_chat_navigation.dart';
 import '../models/voice_waveform.dart';
 import '../services/chat_service.dart';
-import '../services/direct_chat.dart';
 import '../services/chat_media_memory.dart';
 import '../services/chat_media_preview.dart';
 import '../services/sticker_store.dart';
@@ -2686,8 +2685,6 @@ final assetId = attachment.assetId.trim();
   // Group sender photo: view profile / message them directly
   // ---------------------------------------------------------------------
 
-  bool _openingDirectChat = false;
-
   /// The group member behind [message]'s sender (or one built from the
   /// message when the member list doesn't have them).
   ChatMember _memberForSender(ChatMessage message) {
@@ -2859,61 +2856,15 @@ final assetId = attachment.assetId.trim();
     if (message == true && mounted) await _openDirectChatWith(member, name);
   }
 
-  /// Opens the one-to-one chat with [member]: the existing one when there
-  /// is one (never a duplicate), otherwise creates it, then goes there.
-  Future<void> _openDirectChatWith(ChatMember member, String name) async {
-    if (_openingDirectChat || member.userId.trim().isEmpty) return;
-    _openingDirectChat = true;
-    try {
-      // This phone's copy, then the server's list, else a new chat.
-      final cached = ChatService.findDirectConversationWith(
-        await _service.getCachedConversations(),
-        member.userId,
-      );
-      if (cached == null && mounted) _showSnackBar(context.l10n.openingChat);
-      final result = await resolveDirectConversation(
-        peerId: member.userId,
-        cached: _service.getCachedConversations,
-        remote: _service.fetchConversations,
-        create: () => _service.createConversation(
-          type: ChatType.direct,
-          title: name,
-          memberIds: [member.userId],
-        ),
-        load: _service.getConversationFromServer,
-        fallback: (id) => ChatConversation(
-          id: id,
-          name: name,
-          description: '',
-          avatarUrl: '',
-          lastMessage: '',
-          timestamp: DateTime.now(),
-          unreadCount: 0,
-          isOnline: false,
-          type: ChatType.direct,
-          members: [member.copyWith(role: ConversationRole.member)],
-        ),
-      );
-      final conversation = result.conversation;
-      if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
-      final target = conversation;
-      await Navigator.push(
+  /// Opens (or creates) the one-to-one chat with [member] and goes there.
+  Future<void> _openDirectChatWith(ChatMember member, String name) =>
+      openDirectChat(
         context,
-        ChatRoute(
-          builder: (context) => ChatDetailScreen(chat: target, service: _service),
-        ),
+        userId: member.userId,
+        name: name,
+        username: member.username,
+        service: _service,
       );
-    } catch (e) {
-      if (mounted) {
-        _showSnackBar(
-          e is ChatServiceException ? e.message : context.l10n.couldNotOpenTheChat,
-        );
-      }
-    } finally {
-      _openingDirectChat = false;
-    }
-  }
 
   Future<void> _toggleFavouriteSticker(ChatMessage message) async {
     final assetId = message.attachment?.assetId.trim() ?? '';
@@ -3694,6 +3645,8 @@ final assetId = attachment.assetId.trim();
         }
       } else {
         await _audioPlayer.resume();
+        // Keep the chosen speed after a pause (WhatsApp keeps it too).
+        await _applyVoiceSpeed();
         if (mounted) {
           setState(() => _isVoicePlaying = true);
         }
@@ -3830,14 +3783,20 @@ final assetId = attachment.assetId.trim();
     debugPrint('CHAT_DIAG: voice playback started: path=$path length=$length');
     await _audioPlayer.setVolume(1.0);
     await _audioPlayer.play(DeviceFileSource(file.path));
-    if (_voiceSpeed != 1.0) {
-      try {
-        await _audioPlayer.setPlaybackRate(_voiceSpeed);
-      } catch (_) {}
-    }
+    await _applyVoiceSpeed();
   }
 
-  /// Cycles 1x → 1.5x → 2x and applies it to the playing voice note.
+  /// Applies [_voiceSpeed] to the playing note. Only while it plays: on
+  /// some Android versions setting the rate of a paused player starts it.
+  Future<void> _applyVoiceSpeed() async {
+    if (_voiceSpeed == 1.0 && _audioPlayer.playbackRate == 1.0) return;
+    try {
+      await _audioPlayer.setPlaybackRate(_voiceSpeed);
+    } catch (_) {}
+  }
+
+  /// WhatsApp speeds: 1x → 1.5x → 2x → 1x. Kept for the next notes too.
+  /// While paused it is only remembered, and applied on resume.
   void _cycleVoiceSpeed() {
     final next = _voiceSpeed == 1.0
         ? 1.5
@@ -3845,11 +3804,7 @@ final assetId = attachment.assetId.trim();
             ? 2.0
             : 1.0;
     setState(() => _voiceSpeed = next);
-    unawaited(() async {
-      try {
-        await _audioPlayer.setPlaybackRate(next);
-      } catch (_) {}
-    }());
+    if (_isVoicePlaying) unawaited(_applyVoiceSpeed());
   }
 
   // ---------------------------------------------------------------------------

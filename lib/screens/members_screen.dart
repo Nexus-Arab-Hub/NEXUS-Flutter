@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/workspace_model.dart';
+import '../navigation/direct_chat_navigation.dart';
+import '../services/chat_service.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../utils/bounded_concurrency.dart';
@@ -438,11 +440,47 @@ class _MembersScreenState extends State<MembersScreen> {
               isAdmin: _isAdmin,
               onRemove: () => _removeMember(_members[i]),
               onChangeRole: (role) => _changeRole(_members[i], role),
+              onTap: () => _openMemberOptions(_members[i]),
             ),
           ),
         ),
       if (_hasMore) _loadMoreButton(),
     ];
+  }
+
+  /// Tap on a member: "Message [name]" opens your direct chat with them,
+  /// or starts one (never a duplicate), then goes there.
+  Future<void> _openMemberOptions(WorkspaceMember member) async {
+    if (member.isYou || member.userId.trim().isEmpty) return;
+    final name = member.displayName.trim().isNotEmpty
+        ? member.displayName.trim()
+        : context.l10n.member;
+    var hasChat = false;
+    try {
+      hasChat = ChatService.findDirectConversationWith(
+            await ChatService.shared.getCachedConversations(),
+            member.userId,
+          ) !=
+          null;
+    } catch (_) {}
+    if (!mounted) return;
+    final choice = await showNexusActionSheet<String>(
+      context,
+      title: name,
+      actions: [
+        NexusSheetAction(
+          value: 'message',
+          icon: Icons.chat_bubble_outline_rounded,
+          label: context.l10n.messagePerson(name),
+          caption: hasChat
+              ? context.l10n.openYourChat
+              : context.l10n.startPrivateChat,
+          tone: NexusTone.maroon,
+        ),
+      ],
+    );
+    if (choice != 'message' || !mounted) return;
+    await openDirectChat(context, userId: member.userId, name: name);
   }
 
   Widget _loadMoreButton() {
@@ -461,12 +499,16 @@ class _MemberCard extends StatelessWidget {
   final VoidCallback onRemove;
   final void Function(WorkspaceRole) onChangeRole;
 
+  /// Tap on someone else's card: message them (open / start a direct chat).
+  final VoidCallback? onTap;
+
   const _MemberCard({
     required this.member,
     required this.photo,
     required this.isAdmin,
     required this.onRemove,
     required this.onChangeRole,
+    this.onTap,
   });
 
   @override
@@ -477,6 +519,14 @@ class _MemberCard extends StatelessWidget {
         !PrivacySettingsStore.isEmailNobody;
     return GlassSurface(
       radius: 22,
+      padding: EdgeInsets.zero,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: ValueKey('member-card-${member.userId}'),
+          borderRadius: BorderRadius.circular(22),
+          onTap: member.isYou ? null : onTap,
+          child: Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 6, 12),
       child: Row(
         children: [
@@ -532,6 +582,9 @@ class _MemberCard extends StatelessWidget {
           _roleBadge(member.role),
           if (isAdmin && !member.isYou) _menu() else const SizedBox(width: 8),
         ],
+      ),
+          ),
+        ),
       ),
     );
   }

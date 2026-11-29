@@ -748,5 +748,9 @@
   "openYourChat": "فتح محادثتكما",
   "startPrivateChat": "بدء محادثة خاصة",
   "openingChat": "جارٍ فتح المحادثة…",
-  "couldNotOpenTheChat": "تعذّر فتح المحادثة. حاول مرة أخرى."
+  "couldNotOpenTheChat": "تعذّر فتح المحادثة. حاول مرة أخرى.",
+  "newDirectChat": "محادثة مباشرة جديدة",
+  "newGroupChat": "مجموعة جديدة",
+  "directChatCaption": "محادثة خاصة مع شخص واحد",
+  "groupChatCaption": "أنشئ مجموعة وأضف أشخاصاً"
 }

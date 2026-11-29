@@ -2649,4 +2649,16 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get couldNotOpenTheChat => 'تعذّر فتح المحادثة. حاول مرة أخرى.';
+
+  @override
+  String get newDirectChat => 'محادثة مباشرة جديدة';
+
+  @override
+  String get newGroupChat => 'مجموعة جديدة';
+
+  @override
+  String get directChatCaption => 'محادثة خاصة مع شخص واحد';
+
+  @override
+  String get groupChatCaption => 'أنشئ مجموعة وأضف أشخاصاً';
 }

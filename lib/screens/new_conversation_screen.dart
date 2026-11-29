@@ -13,7 +13,13 @@ class NewConversationScreen extends StatefulWidget {
     super.key,
     this.searchUsers,
     this.loadUserPhoto,
+    this.initialType,
   });
+
+  /// Chosen before opening (Chats' "New Conversation" sheet): the page
+  /// starts as that type and hides the Direct / Group switch. Null shows
+  /// the switch, starting on Direct.
+  final ChatType? initialType;
 
   /// User search; defaults to [ChatService.searchUsers] (ranked results).
   final Future<List<ChatUserSummary>> Function(String query)? searchUsers;
@@ -42,7 +48,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   final TextEditingController _memberSearchController =
       TextEditingController();
 
-  ChatType _conversationType = ChatType.direct;
+  late ChatType _conversationType = widget.initialType ?? ChatType.direct;
 
   List<_ConversationUser> _selectedMembers = [];
   List<_ConversationUser> _searchResults = [];
@@ -400,7 +406,11 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            context.l10n.newConversation2,
+                            switch (widget.initialType) {
+                              ChatType.group => context.l10n.newGroupChat,
+                              ChatType.direct => context.l10n.newDirectChat,
+                              null => context.l10n.newConversation2,
+                            },
                             style: NexusText.title(p),
                           ),
                         ),
@@ -423,6 +433,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          if (widget.initialType == null)
                           RiseIn(
                             delay: const Duration(milliseconds: 60),
                             child: Column(

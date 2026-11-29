@@ -2609,4 +2609,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get couldNotOpenTheChat => 'Could not open the chat. Try again.';
+
+  @override
+  String get newDirectChat => 'New direct chat';
+
+  @override
+  String get newGroupChat => 'New group';
+
+  @override
+  String get directChatCaption => 'Chat one-to-one with someone';
+
+  @override
+  String get groupChatCaption => 'Create a group and add people';
 }

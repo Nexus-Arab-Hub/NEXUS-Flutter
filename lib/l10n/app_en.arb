@@ -1096,5 +1096,9 @@
   "openYourChat": "Open your chat",
   "startPrivateChat": "Start a private chat",
   "openingChat": "Opening chat…",
-  "couldNotOpenTheChat": "Could not open the chat. Try again."
+  "couldNotOpenTheChat": "Could not open the chat. Try again.",
+  "newDirectChat": "New direct chat",
+  "newGroupChat": "New group",
+  "directChatCaption": "Chat one-to-one with someone",
+  "groupChatCaption": "Create a group and add people"
 }
