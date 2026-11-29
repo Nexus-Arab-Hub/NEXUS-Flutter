@@ -21,6 +21,7 @@ import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 import '../l10n/l10n.dart';
 import '../models/task_status.dart';
+import '../core/theme/app_typography.dart';
 
 class HomeScreen extends StatefulWidget {
   /// Defaults to [ApiHomeService].
@@ -462,13 +463,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       : context.l10n.helloName(userName),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: AppTypography.asSerif(TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.44,
                     height: 1.2,
                     color: p.ink,
-                  ),
+                  )),
                 ),
                 const SizedBox(height: 2),
                 Text(context.l10n.readyToExcel, style: NexusText.small(p)),
@@ -603,8 +604,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 label: counts.overdue > 0
                                     ? l10n.overdueCount(counts.overdue)
                                     : l10n.dueSoonCount(counts.dueSoon),
-                                background: const Color(0xFFFF7A59),
-                                foreground: const Color(0xFF3A0D05),
+                                // Soft rose on the maroon hero (no orange).
+                                background: const Color(0xFFF6DCDF),
+                                foreground: const Color(0xFF7A1426),
                               ),
                             ),
                           ],
@@ -613,13 +615,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       const SizedBox(height: 14),
                       Text(
                         title,
-                        style: const TextStyle(
+                        style: AppTypography.asSerif(TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.44,
                           height: 1.2,
                           color: Colors.white,
-                        ),
+                        )),
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -678,12 +680,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   heightFactor: 1,
                                   child: const DecoratedBox(
                                     decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [
-                                          Color(0xFFFF7A59),
-                                          Color(0xFFF2A93B),
-                                        ],
-                                      ),
+                                      color: Color(0xFFF6DCDF),
                                       borderRadius: BorderRadius.all(
                                         Radius.circular(999),
                                       ),
@@ -959,7 +956,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           Text(
                             formatMonthShort(deadline.dueDate, l10n.localeName),
                             style: const TextStyle(
-                              fontSize: 10,
+                              fontSize: 11,
                               fontWeight: FontWeight.w800,
                               letterSpacing: .8,
                               color: Colors.white,
@@ -1131,16 +1128,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           children: [
             Row(
               children: [
-                Flexible(
-                  child: NexusChip(
-                    label: announcement.category,
-                    accent: index.isEven
-                        ? const Color(0xFF5B8DEF)
-                        : const Color(0xFFFF7A59),
+                // The chip takes the free space (start-aligned) so the time
+                // sits right next to the arrow at the end.
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: NexusChip(
+                      label: announcement.category,
+                      accent: index.isEven
+                          ? const Color(0xFF5B8DEF)
+                          : const Color(0xFFFF7A59),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
-                const Spacer(),
                 Text(
                   formatActivityTime(announcement.postedAt, context.l10n),
                   style: NexusText.cap(p),

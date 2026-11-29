@@ -7,6 +7,7 @@ import 'nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
 import '../models/workspace_model.dart';
 import '../utils/user_messages.dart';
+import '../core/theme/app_typography.dart';
 
 class CreateWorkspaceResult {
   final String name;
@@ -145,12 +146,12 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                     children: [
                       Text(
                         context.l10n.createWorkspace,
-                        style: TextStyle(
+                        style: AppTypography.asSerif(TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.44,
                           color: p.ink,
-                        ),
+                        )),
                       ),
                       const SizedBox(height: 4),
                       Text(

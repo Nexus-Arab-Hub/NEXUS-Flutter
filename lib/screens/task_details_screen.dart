@@ -10,6 +10,7 @@ import '../services/workspace_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'submission_management_screen.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 /// Result returned when a task's details page pops.
 ///
@@ -587,13 +588,13 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
           const SizedBox(height: 12),
           Text(
             _task.title,
-            style: const TextStyle(
+            style: AppTypography.asSerif(TextStyle(
               fontSize: 24,
               fontWeight: FontWeight.w800,
               letterSpacing: -.48,
               height: 1.2,
               color: Colors.white,
-            ),
+            )),
           ),
           const SizedBox(height: 12),
           Container(
@@ -681,13 +682,13 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
           const SizedBox(height: 12),
           Text(
             _task.title,
-            style: TextStyle(
+            style: AppTypography.asSerif(TextStyle(
               fontSize: 24,
               fontWeight: FontWeight.w800,
               letterSpacing: -.48,
               height: 1.2,
               color: p.ink,
-            ),
+            )),
           ),
           const SizedBox(height: 10),
           Row(

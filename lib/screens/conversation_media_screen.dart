@@ -209,8 +209,7 @@ String _extensionOf(String fileName) {
 enum ConversationMediaTab {
   media('Media'),
   docs('Docs'),
-  links('Links'),
-  stickers('Stickers');
+  links('Links');
 
   const ConversationMediaTab(this.label);
   final String label;
@@ -229,8 +228,9 @@ class ConversationMediaIndex {
     this.stickers,
   );
 
-  int get count =>
-      media.length + documents.length + links.length + stickers.length;
+  /// Shared items shown on the media page. Stickers are kept apart (so
+  /// they never land in Media or Docs) and are not listed there.
+  int get count => media.length + documents.length + links.length;
 
   factory ConversationMediaIndex.fromMessages(List<ChatMessage> messages) {
     final media = <ConversationMediaItem>[];
@@ -387,7 +387,6 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   String _searchQuery = '';
 
   List<ConversationMediaItem> _mediaItems = [];
-  List<ConversationMediaItem> _stickerItems = [];
   List<ConversationDocItem> _docItems = [];
   List<ConversationLinkItem> _linkItems = [];
 
@@ -467,7 +466,6 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     if (!mounted) return;
     setState(() {
       _mediaItems = index.media;
-      _stickerItems = index.stickers;
       _docItems = index.documents;
       _linkItems = index.links;
     });
@@ -636,10 +634,9 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   @override
   Widget build(BuildContext context) {
     final totalItems =
-        _mediaItems.length + _docItems.length + _linkItems.length + _stickerItems.length;
+        _mediaItems.length + _docItems.length + _linkItems.length;
     final media = _filterMedia(_mediaItems);
-    final stickers = _filterMedia(_stickerItems);
-    final tabCounts = [media.length, _filteredDocs.length, _filteredLinks.length, stickers.length];
+    final tabCounts = [media.length, _filteredDocs.length, _filteredLinks.length];
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -740,7 +737,6 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                             _buildMediaTab(media),
                             _buildDocsTab(),
                             _buildLinksTab(),
-                            _buildMediaTab(stickers, isStickers: true),
                           ],
                         ),
                 ),
@@ -889,7 +885,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                         item.attachment.readableDuration,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 10,
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -1013,7 +1009,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                           extLabel,
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 10,
+                            fontSize: 11,
                             fontWeight: FontWeight.w800,
                           ),
                         )

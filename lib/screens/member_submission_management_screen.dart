@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 /// An attachment on the member's submission. API mapping:
 /// `submission.attachments[].file_name`; sent as `{asset_id, file_type,
@@ -744,12 +745,12 @@ class _MemberSubmissionManagementScreenState
           const SizedBox(height: 14),
           Text(
             widget.task.title,
-            style: const TextStyle(
+            style: AppTypography.asSerif(TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w700,
               color: Color(0xFF1A1C1E),
               height: 1.15,
-            ),
+            )),
           ),
         ],
       ),
@@ -1486,11 +1487,11 @@ class _MemberSubmissionManagementScreenState
         children: [
           Text(
             '${submission.grade != null ? submission.grade!.toStringAsFixed(0) : '–'}/${submission.maxGrade.toStringAsFixed(0)}',
-            style: const TextStyle(
+            style: AppTypography.asSerif(TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w700,
               color: Color(0xFF1A1C1E),
-            ),
+            )),
           ),
           if (submission.feedback != null &&
               submission.feedback!.trim().isNotEmpty) ...[

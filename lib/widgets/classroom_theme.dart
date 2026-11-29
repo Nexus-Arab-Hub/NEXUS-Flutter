@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/workspace_model.dart';
 import 'detailed_workspace_card.dart';
 import 'nexus_ui/nexus_ui.dart';
+import '../core/theme/app_typography.dart';
 
 /// A classroom's own look: a colour gradient and a playful doodle pattern,
 /// picked stably from the workspace id. The same theme is used everywhere
@@ -332,6 +333,7 @@ class _DoodlePainter extends CustomPainter {
         text: TextSpan(
           text: text,
           style: TextStyle(
+            fontFamily: AppTypography.sansFamily,
             fontSize: fontSize,
             fontWeight: FontWeight.w800,
             color: Colors.white.withValues(alpha: .3),

@@ -64,15 +64,17 @@ void main() {
     expect(frames, 0, reason: 'the blobs used to update 10 times a second');
   });
 
-  testWidgets('an avatar ring turns once, then rests', (tester) async {
+  testWidgets('an avatar ring rests still (no decorative spin)',
+      (tester) async {
+    // Eye comfort: the ring no longer turns when it appears.
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(
         body: Center(child: NexusAvatarRing(size: 60, child: SizedBox())),
       ),
     ));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(tester.binding.hasScheduledFrame, isTrue,
-        reason: 'it turns when it appears');
+    expect(tester.binding.hasScheduledFrame, isFalse,
+        reason: 'decorative motion is off');
 
     final later = await framesRequested(
       tester,

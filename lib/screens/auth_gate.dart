@@ -10,6 +10,7 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import 'login_screen.dart';
 import 'main_layout.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 /// Decides where to send the user on app launch:
 /// - No tokens at all → LoginScreen
@@ -193,6 +194,7 @@ class _NexusSplash extends StatelessWidget {
                 ),
                 // icons travelling on the orbit
                 LoopAnimation(
+                  active: kNexusDecorativeMotion,
                   duration: const Duration(seconds: 18),
                   builder: (context, t, _) => Stack(
                     alignment: Alignment.center,
@@ -257,6 +259,7 @@ class _NexusSplash extends StatelessWidget {
                       children: [
                         Positioned.fill(
                           child: LoopAnimation(
+                            active: kNexusDecorativeMotion,
                             duration: const Duration(seconds: 6),
                             builder: (context, t, _) => Transform.rotate(
                               angle: t * 2 * math.pi,
@@ -328,12 +331,12 @@ class _NexusSplash extends StatelessWidget {
                     child: ShimmerText(
                       'NEXUS'[i],
                       color: p.isDark ? const Color(0xFFF7B6C4) : p.primary,
-                      style: const TextStyle(
+                      style: AppTypography.asSerif(TextStyle(
                         fontSize: 40,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 2,
                         height: 1,
-                      ),
+                      )),
                     ),
                   ),
                 ),

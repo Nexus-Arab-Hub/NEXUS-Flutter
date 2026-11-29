@@ -17,8 +17,10 @@ import 'package:record/record.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
+import '../navigation/chat_route.dart';
 import '../models/voice_waveform.dart';
 import '../services/chat_service.dart';
+import '../services/direct_chat.dart';
 import '../services/chat_media_memory.dart';
 import '../services/chat_media_preview.dart';
 import '../services/sticker_store.dart';
@@ -2680,6 +2682,239 @@ final assetId = attachment.assetId.trim();
 
   /// "Add to favourites" on a sticker message: keeps a copy of that sticker
   /// in the picker's Favourites tab (on this device only).
+  // ---------------------------------------------------------------------
+  // Group sender photo: view profile / message them directly
+  // ---------------------------------------------------------------------
+
+  bool _openingDirectChat = false;
+
+  /// The group member behind [message]'s sender (or one built from the
+  /// message when the member list doesn't have them).
+  ChatMember _memberForSender(ChatMessage message) {
+    final id = message.senderId.trim();
+    for (final m in _chat.members) {
+      if (m.userId.trim() == id) return m;
+    }
+    return ChatMember(
+      userId: id,
+      username: message.senderUsername,
+      displayName: message.senderName,
+      avatarUrl: message.senderAvatar,
+      role: ConversationRole.member,
+    );
+  }
+
+  String _memberName(ChatMember member) {
+    final display = member.displayName.trim();
+    if (display.isNotEmpty) return display;
+    final username = member.username.trim();
+    if (username.isNotEmpty) return username;
+    return context.l10n.conversation;
+  }
+
+  /// Tap on a sender's photo in a group: View profile / Message them.
+  Future<void> _openSenderOptions(ChatMessage message) async {
+    if (message.isMe || message.senderId.trim().isEmpty) return;
+    final member = _memberForSender(message);
+    final name = _memberName(member);
+    final existing = ChatService.findDirectConversationWith(
+      await _service.getCachedConversations(),
+      member.userId,
+    );
+    if (!mounted) return;
+    final username = member.username.trim();
+    final choice = await showNexusActionSheet<String>(
+      context,
+      title: name,
+      subtitle: username.isEmpty ? null : '@$username',
+      actions: [
+        NexusSheetAction(
+          value: 'profile',
+          icon: Icons.person_outline_rounded,
+          label: context.l10n.viewProfile,
+          tone: NexusTone.slate,
+        ),
+        NexusSheetAction(
+          value: 'message',
+          icon: Icons.chat_bubble_outline_rounded,
+          label: context.l10n.messagePerson(name),
+          caption: existing != null
+              ? context.l10n.openYourChat
+              : context.l10n.startPrivateChat,
+          tone: NexusTone.maroon,
+        ),
+      ],
+    );
+    if (!mounted) return;
+    if (choice == 'profile') {
+      await _showMemberProfile(member, name);
+    } else if (choice == 'message') {
+      await _openDirectChatWith(member, name);
+    }
+  }
+
+  /// A member's profile: photo, name, @username, and their bio / email as
+  /// the server shares them (same cache and privacy rules as Contact Info).
+  Future<void> _showMemberProfile(ChatMember member, String name) async {
+    final details = _service
+        .enrichMembers([member])
+        .then((list) => list.isEmpty ? member : list.first);
+    final photo = UserAvatarCache.instance.cachedPhotoFor(member.userId);
+    final message = await showNexusSheet<bool>(
+      context,
+      builder: (sheetContext) {
+        final p = NexusScope.of(sheetContext);
+        final username = member.username.trim();
+        Widget row(IconData icon, String label, String value) => Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(icon, size: 20, color: p.ink3),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(label, style: NexusText.cap(p)),
+                        const SizedBox(height: 2),
+                        Text(value, style: NexusText.body(p)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+        return Column(
+          key: const ValueKey('member-profile-sheet'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            NexusPersonAvatar(
+              initials: nexusInitials(name),
+              tone: nexusToneFor(member.userId),
+              size: 88,
+              image: photo == null || photo.isEmpty
+                  ? null
+                  : Image.memory(photo, fit: BoxFit.cover),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              name,
+              textAlign: TextAlign.center,
+              style: NexusText.big(p, size: 22),
+            ),
+            if (username.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text('@$username', style: NexusText.small(p)),
+            ],
+            const SizedBox(height: 8),
+            FutureBuilder<ChatMember>(
+              future: details,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  );
+                }
+                final m = snapshot.data;
+                if (m == null) {
+                  return row(
+                    Icons.info_outline_rounded,
+                    context.l10n.bio,
+                    context.l10n.notAvailableOffline,
+                  );
+                }
+                final bio = m.bio.trim();
+                final email = m.email.trim();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    row(
+                      Icons.info_outline_rounded,
+                      context.l10n.bio,
+                      bio.isEmpty ? context.l10n.noBioYet : bio,
+                    ),
+                    if (email.isNotEmpty)
+                      row(Icons.mail_outline_rounded, context.l10n.email, email),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 20),
+            NexusButton(
+              key: const ValueKey('member-profile-message'),
+              label: context.l10n.messagePerson(name),
+              leadingIcon: Icons.chat_bubble_outline_rounded,
+              onPressed: () => Navigator.pop(sheetContext, true),
+            ),
+          ],
+        );
+      },
+    );
+    if (message == true && mounted) await _openDirectChatWith(member, name);
+  }
+
+  /// Opens the one-to-one chat with [member]: the existing one when there
+  /// is one (never a duplicate), otherwise creates it, then goes there.
+  Future<void> _openDirectChatWith(ChatMember member, String name) async {
+    if (_openingDirectChat || member.userId.trim().isEmpty) return;
+    _openingDirectChat = true;
+    try {
+      // This phone's copy, then the server's list, else a new chat.
+      final cached = ChatService.findDirectConversationWith(
+        await _service.getCachedConversations(),
+        member.userId,
+      );
+      if (cached == null && mounted) _showSnackBar(context.l10n.openingChat);
+      final result = await resolveDirectConversation(
+        peerId: member.userId,
+        cached: _service.getCachedConversations,
+        remote: _service.fetchConversations,
+        create: () => _service.createConversation(
+          type: ChatType.direct,
+          title: name,
+          memberIds: [member.userId],
+        ),
+        load: _service.getConversationFromServer,
+        fallback: (id) => ChatConversation(
+          id: id,
+          name: name,
+          description: '',
+          avatarUrl: '',
+          lastMessage: '',
+          timestamp: DateTime.now(),
+          unreadCount: 0,
+          isOnline: false,
+          type: ChatType.direct,
+          members: [member.copyWith(role: ConversationRole.member)],
+        ),
+      );
+      final conversation = result.conversation;
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+      final target = conversation;
+      await Navigator.push(
+        context,
+        ChatRoute(
+          builder: (context) => ChatDetailScreen(chat: target, service: _service),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        _showSnackBar(
+          e is ChatServiceException ? e.message : context.l10n.couldNotOpenTheChat,
+        );
+      }
+    } finally {
+      _openingDirectChat = false;
+    }
+  }
+
   Future<void> _toggleFavouriteSticker(ChatMessage message) async {
     final assetId = message.attachment?.assetId.trim() ?? '';
     final bytes = (assetId.isNotEmpty ? _inlineImageBytes[assetId] : null) ??
@@ -4623,6 +4858,7 @@ final assetId = attachment.assetId.trim();
                     onPlayVideo: () => _playVideo(message),
                     onMakeSticker: _makeStickerFrom,
                     onToggleFavouriteSticker: _toggleFavouriteSticker,
+                    onSenderTap: _openSenderOptions,
                     onPlayVoice: _toggleVoicePlayback,
                     isPlayingVoice:
                         _playingVoiceMessageLocalId == message.localId &&
@@ -4736,7 +4972,7 @@ final assetId = attachment.assetId.trim();
           bottom: _composerHeight + 12,
           child: AnimatedScale(
             duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutBack,
+            curve: Curves.easeOutCubic,
             scale: _showJumpToLatest ? 1 : 0,
             child: _jumpButton(p, unseen),
           ),
@@ -4825,7 +5061,7 @@ final assetId = attachment.assetId.trim();
                       unseen > 99 ? '99+' : '$unseen',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 10.5,
+                        fontSize: 11,
                         fontWeight: FontWeight.w800,
                       ),
                     ),

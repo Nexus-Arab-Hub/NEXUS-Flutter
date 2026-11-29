@@ -9,6 +9,7 @@ import 'nexus_glass.dart';
 import 'nexus_palette.dart';
 import 'nexus_widgets.dart';
 import '../../l10n/l10n.dart';
+import '../../core/theme/app_typography.dart';
 
 // =============================================================================
 // Shared pieces for the workspace pages (tasks, submissions, announcements,
@@ -219,7 +220,7 @@ class NexusToneChip extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: small ? 10 : 12,
+                fontSize: small ? 11 : 12,
                 fontWeight: FontWeight.w700,
                 color: c.fg,
               ),
@@ -612,13 +613,13 @@ class NexusDisplayHeader extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: TextStyle(
+                style: AppTypography.asSerif(TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -.56,
                   height: 1.15,
                   color: p.ink,
-                ),
+                )),
               ),
               if (subtitle != null) ...[
                 const SizedBox(height: 4),
@@ -2003,13 +2004,13 @@ class NexusSheetHeader extends StatelessWidget {
                       title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: AppTypography.asSerif(TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -.44,
                         height: 1.2,
                         color: p.ink,
-                      ),
+                      )),
                     ),
                   ),
                   if (badge != null) ...[const SizedBox(width: 8), badge!],

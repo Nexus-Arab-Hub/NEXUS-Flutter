@@ -6,6 +6,7 @@ import '../l10n/l10n.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../utils/user_messages.dart';
+import '../core/theme/app_typography.dart';
 
 class JoinWorkspaceSheet extends StatefulWidget {
   const JoinWorkspaceSheet({super.key, this.onJoin});
@@ -79,12 +80,12 @@ class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
                 Expanded(
                   child: Text(
                     context.l10n.joinWorkspace,
-                    style: TextStyle(
+                    style: AppTypography.asSerif(TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.44,
                       color: p.ink,
-                    ),
+                    )),
                   ),
                 ),
                 NexusCloseButton(
@@ -265,7 +266,7 @@ class _CodeBoxesState extends State<_CodeBoxes> {
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
       duration: Duration(milliseconds: 360 + index * 45),
-      curve: Curves.easeOutBack,
+      curve: Curves.easeOutCubic,
       builder: (context, t, child) => Opacity(
         opacity: t.clamp(0.0, 1.0),
         child: Transform.scale(scale: .7 + .3 * t, child: child),

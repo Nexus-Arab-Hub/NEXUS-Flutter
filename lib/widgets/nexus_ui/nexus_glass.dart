@@ -279,7 +279,7 @@ class RiseIn extends StatefulWidget {
     required this.child,
     this.delay = Duration.zero,
     this.offsetY = 18,
-    this.duration = const Duration(milliseconds: 700),
+    this.duration = const Duration(milliseconds: 360),
     this.shouldAnimate,
   });
 
@@ -342,11 +342,13 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
       child: widget.child,
       builder: (context, child) {
         final v = _t.value;
+        // Calm entrance: a short fade with a small lift (at most 8px) and
+        // no scaling, so content never seems to jump around.
         return Opacity(
           opacity: v.clamp(0.0, 1.0),
           child: Transform.translate(
-            offset: Offset(0, widget.offsetY * (1 - v)),
-            child: Transform.scale(scale: .98 + .02 * v, child: child),
+            offset: Offset(0, math.min(widget.offsetY, 8) * (1 - v)),
+            child: child,
           ),
         );
       },
@@ -385,8 +387,9 @@ class _PressScaleState extends State<PressScale> {
       onPointerDown: (_) => _set(true),
       onPointerUp: (_) => _set(false),
       onPointerCancel: (_) => _set(false),
+      // Gentle press: never shrinks more than 2%, whatever a caller asks.
       child: AnimatedScale(
-        scale: _down && widget.enabled ? widget.pressedScale : 1,
+        scale: _down && widget.enabled ? math.max(widget.pressedScale, .98) : 1,
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOut,
         child: widget.child,

@@ -15,6 +15,7 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({
@@ -359,13 +360,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             children: [
               Text(
                 context.l10n.tabWorkspaces,
-                style: TextStyle(
+                style: AppTypography.asSerif(TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.56,
                   height: 1.15,
                   color: p.ink,
-                ),
+                )),
               ),
               const SizedBox(height: 2),
               Text(subtitle, style: NexusText.small(p)),

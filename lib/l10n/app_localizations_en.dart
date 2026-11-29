@@ -2589,4 +2589,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get languageArabic => 'العربية';
+
+  @override
+  String get viewProfile => 'View profile';
+
+  @override
+  String messagePerson(String name) {
+    return 'Message $name';
+  }
+
+  @override
+  String get openYourChat => 'Open your chat';
+
+  @override
+  String get startPrivateChat => 'Start a private chat';
+
+  @override
+  String get openingChat => 'Opening chat…';
+
+  @override
+  String get couldNotOpenTheChat => 'Could not open the chat. Try again.';
 }

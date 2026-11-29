@@ -1083,5 +1083,18 @@
   "languageSystem": "Phone’s language",
   "languageSystemCaption": "Arabic or English, as your phone is set",
   "languageEnglish": "English",
-  "languageArabic": "العربية"
+  "languageArabic": "العربية",
+  "viewProfile": "View profile",
+  "messagePerson": "Message {name}",
+  "@messagePerson": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "openYourChat": "Open your chat",
+  "startPrivateChat": "Start a private chat",
+  "openingChat": "Opening chat…",
+  "couldNotOpenTheChat": "Could not open the chat. Try again."
 }

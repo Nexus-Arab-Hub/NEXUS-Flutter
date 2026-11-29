@@ -437,10 +437,33 @@ class ChatTabBar extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
-                          selected ? item.active : item.icon,
-                          size: 22,
-                          color: foreground,
+                        // The unread dot is pinned to the icon's own top
+                        // corner, so it stays on the icon at any tab width.
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Icon(
+                              selected ? item.active : item.icon,
+                              size: 22,
+                              color: foreground,
+                            ),
+                            if (unread)
+                              PositionedDirectional(
+                                top: -2,
+                                end: -3,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: p.accent,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: p.ground,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: const SizedBox.square(dimension: 9),
+                                ),
+                              ),
+                          ],
                         ),
                         const SizedBox(height: 3),
                         Text(
@@ -452,18 +475,6 @@ class ChatTabBar extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (unread)
-                  PositionedDirectional(
-                    top: 8,
-                    end: 10,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: p.accent,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const SizedBox.square(dimension: 8),
-                    ),
-                  ),
               ],
             ),
           ),

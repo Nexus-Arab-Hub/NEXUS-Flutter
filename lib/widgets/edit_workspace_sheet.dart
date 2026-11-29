@@ -7,6 +7,7 @@ import '../models/workspace_model.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'workspace_cover_image.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 class EditWorkspaceResult {
   final String name;
@@ -108,12 +109,12 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
                 Expanded(
                   child: Text(
                     context.l10n.editWorkspace,
-                    style: TextStyle(
+                    style: AppTypography.asSerif(TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.44,
                       color: p.ink,
-                    ),
+                    )),
                   ),
                 ),
                 NexusCloseButton(onPressed: () => Navigator.pop(context)),

@@ -1,5 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
+
+import 'core/theme/app_fonts.dart';
+import 'core/theme/app_typography.dart';
 import 'l10n/l10n.dart';
 import 'screens/auth_gate.dart';
 import 'services/auth_refresh_bridge.dart';
@@ -15,6 +20,9 @@ Future<void> main() async {
     debugPrint = (String? message, {int? wrapWidth}) {};
   }
   WidgetsFlutterBinding.ensureInitialized();
+  // Source Serif 4: from the device cache, or
+  // downloaded once. Text re-lays out by itself when they arrive.
+  unawaited(AppFonts.load());
   // The push handler's background isolate refreshes an expired session
   // through this isolate while the app runs (single-use refresh tokens).
   AuthRefreshBridge.serve(AuthSession.instance);
@@ -45,7 +53,9 @@ class MyApp extends StatelessWidget {
         supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData(
           scaffoldBackgroundColor: const Color(0xFFFAF9FC),
-          fontFamily: 'Inter',
+          // Source Serif 4 everywhere (see AppTypography / AppFonts).
+          // (No `fontFamily:` here: the text theme already sets it.)
+          textTheme: AppTypography.textTheme(ThemeData.light().textTheme),
         ),
         home: const AuthGate(),
       ),

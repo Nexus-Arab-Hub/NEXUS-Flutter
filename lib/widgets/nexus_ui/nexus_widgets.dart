@@ -121,7 +121,7 @@ class _SpinningSweepState extends State<_SpinningSweep>
       _turns
         ..stop()
         ..value = 0;
-    } else if (!_turned) {
+    } else if (!_turned && kNexusDecorativeMotion) {
       _turned = true;
       _turns.forward(from: 0);
     }
@@ -201,6 +201,8 @@ class NexusBadgeIconButton extends StatelessWidget {
                     // ping
                     Positioned.fill(
                       child: LoopAnimation(
+                        active: kNexusDecorativeMotion,
+                        restValue: 1,
                         duration: const Duration(milliseconds: 1600),
                         builder: (context, t, _) => Transform.scale(
                           scale: 1 + t * 1.6,
@@ -484,7 +486,7 @@ class NexusSwitch extends StatelessWidget {
           ),
           child: AnimatedAlign(
             duration: const Duration(milliseconds: 380),
-            curve: Curves.easeOutBack,
+            curve: Curves.easeOutCubic,
             alignment: value ? Alignment.centerRight : Alignment.centerLeft,
             child: Container(
               width: 26,
@@ -632,7 +634,7 @@ Future<bool?> showNexusConfirmDialog(
     },
     transitionBuilder: (context, animation, _, child) {
       final curved =
-          CurvedAnimation(parent: animation, curve: Curves.easeOutBack);
+          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
       return FadeTransition(
         opacity: animation,
         child: ScaleTransition(
@@ -705,7 +707,7 @@ class NexusSegmentedTabs extends StatelessWidget {
                 else
                   AnimatedPositionedDirectional(
                     duration: const Duration(milliseconds: 420),
-                    curve: Curves.easeOutBack,
+                    curve: Curves.easeOutCubic,
                     start: w * selected,
                     top: 0,
                     bottom: 0,

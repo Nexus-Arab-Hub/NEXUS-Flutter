@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_typography.dart';
+
 import '../models/chat_models.dart';
 import 'chat_theme.dart';
 import 'conversation_avatar.dart';
@@ -132,7 +134,7 @@ class ChatListItem extends StatelessWidget {
                             textAlign: TextAlign.end,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: NexusText.cap(p),
+                            style: NexusText.mono(p),
                           ),
                           const SizedBox(height: 6),
                           if (unread)
@@ -165,11 +167,11 @@ class ChatListItem extends StatelessWidget {
                                     ? '99+'
                                     : '${chat.unreadCount}',
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
+                                style: AppTypography.asMono(const TextStyle(
                                   color: Colors.white,
                                   fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                ),
+                                  fontWeight: FontWeight.w700,
+                                )),
                               ),
                             )
                           else

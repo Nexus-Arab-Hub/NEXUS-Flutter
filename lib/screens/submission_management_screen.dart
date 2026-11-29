@@ -10,6 +10,7 @@ import '../utils/bounded_concurrency.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 /// Result of a grading action from the grade sheet.
 class _GradeSheetResult {
@@ -677,7 +678,7 @@ class _SubmissionManagementScreenState
                 Text(
                   ringCaption,
                   style: const TextStyle(
-                    fontSize: 10,
+                    fontSize: 11,
                     fontWeight: FontWeight.w600,
                     color: nexusOnHero,
                   ),
@@ -709,11 +710,11 @@ class _SubmissionManagementScreenState
           value,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
+          style: AppTypography.asSerif(TextStyle(
             fontSize: 28,
             fontWeight: FontWeight.w800,
             color: Colors.white,
-          ),
+          )),
         ),
         Text(
           label,

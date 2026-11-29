@@ -68,11 +68,6 @@ dependencies:
   open_filex: ^4.7.0
   video_player: ^2.9.2   # in-app player for chat videos
   connectivity_plus: ^7.3.1
-
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
- 
-
 dev_dependencies:
   flutter_test:
     sdk: flutter

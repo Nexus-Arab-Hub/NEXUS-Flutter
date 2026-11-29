@@ -13,6 +13,7 @@ import '../models/chat_models.dart';
 import '../screens/chat_detail_screen.dart';
 import 'chat_service.dart';
 import 'push_notification_service.dart';
+import '../core/theme/app_typography.dart';
 
 /// Top-level navigator key used for notification-tap routing.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -850,6 +851,7 @@ class NotificationService {
         text: TextSpan(
           text: initials,
           style: const TextStyle(
+            fontFamily: AppTypography.sansFamily,
             fontSize: 46,
             fontWeight: FontWeight.w800,
             color: Colors.white,

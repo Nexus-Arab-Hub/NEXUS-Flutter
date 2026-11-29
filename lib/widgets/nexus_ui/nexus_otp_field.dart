@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'nexus_glass.dart';
 import 'nexus_palette.dart';
+import '../../core/theme/app_typography.dart';
 
 enum OtpVisualState { normal, verifying, error, success }
 
@@ -325,7 +326,7 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
             ? p.danger
             : p.focusBorder;
 
-    final enter = CurvedAnimation(parent: _enter, curve: Curves.easeOutBack);
+    final enter = CurvedAnimation(parent: _enter, curve: Curves.easeOutCubic);
 
     return Semantics(
       label: 'Verification code digit ${widget.index + 1} of ${widget.count}',
@@ -378,7 +379,7 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
                 cursorColor: p.focusBorder,
                 cursorWidth: 2,
                 cursorHeight: 24,
-                style: TextStyle(
+                style: AppTypography.asMono(TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w800,
                   color: success
@@ -386,7 +387,7 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
                       : error
                           ? p.danger
                           : p.ink,
-                ),
+                )),
                 decoration: const InputDecoration(
                   counterText: '',
                   border: InputBorder.none,

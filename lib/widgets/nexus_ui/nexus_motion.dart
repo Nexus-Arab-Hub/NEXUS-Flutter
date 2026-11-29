@@ -5,7 +5,13 @@ import 'package:flutter/material.dart';
 
 import 'nexus_palette.dart';
 
-bool _reduceMotion(BuildContext context) =>
+/// Eye comfort: purely decorative motion (floating logos, spinning icons,
+/// shimmering headlines, pulse rings, badge pings, light sweeps) rests
+/// still. Functional motion (recording dot, loading skeleton, transitions)
+/// is unaffected. Flip to true to bring the decorative loops back.
+const bool kNexusDecorativeMotion = false;
+
+bool _systemReduceMotion(BuildContext context) =>
     MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
 /// Endless loop driver: rebuilds [builder] with t in 0..1 every [duration].
@@ -55,7 +61,7 @@ class _LoopAnimationState extends State<LoopAnimation>
   }
 
   void _sync() {
-    if (!widget.active || _reduceMotion(context)) {
+    if (!widget.active || _systemReduceMotion(context)) {
       _delay?.cancel();
       _scheduled = false;
       _c.stop();
@@ -68,7 +74,7 @@ class _LoopAnimationState extends State<LoopAnimation>
       } else {
         _delay = Timer(widget.delay, () {
           _scheduled = false;
-          if (mounted && widget.active && !_reduceMotion(context)) {
+          if (mounted && widget.active && !_systemReduceMotion(context)) {
             _c.repeat();
           }
         });
@@ -114,6 +120,8 @@ class Floating extends StatelessWidget {
   Widget build(BuildContext context) {
     return LoopAnimation(
       duration: duration,
+      active: kNexusDecorativeMotion,
+      restValue: .25,
       child: child,
       builder: (context, t, child) {
         final s = math.sin(t * 2 * math.pi);
@@ -145,6 +153,7 @@ class PulseRings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!kNexusDecorativeMotion) return child;
     return LoopAnimation(
       duration: duration,
       restValue: 1,
@@ -208,6 +217,7 @@ class PeriodicSpin extends StatelessWidget {
   Widget build(BuildContext context) {
     return LoopAnimation(
       duration: duration,
+      active: kNexusDecorativeMotion,
       child: child,
       builder: (context, t, child) {
         final p = (t / spinPortion).clamp(0.0, 1.0);
@@ -241,6 +251,7 @@ class SteadySpin extends StatelessWidget {
   Widget build(BuildContext context) {
     return LoopAnimation(
       duration: duration,
+      active: kNexusDecorativeMotion,
       child: child,
       builder: (context, t, child) => Transform.rotate(
         angle: (clockwise ? 1 : -1) * t * 2 * math.pi,
@@ -308,7 +319,7 @@ class _SheenSweepState extends State<SheenSweep>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduce = _reduceMotion(context);
+    final reduce = _systemReduceMotion(context);
     if (reduce) {
       _next?.cancel();
       _started = false;
@@ -323,13 +334,18 @@ class _SheenSweepState extends State<SheenSweep>
   void _schedule(Duration wait) {
     _next?.cancel();
     _next = Timer(wait, () {
-      if (!mounted || _reduceMotion(context)) return;
+      if (!mounted || _systemReduceMotion(context)) return;
       _sweep.forward(from: 0);
     });
   }
 
   void _onStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && _started && widget.repeat) {
+    // Eye comfort: the glass shine plays once when it appears, never on a
+    // loop (even when a caller asks for [SheenSweep.repeat]).
+    if (status == AnimationStatus.completed &&
+        _started &&
+        widget.repeat &&
+        kNexusDecorativeMotion) {
       _schedule(_pause);
     }
   }
@@ -399,6 +415,9 @@ class ShimmerText extends StatelessWidget {
     final highlight = p.isDark
         ? const Color(0xFFFFD3DC)
         : Color.lerp(color, const Color(0xFFE0466A), .75)!;
+    if (!kNexusDecorativeMotion) {
+      return Text(text, style: style.copyWith(color: color));
+    }
     return LoopAnimation(
       duration: duration,
       restValue: 1,

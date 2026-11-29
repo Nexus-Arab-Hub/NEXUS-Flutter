@@ -12,6 +12,7 @@ import 'login_screen.dart';
 import 'privacy_settings_screen.dart';
 import '../utils/user_messages.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, this.userService});
@@ -460,13 +461,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
         Text(
           displayName.isEmpty ? context.l10n.newUser : displayName,
           textAlign: TextAlign.center,
-          style: TextStyle(
+          style: AppTypography.asSerif(TextStyle(
             fontSize: 28,
             fontWeight: FontWeight.w800,
             letterSpacing: -0.56,
             height: 1.15,
             color: p.ink,
-          ),
+          )),
         ),
         const SizedBox(height: 8),
         Container(

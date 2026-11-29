@@ -15,6 +15,7 @@ import 'tasks_screen.dart';
 import '../services/app_data_events.dart';
 import '../l10n/l10n.dart';
 import '../models/task_status.dart';
+import '../core/theme/app_typography.dart';
 
 /// Result popped back to the workspace list.
 class WorkspaceOverviewResult {
@@ -484,12 +485,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                           _workspace.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                          style: AppTypography.asSerif(TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.44,
                             color: p.ink,
-                          ),
+                          )),
                         ),
                         const SizedBox(height: 2),
                         Text(context.l10n.workspaceActions, style: NexusText.small(p)),
@@ -875,13 +876,13 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                     _workspace.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: AppTypography.asSerif(TextStyle(
                       fontSize: 28,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.56,
                       height: 1.15,
                       color: Colors.white,
-                    ),
+                    )),
                   ),
                   if (subline.isNotEmpty) ...[
                     const SizedBox(height: 6),
@@ -1050,12 +1051,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   const SizedBox(height: 10),
                   CountUpText(
                     value: stats[i].$3,
-                    style: TextStyle(
+                    style: AppTypography.asSerif(TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.w800,
                       height: 1.1,
                       color: p.ink,
-                    ),
+                    )),
                   ),
                   Text(stats[i].$4, style: NexusText.over(p)),
                 ],

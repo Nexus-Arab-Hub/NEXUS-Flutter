@@ -4555,6 +4555,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'العربية'**
   String get languageArabic;
+
+  /// No description provided for @viewProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'View profile'**
+  String get viewProfile;
+
+  /// No description provided for @messagePerson.
+  ///
+  /// In en, this message translates to:
+  /// **'Message {name}'**
+  String messagePerson(String name);
+
+  /// No description provided for @openYourChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Open your chat'**
+  String get openYourChat;
+
+  /// No description provided for @startPrivateChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a private chat'**
+  String get startPrivateChat;
+
+  /// No description provided for @openingChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Opening chat…'**
+  String get openingChat;
+
+  /// No description provided for @couldNotOpenTheChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the chat. Try again.'**
+  String get couldNotOpenTheChat;
 }
 
 class _AppLocalizationsDelegate

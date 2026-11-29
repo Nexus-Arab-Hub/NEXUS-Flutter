@@ -299,7 +299,7 @@ class NexusThemeToggle extends StatelessWidget {
         },
         icon: AnimatedSwitcher(
           duration: const Duration(milliseconds: 520),
-          switchInCurve: Curves.elasticOut,
+          switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeIn,
           transitionBuilder: (child, a) => RotationTransition(
             turns: Tween<double>(begin: -.35, end: 0).animate(a),
@@ -522,7 +522,7 @@ class NexusStatusBanner extends StatelessWidget {
       alignment: Alignment.topCenter,
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 320),
-        switchInCurve: Curves.easeOutBack,
+        switchInCurve: Curves.easeOutCubic,
         transitionBuilder: (child, a) => FadeTransition(
           opacity: a,
           child: ScaleTransition(

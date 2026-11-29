@@ -11,6 +11,7 @@ import '../widgets/add_conversation_member_sheet.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'conversation_media_screen.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 /// Role-change rules mirroring the messaging service's UpdateMemberRole:
 /// only group conversations, only an admin/owner may change roles, never
@@ -78,7 +79,6 @@ class _ConversationManagementScreenState
   bool _isSavingInfo = false;
   bool _isDeleting = false;
   int _mediaCount = 0;
-  bool _onlySharedStickers = false;
   List<_SharedItemPreview> _sharedItems = const [];
   int _mediaLoadGeneration = 0;
 
@@ -359,13 +359,6 @@ class _ConversationManagementScreenState
             label: item.fileName,
             media: null,
           ),
-        for (final item in index.stickers.take(3))
-          (
-            at: item.createdAt,
-            tab: ConversationMediaTab.stickers,
-            label: context.l10n.sticker,
-            media: item,
-          ),
       ]..sort((a, b) => b.at.compareTo(a.at));
       final previews = [
         for (final entry in entries.take(3))
@@ -380,7 +373,6 @@ class _ConversationManagementScreenState
       ];
       setState(() {
         _mediaCount = index.count;
-        _onlySharedStickers = index.count == index.stickers.length;
         _sharedItems = previews;
       });
     } catch (_) {}
@@ -712,7 +704,7 @@ class _ConversationManagementScreenState
                       delay: const Duration(milliseconds: 160),
                       child: _MediaLinksDocsSection(
                         count: _mediaCount,
-                        onlyStickers: _onlySharedStickers,
+                        onlyStickers: false,
                         previews: _sharedItems,
                         onTap: _openMediaDocs,
                       ),
@@ -759,11 +751,11 @@ class _ConversationManagementScreenState
             ? Icon(Icons.groups_rounded, size: 38, color: colors.fg)
             : Text(
                 nexusInitials(name),
-                style: TextStyle(
+                style: AppTypography.asSerif(TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w800,
                   color: colors.fg,
-                ),
+                )),
               ),
       );
       if (photo != null && photo.isNotEmpty) {
@@ -790,12 +782,12 @@ class _ConversationManagementScreenState
         Text(
           name,
           textAlign: TextAlign.center,
-          style: TextStyle(
+          style: AppTypography.asSerif(TextStyle(
             fontSize: 22,
             fontWeight: FontWeight.w800,
             letterSpacing: -.44,
             color: p.ink,
-          ),
+          )),
         ),
         if (!_isGroup && _directUsername.isNotEmpty) ...[
           const SizedBox(height: 2),
@@ -1080,7 +1072,6 @@ class _MediaLinksDocsSection extends StatelessWidget {
     final icon = switch (preview.tab) {
       ConversationMediaTab.docs => Icons.description_outlined,
       ConversationMediaTab.links => Icons.link_rounded,
-      ConversationMediaTab.stickers => Icons.emoji_emotions_outlined,
       ConversationMediaTab.media =>
         preview.isVideo ? Icons.play_circle_outline : Icons.image_outlined,
     };
@@ -1108,9 +1099,7 @@ class _MediaLinksDocsSection extends StatelessWidget {
                             Image.memory(
                               image,
                               cacheWidth: 360,
-                              fit: preview.tab == ConversationMediaTab.stickers
-                                  ? BoxFit.contain
-                                  : BoxFit.cover,
+                              fit: BoxFit.cover,
                               excludeFromSemantics: true,
                               errorBuilder: (_, _, _) => fallback,
                             ),

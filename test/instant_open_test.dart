@@ -502,7 +502,8 @@ void main() {
     });
   });
 
-  testWidgets('stickers have their own tab and the indicator follows a drag', (
+  testWidgets('stickers are not listed on the media page; the indicator '
+      'follows a drag', (
     tester,
   ) async {
     await seed(tester, server: Server.offline, messages: 5,
@@ -532,8 +533,8 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Stickers'));
-    await tester.pumpAndSettle();
+    // No Stickers tab: the sent sticker is in no tab and no count.
+    final stickerTab = find.text('Stickers').evaluate().length;
     final tabs = tester.widget<NexusSegmentedTabs>(find.byType(NexusSegmentedTabs));
     final finalIndex = tabs.selected;
     final counts = tabs.counts;
@@ -541,8 +542,9 @@ void main() {
 
     expect(duringDrag, greaterThan(initial + 12));
     expect(isFractional, allOf(greaterThan(0), lessThan(1)));
-    expect(finalIndex, ConversationMediaTab.stickers.index);
-    expect(counts, [0, 0, 0, 1]);
+    expect(stickerTab, 0);
+    expect(finalIndex, lessThan(ConversationMediaTab.values.length));
+    expect(counts, [0, 0, 0]);
   });
 
   group('getCachedConversationDetails', () {

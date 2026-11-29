@@ -182,8 +182,8 @@ void main() {
     await tester.pump(const Duration(minutes: 5));
   });
 
-  testWidgets('the spinning unread ring is its own layer and rebuilds '
-      'nothing per frame', (tester) async {
+  testWidgets('the unread ring is its own layer, rests still and rebuilds '
+      'nothing', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: Center(
@@ -207,7 +207,7 @@ void main() {
         find.ancestor(of: spin, matching: find.byType(RepaintBoundary)).first;
     expect(find.descendant(of: ring, matching: boundary), findsOneWidget);
 
-    // Spinning: frames keep coming, but nothing in the ring is rebuilt.
+    // At rest (decorative motion off): no frames, nothing rebuilt.
     var rebuilds = 0;
     debugOnRebuildDirtyWidget = (element, _) {
       var inRing = false;
@@ -219,7 +219,7 @@ void main() {
     };
     addTearDown(() => debugOnRebuildDirtyWidget = null);
     for (var i = 0; i < 30; i++) {
-      expect(tester.binding.hasScheduledFrame, isTrue);
+      expect(tester.binding.hasScheduledFrame, isFalse);
       await tester.pump(const Duration(milliseconds: 16));
     }
     debugOnRebuildDirtyWidget = null;

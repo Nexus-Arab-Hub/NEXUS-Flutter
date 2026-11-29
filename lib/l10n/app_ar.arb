@@ -742,5 +742,11 @@
   "languageSystem": "لغة الهاتف",
   "languageSystemCaption": "العربية أو الإنجليزية حسب إعداد هاتفك",
   "languageEnglish": "English",
-  "languageArabic": "العربية"
+  "languageArabic": "العربية",
+  "viewProfile": "عرض الملف الشخصي",
+  "messagePerson": "مراسلة {name}",
+  "openYourChat": "فتح محادثتكما",
+  "startPrivateChat": "بدء محادثة خاصة",
+  "openingChat": "جارٍ فتح المحادثة…",
+  "couldNotOpenTheChat": "تعذّر فتح المحادثة. حاول مرة أخرى."
 }

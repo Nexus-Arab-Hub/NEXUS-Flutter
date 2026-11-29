@@ -18,6 +18,7 @@ import 'notifications_screen.dart';
 import 'chat_detail_screen.dart';
 import 'new_conversation_screen.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, this.service, this.useParentBackdrop = false});
@@ -760,13 +761,13 @@ class _ChatScreenState extends State<ChatScreen> {
             children: [
               Text(
                 context.l10n.tabChats,
-                style: TextStyle(
+                style: AppTypography.asSerif(TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -.56,
                   height: 1.15,
                   color: p.ink,
-                ),
+                )),
               ),
               const SizedBox(height: 2),
               Text(

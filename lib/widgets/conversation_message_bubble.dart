@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_typography.dart';
+
 import '../models/chat_models.dart';
 import '../models/text_match.dart';
 import 'package:flutter/gestures.dart';
@@ -53,6 +55,9 @@ class ConversationMessageBubble extends StatelessWidget {
 
   /// "Add to / Remove from favourites" on a sticker message.
   final ValueChanged<ChatMessage>? onToggleFavouriteSticker;
+
+  /// Tap on the sender's photo in a group (view profile / message them).
+  final ValueChanged<ChatMessage>? onSenderTap;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final ValueChanged<ChatReplyPreview>? onReplyPreviewTap;
   final bool isPlayingVoice;
@@ -105,6 +110,7 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onPlayVideo,
     this.onMakeSticker,
     this.onToggleFavouriteSticker,
+    this.onSenderTap,
     this.onPlayVoice,
     this.onReplyPreviewTap,
     this.isPlayingVoice = false,
@@ -174,12 +180,23 @@ class ConversationMessageBubble extends StatelessWidget {
               else
                 Padding(
                   padding: const EdgeInsets.only(bottom: 2),
-                  child: _MessageAvatar(
-                    path: message.senderAvatar,
-                    photo: photo,
-                    hidePhoto: hideAvatar,
-                    name: senderName,
-                    seed: message.senderId,
+                  child: Semantics(
+                    button: onSenderTap != null,
+                    label: senderName,
+                    child: GestureDetector(
+                      key: const ValueKey('message-sender-avatar'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onSenderTap == null || selectionMode
+                          ? null
+                          : () => onSenderTap!(message),
+                      child: _MessageAvatar(
+                        path: message.senderAvatar,
+                        photo: photo,
+                        hidePhoto: hideAvatar,
+                        name: senderName,
+                        seed: message.senderId,
+                      ),
+                    ),
                   ),
                 ),
               const SizedBox(width: 8),
@@ -305,6 +322,82 @@ class ConversationMessageBubble extends StatelessWidget {
       _isSticker &&
       inlineImageBytes != null &&
       inlineImageBytes!.isNotEmpty;
+
+  /// WhatsApp-style sticker sheet: the sticker large and one button that
+  /// adds it to favourites, or removes it when it is already saved.
+  Future<void> _showStickerSheet(BuildContext context) async {
+    final bytes = inlineImageBytes;
+    if (bytes == null || bytes.isEmpty) return;
+    await StickerStore.instance.warmUp();
+    if (!context.mounted) return;
+    final palette = NexusScope.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final isFavourite = StickerStore.instance.isFavouriteBytes(bytes);
+        return NexusScope(
+          palette: palette,
+          child: SafeArea(
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+              decoration: BoxDecoration(
+                color: palette.isDark
+                    ? const Color(0xF21C1018)
+                    : Colors.white.withValues(alpha: .97),
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(
+                  color: palette.isDark
+                      ? Colors.white.withValues(alpha: .1)
+                      : Colors.white,
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.ink3.withValues(alpha: .3),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Image.memory(
+                    bytes,
+                    key: const ValueKey('sticker-sheet-image'),
+                    width: 180,
+                    height: 180,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                  ),
+                  const SizedBox(height: 20),
+                  NexusButton(
+                    key: const ValueKey('sticker-sheet-favourite'),
+                    label: isFavourite
+                        ? context.l10n.removeFromFavourites
+                        : context.l10n.addToFavourites,
+                    leadingIcon: isFavourite
+                        ? Icons.star_outline_rounded
+                        : Icons.star_rounded,
+                    tone: isFavourite
+                        ? NexusButtonTone.soft
+                        : NexusButtonTone.primary,
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      onToggleFavouriteSticker!.call(message);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   bool get _canMakeSticker =>
       onMakeSticker != null && canMakeMessageSticker(message, inlineImageBytes);
@@ -647,6 +740,11 @@ class ConversationMessageBubble extends StatelessWidget {
           attachment: attachment,
           bytes: inlineImageBytes,
           onTap: onDownloadAttachment,
+          // WhatsApp flow: tap a sticker to see it with Add / Remove
+          // favourites (selection mode keeps tap-to-select).
+          onOpen: _canFavouriteSticker && !selectionMode
+              ? () => _showStickerSheet(context)
+              : null,
         ),
         footer,
       ));
@@ -1008,7 +1106,7 @@ class _SenderMetaLine extends StatelessWidget {
                 text: '${message.senderUsername} ',
                 style: const TextStyle(
                   color: Color(0xFF6C7378),
-                  fontSize: 10.5,
+                  fontSize: 11,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -1044,7 +1142,7 @@ class _SenderMetaLine extends StatelessWidget {
               text: ' ${message.senderUsername}'.trimRight(),
               style: TextStyle(
                 color: NexusScope.of(context).ink3,
-                fontSize: 10.5,
+                fontSize: 11,
                 fontWeight: FontWeight.w500,
               ),
             ),
@@ -1091,8 +1189,8 @@ class _BubbleFooter extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(timeLabel,
-          style: TextStyle(color: ink, fontSize: 10.5,
-            fontWeight: FontWeight.w600, height: 1.15)),
+          style: AppTypography.asMono(TextStyle(color: ink, fontSize: 11,
+            fontWeight: FontWeight.w600, height: 1.15))),
         if (outgoing) ...[
           const SizedBox(width: 4),
           Icon(
@@ -1150,7 +1248,7 @@ class _FailureActionLine extends StatelessWidget {
           failureText,
           style: const TextStyle(
             color: kChatAccentColor,
-            fontSize: 10.5,
+            fontSize: 11,
             fontWeight: FontWeight.w800,
           ),
         ),
@@ -1169,7 +1267,7 @@ class _FailureActionLine extends StatelessWidget {
                 context.l10n.retry,
                 style: TextStyle(
                   color: kChatAccentColor,
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -1191,7 +1289,7 @@ class _FailureActionLine extends StatelessWidget {
                 context.l10n.delete,
                 style: TextStyle(
                   color: kChatAccentColor,
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -1588,7 +1686,7 @@ class _DocumentAttachmentCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: muted,
-                          fontSize: 10.5,
+                          fontSize: 11,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -1735,7 +1833,7 @@ class _AttachmentCard extends StatelessWidget {
                   attachment.readableSize,
                   style: const TextStyle(
                     color: Color(0xFF68737A),
-                    fontSize: 10.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -1800,7 +1898,7 @@ class _AttachmentProgressLine extends StatelessWidget {
             isFailed ? failedLabel : uploadingLabel,
             style: TextStyle(
               color: isFailed ? kChatAccentColor : const Color(0xFF68737A),
-              fontSize: 10.5,
+              fontSize: 11,
               fontWeight: isFailed ? FontWeight.w800 : FontWeight.w600,
             ),
           ),
@@ -2153,7 +2251,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
             isFailed ? context.l10n.voiceUploadFailed : context.l10n.preparingVoiceUpload,
             style: TextStyle(
               color: isFailed ? kChatAccentColor : const Color(0xFF68737A),
-              fontSize: 10.5,
+              fontSize: 11,
               fontWeight: isFailed ? FontWeight.w800 : FontWeight.w600,
             ),
           ),
@@ -2641,7 +2739,7 @@ class _VideoAttachmentCard extends StatelessWidget {
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
                             child: Text(meta.isEmpty ? context.l10n.video : meta,
-                              style: const TextStyle(color: Colors.white, fontSize: 10.5)),
+                              style: const TextStyle(color: Colors.white, fontSize: 11)),
                           ),
                         ),
                       ),
@@ -2669,12 +2767,18 @@ class _VideoAttachmentCard extends StatelessWidget {
 class _StickerContent extends StatelessWidget {
   final ChatAttachment attachment;
   final Uint8List? bytes;
+
+  /// Download (while the sticker's image isn't here yet).
   final VoidCallback? onTap;
+
+  /// Open the favourites sheet (once the image is here).
+  final VoidCallback? onOpen;
 
   const _StickerContent({
     required this.attachment,
     required this.bytes,
     this.onTap,
+    this.onOpen,
   });
 
   @override
@@ -2700,7 +2804,7 @@ class _StickerContent extends StatelessWidget {
     }
 
     return GestureDetector(
-      onTap: bytes == null ? onTap : null,
+      onTap: bytes == null ? onTap : onOpen,
       child: SizedBox(
         width: size,
         height: size,

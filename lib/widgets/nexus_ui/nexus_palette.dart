@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_typography.dart';
 import 'nexus_theme_controller.dart';
 
 /// Colour tokens of the Nexus "soft maroon glass" design.
@@ -234,49 +235,59 @@ class NexusScope extends InheritedWidget {
 class NexusText {
   NexusText._();
 
-  static TextStyle big(NexusPalette p, {double size = 34}) => TextStyle(
+  static TextStyle big(NexusPalette p, {double size = 34}) =>
+      AppTypography.asSans(TextStyle(
         fontSize: size,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.03 * size,
-        height: 1.08,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.01 * size,
+        height: 1.12,
         color: p.ink,
-      );
+      ));
 
-  static TextStyle body(NexusPalette p) => TextStyle(
+  static TextStyle body(NexusPalette p) => AppTypography.asSans(TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w500,
         height: 1.5,
         color: p.ink2,
-      );
+      ));
 
-  static TextStyle small(NexusPalette p) => TextStyle(
+  static TextStyle small(NexusPalette p) => AppTypography.asSans(TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w500,
         color: p.ink3,
-      );
+      ));
 
-  static TextStyle cap(NexusPalette p) => TextStyle(
+  static TextStyle cap(NexusPalette p) => AppTypography.asSans(TextStyle(
         fontSize: 12,
         fontWeight: FontWeight.w600,
         color: p.ink3,
-      );
+      ));
 
-  static TextStyle over(NexusPalette p) => TextStyle(
+  /// Small over-label.
+  static TextStyle over(NexusPalette p) => AppTypography.asMono(TextStyle(
         fontSize: 11,
-        fontWeight: FontWeight.w800,
+        fontWeight: FontWeight.w600,
         letterSpacing: 0.88,
         color: p.ink3,
-      );
+      ));
 
-  static TextStyle title(NexusPalette p) => TextStyle(
+  static TextStyle title(NexusPalette p) => AppTypography.asSans(TextStyle(
         fontSize: 15,
         fontWeight: FontWeight.w700,
         color: p.ink,
-      );
+      ));
 
-  static TextStyle strong(NexusPalette p) => TextStyle(
+  /// Times, counters, numbers (tabular figures).
+  static TextStyle mono(NexusPalette p, {double size = 11, Color? color}) =>
+      AppTypography.asMono(TextStyle(
+        fontSize: size,
+        fontWeight: FontWeight.w500,
+        color: color ?? p.ink3,
+      ));
+
+  static TextStyle strong(NexusPalette p) => AppTypography.asSans(TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w700,
         color: p.ink,
-      );
+      ));
 }

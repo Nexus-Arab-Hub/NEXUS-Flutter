@@ -9,6 +9,7 @@ import '../services/workspace_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../utils/user_messages.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 /// Result returned to the Tasks list when this page pops, so the parent can
 /// keep the task's submission state in sync (mark submitted / refresh status).
@@ -571,13 +572,13 @@ class _MemberEditSubmissionScreenState
           const SizedBox(height: 10),
           Text(
             _task.title,
-            style: TextStyle(
+            style: AppTypography.asSerif(TextStyle(
               fontSize: 22,
               fontWeight: FontWeight.w800,
               letterSpacing: -.44,
               height: 1.2,
               color: p.ink,
-            ),
+            )),
           ),
           const SizedBox(height: 10),
           NexusToneChip(

@@ -2629,4 +2629,24 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get languageArabic => 'العربية';
+
+  @override
+  String get viewProfile => 'عرض الملف الشخصي';
+
+  @override
+  String messagePerson(String name) {
+    return 'مراسلة $name';
+  }
+
+  @override
+  String get openYourChat => 'فتح محادثتكما';
+
+  @override
+  String get startPrivateChat => 'بدء محادثة خاصة';
+
+  @override
+  String get openingChat => 'جارٍ فتح المحادثة…';
+
+  @override
+  String get couldNotOpenTheChat => 'تعذّر فتح المحادثة. حاول مرة أخرى.';
 }

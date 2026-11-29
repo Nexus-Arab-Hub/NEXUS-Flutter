@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/user_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
 
 class PrivacySettingsScreen extends StatefulWidget {
   const PrivacySettingsScreen({super.key});
@@ -575,12 +576,12 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     const SizedBox(height: 16),
                     Text(
                       context.l10n.yourDigitalFootprint,
-                      style: TextStyle(
+                      style: AppTypography.asSerif(TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.44,
                         color: Colors.white,
-                      ),
+                      )),
                     ),
                     const SizedBox(height: 6),
                     Text(
