@@ -7,6 +7,7 @@ import 'nexus_backdrop.dart';
 import 'nexus_controls.dart';
 import 'nexus_glass.dart';
 import 'nexus_motion.dart';
+import 'nexus_kit.dart';
 import 'nexus_palette.dart';
 import 'nexus_theme_controller.dart';
 import '../../l10n/l10n.dart';
@@ -33,53 +34,23 @@ class NexusAvatarRing extends StatelessWidget {
   /// the GPU busy every frame.
   final bool spin;
 
-  static const List<Color> _colors = [
-    Color(0xFFE0466A),
-    Color(0xFFF2A93B),
-    Color(0xFF5B8DEF),
-    Color(0xFF7A1426),
-    Color(0xFFE0466A),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
+    // A quiet hairline ring (docs/ux-redesign, V5): the photo is the
+    // content; the old spinning rainbow sweep drew the eye away from it.
     return SizedBox(
       width: size,
       height: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          // Own layer: each frame of the spin repaints this ring only, not
-          // the card it sits in (a list row repainted every frame), and
-          // nothing is rebuilt or laid out per frame.
-          Positioned.fill(
-            child: spin
-                ? RepaintBoundary(
-                    child: _SpinningSweep(duration: duration, colors: _colors),
-                  )
-                : const DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: SweepGradient(colors: _colors),
-                    ),
-                  ),
-          ),
-          // gap between ring and photo, in the ground colour
-          Container(
-            width: size - ringWidth * 2,
-            height: size - ringWidth * 2,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: p.ground,
-            ),
-          ),
-          SizedBox(
-            width: size - ringWidth * 2 - 4,
-            height: size - ringWidth * 2 - 4,
-            child: ClipOval(child: child),
-          ),
-        ],
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: p.inputBorder, width: 1),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(2),
+          child: ClipOval(child: child),
+        ),
       ),
     );
   }
@@ -109,8 +80,10 @@ class _SpinningSweepState extends State<_SpinningSweep>
         ? const Duration(seconds: 3)
         : widget.duration,
   );
-  late final Animation<double> _eased =
-      CurvedAnimation(parent: _turns, curve: Curves.easeOutCubic);
+  late final Animation<double> _eased = CurvedAnimation(
+    parent: _turns,
+    curve: Curves.easeOutCubic,
+  );
   bool _turned = false;
 
   @override
@@ -198,29 +171,11 @@ class NexusBadgeIconButton extends StatelessWidget {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    // ping
-                    Positioned.fill(
-                      child: LoopAnimation(
-                        active: kNexusDecorativeMotion,
-                        restValue: 1,
-                        duration: const Duration(milliseconds: 1600),
-                        builder: (context, t, _) => Transform.scale(
-                          scale: 1 + t * 1.6,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: const Color(0xFFE0466A)
-                                  .withValues(alpha: .8 * (1 - t)),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                     DecoratedBox(
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: const Color(0xFFE0466A),
-                        border: Border.all(color: p.ground, width: 1.5),
+                        color: p.isDark ? p.accent : p.primary,
+                        border: Border.all(color: p.glassTop, width: 1.5),
                       ),
                       child: const SizedBox(width: 9, height: 9),
                     ),
@@ -250,36 +205,46 @@ class NexusSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            title,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.17,
-              color: p.ink,
-            ),
-          ),
-        ),
-        if (actionLabel != null)
-          InkWell(
-            onTap: onAction ?? () {},
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+    final hasAction = actionLabel != null && onAction != null;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 32),
+      child: Row(
+        children: [
+          Expanded(
+            // Announced as a heading, so screen-reader users can jump
+            // between sections (A2).
+            child: Semantics(
+              header: true,
               child: Text(
-                actionLabel!,
+                title,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 17,
                   fontWeight: FontWeight.w700,
-                  color: p.accent,
+                  letterSpacing: -0.1,
+                  color: p.ink,
                 ),
               ),
             ),
           ),
-      ],
+          // No action without a handler: a label that does nothing is a
+          // dead link (N1).
+          if (hasAction)
+            TextButton(
+              onPressed: onAction,
+              style: TextButton.styleFrom(
+                foregroundColor: p.accent,
+                minimumSize: const Size(48, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                tapTargetSize: MaterialTapTargetSize.padded,
+                textStyle: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              child: Text(actionLabel!),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -354,7 +319,9 @@ class NexusIconTile extends StatelessWidget {
             height: 1.2,
             child: ColoredBox(color: Colors.white.withValues(alpha: .35)),
           ),
-          Center(child: Icon(icon, size: iconSize, color: foreground)),
+          Center(
+            child: Icon(icon, size: iconSize, color: foreground),
+          ),
         ],
       ),
     );
@@ -417,9 +384,9 @@ class NexusActionRow extends StatelessWidget {
                       children: [
                         Text(
                           title,
-                          style: NexusText.strong(p).copyWith(
-                            color: danger ? p.danger : p.ink,
-                          ),
+                          style: NexusText.strong(
+                            p,
+                          ).copyWith(color: danger ? p.danger : p.ink),
                         ),
                         if (subtitle != null) ...[
                           const SizedBox(height: 2),
@@ -439,8 +406,11 @@ class NexusActionRow extends StatelessWidget {
                     )
                   else
                     trailing ??
-                        Icon(Icons.chevron_right_rounded,
-                            color: p.ink3, size: 22),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: p.ink3,
+                          size: 22,
+                        ),
                 ],
               ),
             ),
@@ -481,8 +451,8 @@ class NexusSwitch extends StatelessWidget {
             color: value
                 ? p.primary
                 : (p.isDark
-                    ? Colors.white.withValues(alpha: .18)
-                    : p.inputBorder),
+                      ? Colors.white.withValues(alpha: .18)
+                      : p.inputBorder),
           ),
           child: AnimatedAlign(
             duration: const Duration(milliseconds: 380),
@@ -518,20 +488,54 @@ class NexusSwitch extends StatelessWidget {
 class NexusDarkModeRow extends StatelessWidget {
   const NexusDarkModeRow({super.key});
 
+  static String labelOf(BuildContext context, NexusThemeMode mode) =>
+      switch (mode) {
+        NexusThemeMode.system => context.l10n.appearanceSystem,
+        NexusThemeMode.light => context.l10n.appearanceLight,
+        NexusThemeMode.dark => context.l10n.appearanceDark,
+      };
+
+  Future<void> _choose(BuildContext context) async {
+    final l10n = context.l10n;
+    final choice = await showNexusActionSheet<NexusThemeMode>(
+      context,
+      title: l10n.appearance,
+      actions: [
+        NexusSheetAction(
+          value: NexusThemeMode.system,
+          icon: Icons.phone_android_rounded,
+          label: l10n.appearanceSystem,
+          caption: l10n.appearanceSystemCaption,
+          tone: NexusTone.neutral,
+        ),
+        NexusSheetAction(
+          value: NexusThemeMode.light,
+          icon: Icons.light_mode_outlined,
+          label: l10n.appearanceLight,
+          tone: NexusTone.neutral,
+        ),
+        NexusSheetAction(
+          value: NexusThemeMode.dark,
+          icon: Icons.dark_mode_outlined,
+          label: l10n.appearanceDark,
+          tone: NexusTone.neutral,
+        ),
+      ],
+    );
+    if (choice != null) await NexusThemeController.instance.setMode(choice);
+  }
+
+  /// Appearance: same as the phone (default), light or dark. One place to
+  /// change it, like Language right below it.
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: NexusThemeController.instance,
-      builder: (context, isDark, _) => NexusActionRow(
-        icon: isDark ? Icons.dark_mode_rounded : Icons.dark_mode_outlined,
-        title: context.l10n.darkMode,
-        subtitle: context.l10n.appliesToEveryRedesignedScreen,
-        onTap: NexusThemeController.instance.toggle,
-        trailing: NexusSwitch(
-          value: isDark,
-          semanticLabel: context.l10n.darkMode,
-          onChanged: (_) => NexusThemeController.instance.toggle(),
-        ),
+    return ValueListenableBuilder<NexusThemeMode>(
+      valueListenable: NexusThemeController.instance.mode,
+      builder: (context, mode, _) => NexusActionRow(
+        icon: Icons.contrast_rounded,
+        title: context.l10n.appearance,
+        subtitle: labelOf(context, mode),
+        onTap: () => _choose(context),
       ),
     );
   }
@@ -633,8 +637,10 @@ Future<bool?> showNexusConfirmDialog(
       );
     },
     transitionBuilder: (context, animation, _, child) {
-      final curved =
-          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
       return FadeTransition(
         opacity: animation,
         child: ScaleTransition(
@@ -672,128 +678,142 @@ class NexusSegmentedTabs extends StatelessWidget {
     final labelDuration = followsViewport
         ? Duration.zero
         : const Duration(milliseconds: 250);
-    return GlassSurface(
-      radius: 18,
-      backdropEnabled: !followsViewport,
-      padding: const EdgeInsets.all(5),
-      blurSigma: 12,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final w = constraints.maxWidth / labels.length;
-          final indicator = DecoratedBox(
-            key: const ValueKey('segmented-tabs-indicator'),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [p.primaryTop, p.primary, p.primaryBottom],
-                stops: const [0, .6, 1],
+    // A sunken track with a raised thumb (the platform segmented-control
+    // pattern): the selection reads by contrast and position, and maroon
+    // stays reserved for primary actions.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.isDark ? const Color(0xFF1E2126) : const Color(0xFFE6E8EC),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final w = constraints.maxWidth / labels.length;
+            final indicator = DecoratedBox(
+              key: const ValueKey('segmented-tabs-indicator'),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(9),
+                color: p.isDark ? const Color(0xFF2E323A) : Colors.white,
+                boxShadow: p.isDark
+                    ? null
+                    : const [
+                        BoxShadow(
+                          color: Color(0x1F14161B),
+                          blurRadius: 3,
+                          offset: Offset(0, 1),
+                        ),
+                      ],
               ),
-            ),
-          );
-          return SizedBox(
-            height: followsViewport ? 48 : 42,
-            child: Stack(
-              children: [
-                if (followsViewport)
-                  PositionedDirectional(
-                    start: w * indicatorPosition!.clamp(0, labels.length - 1),
-                    top: 0,
-                    bottom: 0,
-                    width: w,
-                    child: indicator,
-                  )
-                else
-                  AnimatedPositionedDirectional(
-                    duration: const Duration(milliseconds: 420),
-                    curve: Curves.easeOutCubic,
-                    start: w * selected,
-                    top: 0,
-                    bottom: 0,
-                    width: w,
-                    child: indicator,
-                  ),
-                Row(
-                  children: [
-                    for (var i = 0; i < labels.length; i++)
-                      Expanded(
-                        child: Semantics(
-                          button: true,
-                          selected: i == selected,
-                          label: labels[i],
-                          value: counts != null && i < counts!.length
-                              ? context.l10n.itemsCount(counts![i])
-                              : null,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => onChanged(i),
-                            child: ExcludeSemantics(
-                              child: Center(
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Flexible(
-                                      child: AnimatedDefaultTextStyle(
-                                        duration: labelDuration,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: i == selected
-                                              ? Colors.white
-                                              : p.ink2,
-                                        ),
-                                        child: Text(
-                                          labels[i],
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ),
-                                    if (counts != null &&
-                                        i < counts!.length) ...[
-                                      const SizedBox(width: 6),
-                                      AnimatedContainer(
-                                        duration: labelDuration,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 1,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: i == selected
-                                              ? Colors.white.withValues(
-                                                  alpha: .22,
-                                                )
-                                              : p.soft,
-                                          borderRadius: BorderRadius.circular(
-                                            7,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          '${counts![i]}',
+            );
+            return SizedBox(
+              height: followsViewport ? 48 : 42,
+              child: Stack(
+                children: [
+                  if (followsViewport)
+                    PositionedDirectional(
+                      start: w * indicatorPosition!.clamp(0, labels.length - 1),
+                      top: 0,
+                      bottom: 0,
+                      width: w,
+                      child: indicator,
+                    )
+                  else
+                    AnimatedPositionedDirectional(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      start: w * selected,
+                      top: 0,
+                      bottom: 0,
+                      width: w,
+                      child: indicator,
+                    ),
+                  Row(
+                    children: [
+                      for (var i = 0; i < labels.length; i++)
+                        Expanded(
+                          child: Semantics(
+                            button: true,
+                            selected: i == selected,
+                            label: labels[i],
+                            value: counts != null && i < counts!.length
+                                ? context.l10n.itemsCount(counts![i])
+                                : null,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => onChanged(i),
+                              child: ExcludeSemantics(
+                                child: Center(
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: AnimatedDefaultTextStyle(
+                                          duration: labelDuration,
                                           style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w800,
+                                            fontSize: 13.5,
+                                            fontWeight: i == selected
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
                                             color: i == selected
-                                                ? Colors.white
-                                                : p.softInk,
+                                                ? p.ink
+                                                : p.ink2,
+                                          ),
+                                          child: Text(
+                                            labels[i],
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
                                       ),
+                                      if (counts != null &&
+                                          i < counts!.length) ...[
+                                        const SizedBox(width: 6),
+                                        AnimatedContainer(
+                                          duration: labelDuration,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: i == selected
+                                                ? p.soft
+                                                : (p.isDark
+                                                      ? const Color(0x14FFFFFF)
+                                                      : const Color(
+                                                          0x0F14161B,
+                                                        )),
+                                            borderRadius: BorderRadius.circular(
+                                              7,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            '${counts![i]}',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: i == selected
+                                                  ? p.softInk
+                                                  : p.ink2,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -846,7 +866,9 @@ class NexusSearchBar extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14,
-                        fontWeight: hasQuery ? FontWeight.w700 : FontWeight.w500,
+                        fontWeight: hasQuery
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                         color: hasQuery ? p.ink : p.ink3,
                       ),
                     ),

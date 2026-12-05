@@ -133,8 +133,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
 
     try {
-      final bytes =
-          await UserAvatarCache.instance.photoForKnownId(userId, assetId);
+      final bytes = await UserAvatarCache.instance.photoForKnownId(
+        userId,
+        assetId,
+      );
 
       if (!mounted) return;
 
@@ -253,10 +255,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           child: SizedBox(
             width: 26,
             height: 26,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: p.primary,
-            ),
+            child: CircularProgressIndicator(strokeWidth: 2, color: p.primary),
           ),
         ),
       );
@@ -276,40 +275,42 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
-        child: Builder(builder: (context) {
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              SafeArea(top: false, child: _buildBody(context)),
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: _headerHeight + 14,
-                child: const NexusEdgeFade(alignment: Alignment.topCenter),
-              ),
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: NexusChromeSize(
-                  onHeightChanged: (height) {
-                    if (_headerHeight != height) {
-                      setState(() => _headerHeight = height);
-                    }
-                  },
-                  child: SafeArea(
-                    bottom: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                      child: _buildTopBar(context),
+        child: Builder(
+          builder: (context) {
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                SafeArea(top: false, child: _buildBody(context)),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: _headerHeight + 14,
+                  child: const NexusEdgeFade(alignment: Alignment.topCenter),
+                ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: NexusChromeSize(
+                    onHeightChanged: (height) {
+                      if (_headerHeight != height) {
+                        setState(() => _headerHeight = height);
+                      }
+                    },
+                    child: SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                        child: _buildTopBar(context),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          );
-        }),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -327,8 +328,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         ),
         const SizedBox(width: 12),
+        // Appearance lives in the settings list below (one place for it).
         Expanded(child: Text(context.l10n.profile, style: NexusText.title(p))),
-        const NexusFloatingSurface(child: NexusThemeToggle()),
       ],
     );
   }
@@ -341,8 +342,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final p = NexusScope.of(context);
 
     if (_isLoading) {
-      return Center(
-        child: CircularProgressIndicator(color: p.primary),
+      // Same shape as the page that is coming: header card, then rows.
+      return SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(20, _headerHeight + 12, 20, 32),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: const Column(
+              children: [
+                NexusListSkeleton(count: 1, rowHeight: 112),
+                SizedBox(height: 10),
+                NexusListSkeleton(count: 4, rowHeight: 60, avatar: false),
+              ],
+            ),
+          ),
+        ),
       );
     }
 
@@ -444,30 +459,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final displayUsername = username.isEmpty
         ? '@username'
         : username.startsWith('@')
-            ? username
-            : '@$username';
+        ? username
+        : '@$username';
 
     final displayName = _user?.displayName.trim() ?? '';
     final bio = _user?.bio.trim() ?? '';
 
     return Column(
       children: [
-        NexusAvatarRing(
-          size: 116,
-          ringWidth: 4,
-          child: _buildProfileImage(p),
-        ),
+        NexusAvatarRing(size: 116, ringWidth: 4, child: _buildProfileImage(p)),
         const SizedBox(height: 16),
         Text(
           displayName.isEmpty ? context.l10n.newUser : displayName,
           textAlign: TextAlign.center,
-          style: AppTypography.asSerif(TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.56,
-            height: 1.15,
-            color: p.ink,
-          )),
+          style: AppTypography.asSerif(
+            TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.56,
+              height: 1.15,
+              color: p.ink,
+            ),
+          ),
         ),
         const SizedBox(height: 8),
         Container(
@@ -518,25 +531,41 @@ class _ProfileScreenState extends State<ProfileScreen> {
       interactive: true,
       child: Row(
         children: [
-          _buildStat(p, value: _user?.friendsCount ?? 0, label: context.l10n.friends),
+          _buildStat(
+            p,
+            value: _user?.friendsCount ?? 0,
+            label: context.l10n.friends,
+          ),
           _statDivider(p),
-          _buildStat(p, value: _user?.followersCount ?? 0, label: context.l10n.followers),
+          _buildStat(
+            p,
+            value: _user?.followersCount ?? 0,
+            label: context.l10n.followers,
+          ),
           _statDivider(p),
-          _buildStat(p, value: _user?.followingCount ?? 0, label: context.l10n.following),
+          _buildStat(
+            p,
+            value: _user?.followingCount ?? 0,
+            label: context.l10n.following,
+          ),
           _statDivider(p),
-          _buildStat(p, value: _user?.postsCount ?? 0, label: context.l10n.posts),
+          _buildStat(
+            p,
+            value: _user?.postsCount ?? 0,
+            label: context.l10n.posts,
+          ),
         ],
       ),
     );
   }
 
   Widget _statDivider(NexusPalette p) => Container(
-        width: 1,
-        height: 30,
-        color: p.isDark
-            ? Colors.white.withValues(alpha: .1)
-            : const Color(0xFF1B1D22).withValues(alpha: .08),
-      );
+    width: 1,
+    height: 30,
+    color: p.isDark
+        ? Colors.white.withValues(alpha: .1)
+        : const Color(0xFF1B1D22).withValues(alpha: .08),
+  );
 
   // ============================================================
   // SETTINGS

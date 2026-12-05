@@ -467,8 +467,8 @@ class _OtpScreenState extends State<OtpScreen> {
   @override
   Widget build(BuildContext context) {
     return NexusOtpPage(
-      titleFirst: 'Verify your',
-      titleSecond: 'email.',
+      titleFirst: context.l10n.verifyEmailTitle,
+      titleSecond: '',
       destination: widget.email,
       controllers: _controllers,
       focusNodes: _focusNodes,

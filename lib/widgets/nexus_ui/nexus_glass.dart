@@ -1,34 +1,20 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart' show kTouchSlop;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
-import 'nexus_motion.dart';
 import 'nexus_palette.dart';
 import '../../l10n/l10n.dart';
 
-/// Saturation boost applied to whatever is behind the glass, like the
-/// `saturate(190%)` in the design's backdrop filter.
-ColorFilter _saturate(double s) {
-  final r = 0.2126 * (1 - s), g = 0.7152 * (1 - s), b = 0.0722 * (1 - s);
-  return ColorFilter.matrix(<double>[
-    r + s, g, b, 0, 0, //
-    r, g + s, b, 0, 0, //
-    r, g, b + s, 0, 0, //
-    0, 0, 0, 1, 0, //
-  ]);
-}
-
-/// Liquid-glass surface: blurred and saturated backdrop, a 150° translucent
-/// white gradient, hairline border, a bright rim light along the top edge,
-/// a soft inner glow at the bottom and an outer drop shadow.
+/// The app's card: a solid surface with a 1 px hairline border. (Formerly
+/// a blurred "liquid glass"; the name and parameters are kept so every
+/// caller works unchanged. Glass-only parameters are now ignored.)
 class GlassSurface extends StatefulWidget {
   const GlassSurface({
     super.key,
     required this.child,
-    this.radius = 28,
+    this.radius = 16,
     this.padding = const EdgeInsets.all(20),
     this.blurSigma = 14,
     this.tint,
@@ -74,212 +60,57 @@ class GlassSurface extends StatefulWidget {
 }
 
 class _GlassSurfaceState extends State<GlassSurface> {
-  Widget _backdrop({required ui.ImageFilter filter, required Widget child}) {
-    if (!widget.backdropEnabled) return child;
-    return widget.groupedBackdrop
-        ? BackdropFilter.grouped(filter: filter, child: child)
-        : BackdropFilter(filter: filter, child: child);
-  }
-
-  Offset? _light;
-  bool _lit = false;
-
-  /// Where the current touch went down; null once it turned into a drag.
-  Offset? _downAt;
-
-  void _down(Offset local) {
-    if (!widget.interactive || !mounted) return;
-    _downAt = local;
-    setState(() {
-      _light = local;
-      _lit = true;
-    });
-  }
-
-  void _move(Offset local) {
-    // A scrolled-away row can still get the finger's events.
-    if (!widget.interactive || !mounted) return;
-    final downAt = _downAt;
-    if (downAt == null) return;
-    // Past the touch slop it's a scroll, not a press: the light goes out
-    // and stops following (it rebuilt this card on every move event).
-    if ((local - downAt).distance > kTouchSlop) {
-      _downAt = null;
-      _leave();
-      return;
-    }
-    setState(() => _light = local);
-  }
-
-  void _leave() {
-    _downAt = null;
-    if (!widget.interactive || !_lit || !mounted) return;
-    setState(() => _lit = false);
-  }
+  /// Containers are rounder than their controls, but never pill-shaped:
+  /// the old 22–28 px radii are capped at the card radius.
+  static const double cardRadius = 16;
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final radius = widget.radius;
+    final radius = widget.radius >= 40
+        ? widget.radius
+        : math.min(widget.radius, cardRadius);
     final shape = BorderRadius.circular(radius);
-    Widget surface = DecoratedBox(
+    // Solid surface + 1 px hairline (docs/ux-redesign, V1): no backdrop
+    // blur, gradient, rim light, sheen or touch spotlight. Same API, so
+    // every screen picks the new look up at once, and the GPU no longer
+    // blurs the background behind every card.
+    return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: shape,
-        boxShadow: widget.shadow
-            ? [
+        color: p.glassTop,
+        border: Border.all(color: widget.borderColor ?? p.glassBorder),
+        boxShadow: widget.shadow && !p.isDark
+            ? const [
                 BoxShadow(
-                  color: p.shadow.withValues(alpha: p.isDark ? .18 : .06),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                  blurStyle: BlurStyle.outer,
+                  color: Color(0x0A14161B),
+                  blurRadius: 2,
+                  offset: Offset(0, 1),
                 ),
               ]
             : null,
       ),
       child: ClipRRect(
         borderRadius: shape,
-        child: _backdrop(
-          filter: ui.ImageFilter.compose(
-            outer: _saturate(1.8),
-            inner: ui.ImageFilter.blur(
-              sigmaX: widget.blurSigma,
-              sigmaY: widget.blurSigma,
-            ),
-          ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: shape,
-              border: Border.all(color: widget.borderColor ?? p.glassBorder),
-              gradient: LinearGradient(
-                begin: const Alignment(-0.6, -1),
-                end: const Alignment(0.6, 1),
-                colors: [p.glassTop, p.glassMid, p.glassBottom],
-                stops: const [0, .46, 1],
-              ),
-            ),
-            child: Stack(
-              children: [
-                if (widget.tint != null)
-                  Positioned.fill(child: ColoredBox(color: widget.tint!)),
-                // bottom inner glow
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 26,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [p.innerGlow, p.innerGlow.withValues(alpha: 0)],
-                      ),
-                    ),
-                  ),
-                ),
-                // top rim light
-                Positioned(
-                  left: math.min(radius * .5, 28),
-                  right: math.min(radius * .5, 28),
-                  top: 0,
-                  height: 1.5,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          p.rim.withValues(alpha: 0),
-                          p.rim,
-                          p.rim,
-                          p.rim.withValues(alpha: 0),
-                        ],
-                        stops: const [0, .2, .8, 1],
-                      ),
-                    ),
-                  ),
-                ),
-                if (widget.sheen)
-                  Positioned.fill(
-                    child: SheenSweep(
-                      force: widget.sheenForce,
-                      delay: widget.sheenDelay,
-                      opacity: p.isDark ? .09 : .38,
-                    ),
-                  ),
-                if (widget.interactive && _light != null)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: AnimatedOpacity(
-                        duration: Duration(milliseconds: _lit ? 120 : 600),
-                        opacity: _lit ? 1 : 0,
-                        child: CustomPaint(
-                          painter: _SpotlightPainter(
-                            _light!,
-                            p.isDark
-                                ? const Color(0x33F08AA0)
-                                : const Color(0x8CFFFFFF),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                Padding(padding: widget.padding, child: widget.child),
-              ],
-            ),
-          ),
+        child: Stack(
+          children: [
+            if (widget.tint != null)
+              Positioned.fill(child: ColoredBox(color: widget.tint!)),
+            Padding(padding: widget.padding, child: widget.child),
+          ],
         ),
       ),
     );
-    if (widget.interactive) {
-      surface = MouseRegion(
-        onHover: (e) => _move(e.localPosition),
-        onExit: (_) => _leave(),
-        child: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: (e) => _down(e.localPosition),
-          onPointerMove: (e) => _move(e.localPosition),
-          onPointerUp: (_) => _leave(),
-          onPointerCancel: (_) => _leave(),
-          child: surface,
-        ),
-      );
-    }
-    return surface;
   }
 }
 
-class _SpotlightPainter extends CustomPainter {
-  _SpotlightPainter(this.center, this.color);
-
-  final Offset center;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const r = 140.0;
-    canvas.drawCircle(
-      center,
-      r,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [color, color.withValues(alpha: 0)],
-        ).createShader(Rect.fromCircle(center: center, radius: r)),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_SpotlightPainter old) =>
-      old.center != center || old.color != color;
-}
-
-/// Fade + rise + slight scale entrance, staggered with [delay]
-/// (the design's `.rise .d1–.d5` classes).
 class RiseIn extends StatefulWidget {
   const RiseIn({
     super.key,
     required this.child,
     this.delay = Duration.zero,
     this.offsetY = 18,
-    this.duration = const Duration(milliseconds: 360),
+    this.duration = const Duration(milliseconds: 220),
     this.shouldAnimate,
   });
 
@@ -300,8 +131,10 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: widget.duration,
   );
-  late final CurvedAnimation _t =
-      CurvedAnimation(parent: _c, curve: const Cubic(.2, .8, .2, 1));
+  late final CurvedAnimation _t = CurvedAnimation(
+    parent: _c,
+    curve: const Cubic(.2, .8, .2, 1),
+  );
   bool _started = false;
   bool _animate = true;
   Timer? _delay;
@@ -314,10 +147,16 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     _animate = (widget.shouldAnimate?.call() ?? true) && !reduceMotion;
     if (_animate) {
-      if (widget.delay == Duration.zero) {
+      // One orchestrated entrance: a screen's sections fade in together
+      // instead of a staggered cascade, so content is readable at once.
+      // Only a small fraction of a per-section delay is kept.
+      final delay = Duration(
+        milliseconds: math.min(widget.delay.inMilliseconds ~/ 4, 60),
+      );
+      if (delay == Duration.zero) {
         _c.forward();
       } else {
-        _delay = Timer(widget.delay, () {
+        _delay = Timer(delay, () {
           if (mounted) _c.forward();
         });
       }
@@ -347,7 +186,7 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
         return Opacity(
           opacity: v.clamp(0.0, 1.0),
           child: Transform.translate(
-            offset: Offset(0, math.min(widget.offsetY, 8) * (1 - v)),
+            offset: Offset(0, math.min(widget.offsetY, 4) * (1 - v)),
             child: child,
           ),
         );
@@ -375,24 +214,49 @@ class PressScale extends StatefulWidget {
 
 class _PressScaleState extends State<PressScale> {
   bool _down = false;
+  bool _hover = false;
 
   void _set(bool v) {
     if ((v && !widget.enabled) || _down == v || !mounted) return;
     setState(() => _down = v);
   }
 
+  void _setHover(bool v) {
+    if (_hover == v || !mounted) return;
+    setState(() => _hover = v);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Listener(
-      onPointerDown: (_) => _set(true),
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      // Gentle press: never shrinks more than 2%, whatever a caller asks.
-      child: AnimatedScale(
-        scale: _down && widget.enabled ? math.max(widget.pressedScale, .98) : 1,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-        child: widget.child,
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    // Mouse only: a 2 px lift says "this is clickable" on desktop.
+    final lift = _hover && !_down && widget.enabled && !still ? -2.0 : 0.0;
+    return MouseRegion(
+      cursor: widget.enabled ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: (e) {
+        if (e.kind == PointerDeviceKind.mouse) _setHover(true);
+      },
+      onExit: (_) => _setHover(false),
+      child: Listener(
+        onPointerDown: (_) => _set(true),
+        onPointerUp: (_) => _set(false),
+        onPointerCancel: (_) => _set(false),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: lift),
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
+          builder: (context, dy, child) =>
+              Transform.translate(offset: Offset(0, dy), child: child),
+          // Gentle press: never shrinks more than 2%, whatever a caller asks.
+          child: AnimatedScale(
+            scale: _down && widget.enabled
+                ? math.max(widget.pressedScale, .98)
+                : 1,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+            child: widget.child,
+          ),
+        ),
       ),
     );
   }
@@ -453,24 +317,84 @@ class _ShakeOnChangeState extends State<ShakeOnChange>
   }
 }
 
-/// Static placeholders avoid scheduling frames while waiting for data.
+/// Placeholder rows shaped like the content they stand in for (avatar, a
+/// title line, a shorter detail line) in the list card style. Static: no
+/// animation, so waiting for data schedules no frames.
 class NexusListSkeleton extends StatelessWidget {
-  const NexusListSkeleton({super.key});
+  const NexusListSkeleton({
+    super.key,
+    this.count = 5,
+    this.rowHeight = 76,
+    this.avatar = true,
+  });
+
+  final int count;
+  final double rowHeight;
+  final bool avatar;
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
+    final bone = p.isDark
+        ? Colors.white.withValues(alpha: .07)
+        : const Color(0xFF14161B).withValues(alpha: .06);
+    Widget bar(double widthFactor, double h) => FractionallySizedBox(
+      alignment: AlignmentDirectional.centerStart,
+      widthFactor: widthFactor,
+      child: Container(
+        height: h,
+        decoration: BoxDecoration(
+          color: bone,
+          borderRadius: BorderRadius.circular(h / 2),
+        ),
+      ),
+    );
     return Semantics(
       label: context.l10n.loading2,
-      child: Column(children: List.generate(5, (_) => Container(
-        height: 76,
-        margin: const EdgeInsets.only(bottom: 12),
-        decoration: BoxDecoration(
-          color: p.glassMid,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: p.glassBorder),
+      child: ExcludeSemantics(
+        child: Column(
+          children: List.generate(count, (i) {
+            // Slightly different line lengths so it reads as a list.
+            final w = const [.62, .48, .7, .54, .66][i % 5];
+            return Container(
+              height: rowHeight,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: p.glassMid,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: p.glassBorder),
+              ),
+              child: Row(
+                children: [
+                  if (avatar) ...[
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: bone,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        bar(w, 12),
+                        const SizedBox(height: 10),
+                        bar(w * .7, 10),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
         ),
-      ))),
+      ),
     );
   }
 }

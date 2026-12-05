@@ -301,7 +301,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String dueOn(String date) {
-    return 'الموعد $date';
+    return 'التسليم $date';
   }
 
   @override
@@ -542,7 +542,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String selectedCount(int count) {
-    return 'تم تحديد $count';
+    return '$count محدد';
   }
 
   @override
@@ -2021,8 +2021,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get couldNotOpenAutomatically =>
-      'تعذّر فتح الملف تلقائيًا. جرّب تنزيله بدلًا من ذلك.';
+  String get couldNotOpenAutomatically => 'تعذّر فتحه تلقائياً.';
 
   @override
   String typeAtLeastChars(int count) {
@@ -2661,4 +2660,410 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get groupChatCaption => 'أنشئ مجموعة وأضف أشخاصاً';
+
+  @override
+  String get switchToLightMode => 'التبديل إلى الوضع الفاتح';
+
+  @override
+  String get switchToDarkMode => 'التبديل إلى الوضع الداكن';
+
+  @override
+  String get welcomeBackTitle => 'مرحباً بعودتك';
+
+  @override
+  String get signInSubtitle =>
+      'أدخل بريدك الجامعي وسنرسل إليك رمزاً لمرة واحدة، دون الحاجة إلى كلمة مرور.';
+
+  @override
+  String get deactivatedByMistake => 'هل عطّلت حسابك عن طريق الخطأ؟';
+
+  @override
+  String get verifyEmailTitle => 'تحقّق من بريدك';
+
+  @override
+  String get confirmDeletionTitle => 'تأكيد حذف الحساب';
+
+  @override
+  String get confirmRestoreTitle => 'تأكيد استعادة الحساب';
+
+  @override
+  String get restoreAccountTitle => 'استعادة حسابك';
+
+  @override
+  String get howSignInWorks => 'كيف يعمل تسجيل الدخول';
+
+  @override
+  String get signInHelpStep1 =>
+      'أدخل البريد الإلكتروني الذي منحتك إياه جامعتك.';
+
+  @override
+  String get signInHelpStep2 =>
+      'نرسل إليك رمزاً لمرة واحدة عبر البريد، وتنتهي صلاحيته بعد بضع دقائق.';
+
+  @override
+  String get signInHelpStep3 =>
+      'اكتب الرمز لتسجيل الدخول، فلا توجد كلمة مرور لتتذكرها.';
+
+  @override
+  String get signInHelpNoEmail =>
+      'لم يصلك البريد؟ تحقّق من مجلد الرسائل غير المرغوب فيها، ثم استخدم إعادة إرسال الرمز.';
+
+  @override
+  String get gotIt => 'حسناً';
+
+  @override
+  String get sendMessage => 'إرسال الرسالة';
+
+  @override
+  String get recordVoiceMessage => 'تسجيل رسالة صوتية';
+
+  @override
+  String get previousMatch => 'النتيجة السابقة';
+
+  @override
+  String get nextMatch => 'النتيجة التالية';
+
+  @override
+  String get tapToOpen => 'اضغط للفتح';
+
+  @override
+  String savedToPath(String path) {
+    return 'حُفظ في $path';
+  }
+
+  @override
+  String get appearance => 'المظهر';
+
+  @override
+  String get appearanceSystem => 'مثل الهاتف';
+
+  @override
+  String get appearanceSystemCaption =>
+      'يتبدّل مع إعداد الوضع الفاتح أو الداكن في هاتفك';
+
+  @override
+  String get appearanceLight => 'فاتح';
+
+  @override
+  String get appearanceDark => 'داكن';
+
+  @override
+  String get upNext => 'التالي';
+
+  @override
+  String get comingUp => 'قادم';
+
+  @override
+  String get getStartedTitle => 'ابدأ بأول مساحة عمل لك';
+
+  @override
+  String get getStartedBody =>
+      'يشارك أستاذك رمزاً للانضمام إلى مقرره. ويمكنك أيضاً إنشاء مساحة عمل لصفّك أو لمجموعة دراستك.';
+
+  @override
+  String get joinWithCode => 'انضم برمز';
+
+  @override
+  String get createAWorkspace => 'أنشئ مساحة عمل';
+
+  @override
+  String get homeAllClearBody =>
+      'لا يوجد شيء مستحق. ستظهر هنا المهام الجديدة من مساحات عملك.';
+
+  @override
+  String get addWorkspaceFab => 'إضافة مساحة';
+
+  @override
+  String get newChatFab => 'محادثة جديدة';
+
+  @override
+  String get filterUnread => 'غير مقروءة';
+
+  @override
+  String get filterGroups => 'المجموعات';
+
+  @override
+  String get chatFilters => 'عوامل تصفية المحادثات';
+
+  @override
+  String get noChatsYetTitle => 'لا توجد محادثات بعد';
+
+  @override
+  String get noChatsYetBody =>
+      'راسِل زميلاً أو أستاذاً، أو أنشئ مجموعة لفريق مشروعك.';
+
+  @override
+  String get startAChat => 'ابدأ محادثة';
+
+  @override
+  String get noUnreadChats => 'قرأت كل الرسائل';
+
+  @override
+  String get clearFilters => 'عرض كل المحادثات';
+
+  @override
+  String get inThisWorkspace => 'في مساحة العمل هذه';
+
+  @override
+  String get nothingDueHere => 'لا شيء مستحق هنا الآن';
+
+  @override
+  String get openTasksSection => 'المهام المفتوحة';
+
+  @override
+  String get noOpenTasksStaff =>
+      'لا توجد مهام منشورة مفتوحة. أنشئ مهمة من صفحة المهام.';
+
+  @override
+  String resendCodeIn(String time) {
+    return 'إعادة إرسال الرمز بعد $time';
+  }
+
+  @override
+  String get newAnnouncement => 'إعلان جديد';
+
+  @override
+  String get inviteCode => 'رمز الدعوة';
+
+  @override
+  String get sectionOverview => 'نظرة عامة';
+
+  @override
+  String get workspaceSections => 'أقسام مساحة العمل';
+
+  @override
+  String get peopleSection => 'الأشخاص';
+
+  @override
+  String get seeEveryone => 'عرض الجميع';
+
+  @override
+  String get instructorsSection => 'المدرّسون';
+
+  @override
+  String get studentsSection => 'الطلاب';
+
+  @override
+  String get searchMembers => 'ابحث عن عضو';
+
+  @override
+  String noMembersMatch(String query) {
+    return 'لا يوجد عضو يطابق «$query»';
+  }
+
+  @override
+  String membersTotal(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count عضو',
+      many: '$count عضوًا',
+      few: '$count أعضاء',
+      two: 'عضوان',
+      one: 'عضو واحد',
+      zero: 'لا أعضاء',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get viewAll => 'عرض الكل';
+
+  @override
+  String get noAnnouncementsHere =>
+      'لا توجد إعلانات بعد. ستظهر هنا تحديثات المدرّسين.';
+
+  @override
+  String get noAnnouncementsHereStaff =>
+      'لم يُنشر شيء بعد. انشر أول تحديث لصفك.';
+
+  @override
+  String postedBy(String name, String time) {
+    return '$name · $time';
+  }
+
+  @override
+  String andMoreStudents(int count) {
+    return '+$count';
+  }
+
+  @override
+  String get noStudentsYet => 'لا يوجد طلاب بعد. شارك رمز الدعوة لدعوتهم.';
+
+  @override
+  String get openWorkspace => 'فتح';
+
+  @override
+  String openWorkspaceNamed(String name) {
+    return 'فتح $name';
+  }
+
+  @override
+  String get teachingRole => 'تدرّس';
+
+  @override
+  String get searchWorkspaces => 'ابحث في مساحات العمل';
+
+  @override
+  String latestPrefix(String title) {
+    return 'الأحدث: $title';
+  }
+
+  @override
+  String noWorkspaceMatches(String query) {
+    return 'لا توجد مساحة عمل تطابق «$query»';
+  }
+
+  @override
+  String get peopleFromWorkspaces => 'أشخاص من مساحات عملك';
+
+  @override
+  String get searchResultsTitle => 'النتائج';
+
+  @override
+  String get newGroupRowSubtitle => 'اختر شخصين أو أكثر';
+
+  @override
+  String get groupNameLabel => 'اسم المجموعة';
+
+  @override
+  String get addDescription => 'أضف وصفًا';
+
+  @override
+  String get pickAtLeastTwo => 'اختر شخصين على الأقل';
+
+  @override
+  String createGroupCount(int count) {
+    return 'إنشاء المجموعة · $count';
+  }
+
+  @override
+  String showMoreCount(int count) {
+    return 'عرض المزيد ($count)';
+  }
+
+  @override
+  String get selectExactlyOneMember => 'اختر شخصًا واحدًا فقط للمحادثة الخاصة.';
+
+  @override
+  String get selectAtLeastTwoMembers => 'اختر شخصين على الأقل للمجموعة.';
+
+  @override
+  String removeFromSelection(String name) {
+    return 'إزالة $name';
+  }
+
+  @override
+  String groupCreated(String name) {
+    return 'تم إنشاء مجموعة «$name»';
+  }
+
+  @override
+  String get noPeopleYet =>
+      'ابحث بالاسم للعثور على شخص، أو انضم إلى مساحة عمل لترى زملاءك هنا.';
+
+  @override
+  String get addPeopleTitle => 'إضافة أشخاص';
+
+  @override
+  String addPeopleCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'إضافة $count شخص',
+      many: 'إضافة $count شخصًا',
+      few: 'إضافة $count أشخاص',
+      two: 'إضافة شخصين',
+      one: 'إضافة شخص واحد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get alreadyInGroup => 'موجود في المجموعة';
+
+  @override
+  String peopleAdded(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'تمت إضافة $count شخص',
+      many: 'تمت إضافة $count شخصًا',
+      few: 'تمت إضافة $count أشخاص',
+      two: 'تمت إضافة شخصين',
+      one: 'تمت إضافة شخص واحد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String personAdded(String name) {
+    return 'تمت إضافة $name';
+  }
+
+  @override
+  String serverDidNotAdd(String name) {
+    return 'لم يُضف الخادم $name.';
+  }
+
+  @override
+  String get peopleInChats => 'الأشخاص';
+
+  @override
+  String get messageAction => 'مراسلة';
+
+  @override
+  String get editGroup => 'تعديل المجموعة';
+
+  @override
+  String get mediaAndFiles => 'الوسائط والملفات';
+
+  @override
+  String groupMembersCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count عضو',
+      many: '$count عضوًا',
+      few: '$count أعضاء',
+      two: 'عضوان',
+      one: 'عضو واحد',
+    );
+    return 'مجموعة · $_temp0';
+  }
+
+  @override
+  String get searchInMembers => 'ابحث في الأعضاء';
+
+  @override
+  String get noDescriptionYet => 'لا يوجد وصف';
+
+  @override
+  String noUsersFoundFor(String query) {
+    return 'لا يوجد مستخدمون باسم \"$query\".\nربما ليس لديهم حساب بعد، أو أخفوا أنفسهم من البحث.';
+  }
+
+  @override
+  String get tapPeopleToAdd =>
+      'اضغط على الأشخاص لإضافتهم. يمكنك البحث عن أي شخص باسم المستخدم أو البريد.';
+
+  @override
+  String roleChangedTo(String name, String role) {
+    return '$name أصبح الآن $role';
+  }
+
+  @override
+  String get groupUpdated => 'تم تحديث المجموعة';
+
+  @override
+  String memberActionsFor(String name) {
+    return 'إجراءات $name';
+  }
+
+  @override
+  String get selectAConversation => 'اختر محادثة';
+
+  @override
+  String get selectAConversationBody =>
+      'اختر محادثة من القائمة، أو ابدأ محادثة جديدة.';
 }

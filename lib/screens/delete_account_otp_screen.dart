@@ -217,8 +217,8 @@ class _DeleteAccountOtpScreenState extends State<DeleteAccountOtpScreen> {
   @override
   Widget build(BuildContext context) {
     return NexusOtpPage(
-      titleFirst: context.l10n.confirmAccount,
-      titleSecond: 'deletion.',
+      titleFirst: context.l10n.confirmDeletionTitle,
+      titleSecond: '',
       danger: true,
       warning: context.l10n.confirmingThisCodeWillPermanentlyDelete,
       destination: _destination,

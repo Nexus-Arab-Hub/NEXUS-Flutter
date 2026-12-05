@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/local_storage/app_database.dart';
@@ -256,13 +255,9 @@ void main() {
       ),
     ));
 
-    final group = tester.widget<BackdropGroup>(find.byType(BackdropGroup));
-    final layers = <BackdropKey?>[
-      for (final element in find.byType(BackdropFilter).evaluate())
-        (element.renderObject! as RenderBackdropFilter).backdropKey,
-    ];
-    expect(layers, hasLength(4));
-    expect(layers.take(3), everyElement(same(group.backdropKey)));
-    expect(layers.last, isNot(same(group.backdropKey)));
+    // Redesign (V1): glass surfaces are solid now, so no row pays for a
+    // backdrop blur at all (grouped or not).
+    expect(find.byType(GlassSurface), findsNWidgets(4));
+    expect(find.byType(BackdropFilter), findsNothing);
   });
 }

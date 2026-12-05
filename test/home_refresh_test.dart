@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:nexus/models/home_models.dart';
 import 'package:nexus/models/workspace_model.dart';
 import 'package:nexus/screens/home_screen.dart';
+import 'package:nexus/widgets/nexus_ui/nexus_glass.dart';
 import 'package:nexus/services/app_data_events.dart';
 import 'package:nexus/services/home_service.dart';
 import 'package:nexus/services/user_service.dart';
@@ -83,7 +84,9 @@ void main() {
   group('Home refresh (issue 1)', () {
     testWidgets('initial load shows a spinner, then the data', (tester) async {
       await pumpHome(tester);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      // Redesign: a list skeleton in the shape of Home replaces the bare
+      // spinner while the first load runs.
+      expect(find.byType(NexusListSkeleton), findsOneWidget);
       expect(service.calls, hasLength(1));
 
       await completeLatest(tester, homeData(name: 'Sara'));
@@ -262,11 +265,11 @@ void main() {
       final first = find.byKey(const ValueKey('deadline-w1-t1'));
       final second = find.byKey(const ValueKey('deadline-w2-t2'));
       expect(
-        find.descendant(of: first, matching: find.text('Networks')),
+        find.descendant(of: first, matching: find.textContaining('Networks')),
         findsOneWidget,
       );
       expect(
-        find.descendant(of: second, matching: find.text('Compilers')),
+        find.descendant(of: second, matching: find.textContaining('Compilers')),
         findsOneWidget,
       );
     });

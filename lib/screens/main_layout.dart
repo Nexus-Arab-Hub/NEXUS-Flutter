@@ -8,6 +8,7 @@ import '../services/auth_session.dart';
 import '../services/chat_service.dart';
 import '../services/notification_service.dart';
 import '../services/push_notification_service.dart';
+import '../navigation/workspace_requests.dart';
 import 'home_screen.dart';
 import 'login_screen.dart';
 import 'workspace_screen.dart';
@@ -44,7 +45,15 @@ class _MainLayoutState extends State<MainLayout> {
 
   late final List<Widget> _screens = [
     _KeepAlive(
-      child: HomeScreen(shownSignal: _homeShown, useParentBackdrop: true),
+      child: HomeScreen(
+        shownSignal: _homeShown,
+        useParentBackdrop: true,
+        onOpenWorkspaces: () => unawaited(_onTabTapped(1)),
+        onAddWorkspace: (request) async {
+          await _onTabTapped(1);
+          workspaceAddRequests.value = request;
+        },
+      ),
     ),
     const _KeepAlive(child: WorkspaceScreen(useParentBackdrop: true)),
     const _KeepAlive(child: ChatScreen(useParentBackdrop: true)),
@@ -270,25 +279,12 @@ class _MainLayoutState extends State<MainLayout> {
             ],
           ),
         ),
-        bottomNavigationBar: Stack(
-          children: [
-            const Positioned.fill(
-              child: NexusEdgeFade(alignment: Alignment.bottomCenter),
-            ),
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
-                // The bar rebuilds only when the selected tab changes; its
-                // indicator alone follows the page position.
-                child: ChatTabBar(
-                  controller: _pageController,
-                  selectedIndex: _tapTarget ?? _currentIndex,
-                  onTap: _onTabTapped,
-                ),
-              ),
-            ),
-          ],
+        // Docked, full-width bar (N4): edge-to-edge targets (Fitts) in
+        // the position every phone app uses (Jakob), with a hairline above.
+        bottomNavigationBar: ChatTabBar(
+          controller: _pageController,
+          selectedIndex: _tapTarget ?? _currentIndex,
+          onTap: _onTabTapped,
         ),
       ),
     );
@@ -334,16 +330,24 @@ class ChatTabBar extends StatelessWidget {
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final maxPage = (_items.length - 1).toDouble();
     // Built once per bar build; only the translation below follows swipes.
+    // The indicator is a short bar on the bar's top edge, above the
+    // selected destination; it slides with the page while swiping.
     final indicatorBox = FractionallySizedBox(
       widthFactor: 1 / _items.length,
       heightFactor: 1,
-      child: Padding(
-        padding: const EdgeInsets.all(3),
-        child: DecoratedBox(
-          key: const ValueKey('shell-tab-indicator'),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(21),
-            color: p.accent.withValues(alpha: .15),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+          width: 40,
+          height: 3,
+          child: DecoratedBox(
+            key: const ValueKey('shell-tab-indicator'),
+            decoration: BoxDecoration(
+              borderRadius: const BorderRadius.vertical(
+                bottom: Radius.circular(3),
+              ),
+              color: p.isDark ? p.accent : p.primary,
+            ),
           ),
         ),
       ),
@@ -357,12 +361,18 @@ class ChatTabBar extends StatelessWidget {
           child: indicatorBox,
         );
     final pageController = controller;
-    return Center(
-      heightFactor: 1,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 350),
-        child: NexusFloatingSurface(
-          child: Stack(
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.glassTop,
+        border: Border(top: BorderSide(color: p.glassBorder)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Stack(
             children: [
               Positioned.fill(
                 child: RepaintBoundary(
@@ -394,6 +404,7 @@ class ChatTabBar extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -427,7 +438,7 @@ class ChatTabBar extends StatelessWidget {
               alignment: Alignment.center,
               children: [
                 ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 58),
+                  constraints: const BoxConstraints(minHeight: 60),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 6,
@@ -469,7 +480,11 @@ class ChatTabBar extends StatelessWidget {
                         Text(
                           _labelOf(context, index),
                           textAlign: TextAlign.center,
-                          style: NexusText.cap(p).copyWith(color: foreground),
+                          style: NexusText.cap(p).copyWith(
+                            color: foreground,
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w500,
+                          ),
                         ),
                       ],
                     ),

@@ -193,19 +193,19 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 100));
 
+    // Redesign (V5): the ring is a static 1 px hairline; the spinning
+    // painted gradient is gone, so there is no spin layer to isolate.
     final ring = find.byType(NexusAvatarRing);
-    final spin = find.descendant(
-      of: ring,
-      matching: find.byWidgetPredicate(
-        (w) => w is CustomPaint && w.painter != null,
+    expect(ring, findsOneWidget);
+    expect(
+      find.descendant(
+        of: ring,
+        matching: find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter != null,
+        ),
       ),
+      findsNothing,
     );
-    expect(spin, findsOneWidget);
-    // The closest repaint boundary above the spin is inside the ring, so a
-    // frame of the spin repaints only the ring, not the row around it.
-    final boundary =
-        find.ancestor(of: spin, matching: find.byType(RepaintBoundary)).first;
-    expect(find.descendant(of: ring, matching: boundary), findsOneWidget);
 
     // At rest (decorative motion off): no frames, nothing rebuilt.
     var rebuilds = 0;

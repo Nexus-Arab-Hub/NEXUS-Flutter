@@ -23,7 +23,6 @@ class NexusAuthLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: true,
@@ -35,12 +34,7 @@ class NexusAuthLayout extends StatelessWidget {
                 child: SingleChildScrollView(
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: EdgeInsets.fromLTRB(
-                    20,
-                    topPadding,
-                    20,
-                    showFooter ? 84 : 24,
-                  ),
+                  padding: EdgeInsets.fromLTRB(20, topPadding, 20, 24),
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 440),
@@ -51,26 +45,18 @@ class NexusAuthLayout extends StatelessWidget {
                             if (i > 0) SizedBox(height: gap),
                             children[i],
                           ],
+                          // In the flow, after the form: a pinned footer
+                          // covered "Resend code" on short screens.
+                          if (showFooter) ...[
+                            const SizedBox(height: 24),
+                            const NexusAuthFooter(),
+                          ],
                         ],
                       ),
                     ),
                   ),
                 ),
               ),
-              if (showFooter)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 14,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 200),
-                    opacity: keyboardOpen ? 0 : 1,
-                    child: IgnorePointer(
-                      ignoring: keyboardOpen,
-                      child: const NexusAuthFooter(),
-                    ),
-                  ),
-                ),
             ],
           ),
         ),

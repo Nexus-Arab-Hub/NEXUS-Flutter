@@ -186,8 +186,8 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
   @override
   Widget build(BuildContext context) {
     return NexusOtpPage(
-      titleFirst: context.l10n.confirmAccount,
-      titleSecond: 'restore.',
+      titleFirst: context.l10n.confirmRestoreTitle,
+      titleSecond: '',
       destination: widget.email,
       controllers: _controllers,
       focusNodes: _focusNodes,

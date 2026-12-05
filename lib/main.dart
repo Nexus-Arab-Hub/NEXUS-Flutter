@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
+import 'widgets/nexus_ui/nexus_ui.dart';
 
 import 'core/theme/app_fonts.dart';
-import 'core/theme/app_typography.dart';
 import 'l10n/l10n.dart';
 import 'screens/auth_gate.dart';
 import 'services/auth_refresh_bridge.dart';
@@ -44,20 +44,22 @@ class MyApp extends StatelessWidget {
     // the user picked a language in Profile.
     return ValueListenableBuilder<Locale?>(
       valueListenable: AppLocaleController.locale,
-      builder: (context, locale, _) => MaterialApp(
-        navigatorKey: appNavigatorKey,
-        debugShowCheckedModeBanner: false,
-        onGenerateTitle: (context) => context.l10n.appTitle,
-        locale: locale,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        theme: ThemeData(
-          scaffoldBackgroundColor: const Color(0xFFFAF9FC),
-          // Source Serif 4 everywhere (see AppTypography / AppFonts).
-          // (No `fontFamily:` here: the text theme already sets it.)
-          textTheme: AppTypography.textTheme(ThemeData.light().textTheme),
+      builder: (context, locale, _) => ValueListenableBuilder<bool>(
+        // Material widgets (dialogs, menus, snackbars, sheets, pickers)
+        // follow the Nexus palette and its light / dark choice.
+        valueListenable: NexusThemeController.instance,
+        builder: (context, dark, _) => MaterialApp(
+          navigatorKey: appNavigatorKey,
+          debugShowCheckedModeBanner: false,
+          onGenerateTitle: (context) => context.l10n.appTitle,
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: NexusMaterialTheme.of(NexusPalette.light),
+          darkTheme: NexusMaterialTheme.of(NexusPalette.night),
+          themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+          home: const AuthGate(),
         ),
-        home: const AuthGate(),
       ),
     );
   }

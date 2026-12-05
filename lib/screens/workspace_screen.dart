@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../navigation/workspace_requests.dart';
+
+import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
 import '../widgets/classroom_theme.dart';
 import '../widgets/detailed_workspace_card.dart';
@@ -9,7 +12,6 @@ import '../widgets/create_workspace_sheet.dart';
 import '../widgets/edit_workspace_sheet.dart';
 import '../widgets/join_workspace_sheet.dart';
 import '../services/workspace_service.dart';
-import '../search/workspace_search_screen.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
@@ -62,16 +64,39 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   List<WorkspaceModel> _workspaces = [];
 
   String _searchText = '';
+  final TextEditingController _searchController = TextEditingController();
+
+  /// Latest announcement per workspace (best effort, for the cards).
+  final Map<String, AnnouncementModel> _latest = {};
 
   @override
   void initState() {
     super.initState();
     _service = widget.service ?? WorkspaceService();
     _loadWorkspaces();
+    workspaceAddRequests.addListener(_onAddRequest);
+    // A request made before this tab was first built (Home's first-run
+    // card) is picked up once the first frame is up.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onAddRequest());
+  }
+
+  /// Join / Create started from another tab (see [workspaceAddRequests]).
+  void _onAddRequest() {
+    final request = workspaceAddRequests.value;
+    if (request == null || !mounted) return;
+    workspaceAddRequests.value = null;
+    switch (request) {
+      case WorkspaceAddRequest.join:
+        unawaited(_openJoinSheet());
+      case WorkspaceAddRequest.create:
+        unawaited(_openCreateSheet());
+    }
   }
 
   @override
   void dispose() {
+    workspaceAddRequests.removeListener(_onAddRequest);
+    _searchController.dispose();
     if (widget.service == null) _service.dispose();
     super.dispose();
   }
@@ -97,6 +122,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         _isLoading = false;
       });
       unawaited(_loadCounts(data.workspaces, generation));
+      unawaited(_loadLatest(data.workspaces, generation));
     } on WorkspaceServiceException catch (e) {
       if (!mounted || generation != _loadGeneration) return;
 
@@ -132,6 +158,29 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     await Future.wait(List.generate(4, (_) => worker()));
   }
 
+  /// The newest announcement of each workspace, four requests at a time.
+  /// Optional: a card without one simply shows no "Latest" line.
+  Future<void> _loadLatest(
+    List<WorkspaceModel> workspaces,
+    int generation,
+  ) async {
+    final pending = workspaces.iterator;
+    Future<void> worker() async {
+      while (mounted && generation == _loadGeneration && pending.moveNext()) {
+        final workspace = pending.current;
+        try {
+          final page =
+              await _service.listAnnouncements(workspace.id, pageSize: 1);
+          if (!mounted || generation != _loadGeneration) return;
+          if (page.announcements.isNotEmpty) {
+            setState(() => _latest[workspace.id] = page.announcements.first);
+          }
+        } catch (_) {}
+      }
+    }
+    await Future.wait(List.generate(4, (_) => worker()));
+  }
+
   List<WorkspaceModel> get _visibleWorkspaces {
     var workspaces = List<WorkspaceModel>.from(_workspaces);
 
@@ -140,7 +189,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       workspaces = workspaces.where((workspace) {
         return workspace.title.toLowerCase().contains(q) ||
             workspace.code.toLowerCase().contains(q) ||
-            workspace.instructor.name.toLowerCase().contains(q);
+            workspace.instructor.name.toLowerCase().contains(q) ||
+            workspace.description.toLowerCase().contains(q) ||
+            workspace.department.toLowerCase().contains(q);
       }).toList();
     }
 
@@ -158,25 +209,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
 
     return workspaces;
-  }
-
-  Future<void> _openSearch() async {
-    final picked = await Navigator.push<WorkspaceModel>(
-      context,
-      nexusPushRoute(
-        (context) => WorkspaceSearchScreen(
-          workspaces: _workspaces,
-          initialQuery: _searchText,
-          onSearch: (value) {
-            setState(() {
-              _searchText = value;
-            });
-          },
-        ),
-      ),
-    );
-
-    if (picked != null && mounted) await _openOverview(picked);
   }
 
   /// The "+" menu: the single entry point for joining and creating. The
@@ -321,15 +353,22 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               children: [
                 Column(
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                      child: RiseIn(child: _buildHeader(context)),
-                    ),
+                    LayoutBuilder(builder: (context, c) {
+                      final w = c.maxWidth;
+                      final side =
+                          w > _maxContent + 40 ? (w - _maxContent) / 2 : 20.0;
+                      return Padding(
+                        padding: EdgeInsets.fromLTRB(side, 12, side, 0),
+                        child: _buildHeader(context, wide: w >= _wideBreakpoint),
+                      );
+                    }),
                     Expanded(child: _buildBody(context)),
                   ],
                 ),
                 // Bottom-right, just above the tab bar (whose height is part
                 // of the bottom padding: the bar is drawn over the page).
+                // Wide screens have Join / Create in the header instead.
+                if (MediaQuery.sizeOf(context).width < _wideBreakpoint)
                 Positioned(
                   right: 20,
                   bottom: MediaQuery.paddingOf(context).bottom +
@@ -344,7 +383,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, {bool wide = false}) {
     final p = NexusScope.of(context);
     final subtitle = _isLoading
         ? context.l10n.loadingWorkspaces
@@ -362,8 +401,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 context.l10n.tabWorkspaces,
                 style: AppTypography.asSerif(TextStyle(
                   fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.56,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
                   height: 1.15,
                   color: p.ink,
                 )),
@@ -374,6 +413,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           ),
           ),
         ),
+        if (wide && _workspaces.isNotEmpty) ...[
+          _addButtons(stretch: false),
+          const SizedBox(width: 16),
+        ],
         NexusBadgeIconButton(
           icon: Icons.notifications_none_rounded,
           tooltip: context.l10n.notifications,
@@ -383,12 +426,98 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           ),
         ),
         const SizedBox(width: 10),
-        const NexusAvatarRing(
-          size: 46,
-          ringWidth: 2.5,
-          child: CurrentUserAvatar(radius: 20),
-        ),
+        const CurrentUserAvatar(radius: 22),
       ],
+    );
+  }
+
+  /// Join and Create as two labelled buttons: on wide screens in the
+  /// header, and in the empty state everywhere (phones use the "+").
+  Widget _addButtons({required bool stretch}) {
+    final join = NexusButton(
+      key: const ValueKey('workspaces-join'),
+      label: context.l10n.joinWithCode,
+      leadingIcon: Icons.vpn_key_outlined,
+      tone: NexusButtonTone.soft,
+      compact: !stretch,
+      onPressed: _openJoinSheet,
+    );
+    final create = NexusButton(
+      key: const ValueKey('workspaces-create'),
+      label: context.l10n.createAWorkspace,
+      leadingIcon: Icons.create_new_folder_outlined,
+      compact: !stretch,
+      onPressed: _openCreateSheet,
+    );
+    if (stretch) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [create, const SizedBox(height: 10), join],
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [join, const SizedBox(width: 10), create],
+    );
+  }
+
+  Widget _searchField(NexusPalette p) {
+    return SizedBox(
+      height: 48,
+      child: TextField(
+        key: const ValueKey('workspaces-search'),
+        controller: _searchController,
+        onChanged: (v) => setState(() => _searchText = v.trim()),
+        textInputAction: TextInputAction.search,
+        style: TextStyle(fontSize: 15, color: p.ink),
+        decoration: InputDecoration(
+          hintText: context.l10n.searchWorkspaces,
+          hintStyle: TextStyle(color: p.ink3),
+          prefixIcon: Icon(Icons.search_rounded, color: p.ink3),
+          suffixIcon: _searchText.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: context.l10n.clearSearch,
+                  icon: Icon(Icons.close_rounded, color: p.ink3),
+                  onPressed: () => setState(() {
+                    _searchController.clear();
+                    _searchText = '';
+                  }),
+                ),
+          filled: true,
+          fillColor: p.glassTop,
+          contentPadding: EdgeInsets.zero,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: p.glassBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: p.glassBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: p.focusBorder, width: 1.5),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _filters() {
+    return NexusSegmentedTabs(
+      labels: [for (final f in WorkspaceFilter.values) f.label],
+      counts: [
+        for (final f in WorkspaceFilter.values)
+          switch (f) {
+            WorkspaceFilter.active => _activeCount,
+            WorkspaceFilter.archived => _archivedCount,
+            WorkspaceFilter.all => _workspaces.length,
+          },
+      ],
+      selected: _filter.index,
+      onChanged: (index) =>
+          setState(() => _filter = WorkspaceFilter.values[index]),
     );
   }
 
@@ -407,184 +536,178 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: RiseIn(
-            child: GlassSurface(
-              sheen: true,
-              padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  NexusIconTile(
-                    icon: Icons.cloud_off_rounded,
-                    background: p.soft,
-                    foreground: p.softInk,
-                    size: 56,
-                    radius: 18,
-                    iconSize: 26,
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    _errorMessage!,
-                    textAlign: TextAlign.center,
-                    style: NexusText.body(p),
-                  ),
-                  const SizedBox(height: 18),
-                  NexusButton(
-                    label: context.l10n.retry,
-                    leadingIcon: Icons.refresh_rounded,
-                    compact: true,
-                    onPressed: _loadWorkspaces,
-                  ),
-                ],
-              ),
-            ),
+          child: NexusErrorCard(
+            title: context.l10n.couldNotRefreshWorkspaces,
+            message: _errorMessage!,
+            onRetry: _loadWorkspaces,
           ),
         ),
       );
     }
 
     final workspaces = _visibleWorkspaces;
+    final bottomGap = MediaQuery.paddingOf(context).bottom +
+        _joinButtonGap +
+        _AddButton.size +
+        24;
 
-    return CustomScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      slivers: [
-        if (_errorMessage != null)
-          SliverToBoxAdapter(child: NexusErrorCard(
-            title: context.l10n.couldNotRefreshWorkspaces, message: _errorMessage!,
-            onRetry: _loadWorkspaces,
-          )),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Join and Create live behind the floating "+".
-                RiseIn(
-                  delay: const Duration(milliseconds: 60),
-                  child: NexusSearchBar(
-                    hint: context.l10n.searchByNameOrInstructor,
-                    query: _searchText,
-                    onTap: _openSearch,
-                    onClear: () => setState(() => _searchText = ''),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                RiseIn(
-                  delay: const Duration(milliseconds: 110),
-                  child: NexusSegmentedTabs(
-                    labels: [
-                      for (final f in WorkspaceFilter.values) f.label,
-                    ],
-                    counts: [
-                      for (final f in WorkspaceFilter.values)
-                        switch (f) {
-                          WorkspaceFilter.active => _activeCount,
-                          WorkspaceFilter.archived => _archivedCount,
-                          WorkspaceFilter.all => _workspaces.length,
-                        },
-                    ],
-                    selected: _filter.index,
-                    onChanged: (index) => setState(
-                      () => _filter = WorkspaceFilter.values[index],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (workspaces.isEmpty)
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: RiseIn(
-                  delay: const Duration(milliseconds: 160),
-                  child: GlassSurface(
-                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        NexusIconTile(
-                          icon: Icons.layers_outlined,
-                          background: p.soft,
-                          foreground: p.softInk,
-                          size: 56,
-                          radius: 18,
-                          iconSize: 26,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          context.l10n.noWorkspacesFound,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: p.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          context.l10n.joinOneWithACodeOr,
-                          textAlign: TextAlign.center,
-                          style: NexusText.small(p),
-                        ),
-                      ],
-                    ),
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      // Spacious and centred on large screens; 1, 2 or 3 columns.
+      final side = width > _maxContent + 40 ? (width - _maxContent) / 2 : 20.0;
+      final inner = width - side * 2;
+      final columns = inner >= 1000 ? 3 : (inner >= 620 ? 2 : 1);
+      final wide = width >= _wideBreakpoint;
+
+      return RefreshIndicator(
+        color: p.primary,
+        onRefresh: _loadWorkspaces,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            if (_errorMessage != null)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(side, 12, side, 0),
+                sliver: SliverToBoxAdapter(
+                  child: NexusErrorCard(
+                    title: context.l10n.couldNotRefreshWorkspaces,
+                    message: _errorMessage!,
+                    onRetry: _loadWorkspaces,
                   ),
                 ),
               ),
-            ),
-          )
-        else
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              20, 0, 20,
-              MediaQuery.paddingOf(context).bottom +
-                  _joinButtonGap +
-                  _AddButton.size +
-                  16,
-            ),
-            sliver: SliverList.builder(
-              itemCount: workspaces.length,
-              itemBuilder: (context, index) {
-                final workspace = workspaces[index];
-                return DetailedWorkspaceCard(
-                  key: ValueKey(workspace.id),
-                  workspace: workspace,
-                  onTap: () => _openOverview(workspace),
-                );
-              },
-            ),
-          ),
-      ],
-    );
+            if (_workspaces.isNotEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(side, 16, side, 20),
+                sliver: SliverToBoxAdapter(
+                  child: wide
+                      ? Row(
+                          children: [
+                            Expanded(child: _searchField(p)),
+                            const SizedBox(width: 16),
+                            SizedBox(width: 380, child: _filters()),
+                          ],
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _searchField(p),
+                            const SizedBox(height: 12),
+                            _filters(),
+                          ],
+                        ),
+                ),
+              ),
+            if (_workspaces.isEmpty)
+              // First run: say what a workspace is and offer both ways in.
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(side, 24, side, bottomGap),
+                sliver: SliverToBoxAdapter(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
+                      child: GlassSurface(
+                        padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Icon(Icons.layers_outlined,
+                                size: 32, color: p.primary),
+                            const SizedBox(height: 12),
+                            Text(
+                              context.l10n.getStartedTitle,
+                              textAlign: TextAlign.center,
+                              style: AppTypography.asSerif(TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700,
+                                color: p.ink,
+                              )),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              context.l10n.getStartedBody,
+                              textAlign: TextAlign.center,
+                              style: NexusText.body(p),
+                            ),
+                            const SizedBox(height: 18),
+                            _addButtons(stretch: true),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else if (workspaces.isEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(side, 24, side, bottomGap),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    children: [
+                      Icon(Icons.search_off_rounded, size: 32, color: p.ink3),
+                      const SizedBox(height: 10),
+                      Text(
+                        _searchText.isNotEmpty
+                            ? context.l10n.noWorkspaceMatches(_searchText)
+                            : context.l10n.noWorkspacesFound,
+                        textAlign: TextAlign.center,
+                        style: NexusText.strong(p),
+                      ),
+                      if (_searchText.isNotEmpty)
+                        TextButton(
+                          onPressed: () => setState(() {
+                            _searchController.clear();
+                            _searchText = '';
+                          }),
+                          child: Text(context.l10n.clearSearch),
+                        ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  side, 0, side, wide ? 40 : bottomGap),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    mainAxisSpacing: 16,
+                    crossAxisSpacing: 16,
+                    mainAxisExtent: DetailedWorkspaceCard.classCardHeight,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    childCount: workspaces.length,
+                    (context, index) {
+                      final workspace = workspaces[index];
+                      final latest = _latest[workspace.id];
+                      return DetailedWorkspaceCard(
+                        key: ValueKey(workspace.id),
+                        workspace: workspace,
+                        classCard: true,
+                        latestTitle: latest?.title,
+                        latestTime: latest?.createdAt,
+                        onTap: () => _openOverview(workspace),
+                      );
+                    },
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    });
   }
 }
 
+/// Content width cap on large screens (cards stay readable, page spacious).
+const double _maxContent = 1200;
+
+/// From this width Join / Create sit in the header and the "+" hides.
+const double _wideBreakpoint = 900;
+
 /// Space between the tab bar and the floating "+" button.
 const double _joinButtonGap = 12;
-
-/// The maroon gradient of the floating "+" button.
-BoxDecoration _primaryDecoration(NexusPalette p, BorderRadius radius) =>
-    BoxDecoration(
-      borderRadius: radius,
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [p.primaryTop, p.primary, p.primaryBottom],
-        stops: const [0, .6, 1],
-      ),
-      boxShadow: [
-        BoxShadow(
-          color: p.primary.withValues(alpha: .32),
-          blurRadius: 20,
-          offset: const Offset(0, 8),
-        ),
-      ],
-    );
 
 enum _AddChoice { join, create }
 
@@ -593,45 +716,18 @@ enum _AddChoice { join, create }
 class _AddButton extends StatelessWidget {
   const _AddButton({required this.onPressed});
 
-  static const double size = 56;
+  static const double size = NexusFab.height;
 
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final p = NexusScope.of(context);
-    return Semantics(
-      // Its own node: without it the label merged into the page's root.
-      container: true,
-      button: true,
-      label: context.l10n.joinOrCreateAWorkspace,
-      excludeSemantics: true,
-      child: Tooltip(
-        message: context.l10n.joinOrCreateAWorkspace,
-        excludeFromSemantics: true,
-        child: PressScale(
-          pressedScale: .9,
-          child: Container(
-            key: const ValueKey('workspace-add-button'),
-            width: size,
-            height: size,
-            decoration:
-                _primaryDecoration(p, BorderRadius.circular(size / 2)),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: onPressed,
-                child: const Icon(
-                  Icons.add_rounded,
-                  color: Colors.white,
-                  size: 28,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+    return NexusFab(
+      buttonKey: const ValueKey('workspace-add-button'),
+      icon: Icons.add_rounded,
+      label: context.l10n.addWorkspaceFab,
+      semanticLabel: context.l10n.joinOrCreateAWorkspace,
+      onPressed: onPressed,
     );
   }
 }

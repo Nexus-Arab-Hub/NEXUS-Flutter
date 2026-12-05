@@ -43,8 +43,10 @@ class LoopAnimation extends StatefulWidget {
 
 class _LoopAnimationState extends State<LoopAnimation>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: widget.duration);
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: widget.duration,
+  );
   bool _scheduled = false;
   Timer? _delay;
 
@@ -127,7 +129,10 @@ class Floating extends StatelessWidget {
         final s = math.sin(t * 2 * math.pi);
         return Transform.translate(
           offset: Offset(0, -amplitude * s),
-          child: Transform.rotate(angle: tilt * math.cos(t * 2 * math.pi), child: child),
+          child: Transform.rotate(
+            angle: tilt * math.cos(t * 2 * math.pi),
+            child: child,
+          ),
         );
       },
     );
@@ -163,25 +168,27 @@ class PulseRings extends StatelessWidget {
           alignment: Alignment.center,
           children: [
             for (var i = 0; i < rings; i++)
-              Builder(builder: (context) {
-                final v = (t + i / rings) % 1;
-                return Positioned.fill(
-                  child: IgnorePointer(
-                    child: Transform.scale(
-                      scale: 1 + v * .55,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(radius),
-                          border: Border.all(
-                            color: color.withValues(alpha: (1 - v) * .45),
-                            width: 2,
+              Builder(
+                builder: (context) {
+                  final v = (t + i / rings) % 1;
+                  return Positioned.fill(
+                    child: IgnorePointer(
+                      child: Transform.scale(
+                        scale: 1 + v * .55,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(radius),
+                            border: Border.all(
+                              color: color.withValues(alpha: (1 - v) * .45),
+                              width: 2,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                );
-              }),
+                  );
+                },
+              ),
             child!,
           ],
         );

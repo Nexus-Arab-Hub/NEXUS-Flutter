@@ -819,7 +819,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       name: m.fileName.isEmpty ? context.l10n.file : m.fileName,
       caption: [
         if (size.isNotEmpty) size,
-        if (canOpen) 'Tap to open',
+        if (canOpen) context.l10n.tapToOpen,
       ].join(' · '),
       onTap: canOpen ? () => _openAsset(m.assetId) : null,
       trailing: canOpen
@@ -978,7 +978,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
           name: a.fileName.isEmpty ? context.l10n.file : a.fileName,
           caption: [
             if (_sizeLabel(a.fileSize).isNotEmpty) _sizeLabel(a.fileSize),
-            if (a.assetId.isNotEmpty) 'Tap to open',
+            if (a.assetId.isNotEmpty) context.l10n.tapToOpen,
           ].join(' · '),
           onTap: a.assetId.isEmpty ? null : () => _openAsset(a.assetId),
           trailing: a.assetId.isEmpty

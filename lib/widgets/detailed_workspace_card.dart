@@ -5,6 +5,8 @@ import 'classroom_theme.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'workspace_cover_image.dart';
 import '../l10n/l10n.dart';
+import '../core/theme/app_typography.dart';
+import '../utils/date_formatting.dart';
 
 class DetailedWorkspaceCard extends StatelessWidget {
   final WorkspaceModel workspace;
@@ -13,15 +15,276 @@ class DetailedWorkspaceCard extends StatelessWidget {
   /// Search-result style: subtitle shows "instructor · department".
   final bool compact;
 
+  /// Grid card for the Workspaces page (cover banner, description,
+  /// latest announcement, members, Open). The row style stays for search.
+  final bool classCard;
+
+  /// Latest announcement shown on a class card (optional).
+  final String? latestTitle;
+  final DateTime? latestTime;
+
+  /// Height of a class card's banner; the grid sizes cards from it.
+  static const double classCardBannerHeight = 108;
+
+  /// Fixed height of a class card (the grid uses it as the item extent).
+  static const double classCardHeight = 268;
+
   const DetailedWorkspaceCard({
     super.key,
     required this.workspace,
     this.onTap,
     this.compact = false,
+    this.classCard = false,
+    this.latestTitle,
+    this.latestTime,
   });
+
+  /// Class-card layout for the Workspaces grid: a cover banner in the
+  /// class colour with the name on it, the class tile overlapping the
+  /// banner's edge (the same identity as the workspace header), then
+  /// description, the latest announcement, member count and "Open".
+  Widget _buildClassCard(BuildContext context) {
+    const classCardBannerHeight = DetailedWorkspaceCard.classCardBannerHeight;
+    final p = NexusScope.of(context);
+    final l10n = context.l10n;
+    final classTheme = classroomThemeFor(workspace);
+    final archived = workspace.status == TaskStatus.archived;
+    final subline = [
+      workspace.department.trim(),
+      workspace.instructor.name.trim(),
+    ].where((s) => s.isNotEmpty).join(' · ');
+    final description = workspace.description.trim();
+    final latest = latestTitle?.trim() ?? '';
+    final latestMeta = [
+      if (latest.isNotEmpty) l10n.latestPrefix(latest),
+      if (latestTime != null) formatActivityTime(latestTime!.toLocal(), l10n),
+    ].join(' · ');
+
+    return Semantics(
+      container: true,
+      button: true,
+      label: l10n.openWorkspaceNamed(workspace.title),
+      child: GlassSurface(
+        padding: EdgeInsets.zero,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: ValueKey('workspace-card-${workspace.id}'),
+              onTap: onTap,
+              child: Stack(
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Banner.
+                      SizedBox(
+                        height: classCardBannerHeight,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ColoredBox(color: classTheme.deep),
+                            ClassroomArt(
+                              theme: classTheme,
+                              showIcon: false,
+                              shine: false,
+                            ),
+                            if (workspace.imageUrl.trim().isNotEmpty)
+                              Opacity(
+                                opacity: .5,
+                                child: WorkspaceCoverImage(
+                                  workspace: workspace,
+                                  fallback: const SizedBox.shrink(),
+                                ),
+                              ),
+                            // Scrim so white text reads on any cover.
+                            const DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [Color(0x00000000), Color(0x66000000)],
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsetsDirectional.fromSTEB(16, 12, 80, 14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      if (workspace.myRole.isStaff)
+                                        _bannerChip(l10n.teachingRole),
+                                      if (archived) ...[
+                                        const SizedBox(width: 6),
+                                        _bannerChip(l10n.archived),
+                                      ],
+                                    ],
+                                  ),
+                                  const Spacer(),
+                                  Text(
+                                    workspace.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.asSerif(const TextStyle(
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.2,
+                                      color: Colors.white,
+                                    )),
+                                  ),
+                                  if (subline.isNotEmpty)
+                                    Text(
+                                      subline,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                        color: Colors.white.withValues(alpha: .9),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Body.
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (description.isNotEmpty)
+                                Padding(
+                                  padding:
+                                      const EdgeInsetsDirectional.only(end: 56),
+                                  child: Text(
+                                    description,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: NexusText.body(p),
+                                  ),
+                                ),
+                              const Spacer(),
+                              if (latestMeta.isNotEmpty)
+                                Row(
+                                  children: [
+                                    Icon(Icons.campaign_outlined,
+                                        size: 16, color: p.ink3),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        latestMeta,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: NexusText.small(p),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              const SizedBox(height: 10),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Divider(height: 1, color: p.glassBorder),
+                      // Footer.
+                      Padding(
+                        padding:
+                            const EdgeInsetsDirectional.fromSTEB(16, 4, 6, 4),
+                        child: Row(
+                          children: [
+                            Icon(Icons.group_outlined, size: 18, color: p.ink3),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                workspace.studentsCount > 0
+                                    ? l10n.membersTotal(workspace.studentsCount)
+                                    : '',
+                                style: NexusText.small(p),
+                              ),
+                            ),
+                            ExcludeSemantics(
+                              child: TextButton(
+                                onPressed: onTap,
+                                style: TextButton.styleFrom(
+                                  foregroundColor: p.primary,
+                                  minimumSize: const Size(48, 44),
+                                  textStyle: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(l10n.openWorkspace),
+                                    const SizedBox(width: 4),
+                                    const Icon(Icons.arrow_forward_rounded,
+                                        size: 18),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  // Class tile on the banner's lower edge.
+                  PositionedDirectional(
+                    end: 16,
+                    top: classCardBannerHeight - 28,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: p.glassTop, width: 3),
+                      ),
+                      child: ClassroomTile(
+                        workspace: workspace,
+                        size: 52,
+                        radius: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bannerChip(String label) {
+    return Container(
+      height: 24,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: .28),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (classCard) return _buildClassCard(context);
     final p = NexusScope.of(context);
     final accent = classroomThemeFor(workspace).main;
     final members = workspace.studentsCount;

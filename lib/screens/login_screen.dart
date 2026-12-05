@@ -102,14 +102,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   padding: const EdgeInsets.all(7),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF7A1426).withValues(alpha: .18),
-                        blurRadius: 24,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: p.glassBorder),
                   ),
                   child: Image.asset(
                     'assets/images/logo.png',
@@ -147,14 +141,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   NexusHeadline(
-                    first: context.l10n.welcome,
-                    second: 'back.',
-                    size: 40,
+                    first: context.l10n.welcomeBackTitle,
+                    size: 36,
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    context.l10n.signInWithYourUniversityCredentials,
-                    style: NexusText.body(p),
+                    context.l10n.signInSubtitle,
+                    style: NexusText.body(p).copyWith(fontSize: 15),
                   ),
                 ],
               ),
@@ -166,9 +159,6 @@ class _LoginScreenState extends State<LoginScreen> {
         RiseIn(
           delay: const Duration(milliseconds: 200),
           child: GlassSurface(
-            sheen: true,
-            sheenDelay: const Duration(milliseconds: 1200),
-            interactive: true,
             child: AutofillGroup(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -221,13 +211,15 @@ class _LoginScreenState extends State<LoginScreen> {
               alignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text('Deactivated by mistake? ', style: NexusText.small(p)),
+                Text('${context.l10n.deactivatedByMistake} ',
+                    style: NexusText.small(p)),
                 InkWell(
                   onTap: _openRestore,
                   borderRadius: BorderRadius.circular(8),
                   child: Padding(
+                    // 48 px tall target (it was ~30 px).
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
                     child: Text(
                       context.l10n.restoreMyAccount,
                       style: TextStyle(

@@ -184,7 +184,8 @@ class _NexusOtpFieldState extends State<NexusOtpField> {
                   count: count,
                   controller: widget.controllers[i],
                   focusNode: widget.focusNodes[i],
-                  autofillHint: widget.autofillHint ?? AutofillHints.oneTimeCode,
+                  autofillHint:
+                      widget.autofillHint ?? AutofillHints.oneTimeCode,
                   enabled: widget.enabled,
                   readOnly: widget.readOnly,
                   focused: widget.focusNodes[i].hasFocus,
@@ -323,8 +324,8 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
     final accent = success
         ? p.success
         : error
-            ? p.danger
-            : p.focusBorder;
+        ? p.danger
+        : p.focusBorder;
 
     final enter = CurvedAnimation(parent: _enter, curve: Curves.easeOutCubic);
 
@@ -379,15 +380,17 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
                 cursorColor: p.focusBorder,
                 cursorWidth: 2,
                 cursorHeight: 24,
-                style: AppTypography.asMono(TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: success
-                      ? p.success
-                      : error
-                          ? p.danger
-                          : p.ink,
-                )),
+                style: AppTypography.asMono(
+                  TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: success
+                        ? p.success
+                        : error
+                        ? p.danger
+                        : p.ink,
+                  ),
+                ),
                 decoration: const InputDecoration(
                   counterText: '',
                   border: InputBorder.none,

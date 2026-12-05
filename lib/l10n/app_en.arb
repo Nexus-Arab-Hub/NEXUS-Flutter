@@ -849,7 +849,7 @@
       }
     }
   },
-  "couldNotOpenAutomatically": "Couldn’t open the file automatically. Try downloading it instead.",
+  "couldNotOpenAutomatically": "Could not open it automatically.",
   "typeAtLeastChars": "{count, plural, =1{Type at least 1 character to search.} other{Type at least {count} characters to search.}}",
   "@typeAtLeastChars": {
     "placeholders": {
@@ -1100,5 +1100,262 @@
   "newDirectChat": "New direct chat",
   "newGroupChat": "New group",
   "directChatCaption": "Chat one-to-one with someone",
-  "groupChatCaption": "Create a group and add people"
+  "groupChatCaption": "Create a group and add people",
+  "switchToLightMode": "Switch to light mode",
+  "switchToDarkMode": "Switch to dark mode",
+  "welcomeBackTitle": "Welcome back",
+  "signInSubtitle": "Enter your university email. We’ll send you a one-time code, no password needed.",
+  "deactivatedByMistake": "Deactivated your account by mistake?",
+  "verifyEmailTitle": "Check your email",
+  "confirmDeletionTitle": "Confirm account deletion",
+  "confirmRestoreTitle": "Confirm account restore",
+  "restoreAccountTitle": "Restore your account",
+  "howSignInWorks": "How sign-in works",
+  "signInHelpStep1": "Enter the email address your university gave you.",
+  "signInHelpStep2": "We email you a one-time code. It expires after a few minutes.",
+  "signInHelpStep3": "Type the code to sign in. There is no password to remember.",
+  "signInHelpNoEmail": "No email? Check your spam folder, then use Resend code.",
+  "gotIt": "Got it",
+  "sendMessage": "Send message",
+  "recordVoiceMessage": "Record voice message",
+  "previousMatch": "Previous match",
+  "nextMatch": "Next match",
+  "tapToOpen": "Tap to open",
+  "savedToPath": "Saved to {path}",
+  "@savedToPath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "appearance": "Appearance",
+  "appearanceSystem": "Same as phone",
+  "appearanceSystemCaption": "Switches with your phone’s light or dark setting",
+  "appearanceLight": "Light",
+  "appearanceDark": "Dark",
+  "upNext": "Up next",
+  "comingUp": "Coming up",
+  "getStartedTitle": "Start with your first workspace",
+  "getStartedBody": "Your instructor shares a code to join their course. You can also create a workspace for your own class or study group.",
+  "joinWithCode": "Join with a code",
+  "createAWorkspace": "Create a workspace",
+  "homeAllClearBody": "Nothing is due. New tasks from your workspaces will show up here.",
+  "addWorkspaceFab": "Add workspace",
+  "newChatFab": "New chat",
+  "filterUnread": "Unread",
+  "filterGroups": "Groups",
+  "chatFilters": "Conversation filters",
+  "noChatsYetTitle": "No chats yet",
+  "noChatsYetBody": "Message a classmate or instructor, or start a group for your project team.",
+  "startAChat": "Start a chat",
+  "noUnreadChats": "You’ve read everything",
+  "clearFilters": "Show all chats",
+  "inThisWorkspace": "In this workspace",
+  "nothingDueHere": "Nothing due here right now",
+  "openTasksSection": "Open tasks",
+  "noOpenTasksStaff": "No published tasks are open. Create one from Tasks.",
+  "resendCodeIn": "Resend code in {time}",
+  "@resendCodeIn": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "newAnnouncement": "New announcement",
+  "inviteCode": "Invite code",
+  "sectionOverview": "Overview",
+  "workspaceSections": "Workspace sections",
+  "peopleSection": "People",
+  "seeEveryone": "See everyone",
+  "instructorsSection": "Instructors",
+  "studentsSection": "Students",
+  "searchMembers": "Search members",
+  "noMembersMatch": "No one matches “{query}”",
+  "@noMembersMatch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "membersTotal": "{count, plural, =1{1 member} other{{count} members}}",
+  "@membersTotal": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "viewAll": "View all",
+  "noAnnouncementsHere": "No announcements yet. Updates from your instructors will show here.",
+  "noAnnouncementsHereStaff": "Nothing posted yet. Post the first update for your class.",
+  "postedBy": "{name} · {time}",
+  "@postedBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "andMoreStudents": "+{count}",
+  "@andMoreStudents": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "noStudentsYet": "No students yet. Share the invite code to bring them in.",
+  "openWorkspace": "Open",
+  "openWorkspaceNamed": "Open {name}",
+  "@openWorkspaceNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "teachingRole": "Teaching",
+  "searchWorkspaces": "Search workspaces",
+  "latestPrefix": "Latest: {title}",
+  "@latestPrefix": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "noWorkspaceMatches": "No workspace matches “{query}”",
+  "@noWorkspaceMatches": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "peopleFromWorkspaces": "People from your workspaces",
+  "searchResultsTitle": "Results",
+  "newGroupRowSubtitle": "Pick two or more people",
+  "groupNameLabel": "Group name",
+  "addDescription": "Add a description",
+  "pickAtLeastTwo": "Pick at least 2 people",
+  "createGroupCount": "Create group · {count}",
+  "@createGroupCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "showMoreCount": "Show more ({count})",
+  "@showMoreCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectExactlyOneMember": "Select exactly one person for a direct chat.",
+  "selectAtLeastTwoMembers": "Select at least two people for a group.",
+  "removeFromSelection": "Remove {name}",
+  "@removeFromSelection": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupCreated": "Group “{name}” created",
+  "@groupCreated": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "noPeopleYet": "Search by name to find someone, or join a workspace to see your classmates here.",
+  "addPeopleTitle": "Add people",
+  "addPeopleCount": "{count, plural, =1{Add 1 person} other{Add {count} people}}",
+  "@addPeopleCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "alreadyInGroup": "Already in the group",
+  "peopleAdded": "{count, plural, =1{1 person added} other{{count} people added}}",
+  "@peopleAdded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "personAdded": "{name} added",
+  "@personAdded": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "serverDidNotAdd": "The server did not add {name}.",
+  "@serverDidNotAdd": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "peopleInChats": "People",
+  "messageAction": "Message",
+  "editGroup": "Edit group",
+  "mediaAndFiles": "Media & files",
+  "groupMembersCount": "Group · {count, plural, =1{1 member} other{{count} members}}",
+  "@groupMembersCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchInMembers": "Search members",
+  "noDescriptionYet": "No description",
+  "noUsersFoundFor": "No users found for \"{query}\".\nThey may not have an account yet, or may hide themselves from search.",
+  "@noUsersFoundFor": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "tapPeopleToAdd": "Tap people to add them. Search finds anyone by username or email.",
+  "roleChangedTo": "{name} is now {role}",
+  "@roleChangedTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "role": {
+        "type": "String"
+      }
+    }
+  },
+  "groupUpdated": "Group updated",
+  "memberActionsFor": "Actions for {name}",
+  "@memberActionsFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "selectAConversation": "Pick a conversation",
+  "selectAConversationBody": "Choose a chat on the left, or start a new one."
 }

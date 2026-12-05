@@ -214,7 +214,9 @@ class _ConversationComposerState extends State<ConversationComposer> {
         SizedBox.square(
           dimension: 48,
           child: IconButton.filled(
-            tooltip: _hasText ? 'Send message' : 'Record voice message',
+            tooltip: _hasText
+                ? context.l10n.sendMessage
+                : context.l10n.recordVoiceMessage,
             style: IconButton.styleFrom(
               minimumSize: const Size.square(48),
               backgroundColor: p.primary,

@@ -5,21 +5,44 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/people_directory.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
 
+/// What "New chat" returns when a person is tapped: the caller opens the
+/// direct chat with them (an existing one is reused, see `openDirectChat`).
+class NewChatPick {
+  const NewChatPick({
+    required this.userId,
+    required this.name,
+    this.username = '',
+  });
+
+  final String userId;
+  final String name;
+  final String username;
+}
+
+/// "New chat": the people you share workspaces with are listed at once;
+/// tapping one returns a [NewChatPick] (the caller opens that chat), and a
+/// "New group" row turns the same list into a multi-select that creates a
+/// group and returns its [ChatConversation].
 class NewConversationScreen extends StatefulWidget {
   const NewConversationScreen({
     super.key,
     this.searchUsers,
     this.loadUserPhoto,
+    this.loadSuggestions,
     this.initialType,
   });
 
-  /// Chosen before opening (Chats' "New Conversation" sheet): the page
-  /// starts as that type and hides the Direct / Group switch. Null shows
-  /// the switch, starting on Direct.
+  /// Null (from "New chat"): people list with a "New group" row. Group:
+  /// opens straight in group mode. Direct: people list without the row.
   final ChatType? initialType;
+
+  /// People suggested before anything is typed; defaults to
+  /// [PeopleDirectory.people] (classmates from your workspaces).
+  final Future<List<ChatUserSummary>> Function()? loadSuggestions;
 
   /// User search; defaults to [ChatService.searchUsers] (ranked results).
   final Future<List<ChatUserSummary>> Function(String query)? searchUsers;
@@ -39,14 +62,12 @@ class NewConversationScreen extends StatefulWidget {
 }
 
 class _NewConversationScreenState extends State<NewConversationScreen> {
-
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   final ChatService _service = ChatService.shared;
 
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
-  final TextEditingController _memberSearchController =
-      TextEditingController();
+  final TextEditingController _memberSearchController = TextEditingController();
 
   late ChatType _conversationType = widget.initialType ?? ChatType.direct;
 
@@ -66,10 +87,15 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   final Set<String> _photoRequested = {};
   final Map<String, Uint8List> _photoCache = {};
 
+  List<_ConversationUser> _suggestions = const [];
+  bool _suggestionsLoaded = false;
+  bool _showDescription = false;
+
   @override
   void initState() {
     super.initState();
     _loadCurrentUser();
+    _loadSuggestions();
     // A group needs a name: Create enables as it is typed.
     _titleController.addListener(_onTitleChanged);
   }
@@ -90,6 +116,85 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
         _titleController.text.trim().isNotEmpty;
   }
 
+  Future<void> _loadSuggestions() async {
+    List<ChatUserSummary> people;
+    try {
+      final load = widget.loadSuggestions ?? PeopleDirectory.instance.people;
+      people = await load();
+    } catch (_) {
+      people = const [];
+    }
+    if (!mounted) return;
+    setState(() {
+      _suggestions = [
+        for (final u in people)
+          if (u.id.isNotEmpty && u.id != _currentUserId)
+            _ConversationUser(
+              id: u.id,
+              username: u.username,
+              displayName: u.displayName.isEmpty ? u.username : u.displayName,
+              roleHint: u.roleHint,
+            ),
+      ];
+      _suggestionsLoaded = true;
+    });
+    // Faces for the first screenful; the rest keep their initials.
+    _loadSearchPhotos(_suggestions.take(20).toList());
+  }
+
+  /// Instant local narrowing of the suggestions (any length of query).
+  List<_ConversationUser> _filterLocal(
+    List<_ConversationUser> people,
+    String query,
+  ) {
+    final q = query.trim().toLowerCase();
+    final mine = _currentUserId;
+    final list = people.where((p) => p.id != mine);
+    if (q.isEmpty) return list.toList();
+    return list
+        .where(
+          (p) =>
+              p.displayName.toLowerCase().contains(q) ||
+              p.username.toLowerCase().contains(q) ||
+              p.roleHint.toLowerCase().contains(q),
+        )
+        .toList();
+  }
+
+  /// Direct: the person is the answer, the chat opens. Group: toggles the
+  /// round check. A pick from server results clears the box, so the next
+  /// name can be typed at once.
+  void _onPersonTap(_ConversationUser user, {required bool fromSearch}) {
+    if (_conversationType == ChatType.direct) {
+      Navigator.pop(
+        context,
+        NewChatPick(
+          userId: user.id,
+          name: _nameOf(user),
+          username: user.username,
+        ),
+      );
+      return;
+    }
+    if (_isMemberSelected(user)) {
+      _removeMember(user);
+    } else {
+      _selectMember(
+        _photoCache.containsKey(user.id)
+            ? user.copyWith(photo: _photoCache[user.id])
+            : user,
+        clearSearch: fromSearch,
+      );
+    }
+  }
+
+  static String _nameOf(_ConversationUser person) {
+    final name = person.displayName.trim();
+    if (name.isNotEmpty) return name;
+    final username = person.username.trim();
+    return username.isNotEmpty ? username : person.id;
+  }
+
   Future<void> _loadCurrentUser() async {
     final id = await _service.getCurrentUserId();
     if (!mounted) return;
@@ -106,9 +211,8 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     super.dispose();
   }
 
-  List<_ConversationUser> get _filteredUsers {
-    return _searchResults.where((user) => !_isMemberSelected(user)).toList();
-  }
+  /// Server results; picked people stay in place with a filled check.
+  List<_ConversationUser> get _filteredUsers => _searchResults;
 
   List<_ConversationUser> get _visibleUsers =>
       _filteredUsers.take(_visibleCount).toList();
@@ -127,9 +231,9 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
       _conversationType = type;
       _memberValidationMessage = null;
 
-      if (_conversationType == ChatType.direct && _selectedMembers.length > 1) {
-        _selectedMembers = [_selectedMembers.first];
-      }
+      // Back from group to the people list: the half-built group is
+      // dropped (direct needs no selection, a tap opens the chat).
+      if (_conversationType == ChatType.direct) _selectedMembers = [];
     });
   }
 
@@ -175,7 +279,9 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
           _ConversationUser(
             id: user.id,
             username: user.username,
-            displayName: user.displayName.isEmpty ? user.username : user.displayName,
+            displayName: user.displayName.isEmpty
+                ? user.username
+                : user.displayName,
             roleHint: user.roleHint,
           ),
         );
@@ -224,16 +330,21 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
       _searchResults = _searchResults
           .map((item) => item.id == userId ? item.copyWith(photo: bytes) : item)
           .toList();
+      _suggestions = _suggestions
+          .map((item) => item.id == userId ? item.copyWith(photo: bytes) : item)
+          .toList();
       _selectedMembers = _selectedMembers
           .map((item) => item.id == userId ? item.copyWith(photo: bytes) : item)
           .toList();
     });
   }
 
-  void _selectMember(_ConversationUser user) {
-    // The box is cleared: a search still in flight must not refill the list.
-    _searchDebounce?.cancel();
-    _searchSeq++;
+  void _selectMember(_ConversationUser user, {bool clearSearch = true}) {
+    if (clearSearch) {
+      // The box is cleared: a search still in flight must not refill it.
+      _searchDebounce?.cancel();
+      _searchSeq++;
+    }
     setState(() {
       _memberValidationMessage = null;
 
@@ -243,16 +354,20 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
         _selectedMembers = [..._selectedMembers, user];
       }
 
-      _memberSearchController.clear();
-      _memberSearchText = '';
-      _searchResults = [];
+      if (clearSearch) {
+        _memberSearchController.clear();
+        _memberSearchText = '';
+        _searchResults = [];
+        _isSearching = false;
+      }
     });
   }
 
   void _removeMember(_ConversationUser user) {
     setState(() {
-      _selectedMembers =
-          _selectedMembers.where((member) => member.id != user.id).toList();
+      _selectedMembers = _selectedMembers
+          .where((member) => member.id != user.id)
+          .toList();
       _memberValidationMessage = null;
     });
   }
@@ -260,16 +375,14 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   bool _validateMembers() {
     if (_conversationType == ChatType.direct && _selectedMembers.length != 1) {
       setState(() {
-        _memberValidationMessage =
-            'Select exactly one member for a direct conversation.';
+        _memberValidationMessage = context.l10n.selectExactlyOneMember;
       });
       return false;
     }
 
     if (_conversationType == ChatType.group && _selectedMembers.length < 2) {
       setState(() {
-        _memberValidationMessage =
-            'Select at least two members for a group conversation.';
+        _memberValidationMessage = context.l10n.selectAtLeastTwoMembers;
       });
       return false;
     }
@@ -280,23 +393,14 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     return true;
   }
 
-  String _directTitle() {
-    if (_selectedMembers.isEmpty) return '';
-
-    final person = _selectedMembers.first;
-    final name = person.displayName.trim();
-    if (name.isNotEmpty) return name;
-
-    final username = person.username.trim();
-    if (username.isNotEmpty) return username;
-
-    return person.id;
-  }
+  String _directTitle() =>
+      _selectedMembers.isEmpty ? '' : _nameOf(_selectedMembers.first);
 
   Future<void> _createConversation() async {
     final isDirect = _conversationType == ChatType.direct;
-    final formIsValid =
-        isDirect ? true : (_formKey.currentState?.validate() ?? false);
+    final formIsValid = isDirect
+        ? true
+        : (_formKey.currentState?.validate() ?? false);
     final membersAreValid = _validateMembers();
 
     if (!formIsValid || !membersAreValid) {
@@ -304,8 +408,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     }
 
     final title = isDirect ? _directTitle() : _titleController.text.trim();
-    final description =
-        isDirect ? '' : _descriptionController.text.trim();
+    final description = isDirect ? '' : _descriptionController.text.trim();
 
     setState(() => _isCreating = true);
 
@@ -385,213 +488,245 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: NexusBackdrop(
-        child: SafeArea(
-          child: Builder(builder: (context) {
-            final p = NexusScope.of(context);
-            final isGroup = _conversationType == ChatType.group;
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
-                  child: RiseIn(
-                    offsetY: 8,
-                    child: Row(
-                      children: [
-                        NexusBackButton(
-                          onPressed: () => Navigator.maybePop(context),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            switch (widget.initialType) {
-                              ChatType.group => context.l10n.newGroupChat,
-                              ChatType.direct => context.l10n.newDirectChat,
-                              null => context.l10n.newConversation2,
-                            },
-                            style: NexusText.title(p),
-                          ),
-                        ),
-                        NexusButton(
-                          label: context.l10n.create,
-                          trailingIcon: Icons.check_rounded,
-                          compact: true,
-                          loading: _isCreating,
-                          onPressed: _canCreate ? _createConversation : null,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+    final isGroup = _conversationType == ChatType.group;
+    // Group mode opened from "New chat": Back returns to the people list.
+    final groupFromChat = isGroup && widget.initialType == null;
+    return PopScope(
+      canPop: !groupFromChat,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && groupFromChat) _setConversationType(ChatType.direct);
+      },
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: NexusBackdrop(
+          child: SafeArea(
+            child: Builder(
+              builder: (context) {
+                final p = NexusScope.of(context);
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: Row(
                         children: [
-                          if (widget.initialType == null)
-                          RiseIn(
-                            delay: const Duration(milliseconds: 60),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                NexusOverLabel(context.l10n.conversationType),
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: _TypeCard(
-                                        icon: Icons.person_outline_rounded,
-                                        label: context.l10n.direct,
-                                        selected: !isGroup,
-                                        onTap: () => _setConversationType(
-                                          ChatType.direct,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: _TypeCard(
-                                        icon: Icons.groups_outlined,
-                                        label: context.l10n.group,
-                                        selected: isGroup,
-                                        onTap: () => _setConversationType(
-                                          ChatType.group,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                          NexusBackButton(
+                            onPressed: () => Navigator.maybePop(context),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Semantics(
+                              header: true,
+                              child: Text(switch (widget.initialType) {
+                                ChatType.group => context.l10n.newGroupChat,
+                                ChatType.direct => context.l10n.newDirectChat,
+                                null =>
+                                  isGroup
+                                      ? context.l10n.newGroupChat
+                                      : context.l10n.newChatFab,
+                              }, style: NexusText.title(p)),
                             ),
                           ),
-                          AnimatedSize(
-                            duration: const Duration(milliseconds: 280),
-                            curve: Curves.easeOutCubic,
-                            child: isGroup
-                                ? Padding(
-                                    padding: const EdgeInsets.only(top: 18),
-                                    child: _GroupInfoFields(
-                                      titleController: _titleController,
-                                      descriptionController:
-                                          _descriptionController,
-                                    ),
-                                  )
-                                : const SizedBox(width: double.infinity),
-                          ),
-                          const SizedBox(height: 18),
-                          RiseIn(
-                            delay: const Duration(milliseconds: 120),
-                            child: _MembersSection(
-                              conversationType: _conversationType,
-                              selectedMembers: _selectedMembers,
-                              filteredUsers: _visibleUsers,
-                              hiddenCount: _filteredUsers.length -
-                                  _visibleUsers.length,
-                              onShowMore: _showMoreResults,
-                              searchController: _memberSearchController,
-                              validationMessage: _memberValidationMessage,
-                              isSearching: _isSearching,
-                              searchText: _memberSearchText,
-                              onSearchChanged: _onMemberSearchChanged,
-                              onSelectMember: _selectMember,
-                              onRemoveMember: _removeMember,
+                          if (isGroup && _selectedMembers.isNotEmpty)
+                            Text(
+                              context.l10n.selectedCount(
+                                _selectedMembers.length,
+                              ),
+                              style: NexusText.small(p),
                             ),
-                          ),
                         ],
                       ),
                     ),
-                  ),
-                ),
-              ],
-            );
-          }),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 640),
+                          child: _buildList(p, isGroup),
+                        ),
+                      ),
+                    ),
+                    if (isGroup) _buildCreateBar(p),
+                  ],
+                );
+              },
+            ),
+          ),
         ),
       ),
     );
   }
-}
 
-/// Big glass choice card (Direct / Group).
-class _TypeCard extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+  Widget _buildList(NexusPalette p, bool isGroup) {
+    final l10n = context.l10n;
+    final query = _memberSearchText.trim();
+    final searching = query.length >= NewConversationScreen.minQueryLength;
+    final local = _filterLocal(_suggestions, query);
 
-  const _TypeCard({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final p = NexusScope.of(context);
-    final fg = selected ? Colors.white : p.ink;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      child: PressScale(
-        pressedScale: .96,
-        child: GestureDetector(
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 280),
-            curve: Curves.easeOutCubic,
-            height: 96,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(22),
-              gradient: selected
-                  ? LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [p.primaryTop, p.primary, p.primaryBottom],
-                      stops: const [0, .6, 1],
-                    )
-                  : null,
-              color: selected
-                  ? null
-                  : (p.isDark
-                      ? Colors.white.withValues(alpha: .07)
-                      : Colors.white.withValues(alpha: .6)),
-              border: Border.all(
-                color: selected
-                    ? Colors.white.withValues(alpha: .25)
-                    : (p.isDark
-                        ? Colors.white.withValues(alpha: .12)
-                        : Colors.white.withValues(alpha: .85)),
-              ),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                        color: p.primary.withValues(alpha: .3),
-                        blurRadius: 22,
-                        offset: const Offset(0, 10),
-                      ),
-                    ]
-                  : const [],
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, color: fg, size: 26),
-                const SizedBox(height: 8),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: fg,
+    return Form(
+      key: _formKey,
+      // One scroll view, not a lazy list: the page has a few sections and
+      // each people card is a single Column anyway.
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (isGroup) ...[
+              _GroupNameField(controller: _titleController),
+              if (_showDescription) ...[
+                const SizedBox(height: 10),
+                NexusArea(
+                  controller: _descriptionController,
+                  hintText: l10n.summaryOfObjectivesTopicFocusOr,
+                  minLines: 2,
+                  maxLines: 4,
+                ),
+              ] else
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    key: const ValueKey('add-description'),
+                    onPressed: () => setState(() => _showDescription = true),
+                    style: TextButton.styleFrom(
+                      foregroundColor: p.ink2,
+                      minimumSize: const Size(48, 44),
+                    ),
+                    icon: const Icon(Icons.notes_rounded, size: 18),
+                    label: Text(l10n.addDescription),
                   ),
                 ),
-              ],
+              const SizedBox(height: 6),
+              _SelectedStrip(
+                members: _selectedMembers,
+                onRemove: _removeMember,
+              ),
+              const SizedBox(height: 12),
+            ],
+            NexusInput(
+              controller: _memberSearchController,
+              hintText: l10n.searchUsersByNameOrUsername,
+              icon: Icons.search_rounded,
+              onChanged: _onMemberSearchChanged,
+              suffix: _isSearching
+                  ? SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: p.primary,
+                      ),
+                    )
+                  : null,
+            ),
+            if (_memberValidationMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _memberValidationMessage!,
+                style: TextStyle(
+                  color: p.danger,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            // From a plain "New chat": a group is one row away, not a
+            // question asked before seeing anyone (H1).
+            if (!isGroup && widget.initialType == null) ...[
+              _NewGroupRow(onTap: () => _setConversationType(ChatType.group)),
+              const SizedBox(height: 18),
+            ],
+            if (searching) ...[
+              NexusSectionHeader(title: l10n.searchResultsTitle),
+              const SizedBox(height: 8),
+              if (_visibleUsers.isEmpty)
+                _hint(p, _isSearching ? l10n.searching : l10n.noUsersFound)
+              else
+                _PeopleCard(
+                  children: [
+                    for (final user in _visibleUsers)
+                      _PersonRow(
+                        key: ValueKey('user-${user.id}'),
+                        user: user,
+                        group: isGroup,
+                        selected: _isMemberSelected(user),
+                        onTap: () => _onPersonTap(user, fromSearch: true),
+                      ),
+                  ],
+                ),
+              if (_filteredUsers.length - _visibleUsers.length > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: TextButton(
+                    key: const ValueKey('show-more-users'),
+                    onPressed: _showMoreResults,
+                    style: TextButton.styleFrom(foregroundColor: p.primary),
+                    child: Text(
+                      l10n.showMoreCount(
+                        _filteredUsers.length - _visibleUsers.length,
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              if (local.isNotEmpty) const SizedBox(height: 18),
+            ] else if (query.isNotEmpty)
+              _hint(
+                p,
+                l10n.typeAtLeastChars(NewConversationScreen.minQueryLength),
+              ),
+            // Classmates, before anything is typed (H2); typing narrows them.
+            if (local.isNotEmpty) ...[
+              NexusSectionHeader(title: l10n.peopleFromWorkspaces),
+              const SizedBox(height: 8),
+              _PeopleCard(
+                children: [
+                  for (final user in local)
+                    _PersonRow(
+                      key: ValueKey('suggested-${user.id}'),
+                      user: _photoCache.containsKey(user.id)
+                          ? user.copyWith(photo: _photoCache[user.id])
+                          : user,
+                      group: isGroup,
+                      selected: _isMemberSelected(user),
+                      onTap: () => _onPersonTap(user, fromSearch: false),
+                    ),
+                ],
+              ),
+            ] else if (!searching && query.isEmpty && _suggestionsLoaded)
+              _hint(p, l10n.noPeopleYet),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _hint(NexusPalette p, String text) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 14),
+    child: Text(text, textAlign: TextAlign.center, style: NexusText.small(p)),
+  );
+
+  /// The one action of group mode, at the bottom (thumb reach), saying
+  /// what it will do: "Create group · 3".
+  Widget _buildCreateBar(NexusPalette p) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.glassTop,
+        border: Border(top: BorderSide(color: p.glassBorder)),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            child: NexusButton(
+              key: const ValueKey('create-group'),
+              label: _selectedMembers.length >= 2
+                  ? context.l10n.createGroupCount(_selectedMembers.length)
+                  : context.l10n.pickAtLeastTwo,
+              leadingIcon: Icons.groups_rounded,
+              loading: _isCreating,
+              onPressed: _canCreate ? _createConversation : null,
             ),
           ),
         ),
@@ -600,284 +735,306 @@ class _TypeCard extends StatelessWidget {
   }
 }
 
-class _GroupInfoFields extends StatelessWidget {
-  final TextEditingController titleController;
-  final TextEditingController descriptionController;
+/// Group name, one line, the first thing in group mode.
+class _GroupNameField extends StatelessWidget {
+  const _GroupNameField({required this.controller});
 
-  const _GroupInfoFields({
-    required this.titleController,
-    required this.descriptionController,
-  });
+  final TextEditingController controller;
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     InputBorder border(Color c, double w) => OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: c, width: w),
-        );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        NexusOverLabel(context.l10n.title),
-        const SizedBox(height: 8),
-        TextFormField(
-          controller: titleController,
-          textInputAction: TextInputAction.next,
-          cursorColor: p.focusBorder,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w500,
-            color: p.ink,
-          ),
-          decoration: InputDecoration(
-            hintText: context.l10n.eGSeniorSeminarCohortB,
-            hintStyle: TextStyle(fontSize: 15, color: p.ink3),
-            filled: true,
-            fillColor: p.inputFill,
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 17),
-            enabledBorder: border(p.inputBorder, 1),
-            focusedBorder: border(p.focusBorder, 2),
-            errorBorder: border(p.danger, 2),
-            focusedErrorBorder: border(p.danger, 2),
-            errorStyle: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: p.danger,
-            ),
-          ),
-          validator: (value) {
-            if ((value ?? '').trim().isEmpty) {
-              return context.l10n.titleIsRequired;
-            }
-            return null;
-          },
-        ),
-        const SizedBox(height: 16),
-        NexusOverLabel(context.l10n.description),
-        const SizedBox(height: 8),
-        NexusArea(
-          controller: descriptionController,
-          hintText:
-              context.l10n.summaryOfObjectivesTopicFocusOr,
-          minLines: 3,
-          maxLines: 5,
-        ),
-      ],
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: c, width: w),
+    );
+    return TextFormField(
+      key: const ValueKey('group-name'),
+      controller: controller,
+      textInputAction: TextInputAction.next,
+      cursorColor: p.focusBorder,
+      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.ink),
+      decoration: InputDecoration(
+        labelText: context.l10n.groupNameLabel,
+        hintText: context.l10n.eGSeniorSeminarCohortB,
+        hintStyle: TextStyle(fontSize: 15, color: p.ink3),
+        prefixIcon: Icon(Icons.groups_outlined, color: p.ink3),
+        filled: true,
+        fillColor: p.inputFill,
+        enabledBorder: border(p.inputBorder, 1),
+        focusedBorder: border(p.focusBorder, 1.5),
+        errorBorder: border(p.danger, 1.5),
+        focusedErrorBorder: border(p.danger, 1.5),
+      ),
+      validator: (value) =>
+          (value ?? '').trim().isEmpty ? context.l10n.titleIsRequired : null,
     );
   }
 }
 
-class _MembersSection extends StatelessWidget {
-  final ChatType conversationType;
-  final List<_ConversationUser> selectedMembers;
-  final List<_ConversationUser> filteredUsers;
+/// Faces of the people picked so far; tap a face to take it out.
+class _SelectedStrip extends StatelessWidget {
+  const _SelectedStrip({required this.members, required this.onRemove});
 
-  /// Ranked matches not yet shown; revealed by [onShowMore].
-  final int hiddenCount;
-  final VoidCallback onShowMore;
-  final TextEditingController searchController;
-  final String? validationMessage;
-  final bool isSearching;
-  final String searchText;
-  final ValueChanged<String> onSearchChanged;
-  final ValueChanged<_ConversationUser> onSelectMember;
-  final ValueChanged<_ConversationUser> onRemoveMember;
-
-  const _MembersSection({
-    required this.conversationType,
-    required this.selectedMembers,
-    required this.filteredUsers,
-    required this.hiddenCount,
-    required this.onShowMore,
-    required this.searchController,
-    required this.validationMessage,
-    required this.isSearching,
-    required this.searchText,
-    required this.onSearchChanged,
-    required this.onSelectMember,
-    required this.onRemoveMember,
-  });
+  final List<_ConversationUser> members;
+  final ValueChanged<_ConversationUser> onRemove;
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final hint = conversationType == ChatType.direct
-        ? context.l10n.selectOneUser
-        : context.l10n.selectAtLeastTwoUsers;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(child: NexusOverLabel(context.l10n.members)),
-            Text(hint, style: NexusText.cap(p)),
-          ],
-        ),
-        const SizedBox(height: 10),
-        if (selectedMembers.isNotEmpty) ...[
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final member in selectedMembers)
-                InkWell(
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => onRemoveMember(member),
-                  child: NexusToneChip(
-                    label: '${member.displayName}  ✕',
-                    tone: NexusTone.solid,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-        ],
-        NexusInput(
-          controller: searchController,
-          hintText: context.l10n.searchUsersByNameOrUsername,
-          icon: Icons.search_rounded,
-          onChanged: onSearchChanged,
-          suffix: isSearching
-              ? SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: p.primary,
-                  ),
-                )
-              : null,
-        ),
-        if (validationMessage != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            validationMessage!,
-            style: TextStyle(
-              color: p.danger,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-        const SizedBox(height: 14),
-        NexusOverLabel(context.l10n.suggestedUsers),
-        const SizedBox(height: 8),
-        if (filteredUsers.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            child: Text(
-              searchText.trim().isEmpty
-                  ? context.l10n.searchForAUserToAdd
-                  : searchText.trim().length <
-                          NewConversationScreen.minQueryLength
-                      ? context.l10n.typeAtLeastChars(NewConversationScreen.minQueryLength)
-                      : isSearching
-                          ? context.l10n.searching
-                          : context.l10n.noUsersFound,
-              textAlign: TextAlign.center,
-              style: NexusText.small(p),
-            ),
-          )
-        else ...[
-          for (var i = 0; i < filteredUsers.length; i++) ...[
-            if (i > 0) const SizedBox(height: 8),
-            RiseIn(
-              key: ValueKey('user-${filteredUsers[i].id}'),
-              // Revealed rows animate from their own position, not the top.
-              delay: Duration(
-                milliseconds: 30 * (i % NewConversationScreen.resultPageSize),
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      alignment: AlignmentDirectional.topStart,
+      child: members.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                context.l10n.pickAtLeastTwo,
+                style: NexusText.small(p),
               ),
-              offsetY: 8,
-              child: _UserSearchResultTile(
-                user: filteredUsers[i],
-                onTap: () => onSelectMember(filteredUsers[i]),
+            )
+          : SizedBox(
+              key: const ValueKey('selected-strip'),
+              height: 84,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: members.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (context, i) {
+                  final m = members[i];
+                  final first = m.displayName.trim().split(' ').first;
+                  return Semantics(
+                    button: true,
+                    label: context.l10n.removeFromSelection(m.displayName),
+                    excludeSemantics: true,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => onRemove(m),
+                      child: SizedBox(
+                        width: 60,
+                        child: Column(
+                          children: [
+                            Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                _UserAvatar(user: m, size: 52),
+                                PositionedDirectional(
+                                  end: -2,
+                                  top: -2,
+                                  child: Container(
+                                    width: 20,
+                                    height: 20,
+                                    decoration: BoxDecoration(
+                                      color: p.ink2,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: p.glassTop,
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: const Icon(
+                                      Icons.close_rounded,
+                                      size: 12,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              first.isEmpty ? m.displayName : first,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: NexusText.small(p).copyWith(
+                                color: p.ink,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
-          ],
-          if (hiddenCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: TextButton(
-                key: const ValueKey('show-more-users'),
-                onPressed: onShowMore,
-                style: TextButton.styleFrom(foregroundColor: p.primary),
-                child: Text(
-                  'Show more ($hiddenCount)',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-            ),
-        ],
-      ],
     );
   }
 }
 
-class _UserSearchResultTile extends StatelessWidget {
-  final _ConversationUser user;
+class _NewGroupRow extends StatelessWidget {
+  const _NewGroupRow({required this.onTap});
+
   final VoidCallback onTap;
 
-  const _UserSearchResultTile({
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return GlassSurface(
+      padding: EdgeInsets.zero,
+      shadow: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: const ValueKey('new-group-row'),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: p.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.group_add_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.l10n.newGroupChat,
+                        style: NexusText.strong(p),
+                      ),
+                      Text(
+                        context.l10n.newGroupRowSubtitle,
+                        style: NexusText.small(p),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: p.ink3),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One white card holding a list of people, separated by hairlines.
+class _PeopleCard extends StatelessWidget {
+  const _PeopleCard({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return GlassSurface(
+      padding: EdgeInsets.zero,
+      shadow: false,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Column(
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) Divider(height: 1, indent: 70, color: p.glassBorder),
+              children[i],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A person: photo, name, username / shared workspaces, and either a round
+/// check (group: picked or not) or a message icon (direct: opens the chat).
+class _PersonRow extends StatelessWidget {
+  const _PersonRow({
+    super.key,
     required this.user,
+    required this.group,
+    required this.selected,
     required this.onTap,
   });
 
+  final _ConversationUser user;
+  final bool group;
+  final bool selected;
+  final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    return PressScale(
-      pressedScale: .97,
-      child: GlassSurface(
-        radius: 18,
-        padding: EdgeInsets.zero,
-        blurSigma: 12,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(18),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  _UserAvatar(user: user, size: 40),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+    final sub = [
+      user.username,
+      user.roleHint,
+    ].where((s) => s.trim().isNotEmpty).join(' · ');
+    return Semantics(
+      button: true,
+      selected: group ? selected : null,
+      child: Material(
+        color: selected ? p.soft.withValues(alpha: .55) : Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            child: Row(
+              children: [
+                _UserAvatar(user: user, size: 44),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: NexusText.strong(p),
+                      ),
+                      if (sub.isNotEmpty)
                         Text(
-                          user.displayName,
+                          sub,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: NexusText.strong(p),
+                          style: NexusText.small(p),
                         ),
-                        Text(
-                          user.roleHint.isEmpty
-                              ? user.username
-                              : '${user.username} • ${user.roleHint}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: NexusText.cap(p),
-                        ),
-                      ],
-                    ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Container(
+                ),
+                const SizedBox(width: 8),
+                if (group)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
                     width: 26,
                     height: 26,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      border: Border.all(color: p.ink3, width: 2),
+                      color: selected ? p.primary : Colors.transparent,
+                      border: Border.all(
+                        color: selected ? p.primary : p.inputBorder,
+                        width: 2,
+                      ),
                     ),
-                    child: Icon(Icons.add_rounded, size: 16, color: p.ink3),
+                    child: selected
+                        ? const Icon(
+                            Icons.check_rounded,
+                            size: 16,
+                            color: Colors.white,
+                          )
+                        : null,
+                  )
+                else
+                  Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    size: 20,
+                    color: p.primary,
                   ),
-                ],
-              ),
+              ],
             ),
           ),
         ),
@@ -890,10 +1047,7 @@ class _UserAvatar extends StatelessWidget {
   final _ConversationUser user;
   final double size;
 
-  const _UserAvatar({
-    required this.user,
-    required this.size,
-  });
+  const _UserAvatar({required this.user, required this.size});
 
   @override
   Widget build(BuildContext context) {

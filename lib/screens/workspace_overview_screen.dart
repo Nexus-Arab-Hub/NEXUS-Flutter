@@ -9,13 +9,17 @@ import '../widgets/classroom_theme.dart';
 import '../widgets/edit_workspace_sheet.dart';
 import '../widgets/workspace_cover_image.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../models/announcement_model.dart';
+import '../navigation/direct_chat_navigation.dart';
 import 'announcements_screen.dart';
 import 'members_screen.dart';
+import 'task_details_screen.dart';
 import 'tasks_screen.dart';
 import '../services/app_data_events.dart';
 import '../l10n/l10n.dart';
 import '../models/task_status.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/date_formatting.dart';
 
 /// Result popped back to the workspace list.
 class WorkspaceOverviewResult {
@@ -56,9 +60,13 @@ class WorkspaceOverviewScreen extends StatefulWidget {
 class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   late WorkspaceModel _workspace;
   late final WorkspaceService _service;
-  _ExploreItem? _selectedExplore;
+  int _section = 0;
+  final Set<int> _visited = {0};
+  String? _focusAnnouncementId;
+  List<WorkspaceMember> _people = const [];
+  List<AnnouncementModel> _latestAnnouncements = const [];
+  bool _announcementsLoaded = false;
   bool _isRefreshing = true;
-  int _staffCount = 0;
   bool _savingEdit = false;
   int _editRevision = 0;
   EditWorkspaceResult? _pendingEdit;
@@ -131,11 +139,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       }
 
       var memberTotal = detailed.studentsCount;
-      var staffCount = 0;
+      var people = _people;
+      unawaited(_loadAnnouncements());
       try {
         final listed = await _service.listMembers(_workspace.id, pageSize: 100);
         memberTotal = listed.members.length;
-        staffCount = listed.members.where((m) => m.role.isStaff).length;
+        people = await _withNames(listed.members);
       } catch (_) {
         // Count is optional if members fail to load.
       }
@@ -143,7 +152,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       if (!mounted) return;
 
       setState(() {
-        _staffCount = staffCount;
+        _people = people;
         // The page always follows the role the backend gives this user.
         final editedSinceLoad = editRevision != _editRevision;
         _workspace = detailed.copyWith(
@@ -163,6 +172,38 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _isRefreshing = false);
+    }
+  }
+
+  /// Names for the people preview: staff (shown by name) are looked up
+  /// when the member list omits them; students only need initials.
+  Future<List<WorkspaceMember>> _withNames(
+    List<WorkspaceMember> members,
+  ) async {
+    final me = _currentUserId ?? await _service.getCurrentUserId();
+    return Future.wait(members.map((m) async {
+      var name = m.name.trim();
+      if (name.isEmpty && m.role.isStaff) {
+        try {
+          name = (await _service.getUserPublicInfo(m.userId)).name ?? '';
+        } catch (_) {}
+      }
+      return m.copyWith(name: name, isYou: me != null && me == m.userId);
+    }));
+  }
+
+  Future<void> _loadAnnouncements() async {
+    try {
+      final page = await _service.listAnnouncements(_workspace.id, pageSize: 5);
+      if (!mounted) return;
+      setState(() {
+        _latestAnnouncements = page.announcements;
+        _announcementsLoaded = true;
+      });
+    } catch (_) {
+      // Best effort: the preview says "no announcements" rather than fail
+      // the whole page; the Announcements section shows the real error.
+      if (mounted) setState(() => _announcementsLoaded = true);
     }
   }
 
@@ -219,25 +260,6 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         _workspace.quizzes.where((q) => !q.completed).length;
     return openAssignments + openQuizzes;
   }
-
-  int get _rightStatCount {
-    if (_tasks.isNotEmpty) {
-      return _tasks.where((task) => task.isDone).length;
-    }
-
-    final doneAssignments =
-        _workspace.assignments.where((a) => a.submitted).length;
-    final doneQuizzes =
-        _workspace.quizzes.where((q) => q.completed).length;
-    return doneAssignments + doneQuizzes;
-  }
-
-  int get _instructorCount => _staffCount;
-
-  /// Published tasks whose deadline hasn't passed (TaskStage.published).
-  int get _openPublishedCount => _tasks
-      .where((t) => taskStage(t, manager: true) == TaskStage.published)
-      .length;
 
   void _popWith({bool deleted = false, bool left = false}) {
     Navigator.pop(
@@ -423,42 +445,6 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     );
   }
 
-  Future<void> _onExploreTap(_ExploreItem item) async {
-    setState(() {
-      _selectedExplore = item;
-    });
-
-    switch (item) {
-      case _ExploreItem.tasks:
-        await Navigator.push(
-          context,
-          nexusPushRoute((context) => TasksScreen(workspace: _workspace)),
-        );
-        // Coming back from Tasks: re-fetch when something changed in there
-        // (a submission, a publish, a new task), so the counters follow.
-        _reloadIfChanged();
-      case _ExploreItem.announcements:
-        await Navigator.push(
-          context,
-          nexusPushRoute((context) => AnnouncementsScreen(
-                workspaceId: _workspace.id,
-                role: _role,
-                workspaceTitle: _workspace.title,
-              )),
-        );
-      case _ExploreItem.members:
-        final left = await Navigator.push<bool>(
-          context,
-          nexusPushRoute((context) => MembersScreen(workspace: _workspace)),
-        );
-        if (left == true && mounted) {
-          _popWith(left: true);
-        } else {
-          _reloadIfChanged();
-        }
-    }
-  }
-
   // ==================== ACTIONS SHEET ====================
 
   Future<void> _openActions() async {
@@ -634,12 +620,40 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
   // ==================== BUILD ====================
 
+  /// The four sections of a workspace, always visible under the top bar
+  /// (W1): one place for the course instead of a hub of separate pages.
+  static const int _overview = 0;
+  static const int _tasksSection = 1;
+  static const int _announcementsSection = 2;
+  static const int _membersSection = 3;
+
+  void _goTo(int section) {
+    if (section == _section) return;
+    setState(() {
+      _section = section;
+      _visited.add(section);
+    });
+    // Back on Overview: follow anything changed in another section.
+    if (section == _overview) _reloadIfChanged();
+  }
+
+  void _openAnnouncement(AnnouncementModel a) {
+    setState(() => _focusAnnouncementId = a.id);
+    _goTo(_announcementsSection);
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope<WorkspaceOverviewResult>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _popWith();
+        if (didPop) return;
+        // System back inside a section returns to Overview first.
+        if (_section != _overview) {
+          _goTo(_overview);
+        } else {
+          _popWith();
+        }
       },
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -651,93 +665,55 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
               return Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
-                    child: RiseIn(child: _buildTopBar(p)),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: _buildTopBar(p),
                   ),
-                  AnimatedOpacity(
-                    duration: const Duration(milliseconds: 300),
-                    opacity: _isRefreshing || _savingEdit ? 1 : 0,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: LinearProgressIndicator(
-                          minHeight: 3,
-                          color: p.primary,
-                          backgroundColor: p.soft,
-                        ),
-                      ),
-                    ),
+                  _buildSectionBar(p),
+                  SizedBox(
+                    height: 2,
+                    child: _isRefreshing || _savingEdit
+                        ? LinearProgressIndicator(
+                            minHeight: 2,
+                            color: p.primary,
+                            backgroundColor: Colors.transparent,
+                          )
+                        : null,
                   ),
                   Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 40),
+                    child: IndexedStack(
+                      index: _section,
                       children: [
-                        RiseIn(
-                          delay: const Duration(milliseconds: 60),
-                          child: _buildHero(p),
-                        ),
-                        if (_pendingEdit != null && !_savingEdit)
-                          TextButton.icon(
-                            onPressed: () => _submitEdit(_pendingEdit!),
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: Text(context.l10n.retrySavingWorkspaceChanges),
-                          ),
-                        const SizedBox(height: 16),
-                        RiseIn(
-                          delay: const Duration(milliseconds: 120),
-                          child: _buildStats(p),
-                        ),
-                        const SizedBox(height: 22),
-                        RiseIn(
-                          delay: const Duration(milliseconds: 170),
-                          child: NexusSectionHeader(title: context.l10n.explore),
-                        ),
-                        const SizedBox(height: 10),
-                        RiseIn(
-                          delay: const Duration(milliseconds: 210),
-                          child: _exploreTile(
-                            p,
-                            item: _ExploreItem.tasks,
-                            icon: Icons.assignment_turned_in_outlined,
-                            title: context.l10n.tasksAndAssignments,
-                            subtitle: _role.isStaff
-                                ? context.l10n.manageDeadlines
-                                : context.l10n.viewDeadlinesSubmit,
-                            // Same vocabulary as the task cards: staff see
-                            // published tasks still open, members what is
-                            // left to hand in.
-                            pill: _isStaff
-                                ? (_openPublishedCount > 0
-                                    ? context.l10n.openTasksCount(_openPublishedCount)
-                                    : null)
-                                : (_leftStatCount > 0
-                                    ? context.l10n.toDoCount(_leftStatCount)
-                                    : null),
-                          ),
-                        ),
-                        RiseIn(
-                          delay: const Duration(milliseconds: 260),
-                          child: _exploreTile(
-                            p,
-                            item: _ExploreItem.announcements,
-                            icon: Icons.volume_up_outlined,
-                            title: context.l10n.announcements,
-                            subtitle: _role.isStaff
-                                ? context.l10n.postUpdates
-                                : context.l10n.recentUpdates,
-                          ),
-                        ),
-                        RiseIn(
-                          delay: const Duration(milliseconds: 310),
-                          child: _exploreTile(
-                            p,
-                            item: _ExploreItem.members,
-                            icon: Icons.group_outlined,
-                            title: context.l10n.members,
-                            subtitle: _membersSubtitle(),
-                          ),
-                        ),
+                        _buildOverview(p),
+                        // Sections are built the first time they are
+                        // opened, then kept (scroll and filters survive
+                        // switching).
+                        _visited.contains(_tasksSection)
+                            ? TasksScreen(
+                                key: const ValueKey('ws-tasks'),
+                                workspace: _workspace,
+                                embedded: true,
+                              )
+                            : const SizedBox.shrink(),
+                        _visited.contains(_announcementsSection)
+                            ? AnnouncementsScreen(
+                                key: ValueKey(
+                                  'ws-announcements-${_role.name}-'
+                                  '${_focusAnnouncementId ?? ''}',
+                                ),
+                                workspaceId: _workspace.id,
+                                role: _role,
+                                workspaceTitle: _workspace.title,
+                                focusAnnouncementId: _focusAnnouncementId,
+                                embedded: true,
+                              )
+                            : const SizedBox.shrink(),
+                        _visited.contains(_membersSection)
+                            ? MembersScreen(
+                                key: ValueKey('ws-members-${_role.name}'),
+                                workspace: _workspace,
+                                embedded: true,
+                              )
+                            : const SizedBox.shrink(),
                       ],
                     ),
                   ),
@@ -756,29 +732,170 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         NexusBackButton(onPressed: () => _popWith()),
         const SizedBox(width: 12),
         Expanded(
-          child: Text(context.l10n.workspaceOverview, style: NexusText.title(p)),
+          child: Text(
+            _workspace.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: NexusText.title(p),
+          ),
         ),
+        const SizedBox(width: 8),
+        // One More menu for every role (W4): Leave is no longer a bare
+        // icon next to Back.
         GlassIconButton(
-          icon: Icon(_isStaff ? Icons.more_vert_rounded : Icons.logout_rounded),
-          tooltip: _isStaff
-              ? context.l10n.moreActions
-              : context.l10n.leaveWorkspace,
+          icon: const Icon(Icons.more_horiz_rounded),
+          tooltip: context.l10n.moreActions,
           onPressed: _openActions,
         ),
       ],
     );
   }
 
-  String _membersSubtitle() {
-    final instructors = _instructorCount;
-    final students = (_workspace.studentsCount - instructors).clamp(0, 9999);
-    if (_isAdmin) {
-      return '${context.l10n.studentsCount(students)} · '
-          '${context.l10n.instructorsCount(instructors)} · '
-          '${context.l10n.manageRoles}';
-    }
-    return '${context.l10n.studentsCount(students)} · '
-        '${context.l10n.instructorsCount(instructors)}';
+  Widget _buildSectionBar(NexusPalette p) {
+    final l10n = context.l10n;
+    final todo = _isStaff ? 0 : _leftStatCount;
+    final items = <(IconData, IconData, String, int)>[
+      (Icons.space_dashboard_outlined, Icons.space_dashboard_rounded,
+          l10n.sectionOverview, 0),
+      (Icons.assignment_outlined, Icons.assignment_rounded, l10n.tasks, todo),
+      (Icons.campaign_outlined, Icons.campaign_rounded, l10n.announcements, 0),
+      (Icons.group_outlined, Icons.group_rounded, l10n.members, 0),
+    ];
+    return Semantics(
+      container: true,
+      label: l10n.workspaceSections,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: p.glassBorder)),
+        ),
+        child: Row(
+          children: [
+            for (var i = 0; i < items.length; i++)
+              Expanded(
+                child: _sectionTab(
+                  p,
+                  index: i,
+                  icon: items[i].$1,
+                  selectedIcon: items[i].$2,
+                  label: items[i].$3,
+                  count: items[i].$4,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionTab(
+    NexusPalette p, {
+    required int index,
+    required IconData icon,
+    required IconData selectedIcon,
+    required String label,
+    required int count,
+  }) {
+    final selected = _section == index;
+    final color = selected ? p.primary : p.ink3;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: count > 0 ? '$label, $count' : label,
+      excludeSemantics: true,
+      child: InkWell(
+        key: ValueKey('ws-section-$index'),
+        onTap: () => _goTo(index),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 58),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? p.primary : Colors.transparent,
+                width: 2,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(selected ? selectedIcon : icon, size: 22, color: color),
+                  if (count > 0)
+                    PositionedDirectional(
+                      top: -4,
+                      end: -12,
+                      child: Container(
+                        constraints:
+                            const BoxConstraints(minWidth: 18, minHeight: 18),
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: p.primary,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Text(
+                          '$count',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? p.ink : p.ink3,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOverview(NexusPalette p) {
+    return RefreshIndicator(
+      color: p.primary,
+      onRefresh: _loadFromApi,
+      child: ListView(
+        key: const PageStorageKey('ws-overview'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+        children: [
+          _buildHero(p),
+          if (_pendingEdit != null && !_savingEdit)
+            TextButton.icon(
+              onPressed: () => _submitEdit(_pendingEdit!),
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(context.l10n.retrySavingWorkspaceChanges),
+            ),
+          const SizedBox(height: 28),
+          // 1. The work: next tasks, one tap each.
+          _buildNextUp(p),
+          const SizedBox(height: 28),
+          // 2. What the instructors said (W2).
+          _buildAnnouncementsPreview(p),
+          const SizedBox(height: 28),
+          // 3. Who is in the class (W3).
+          _buildPeople(p),
+        ],
+      ),
+    );
   }
 
   // ==================== HERO ====================
@@ -791,11 +908,11 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     );
   }
 
+  /// A short cover band in the class colour with the workspace tile
+  /// overlapping it, then the name and course on the page (W6): the
+  /// course keeps its identity without taking the first screen.
   Widget _buildHeroContent(NexusPalette p) {
     final classTheme = classroomThemeFor(_workspace);
-    final accent = classTheme.main;
-    final instructors = _instructorCount;
-    final students = (_workspace.studentsCount - instructors).clamp(0, 9999);
     final badge = _workspace.badge.text.trim();
     final subline = [
       _workspace.department.trim(),
@@ -803,337 +920,538 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     ].where((s) => s.isNotEmpty).join(' · ');
     final code = _workspace.code.trim();
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(28),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(28),
-          color: classTheme.deep,
-          border: Border.all(color: Colors.white.withValues(alpha: .22)),
-          boxShadow: [
-            BoxShadow(
-              color: accent.withValues(alpha: .3),
-              blurRadius: 40,
-              offset: const Offset(0, 20),
-            ),
-          ],
-        ),
-        child: Stack(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Stack(
+          clipBehavior: Clip.none,
           children: [
-            Positioned.fill(
-              child: ClassroomArt(
-                theme: classTheme,
-                // No big subject icon: the workspace is identified by the
-                // same initials tile as in the lists (below).
-                showIcon: false,
-                shineDelay: const Duration(milliseconds: 500),
-              ),
-            ),
-            if (_workspace.imageUrl.trim().isNotEmpty)
-              Positioned.fill(
-                child: Opacity(
-                  opacity: .35,
-                  child: WorkspaceCoverImage(
-                    workspace: _workspace,
-                    fallback: const SizedBox.shrink(),
-                  ),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: SizedBox(
+                height: 92,
+                width: double.infinity,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(color: classTheme.deep),
+                    ClassroomArt(
+                      theme: classTheme,
+                      showIcon: false,
+                      shine: false,
+                    ),
+                    if (_workspace.imageUrl.trim().isNotEmpty)
+                      Opacity(
+                        opacity: .45,
+                        child: WorkspaceCoverImage(
+                          workspace: _workspace,
+                          fallback: const SizedBox.shrink(),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      // The workspace's tile from the lists ("TE"), not a
-                      // separate subject icon (it was a shield here).
-                      Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(19),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: .6),
-                            width: 1.5,
-                          ),
-                        ),
-                        child: ClassroomTile(
-                          workspace: _workspace,
-                          size: 52,
-                          radius: 18,
-                        ),
-                      ),
-                      const Spacer(),
-                      if (badge.isNotEmpty)
-                        _heroChip(label: badge),
-                      if (_workspace.status == TaskStatus.archived) ...[
-                        const SizedBox(width: 6),
-                        _heroChip(label: context.l10n.archived),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    _workspace.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.asSerif(TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.56,
-                      height: 1.15,
-                      color: Colors.white,
-                    )),
-                  ),
-                  if (subline.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      subline,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFFE8EEF8),
-                      ),
-                    ),
-                  ],
-                  if (_workspace.description.trim().isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      _workspace.description,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        height: 1.35,
-                        color: Colors.white.withValues(alpha: .8),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white.withValues(alpha: .22),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: .5),
-                            width: 1.5,
-                          ),
-                        ),
-                        child: const Icon(Icons.groups_rounded,
-                            size: 17, color: Colors.white),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '${context.l10n.studentsCount(students)} · '
-                          '${context.l10n.instructorsCount(instructors)}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      if (_isStaff && code.isNotEmpty)
-                        PressScale(
-                          pressedScale: .93,
-                          child: GestureDetector(
-                            onTap: () {
-                              Clipboard.setData(ClipboardData(text: code));
-                              _showMessage(context.l10n.joinCodeCopied);
-                            },
-                            child: Container(
-                              height: 30,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: .85),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.key_rounded,
-                                      size: 14, color: Color(0xFF374151)),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    code,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: .6,
-                                      color: Color(0xFF1B1D22),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
+            ),
+            PositionedDirectional(
+              start: 16,
+              bottom: -26,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: p.ground, width: 3),
+                ),
+                child: ClassroomTile(workspace: _workspace, size: 56, radius: 14),
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _heroChip({required String label}) {
-    return Container(
-      height: 26,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: .18),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: Colors.white,
+        const SizedBox(height: 36),
+        Semantics(
+          header: true,
+          child: Text(
+            _workspace.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.asSerif(TextStyle(
+              fontSize: 26,
+              fontWeight: FontWeight.w700,
+              height: 1.15,
+              color: p.ink,
+            )),
+          ),
         ),
-      ),
-    );
-  }
-
-  // ==================== STATS ====================
-
-  Widget _buildStats(NexusPalette p) {
-    final List<(IconData, Color, int, String)> stats;
-    if (_isStaff) {
-      final draftCount = _tasks.where((task) => !task.isDelivered).length;
-      final publishedCount = _tasks.where((task) => task.isDelivered).length;
-      stats = [
-        (Icons.edit_note_rounded, const Color(0xFFF2A93B), draftCount,
-            context.l10n.statDraft.toUpperCase()),
-        (Icons.check_circle_outline_rounded, const Color(0xFF2F9E6B),
-            publishedCount, context.l10n.statPublished.toUpperCase()),
-      ];
-    } else {
-      stats = [
-        (Icons.pending_actions_outlined, const Color(0xFFF2A93B),
-            _leftStatCount, context.l10n.statToDo.toUpperCase()),
-        (Icons.check_circle_outline_rounded, const Color(0xFF2F9E6B),
-            _rightStatCount, context.l10n.statCompleted.toUpperCase()),
-      ];
-    }
-
-    return Row(
-      children: [
-        for (var i = 0; i < stats.length; i++) ...[
-          if (i > 0) const SizedBox(width: 10),
-          Expanded(
-            child: GlassSurface(
-              radius: 22,
-              padding: const EdgeInsets.all(14),
-              sheen: true,
-              sheenDelay: Duration(milliseconds: 1400 + i * 900),
-              interactive: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  NexusIconTile(
-                    icon: stats[i].$1,
-                    background: stats[i].$2,
-                    foreground: Colors.white,
-                    size: 34,
-                    radius: 11,
-                    iconSize: 17,
+        if (subline.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(subline, style: NexusText.small(p)),
+        ],
+        if (_workspace.description.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            _workspace.description,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: NexusText.body(p),
+          ),
+        ],
+        if (badge.isNotEmpty ||
+            _workspace.status == TaskStatus.archived ||
+            (_isStaff && code.isNotEmpty)) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (badge.isNotEmpty)
+                NexusToneChip(label: badge, tone: NexusTone.neutral),
+              if (_workspace.status == TaskStatus.archived)
+                NexusToneChip(
+                  label: context.l10n.archived,
+                  tone: NexusTone.amber,
+                ),
+              if (_isStaff && code.isNotEmpty)
+                ActionChip(
+                  key: const ValueKey('ws-copy-code'),
+                  avatar: Icon(Icons.copy_rounded, size: 16, color: p.ink2),
+                  label: Text('${context.l10n.inviteCode}: $code'),
+                  labelStyle: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: p.ink,
                   ),
-                  const SizedBox(height: 10),
-                  CountUpText(
-                    value: stats[i].$3,
-                    style: AppTypography.asSerif(TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                      height: 1.1,
-                      color: p.ink,
-                    )),
+                  backgroundColor: p.glassTop,
+                  side: BorderSide(color: p.glassBorder),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  Text(stats[i].$4, style: NexusText.over(p)),
-                ],
-              ),
-            ),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: code));
+                    _showMessage(context.l10n.joinCodeCopied);
+                  },
+                ),
+            ],
           ),
         ],
       ],
     );
   }
 
-  // ==================== EXPLORE ====================
+  // ==================== ANNOUNCEMENTS PREVIEW ====================
 
-  Widget _exploreTile(
-    NexusPalette p, {
-    required _ExploreItem item,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    String? pill,
-  }) {
-    final selected = _selectedExplore == item;
-    final accent = item.accent;
+  Widget _buildAnnouncementsPreview(NexusPalette p) {
+    final l10n = context.l10n;
+    final list = [..._latestAnnouncements]..sort((a, b) {
+        if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+        final ad = a.createdAt, bd = b.createdAt;
+        if (ad == null || bd == null) return 0;
+        return bd.compareTo(ad);
+      });
+    final shown = list.take(2).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        NexusSectionHeader(
+          title: l10n.announcements,
+          actionLabel: l10n.seeAll,
+          onAction: () => _goTo(_announcementsSection),
+        ),
+        const SizedBox(height: 8),
+        if (!_announcementsLoaded)
+          const SizedBox(height: 72, child: Center(child: NexusLoader()))
+        else if (shown.isEmpty)
+          GlassSurface(
+            shadow: false,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                Icon(Icons.campaign_outlined, size: 20, color: p.ink3),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _isStaff
+                        ? l10n.noAnnouncementsHereStaff
+                        : l10n.noAnnouncementsHere,
+                    style: NexusText.body(p),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          for (final a in shown) ...[
+            _announcementRow(p, a),
+            const SizedBox(height: 8),
+          ],
+      ],
+    );
+  }
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: PressScale(
-        pressedScale: .97,
-        child: GlassSurface(
-          radius: 22,
-          padding: EdgeInsets.zero,
-          interactive: true,
-          borderColor: selected ? accent.withValues(alpha: .6) : null,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: () => _onExploreTap(item),
-              borderRadius: BorderRadius.circular(22),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: [
-                    NexusIconTile(
-                      icon: icon,
-                      background: accent,
-                      foreground: Colors.white,
-                      size: 48,
-                      radius: 16,
-                      iconSize: 22,
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: p.ink,
+  Widget _announcementRow(NexusPalette p, AnnouncementModel a) {
+    final l10n = context.l10n;
+    final when = a.createdAt == null
+        ? ''
+        : formatActivityTime(a.createdAt!.toLocal(), l10n);
+    final author = a.createdByName.trim();
+    final meta = [author, when].where((s) => s.isNotEmpty).join(' · ');
+    return GlassSurface(
+      key: ValueKey('ws-announcement-${a.id}'),
+      padding: EdgeInsets.zero,
+      shadow: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => _openAnnouncement(a),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (a.isPinned) ...[
+                        Row(
+                          children: [
+                            Icon(Icons.push_pin_rounded,
+                                size: 14, color: p.primary),
+                            const SizedBox(width: 4),
+                            Text(
+                              l10n.pinned,
+                              style: NexusText.small(p).copyWith(
+                                color: p.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(subtitle, style: NexusText.cap(p)),
-                        ],
-                      ),
-                    ),
-                    if (pill != null) ...[
-                      const SizedBox(width: 8),
-                      NexusChip(label: pill, accent: const Color(0xFFE0466A)),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                      ],
+                      if (a.title.trim().isNotEmpty)
+                        Text(
+                          a.title.trim(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.strong(p),
+                        ),
+                      if (a.content.trim().isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          a.content.trim(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.body(p),
+                        ),
+                      ],
+                      if (meta.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(meta, style: NexusText.small(p)),
+                      ],
                     ],
-                    const SizedBox(width: 6),
-                    Icon(Icons.chevron_right_rounded, color: p.ink3, size: 22),
-                  ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: p.ink3, size: 22),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ==================== PEOPLE ====================
+
+  Widget _buildPeople(NexusPalette p) {
+    final l10n = context.l10n;
+    final staff = _people.where((m) => m.role.isStaff).toList();
+    final students = _people.where((m) => !m.role.isStaff).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        NexusSectionHeader(
+          title: l10n.peopleSection,
+          actionLabel: l10n.seeEveryone,
+          onAction: () => _goTo(_membersSection),
+        ),
+        const SizedBox(height: 8),
+        GlassSurface(
+          padding: EdgeInsets.zero,
+          shadow: false,
+          child: Column(
+            children: [
+              for (final m in staff.take(3)) _staffRow(p, m),
+              if (staff.isNotEmpty) Divider(height: 1, color: p.glassBorder),
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  key: const ValueKey('ws-people-students'),
+                  onTap: () => _goTo(_membersSection),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                    child: Row(
+                      children: [
+                        _faces(p, students),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            l10n.studentsCount(students.length),
+                            style: NexusText.strong(p),
+                          ),
+                        ),
+                        Icon(Icons.chevron_right_rounded,
+                            color: p.ink3, size: 22),
+                      ],
+                    ),
+                  ),
                 ),
               ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _staffRow(NexusPalette p, WorkspaceMember m) {
+    final l10n = context.l10n;
+    final name = m.displayName.trim().isEmpty ? l10n.member : m.displayName;
+    final role = m.role.isAdmin ? l10n.admin : l10n.moderator;
+    return Padding(
+      key: ValueKey('ws-staff-${m.userId}'),
+      padding: const EdgeInsets.fromLTRB(16, 10, 6, 10),
+      child: Row(
+        children: [
+          NexusPersonAvatar(
+            initials: nexusInitials(name),
+            tone: nexusToneFor(m.userId),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  m.isYou ? '$name (${l10n.you})' : name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: NexusText.strong(p),
+                ),
+                Text(role, style: NexusText.small(p)),
+              ],
+            ),
+          ),
+          if (!m.isYou && m.userId.trim().isNotEmpty)
+            IconButton(
+              tooltip: l10n.messagePerson(name),
+              icon: Icon(Icons.chat_bubble_outline_rounded, color: p.primary),
+              onPressed: () =>
+                  openDirectChat(context, userId: m.userId, name: name),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Up to five overlapping initials circles, then "+n".
+  Widget _faces(NexusPalette p, List<WorkspaceMember> students) {
+    const size = 32.0;
+    const step = 22.0;
+    final shown = students.take(5).toList();
+    final extra = students.length - shown.length;
+    final count = shown.length + (extra > 0 ? 1 : 0);
+    if (count == 0) {
+      return Icon(Icons.group_outlined, size: 24, color: p.ink3);
+    }
+    return SizedBox(
+      width: size + step * (count - 1),
+      height: size,
+      child: Stack(
+        children: [
+          for (var i = 0; i < shown.length; i++)
+            PositionedDirectional(
+              start: step * i,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: p.glassTop, width: 2),
+                ),
+                child: NexusPersonAvatar(
+                  initials: nexusInitials(shown[i].displayName),
+                  tone: nexusToneFor(shown[i].userId),
+                  size: size - 4,
+                ),
+              ),
+            ),
+          if (extra > 0)
+            PositionedDirectional(
+              start: step * shown.length,
+              child: Container(
+                width: size,
+                height: size,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: p.inputFill,
+                  border: Border.all(color: p.glassTop, width: 2),
+                ),
+                child: Text(
+                  context.l10n.andMoreStudents(extra),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: p.ink2,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ==================== UP NEXT ====================
+
+  /// Members: the tasks still to hand in, soonest first (overdue on top).
+  /// Staff: published tasks still open. At most three; "All tasks" opens
+  /// the full list.
+  List<WorkspaceTask> get _nextUpTasks {
+    final now = DateTime.now();
+    final open = _tasks.where((t) {
+      final stage = taskStage(t, manager: _isStaff, now: now);
+      return _isStaff
+          ? stage == TaskStage.published
+          : stage == TaskStage.todo ||
+              stage == TaskStage.dueSoon ||
+              stage == TaskStage.overdue;
+    }).toList()
+      ..sort((a, b) {
+        final ad = a.deadline, bd = b.deadline;
+        if (ad == null && bd == null) return 0;
+        if (ad == null) return 1;
+        if (bd == null) return -1;
+        return ad.compareTo(bd);
+      });
+    return open.take(3).toList();
+  }
+
+  Future<void> _openTask(WorkspaceTask task) async {
+    await Navigator.push(
+      context,
+      nexusPushRoute((context) => TaskDetailsScreen(
+            workspace: _workspace,
+            task: task,
+            isStaff: _isStaff,
+          )),
+    );
+    _reloadIfChanged();
+  }
+
+  Widget _buildNextUp(NexusPalette p) {
+    final l10n = context.l10n;
+    final tasks = _nextUpTasks;
+    final now = DateTime.now();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        NexusSectionHeader(
+          title: _isStaff ? l10n.openTasksSection : l10n.upNext,
+          actionLabel: l10n.tabAllTasks,
+          onAction: () => _goTo(_tasksSection),
+        ),
+        const SizedBox(height: 8),
+        if (tasks.isEmpty)
+          GlassSurface(
+            shadow: false,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                Icon(Icons.check_circle_outline_rounded,
+                    size: 20, color: p.success),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _isRefreshing && _tasks.isEmpty
+                        ? '…'
+                        : (_isStaff
+                            ? l10n.noOpenTasksStaff
+                            : l10n.nothingDueHere),
+                    style: NexusText.body(p),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          for (final task in tasks) ...[
+            _nextUpRow(p, task, now),
+            const SizedBox(height: 8),
+          ],
+      ],
+    );
+  }
+
+  Widget _nextUpRow(NexusPalette p, WorkspaceTask task, DateTime now) {
+    final l10n = context.l10n;
+    final deadline = task.deadline?.toLocal();
+    final overdue = deadline != null && deadline.isBefore(now) && !_isStaff;
+    final soon = deadline != null &&
+        !overdue &&
+        deadline.difference(now) < const Duration(hours: 48);
+    final meta = deadline == null
+        ? ''
+        : '${formatTimeLeft(deadline, l10n, now: now)} · '
+            '${formatDeadlineDate(deadline, l10n.localeName, now: now)}';
+    return GlassSurface(
+      key: ValueKey('overview-task-${task.id}'),
+      padding: EdgeInsets.zero,
+      shadow: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => _openTask(task),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+            child: Row(
+              children: [
+                // Urgency only: red overdue, amber within 48 h.
+                Container(
+                  width: 4,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: overdue
+                        ? p.danger
+                        : soon
+                            ? const Color(0xFFD08A1E)
+                            : p.inputBorder,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        task.title.isEmpty ? l10n.task : task.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: NexusText.strong(p),
+                      ),
+                      if (meta.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          meta,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.small(p).copyWith(
+                            color: overdue ? p.danger : null,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: p.ink3, size: 22),
+              ],
             ),
           ),
         ),
@@ -1144,17 +1462,4 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
 enum _OverviewMenu { edit, archive, delete, leave }
 
-enum _ExploreItem { tasks, announcements, members }
 
-extension on _ExploreItem {
-  Color get accent {
-    switch (this) {
-      case _ExploreItem.tasks:
-        return const Color(0xFF7A1426);
-      case _ExploreItem.announcements:
-        return const Color(0xFFFF7A59);
-      case _ExploreItem.members:
-        return const Color(0xFF5B8DEF);
-    }
-  }
-}

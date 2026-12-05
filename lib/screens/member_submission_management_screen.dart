@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -467,7 +468,7 @@ class _MemberSubmissionManagementScreenState
             child: Text(
               context.l10n.saveGrade,
               style: TextStyle(
-                color: Color(0xFF7D0418),
+                color: NexusScope.of(context).accent,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -606,15 +607,15 @@ class _MemberSubmissionManagementScreenState
   Widget build(BuildContext context) {
     final staff = _isStaff ?? false;
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9FC),
+      backgroundColor: NexusScope.of(context).ground,
       appBar: AppBar(
-        backgroundColor: const Color(0xFFFAF9FC),
+        backgroundColor: NexusScope.of(context).ground,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
         titleSpacing: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1A1C1E)),
+          icon: Icon(Icons.arrow_back_rounded, color: NexusScope.of(context).ink),
           onPressed: () => Navigator.pop(
             context,
             MemberSubmissionResult(
@@ -629,8 +630,8 @@ class _MemberSubmissionManagementScreenState
 
             Text(
               staff ? context.l10n.subStatTotalSubmissions : context.l10n.taskDetails2,
-              style: const TextStyle(
-                color: Color(0xFF1A1C1E),
+              style: TextStyle(
+                color: NexusScope.of(context).ink,
                 fontWeight: FontWeight.w600,
                 fontSize: 16,
               ),
@@ -639,10 +640,10 @@ class _MemberSubmissionManagementScreenState
         ),
       ),
       body: _resolvingRole
-          ? const Center(
+          ? Center(
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                color: Color(0xFF7D0418),
+                color: NexusScope.of(context).accent,
               ),
             )
           : RefreshIndicator(
@@ -664,12 +665,12 @@ class _MemberSubmissionManagementScreenState
                         if (staff)
                           _staffSubmissionsView()
                         else if (_loadingSubmission)
-                          const Padding(
+                          Padding(
                             padding: EdgeInsets.symmetric(vertical: 24),
                             child: Center(
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: Color(0xFF7D0418),
+                                color: NexusScope.of(context).accent,
                               ),
                             ),
                           )
@@ -699,7 +700,7 @@ class _MemberSubmissionManagementScreenState
         borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF1D262E).withValues(alpha: 0.06),
+            color: NexusScope.of(context).ink.withValues(alpha: 0.06),
             blurRadius: 14,
             offset: const Offset(0, 4),
           ),
@@ -716,29 +717,29 @@ class _MemberSubmissionManagementScreenState
               _metaBadge(
                 text: widget.task.isDelivered ? context.l10n.stagePublished : context.l10n.stageDraft,
                 background: widget.task.isDelivered
-                    ? const Color(0xFFE9E8EB)
-                    : const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF556066),
+                    ? NexusScope.of(context).glassBorder
+                    : NexusScope.of(context).glassBorder,
+                foreground: NexusScope.of(context).ink3,
               ),
               _metaBadge(
                 text: _deadlineText(),
                 icon: Icons.schedule_rounded,
-                background: const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF343D46),
+                background: NexusScope.of(context).glassBorder,
+                foreground: NexusScope.of(context).ink2,
               ),
               _metaBadge(
                 text: context.l10n.pointsCount(widget.task.points),
                 icon: Icons.scoreboard_outlined,
-                background: const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF343D46),
+                background: NexusScope.of(context).glassBorder,
+                foreground: NexusScope.of(context).ink2,
               ),
               _metaBadge(
                 text: _visibilityText(),
                 icon: widget.task.visibility.toUpperCase() == 'PRIVATE'
                     ? Icons.lock_outline_rounded
                     : Icons.public_rounded,
-                background: const Color(0xFFE3E2E5),
-                foreground: const Color(0xFF343D46),
+                background: NexusScope.of(context).glassBorder,
+                foreground: NexusScope.of(context).ink2,
               ),
             ],
           ),
@@ -748,7 +749,7 @@ class _MemberSubmissionManagementScreenState
             style: AppTypography.asSerif(TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF1A1C1E),
+              color: NexusScope.of(context).ink,
               height: 1.15,
             )),
           ),
@@ -801,15 +802,15 @@ class _MemberSubmissionManagementScreenState
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
+        color: NexusScope.of(context).ground,
         borderRadius: BorderRadius.circular(14),
       ),
       child: Text(
         description,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 14,
           height: 1.5,
-          color: Color(0xFF1D262E),
+          color: NexusScope.of(context).ink,
         ),
       ),
     );
@@ -835,7 +836,7 @@ class _MemberSubmissionManagementScreenState
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
-            color: Color(0xFF1A1C1E),
+            color: NexusScope.of(context).ink,
           ),
         ),
         const SizedBox(height: 10),
@@ -844,13 +845,13 @@ class _MemberSubmissionManagementScreenState
             width: double.infinity,
             padding: const EdgeInsets.symmetric(vertical: 22),
             decoration: BoxDecoration(
-              color: const Color(0xFFF4F3F6),
+              color: NexusScope.of(context).ground,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Text(
               context.l10n.noAttachments,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
+              style: TextStyle(fontSize: 13, color: NexusScope.of(context).ink3),
             ),
           )
         else
@@ -869,7 +870,7 @@ class _MemberSubmissionManagementScreenState
       child: Container(
         padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
         decoration: BoxDecoration(
-          color: const Color(0xFFF4F3F6),
+          color: NexusScope.of(context).ground,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
@@ -891,26 +892,26 @@ class _MemberSubmissionManagementScreenState
                 children: [
                   Text(
                     material.title,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF1A1C1E),
+                      color: NexusScope.of(context).ink,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     material.subtitle,
-                    style: const TextStyle(
-                        fontSize: 12, color: Color(0xFF838786)),
+                    style: TextStyle(
+                        fontSize: 12, color: NexusScope.of(context).ink3),
                   ),
                 ],
               ),
             ),
             if (material.showDownload)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.all(8),
                 child: Icon(Icons.download_outlined,
-                    size: 20, color: Color(0xFF55575C)),
+                    size: 20, color: NexusScope.of(context).ink2),
               ),
           ],
         ),
@@ -939,20 +940,20 @@ class _MemberSubmissionManagementScreenState
       children: [
         Text(
           'Submissions (${_submissions.length})',
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
-            color: Color(0xFF1A1C1E),
+            color: NexusScope.of(context).ink,
           ),
         ),
         const SizedBox(height: 10),
         if (_loadingSubmissions)
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
             child: Center(
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                color: Color(0xFF7D0418),
+                color: NexusScope.of(context).accent,
               ),
             ),
           )
@@ -961,16 +962,16 @@ class _MemberSubmissionManagementScreenState
             width: double.infinity,
             padding: const EdgeInsets.symmetric(vertical: 26),
             decoration: BoxDecoration(
-              color: const Color(0xFFF4F3F6),
+              color: NexusScope.of(context).ground,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Column(
               children: [
-                Icon(Icons.inbox_outlined, size: 26, color: Color(0xFF9AA0A6)),
+                Icon(Icons.inbox_outlined, size: 26, color: NexusScope.of(context).ink3),
                 SizedBox(height: 8),
                 Text(
                   context.l10n.noSubmissionsYet,
-                  style: TextStyle(fontSize: 13, color: Color(0xFF838786)),
+                  style: TextStyle(fontSize: 13, color: NexusScope.of(context).ink3),
                 ),
               ],
             ),
@@ -992,7 +993,7 @@ class _MemberSubmissionManagementScreenState
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE8E7EB)),
+        border: Border.all(color: NexusScope.of(context).glassBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1005,10 +1006,10 @@ class _MemberSubmissionManagementScreenState
                   children: [
                     Text(
                       _memberName(submission.userId),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF1A1C1E),
+                        color: NexusScope.of(context).ink,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -1016,9 +1017,9 @@ class _MemberSubmissionManagementScreenState
                       submission.submittedAt == null
                           ? context.l10n.noSubmissionTime
                           : 'Submitted ${_formatDateTime(submission.submittedAt!)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: Color(0xFF838786),
+                        color: NexusScope.of(context).ink3,
                       ),
                     ),
                   ],
@@ -1048,7 +1049,7 @@ class _MemberSubmissionManagementScreenState
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF4F3F6),
+                          color: NexusScope.of(context).ground,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Row(
@@ -1062,17 +1063,17 @@ class _MemberSubmissionManagementScreenState
                             const SizedBox(width: 6),
                             Text(
                               a.fileName,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w500,
-                                color: Color(0xFF343D46),
+                                color: NexusScope.of(context).ink2,
                               ),
                             ),
                             const SizedBox(width: 4),
-                            const Icon(
+                            Icon(
                               Icons.download_outlined,
                               size: 13,
-                              color: Color(0xFF55575C),
+                              color: NexusScope.of(context).ink2,
                             ),
                           ],
                         ),
@@ -1085,10 +1086,10 @@ class _MemberSubmissionManagementScreenState
             const SizedBox(height: 10),
             Text(
               '“${submission.feedback.trim()}”',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontStyle: FontStyle.italic,
-                color: Color(0xFF556066),
+                color: NexusScope.of(context).ink3,
                 height: 1.4,
               ),
             ),
@@ -1101,12 +1102,12 @@ class _MemberSubmissionManagementScreenState
                   ? null
                   : () => _openGradeSheet(submission),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF7D0418),
+                backgroundColor: NexusScope.of(context).accent,
                 disabledBackgroundColor: graded
-                    ? const Color(0xFFDCEDC8)
+                    ? NexusScope.of(context).successSoft
                     : const Color(0xFFE3C4C7),
                 disabledForegroundColor:
-                    graded ? const Color(0xFF2E7D32) : Colors.white,
+                    graded ? NexusScope.of(context).success : Colors.white,
                 foregroundColor: Colors.white,
                 elevation: 0,
                 shape: const StadiumBorder(),
@@ -1136,7 +1137,7 @@ class _MemberSubmissionManagementScreenState
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
-            color: Color(0xFF1A1C1E),
+            color: NexusScope.of(context).ink,
           ),
         ),
         const SizedBox(height: 10),
@@ -1174,8 +1175,8 @@ class _MemberSubmissionManagementScreenState
           Container(
             width: 46,
             height: 46,
-            decoration: const BoxDecoration(
-              color: Color(0xFF7D0418),
+            decoration: BoxDecoration(
+              color: NexusScope.of(context).accent,
               shape: BoxShape.circle,
             ),
             child: const Icon(Icons.upload_file_rounded,
@@ -1187,14 +1188,14 @@ class _MemberSubmissionManagementScreenState
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF1A1C1E),
+              color: NexusScope.of(context).ink,
             ),
           ),
           const SizedBox(height: 4),
           Text(
             context.l10n.addAtLeastOneFileTo,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, color: Color(0xFF838786), height: 1.4),
+            style: TextStyle(fontSize: 12, color: NexusScope.of(context).ink3, height: 1.4),
           ),
         ],
       ),
@@ -1210,7 +1211,7 @@ class _MemberSubmissionManagementScreenState
           style: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w500,
-            color: Color(0xFF1A1C1E),
+            color: NexusScope.of(context).ink,
           ),
         ),
         const SizedBox(height: 8),
@@ -1220,9 +1221,9 @@ class _MemberSubmissionManagementScreenState
           maxLines: 5,
           decoration: InputDecoration(
             hintText: context.l10n.addANoteForYourInstructor,
-            hintStyle: const TextStyle(color: Color(0xFF9AA0A6), fontSize: 14),
+            hintStyle: TextStyle(color: NexusScope.of(context).ink3, fontSize: 14),
             filled: true,
-            fillColor: const Color(0xFFF3F4F6),
+            fillColor: NexusScope.of(context).ground,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
               borderSide: BorderSide.none,
@@ -1234,7 +1235,7 @@ class _MemberSubmissionManagementScreenState
         const SizedBox(height: 4),
         Text(
           context.l10n.noteIsKeptOnThisScreen,
-          style: TextStyle(fontSize: 11, color: Color(0xFF838786)),
+          style: TextStyle(fontSize: 11, color: NexusScope.of(context).ink3),
         ),
       ],
     );
@@ -1256,7 +1257,7 @@ class _MemberSubmissionManagementScreenState
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
-            color: Color(0xFF1A1C1E),
+            color: NexusScope.of(context).ink,
           ),
         ),
         const SizedBox(height: 10),
@@ -1276,7 +1277,7 @@ class _MemberSubmissionManagementScreenState
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF1A1C1E),
+              color: NexusScope.of(context).ink,
             ),
           ),
           const SizedBox(height: 10),
@@ -1298,8 +1299,8 @@ class _MemberSubmissionManagementScreenState
     if (graded) {
       title = context.l10n.subStatGraded;
       subtitle = 'This submission has been graded and is now read-only.';
-      bg = const Color(0xFFDCEFDD);
-      fg = const Color(0xFF2E7D32);
+      bg = NexusScope.of(context).successSoft;
+      fg = NexusScope.of(context).success;
       icon = Icons.check_circle_outline_rounded;
     } else if (returned) {
       title = 'Returned';
@@ -1310,14 +1311,14 @@ class _MemberSubmissionManagementScreenState
     } else if (_pastDeadline) {
       title = 'Locked — Deadline Passed';
       subtitle = 'The deadline has passed. This submission is now read-only.';
-      bg = const Color(0xFFEEEDEF);
-      fg = const Color(0xFF556066);
+      bg = NexusScope.of(context).glassBorder;
+      fg = NexusScope.of(context).ink3;
       icon = Icons.lock_outline_rounded;
     } else {
       title = 'Submitted';
       subtitle = 'You can resubmit or update your work before the deadline.';
-      bg = const Color(0xFFE9E8EB);
-      fg = const Color(0xFF556066);
+      bg = NexusScope.of(context).glassBorder;
+      fg = NexusScope.of(context).ink3;
       icon = Icons.schedule_rounded;
     }
 
@@ -1363,7 +1364,7 @@ class _MemberSubmissionManagementScreenState
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE8E7EB)),
+        border: Border.all(color: NexusScope.of(context).glassBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1379,15 +1380,15 @@ class _MemberSubmissionManagementScreenState
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF1A1C1E),
+                        color: NexusScope.of(context).ink,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       'Submitted ${_formatDateTime(submission.submittedAt)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: Color(0xFF838786),
+                        color: NexusScope.of(context).ink3,
                       ),
                     ),
                   ],
@@ -1428,8 +1429,8 @@ class _MemberSubmissionManagementScreenState
     final String text;
 
     if (upper == 'GRADED') {
-      bg = const Color(0xFFDCEFDD);
-      fg = const Color(0xFF2E7D32);
+      bg = NexusScope.of(context).successSoft;
+      fg = NexusScope.of(context).success;
       icon = Icons.check_circle_outline_rounded;
       final g = grade != null ? _formatGrade(grade, maxGrade) : '';
       text = g.isEmpty ? 'GRADED' : 'GRADED: $g';
@@ -1439,13 +1440,13 @@ class _MemberSubmissionManagementScreenState
       icon = Icons.replay_rounded;
       text = 'RETURNED';
     } else if (upper == 'DRAFT') {
-      bg = const Color(0xFFE9E8EB);
-      fg = const Color(0xFF556066);
+      bg = NexusScope.of(context).glassBorder;
+      fg = NexusScope.of(context).ink3;
       icon = Icons.edit_outlined;
       text = 'DRAFT';
     } else {
-      bg = const Color(0xFFE9E8EB);
-      fg = const Color(0xFF556066);
+      bg = NexusScope.of(context).glassBorder;
+      fg = NexusScope.of(context).ink3;
       icon = Icons.schedule_rounded;
       text = 'SUBMITTED';
     }
@@ -1479,7 +1480,7 @@ class _MemberSubmissionManagementScreenState
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
+        color: NexusScope.of(context).ground,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -1490,7 +1491,7 @@ class _MemberSubmissionManagementScreenState
             style: AppTypography.asSerif(TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF1A1C1E),
+              color: NexusScope.of(context).ink,
             )),
           ),
           if (submission.feedback != null &&
@@ -1498,10 +1499,10 @@ class _MemberSubmissionManagementScreenState
             const SizedBox(height: 8),
             Text(
               '"${submission.feedback}"',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontStyle: FontStyle.italic,
-                color: Color(0xFF556066),
+                color: NexusScope.of(context).ink3,
                 height: 1.4,
               ),
             ),
@@ -1510,7 +1511,7 @@ class _MemberSubmissionManagementScreenState
             const SizedBox(height: 8),
             Text(
               'Graded ${_formatDateTime(submission.gradedAt!)}',
-              style: const TextStyle(fontSize: 12, color: Color(0xFF838786)),
+              style: TextStyle(fontSize: 12, color: NexusScope.of(context).ink3),
             ),
           ],
         ],
@@ -1522,7 +1523,7 @@ class _MemberSubmissionManagementScreenState
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
+        color: NexusScope.of(context).ground,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
@@ -1532,10 +1533,10 @@ class _MemberSubmissionManagementScreenState
           const SizedBox(width: 6),
           Text(
             attachment.fileName,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,
-              color: Color(0xFF343D46),
+              color: NexusScope.of(context).ink2,
             ),
           ),
         ],
@@ -1548,17 +1549,17 @@ class _MemberSubmissionManagementScreenState
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: const Color(0xFFEEEDEF),
+        color: NexusScope.of(context).glassBorder,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
-          Icon(Icons.lock_outline_rounded, size: 18, color: Color(0xFF556066)),
+          Icon(Icons.lock_outline_rounded, size: 18, color: NexusScope.of(context).ink3),
           SizedBox(width: 10),
           Expanded(
             child: Text(
               context.l10n.theDeadlineHasPassedYouCan,
-              style: TextStyle(fontSize: 12.5, color: Color(0xFF556066)),
+              style: TextStyle(fontSize: 12.5, color: NexusScope.of(context).ink3),
             ),
           ),
         ],
@@ -1573,7 +1574,7 @@ class _MemberSubmissionManagementScreenState
       child: ElevatedButton(
         onPressed: onPressed,
         style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFF7D0418),
+          backgroundColor: NexusScope.of(context).accent,
           foregroundColor: Colors.white,
           elevation: 0,
           shape: const StadiumBorder(),
@@ -1680,8 +1681,8 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: Container(
-        decoration: const BoxDecoration(
-          color: Color(0xFFFAF9FC),
+        decoration: BoxDecoration(
+          color: NexusScope.of(context).ground,
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
         constraints: BoxConstraints(
@@ -1696,7 +1697,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
               width: 44,
               height: 4,
               decoration: BoxDecoration(
-                color: const Color(0xFFD6D6DB),
+                color: NexusScope.of(context).inputBorder,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -1707,17 +1708,17 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                   Expanded(
                     child: Text(
                       widget.title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF1A1C1E),
+                        color: NexusScope.of(context).ink,
                       ),
                     ),
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded,
-                        color: Color(0xFF55575C)),
+                    icon: Icon(Icons.close_rounded,
+                        color: NexusScope.of(context).ink2),
                   ),
                 ],
               ),
@@ -1733,7 +1734,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF1A1C1E),
+                      color: NexusScope.of(context).ink,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -1744,7 +1745,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                         context.l10n.noFilesAttachedYetAddAt,
                         textAlign: TextAlign.center,
                         style:
-                            TextStyle(fontSize: 13, color: Color(0xFF838786)),
+                            TextStyle(fontSize: 13, color: NexusScope.of(context).ink3),
                       ),
                     )
                   else
@@ -1763,8 +1764,8 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                     icon: const Icon(Icons.add_rounded, size: 18),
                     label: Text(context.l10n.addAttachment),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF7D0418),
-                      side: const BorderSide(color: Color(0xFFC9CDD1)),
+                      foregroundColor: NexusScope.of(context).accent,
+                      side: BorderSide(color: NexusScope.of(context).inputBorder),
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 10),
                       shape: const StadiumBorder(),
@@ -1784,7 +1785,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
                 child: ElevatedButton(
                   onPressed: _canConfirm ? _confirm : null,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF7D0418),
+                    backgroundColor: NexusScope.of(context).accent,
                     disabledBackgroundColor: const Color(0xFFE3C4C7),
                     foregroundColor: Colors.white,
                     elevation: 0,
@@ -1808,7 +1809,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
+        color: NexusScope.of(context).ground,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
@@ -1822,14 +1823,14 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
           const SizedBox(width: 6),
           Text(
             a.fileName.isEmpty ? context.l10n.file : a.fileName,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,
-              color: Color(0xFF343D46),
+              color: NexusScope.of(context).ink2,
             ),
           ),
           const SizedBox(width: 4),
-          const Icon(Icons.check_rounded, size: 14, color: Color(0xFF2E7D32)),
+          Icon(Icons.check_rounded, size: 14, color: NexusScope.of(context).success),
         ],
       ),
     );
@@ -1840,7 +1841,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
       decoration: BoxDecoration(
-        color: const Color(0xFFF4F3F6),
+        color: NexusScope.of(context).ground,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
@@ -1854,19 +1855,19 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
           const SizedBox(width: 6),
           Text(
             file.name,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,
-              color: Color(0xFF343D46),
+              color: NexusScope.of(context).ink2,
             ),
           ),
           InkWell(
             onTap: () => setState(() => _pending.removeAt(index)),
             borderRadius: BorderRadius.circular(6),
-            child: const Padding(
+            child: Padding(
               padding: EdgeInsets.all(4),
               child: Icon(Icons.close_rounded,
-                  size: 16, color: Color(0xFFB42335)),
+                  size: 16, color: NexusScope.of(context).accent),
             ),
           ),
         ],

@@ -14,3 +14,4 @@ export 'nexus_otp_page.dart';
 export 'nexus_motion.dart';
 export 'nexus_widgets.dart';
 export 'nexus_kit.dart';
+export 'nexus_material_theme.dart';

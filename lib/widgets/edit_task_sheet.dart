@@ -257,8 +257,8 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
           ..showSnackBar(
             SnackBar(
               content: Text(
-                'Downloaded to ${file.path}\n'
-                'Could not open it automatically.',
+                '${context.l10n.savedToPath(file.path)}\n'
+                '${context.l10n.couldNotOpenAutomatically}',
               ),
             ),
           );

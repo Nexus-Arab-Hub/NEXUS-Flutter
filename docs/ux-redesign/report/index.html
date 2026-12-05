@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexus UX redesign</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap">
+<style>
+/* VOICE: a calm course report; conclusion first, evidence after, honest about what was not measured.
+   IDEA: a printed design-review sheet: phone screens pinned side by side, before and after.
+   PICTURE: the before/after screen pairs themselves, large, in a sideways scroller.
+   COLOUR and TYPE: the app's own tokens: cool grey ground, white sheets, maroon #7A1426 for brand, red/amber/green only for status. Source Serif 4 display, Inter text.
+   LAYOUT: title band, key figures, screen pairs, then sections with stated headings, tables stack on phones. */
+:root{color-scheme:light dark;
+--bg:light-dark(#F2F3F5,#0F1013);--sheet:light-dark(#FFFFFF,#181A1F);--ink:light-dark(#14161B,#ECEDEF);
+--ink2:light-dark(#3C424D,#C3C7CF);--ink3:light-dark(#5B6270,#9AA0AB);--line:light-dark(#E1E4E9,#2A2E36);
+--brand:light-dark(#7A1426,#F08AA0);--brandbg:light-dark(#7A1426,#5A0F1C);--soft:light-dark(#F5E4E7,#2A1A1E);
+--red:light-dark(#B3261E,#F2938C);--green:light-dark(#1E6B4A,#7FD1A8);--amber:light-dark(#8A5A00,#F0C060)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{font-family:"Source Serif 4",Georgia,serif;font-weight:700;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,5vw,52px);max-width:20ch}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:14px}
+h3{font-size:17px;margin:22px 0 6px}
+p{max-width:70ch;margin:0 0 12px;color:var(--ink2)}
+.lede{font-size:17px;margin-top:16px}
+.top{background:var(--brandbg);color:#fff}
+.top p{color:#F3DCE1}.top .kick{font-weight:600;color:#fff;opacity:.85;margin-bottom:14px}
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:28px}
+.fg{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:16px;padding:16px}
+.fg b{display:block;font:700 clamp(26px,3.4vw,36px)/1.1 "Source Serif 4",Georgia,serif;color:#fff;white-space:nowrap}
+.fg span{font-size:14px;color:#F3DCE1}
+.nav{display:flex;gap:6px;flex-wrap:wrap;padding:12px max(5vw,16px);background:var(--sheet);border-bottom:1px solid var(--line)}
+.nav a{color:var(--ink2);text-decoration:none;font-size:14px;font-weight:500;padding:10px 12px;border-radius:10px;min-height:44px;display:inline-flex;align-items:center}
+.nav a:hover,.nav a:focus-visible{background:var(--soft);color:var(--brand);outline:none}
+@media(min-width:900px){.nav{position:sticky;top:0;z-index:5}}
+html{scroll-padding-top:72px}
+.pairs{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px}
+.pair{flex:none;width:min(560px,88vw);scroll-snap-align:start;background:var(--sheet);border:1px solid var(--line);border-radius:16px;padding:16px}
+.pair h3{margin:0 0 4px}.pair p{font-size:14px;margin-bottom:12px}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.shots figure{margin:0}
+.shots .ph{height:420px;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:#F2F3F5}
+.shots img{width:100%;display:block}
+.shots figcaption{font-size:13px;font-weight:600;color:var(--ink3);margin-top:6px}
+.shots figure:last-child figcaption{color:var(--brand)}
+.ctl{display:flex;gap:8px;margin:0 0 14px}
+.ctl button{font:600 14px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--sheet);color:var(--ink);cursor:pointer}
+.ctl button:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.quad{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.quad figure{margin:0}.quad .ph{height:460px;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:#F2F3F5}.quad img{width:100%;display:block}.quad figcaption{font-size:13px;font-weight:600;color:var(--ink3);margin-top:6px}
+@media(max-width:900px){.quad{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.wideshot{background:var(--sheet);border:1px solid var(--line);border-radius:16px;padding:12px}.wideshot img{width:100%;display:block;border-radius:10px}.wideshot .note{margin:8px 4px 0}
+.sheet{background:var(--sheet);border:1px solid var(--line);border-radius:16px;padding:clamp(16px,2.4vw,28px)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--ink3);font-weight:600}
+td.n,th.n{text-align:right;white-space:nowrap}
+.tag{display:inline-block;font-size:12.5px;font-weight:600;padding:2px 8px;border-radius:8px;white-space:nowrap}
+.s4{background:light-dark(#FBE6E4,#3A1C1A);color:var(--red)}.s3{background:light-dark(#FDF0D8,#33280F);color:var(--amber)}.s2{background:light-dark(#EEF0F3,#24272D);color:var(--ink2)}
+.ok{color:var(--green);font-weight:600}.no{color:var(--red);font-weight:600}
+ol{padding-left:22px;margin:0}ol li{margin:6px 0;color:var(--ink2)}ol b{color:var(--ink)}
+.note{font-size:13.5px;color:var(--ink3)}
+code{font-size:13.5px;background:var(--soft);padding:1px 5px;border-radius:6px;overflow-wrap:anywhere}
+.swatches{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px}
+.sw{display:flex;align-items:center;gap:8px;font-size:13.5px}.sw i{width:28px;height:28px;border-radius:8px;border:1px solid var(--line)}
+@media(max-width:900px){.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.shots .ph{height:300px}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--ink3);font-weight:600}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.pairs{scroll-behavior:smooth}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header class="band top"><div class="wrap">
+<p class="kick">Nexus · UX audit and redesign</p>
+<h1>Nexus now leads with the next task and gives every new account a way in</h1>
+<p class="lede">An audit of the Flutter app found 12 prioritised problems: dead links, English text inside the Arabic UI, a first run with no next step, and a workspace page that showed counters instead of work. The redesign fixes them across the whole app with one calmer design system. All existing features, APIs and sign-in stay as they were.</p>
+<div class="figs">
+<div class="fg"><b>4 → 2</b><span>taps to join a first course</span></div>
+<div class="fg"><b>3 → 2</b><span>taps to a task from a workspace</span></div>
+<div class="fg"><b>716 pass</b><span>automated tests (was 709; same 1 old failure)</span></div>
+<div class="fg"><b>0</b><span>analyzer issues in <span style="white-space:nowrap">lib/</span></span></div>
+</div>
+<p class="note" style="color:#F3DCE1;margin-top:14px">Tap counts come from the code paths. No usability sessions were run, so no user task times or success rates are claimed.</p>
+</div></header>
+<nav class="nav scroll" aria-label="Sections"><a href="#screens">Screens</a><a href="#whole">Whole app</a><a href="#messages">Messages</a><a href="#chat">Chat</a><a href="#all-workspaces">All workspaces</a><a href="#workspace">Workspace</a><a href="#problems">Problems</a><a href="#changes">Changes</a><a href="#system">Design system</a><a href="#flows">Flows</a><a href="#evaluation">Evaluation</a><a href="#limits">Limitations</a></nav>
+
+<section class="band" id="screens"><div class="wrap">
+<h2>Before and after, same data</h2>
+<p>Both builds rendered by one test harness at 390 × 844 with the same fake backend. Black boxes on some labels are the harness's missing fonts, not the app.</p>
+<div class="ctl"><button type="button" id="prev" aria-label="Previous screen">← Previous</button><button type="button" id="next" aria-label="Next screen">Next →</button></div>
+<div class="pairs" id="pairs"></div>
+</div></section>
+
+<section class="band" id="whole" style="padding-top:0"><div class="wrap">
+<div class="sheet">
+<h2>Round 6: one product, same identity</h2>
+<p>The direction stays the one users chose: maroon for brand and actions, white cards on a cool grey ground, a serif page title. The work was making it hold everywhere. The biggest gap was the Material theme. It set only a background, so every stock dialog, menu, snackbar, bottom sheet, picker, switch and progress bar (about 150 call sites) used Flutter's default purple and stayed light in dark mode. Those parts now come from the palette, in light and dark. Six screens that skipped the palette now take their colours from it, so they follow dark mode too. Card lists share one 12 px gap. Lists load with skeletons shaped like the rows they stand in for instead of a lone spinner. On desktop, cards lift 2 px and show a pointer on hover. Page changes fade through on Android and desktop and keep the native slide on iOS.</p>
+<p class="note">No change to APIs, permissions or flows. 716 tests pass (1 old, unrelated failure). Caught during verification: the first theme drew a second box inside search fields, so field styling was cut back to colours and text. Details: <code>docs/ux-redesign/09-whole-app.md</code>.</p>
+</div>
+<div class="quad" style="margin-top:16px">
+<figure><div class="ph"><img src="img/after_material_parts.png" alt="Stock dialog, snackbar, switch and checkbox in maroon and white" loading="lazy"></div><figcaption>Stock dialog and controls, now themed</figcaption></figure>
+<figure><div class="ph"><img src="img/after_profile.png" alt="Profile loading with skeleton cards" loading="lazy"></div><figcaption>Profile loading: skeleton, not a spinner</figcaption></figure>
+<figure><div class="ph"><img src="img/before_members_r6.png" alt="Members before round 6" loading="lazy"></div><figcaption>Members before</figcaption></figure>
+<figure><div class="ph"><img src="img/after_members.png" alt="Members after: 12 px gaps" loading="lazy"></div><figcaption>Members after: even 12 px gaps</figcaption></figure>
+</div>
+<p class="note" style="margin-top:10px">Rendered without system fonts (text in the platform font shows as boxes) and with solid shadows. Not checked on a phone, on a desktop window, in Arabic or in dark mode.</p>
+</div></section>
+
+<section class="band" id="messages" style="padding-top:0"><div class="wrap">
+<div class="sheet">
+<h2>Round 5: desktop two-pane chats (calmer restyle withdrawn)</h2>
+<p>Round 5 tried a calmer look for the chat list and conversation: flat rows, light-tinted bubbles and solid bars. On review the earlier look was preferred, with its card rows, maroon bubbles and floating header pills, so the restyle was undone. What stayed: on a window 960 px or wider, Chats shows the list on the left and the open conversation beside it. The open chat is outlined in the list. There is no Back button in the pane, the "New chat" pencil moves to the list header, and the last row on phones is no longer covered by the "New chat" button.</p>
+<p class="note">Same API, websocket, sync and cache code. 716 tests pass (1 old, unrelated failure); one test covers the two-pane layout.</p>
+</div>
+<div class="sheet" style="margin-top:16px;padding:12px">
+<div class="grid2">
+<figure style="margin:0"><img src="img/before_chat_list_desktop.png" alt="Desktop chats before: one stretched list" style="width:100%;border:1px solid var(--line);border-radius:12px" loading="lazy"><figcaption class="note">Desktop before</figcaption></figure>
+<figure style="margin:0"><img src="img/after_chat_list_desktop.png" alt="Desktop chats after: list on the left, open conversation on the right, same card and bubble style" style="width:100%;border:1px solid var(--line);border-radius:12px" loading="lazy"><figcaption class="note">Desktop after: same look, two panes</figcaption></figure>
+</div></div>
+<p class="note" style="margin-top:10px">Message text renders as boxes in these renders (no system font in the renderer), as in all earlier chat shots. Not checked against the real backend or on a real desktop window.</p>
+</div></section>
+
+<section class="band" id="chat" style="padding-top:0"><div class="wrap">
+<div class="sheet">
+<h2>Round 4: chats you can start without remembering a name</h2>
+<p>Before, “New chat” asked Direct or Group first, then showed nobody until you typed two letters of an exact name, and a direct chat took a pick, a Create tap and a search of the list afterwards. Now “New chat” lists the people you share workspaces with straight away. One tap on a person opens the chat (an existing one is reused). A “New group” row turns the same list into a multi-select: a name at the top, round checks, the picked faces above, and “Create group · 3” at the bottom. Adding people to a group works the same way and sends one request for everyone. Group info leads with what people come for: Add people, Edit group (a small sheet, not an always-open form) and Media &amp; files, and tapping a member offers only what your role allows. Chats search now also finds classmates you have never messaged.</p>
+<table style="margin-top:12px"><thead><tr><th>Task (counted from code)</th><th class="n">Before</th><th class="n">After</th></tr></thead><tbody>
+<tr><td>Message a classmate you never messaged</td><td class="n">5 taps + typing, list search after</td><td class="n ok">2 taps, lands in the chat</td></tr>
+<tr><td>Group with 3 classmates</td><td class="n">3 searches + 6 taps</td><td class="n ok">0 searches, 6 taps</td></tr>
+<tr><td>Add 3 people to a group</td><td class="n">12 taps, 3 searches, 3 requests</td><td class="n ok">5 taps, 1 request</td></tr>
+</tbody></table>
+</div>
+<div class="quad" style="margin-top:16px">
+<figure><div class="ph"><img src="img/after_chat_new.png" alt="New chat: people from your workspaces listed before typing, with a New group row" loading="lazy"></div><figcaption>New chat: tap a person</figcaption></figure>
+<figure><div class="ph"><img src="img/after_chat_new_group.png" alt="New group: name, picked faces, round checks and Create group · 3" loading="lazy"></div><figcaption>New group</figcaption></figure>
+<figure><div class="ph"><img src="img/after_chat_add_people.png" alt="Add people sheet with two people picked and one already in the group" loading="lazy"></div><figcaption>Add people</figcaption></figure>
+<figure><div class="ph"><img src="img/after_chat_group_info.png" alt="Group info with quick actions and members" loading="lazy"></div><figcaption>Group info</figcaption></figure>
+<figure><div class="ph"><img src="img/after_chat_member_actions.png" alt="Tapping a member: Message, Make admin, Remove" loading="lazy"></div><figcaption>Tap a member</figcaption></figure>
+<figure><div class="ph"><img src="img/after_chat_edit_group.png" alt="Edit group sheet with name, description and Save" loading="lazy"></div><figcaption>Edit group</figcaption></figure>
+</div>
+<p class="note" style="margin-top:10px">Same API calls as before; no backend change. Not checked against the real backend, on a phone or in Arabic. Details: <code>docs/ux-redesign/07-chat.md</code>.</p>
+</div></section>
+
+<section class="band" id="all-workspaces" style="padding-top:0"><div class="wrap">
+<div class="sheet">
+<h2>Round 3: every workspace as a class card</h2>
+<p>The page that lists all workspaces is now a grid of class cards. Each card has a cover banner in the class colour with the name, the class tile, a short description, the latest announcement, the member count and an explicit <b>Open</b> action. Search filters as you type. The page shows one column on a phone, two on a tablet and three on a desktop, centred at 1200 px. On large screens Join and Create sit in the header; on phones they stay behind the labelled “Add workspace” button.</p>
+</div>
+<div class="wideshot" style="margin-top:16px"><img src="img/after_workspaces_desktop.png" alt="Workspaces page on a desktop: three columns of class cards" loading="lazy"><p class="note">Desktop, 1280 px</p></div>
+<div class="quad" style="margin-top:16px">
+<figure><div class="ph"><img src="img/before_workspaces.png" alt="Workspaces list before" loading="lazy"></div><figcaption>Phone, before</figcaption></figure>
+<figure><div class="ph"><img src="img/after_workspaces.png" alt="Workspaces class cards on a phone" loading="lazy"></div><figcaption>Phone, after</figcaption></figure>
+<figure style="grid-column:span 2"><div class="ph"><img src="img/after_workspaces_tablet.png" alt="Workspaces class cards on a tablet, two columns" loading="lazy"></div><figcaption>Tablet, 820 px</figcaption></figure>
+</div>
+<p class="note" style="margin-top:10px">Every card shows the same “Latest” line here because the test backend returns one announcement for every workspace. Details: <code>docs/ux-redesign/06-workspaces-page.md</code>.</p>
+</div></section>
+
+<section class="band" id="workspace" style="padding-top:0"><div class="wrap">
+<div class="sheet">
+<h2>Round 2: the workspace is now one place</h2>
+<p>Feedback after round 1 asked where announcements and members live, and said the workspace was not comfortable to use. A walkthrough as a student and as an instructor found that Tasks, Announcements and Members were three separate pages reached from a menu. Announcements had no preview, the instructor looked like any student in Members, and Leave was one tap from Back.</p>
+<p>The workspace is now a single screen. A section bar that is always visible holds <b>Overview · Tasks · Announcements · Members</b>. Each section keeps its scroll and filters when you switch, and system Back returns to Overview. Announcements and Members are part of the Overview too: the two latest posts open the Announcements section at that post, and the instructors are named with a Message button.</p>
+</div>
+<div class="quad" style="margin-top:16px">
+<figure><div class="ph"><img src="img/after_workspace_overview.png" alt="Workspace overview with up next, announcements and people" loading="lazy"></div><figcaption>Overview</figcaption></figure>
+<figure><div class="ph"><img src="img/after_workspace_tasks.png" alt="Tasks section" loading="lazy"></div><figcaption>Tasks</figcaption></figure>
+<figure><div class="ph"><img src="img/after_workspace_announcements.png" alt="Announcements section with a pinned post" loading="lazy"></div><figcaption>Announcements</figcaption></figure>
+<figure><div class="ph"><img src="img/after_workspace_members.png" alt="Members section grouped into instructors and students" loading="lazy"></div><figcaption>Members</figcaption></figure>
+</div>
+<div class="sheet" style="margin-top:16px">
+<table class="stack"><thead><tr><th>Task in a workspace</th><th class="n">Before</th><th class="n">After</th></tr></thead><tbody>
+<tr><td>Read the latest announcement</td><td class="n">2 taps</td><td class="n">0 (on Overview)</td></tr>
+<tr><td>Switch from Tasks to Announcements</td><td class="n">2 taps</td><td class="n">1 tap</td></tr>
+<tr><td>Find who the instructor is</td><td class="n">1 tap + scan</td><td class="n">0 (on Overview)</td></tr>
+<tr><td>Message the instructor</td><td class="n">3 taps</td><td class="n">1 tap</td></tr>
+<tr><td>Leave by accident</td><td class="n">1 tap + confirm</td><td class="n">More → Leave → confirm</td></tr>
+</tbody></table>
+<p class="note" style="margin-top:10px">Counted from the code. Details: <code>docs/ux-redesign/05-workspace.md</code>. Role names (Admin, Moderator) are kept because they name permissions the server enforces; the grouping carries “instructor vs student”.</p>
+</div>
+</div></section>
+
+<section class="band" id="problems" style="padding-top:0"><div class="wrap grid2">
+<div class="sheet"><h2>The 12 problems, by priority</h2><ol id="prio"></ol>
+<p class="note" style="margin-top:12px">Severity 4 blocks or misleads, 3 is major friction, 2 minor. Full audit with 27 findings: <code>docs/ux-redesign/01-audit.md</code>.</p></div>
+<div class="sheet"><h2>Who and what the app is for</h2>
+<p>Students and instructors in university courses. A student joins a course workspace with a code from the instructor, then lives in two loops: <b>what is due and submitting it</b>, and <b>talking to classmates</b>. Instructors publish tasks, grade and post announcements. The app ships in English and Arabic (RTL).</p>
+<h3>What already worked and was kept</h3>
+<p>Four clear tabs, OTP sign-in, offline-first chat, a single shared vocabulary for task stages (To do, Due soon, Overdue, Submitted, Graded), and a broad test suite that protected behaviour during the redesign.</p></div>
+</div></section>
+
+<section class="band" id="changes" style="padding-top:0"><div class="wrap sheet">
+<h2>What changed, and why</h2>
+<table class="stack"><thead><tr><th>Area</th><th>Before</th><th>After</th><th>Principle</th></tr></thead><tbody id="chg"></tbody></table>
+</div></section>
+
+<section class="band" id="system" style="padding-top:0"><div class="wrap grid2">
+<div class="sheet"><h2>One design system, colour that means something</h2>
+<p>Maroon is kept for the brand and the one primary action on a screen. Red, amber and green appear only for status. Everything else is ink on white over a cool grey ground.</p>
+<div class="swatches">
+<span class="sw"><i style="background:#F2F3F5"></i>Ground</span><span class="sw"><i style="background:#FFFFFF"></i>Sheet</span><span class="sw"><i style="background:#14161B"></i>Ink</span><span class="sw"><i style="background:#7A1426"></i>Brand</span><span class="sw"><i style="background:#B3261E"></i>Overdue</span><span class="sw"><i style="background:#D08A1E"></i>Due soon</span><span class="sw"><i style="background:#1E6B4A"></i>Done</span></div>
+<p class="note">Full tokens and components: <code>docs/ux-redesign/02-design-system.md</code></p></div>
+<div class="sheet"><h2>Type, shape and motion</h2>
+<table><tbody>
+<tr><td>Display</td><td>Source Serif 4, headings only</td></tr>
+<tr><td>Text and UI</td><td>Platform sans, body 14/1.45, tabular numbers</td></tr>
+<tr><td>Radii</td><td>Cards 16 · controls 12 · chips 8</td></tr>
+<tr><td>Targets</td><td>44–48 px minimum, buttons 52 px</td></tr>
+<tr><td>Motion</td><td>Only in answer to the user: press, page, 220 ms rise-in. No idle animation.</td></tr>
+<tr><td>Theme</td><td>Follows the phone; System / Light / Dark in Profile</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="flows" style="padding-top:0"><div class="wrap sheet">
+<h2>Main flows: fewer steps, nothing dead</h2>
+<table class="stack"><thead><tr><th>Flow</th><th class="n">Before</th><th class="n">After</th><th>How</th></tr></thead><tbody id="flw"></tbody></table>
+<p class="note" style="margin-top:10px">Counted taps from the code; typing not counted. Structure and flow details: <code>docs/ux-redesign/03-ia-and-flows.md</code></p>
+</div></section>
+
+<section class="band" id="evaluation" style="padding-top:0"><div class="wrap grid2">
+<div class="sheet"><h2>What was measured</h2>
+<table><thead><tr><th>Check</th><th class="n">Before</th><th class="n">After</th></tr></thead><tbody>
+<tr><td>flutter test</td><td class="n">709 / 1 fail</td><td class="n ok">716 / 1 fail</td></tr>
+<tr><td>dart analyze lib</td><td class="n">–</td><td class="n ok">0 issues</td></tr>
+<tr><td>Dead links on Home / Login</td><td class="n no">3</td><td class="n ok">0</td></tr>
+<tr><td>Hard-coded English strings fixed</td><td class="n">–</td><td class="n">15+</td></tr>
+</tbody></table>
+<p class="note" style="margin-top:10px">The 1 failure (<code>sticker_pack_import_test</code>) existed before and is unrelated. Five tests were updated on purpose where they pinned redesigned behaviour; each change is commented. The tests also caught one real bug in the new work (the help link covered “Resend code” on short screens), now fixed.</p></div>
+<div class="sheet"><h2>What was not measured</h2>
+<p>No sessions with real students or instructors were run, so there are <b>no measured completion rates, task times, error rates or satisfaction scores</b>. Expected, to be tested: faster first-run activation, fewer missed deadlines, more trust from the absence of dead links and mixed languages.</p>
+<h3>Suggested study</h3>
+<p>5–8 students, think-aloud, old vs new build in counterbalanced order. Tasks: join with a code, find and open what is due next, submit it, find unread chats, switch to dark mode. Record success, time, errors and a SUS score.</p></div>
+</div></section>
+
+<section class="band" id="limits" style="padding-top:0"><div class="wrap sheet">
+<h2>Limitations and open items</h2>
+<ol>
+<li><b>Bell still overlaps Home (N3).</b> A true “new since last visit” feed needs read-state from the backend.</li>
+<li><b>Progress and “while you were away” (E2, E3) only partly done.</b> Home shows due-soon and overdue counts; the API has no completion history or last-seen times.</li>
+<li><b>Eight button classes still exist in code (V4).</b> They share one look now; merging them is a later refactor.</li>
+<li><b>Not exercised here:</b> OTP against the real backend, dark mode and Arabic on a physical device. Arabic was checked through localisation keys and RTL-aware icons.</li>
+<li><b>Workspace covers</b> keep their own colourful artwork: it is the course's identity, chosen per workspace.</li>
+</ol>
+</div></section>
+
+<script>{
+const pairs=[
+["Home","Leads with one ‘Up next’ task and one action; overdue grouped in red; the duplicate hero and unexplained progress bar are gone.","home"],
+["First run","A new account gets one card with Join with a code and Create a workspace, instead of three empty sections.","home_empty"],
+["Workspace","One screen with a section bar: Overview, Tasks, Announcements, Members. The overview shows the next tasks, the latest announcements and the people in the class.","workspace_overview"],
+["Members","Instructors and students in separate groups, search, a message icon on each person, and Leave moved into the More menu.","members","workspace_members"],
+["Tasks","‘Public’ chip hidden for students and no strip on ordinary open tasks; strips kept for overdue, submitted, graded.","tasks"],
+["Sign in","One localised headline, a subtitle that says how sign-in works, and a help sheet in place of dead footer links.","login"]];
+const el=document.getElementById('pairs');
+el.innerHTML=pairs.map(([t,d,f,g])=>`<article class="pair"><h3>${t}</h3><p>${d}</p><div class="shots"><figure><div class="ph"><img src="img/before_${f}.png" alt="${t} before the redesign" loading="lazy"></div><figcaption>Before</figcaption></figure><figure><div class="ph"><img src="img/after_${g||f}.png" alt="${t} after the redesign" loading="lazy"></div><figcaption>After</figcaption></figure></div></article>`).join('');
+const step=d=>{const w=el.querySelector('.pair').offsetWidth+16;el.scrollBy({left:d*w})};
+document.getElementById('prev').onclick=()=>step(-1);document.getElementById('next').onclick=()=>step(1);
+el.tabIndex=0;el.addEventListener('keydown',e=>{if(e.key==='ArrowRight'){step(1);e.preventDefault()}if(e.key==='ArrowLeft'){step(-1);e.preventDefault()}});
+const prio=[["O2","Hard-coded and split English headlines in the Arabic UI",4],["N1","Dead “See all” link on Home",4],["O1 · C5","First run and empty states give no next step",4],["N2","Three taps to a task; workspace page shows no content",3],["C1 · C2 · E1","Home hero repeats the list; no ‘up next’; overdue mixed in",3],["C3","Task cards repeat one fact up to six ways",3],["V1 · V2","Blur effects and colour by list position",3],["N4 · N7","Floating nav bar; create buttons differ per tab",2],["N6","Chat filters hidden behind an unlabeled icon",2],["V3 · V5 · V7","Small serif text, idle motion, low contrast",2],["A1–A3","Small targets, no header semantics, English tooltips",2],["N3 · N5","Bell repeats Home; theme ignores the phone",2]];
+document.getElementById('prio').innerHTML=prio.map(([id,t,s])=>`<li><b>${id}</b> ${t} <span class="tag s${s}">Sev ${s}</span></li>`).join('');
+const chg=[["Surfaces","Blurred glass with gradients, rim light, sheen","Solid white sheets, 1 px hairline","Aesthetic-minimalist (H8), performance"],
+["Colour","Date tiles coloured by list position","Brand for actions; red/amber/green for status only","Gestalt similarity, consistency (H4)"],
+["Home","Hero duplicating the list, one mixed list, dead link","Up next + Overdue / Coming up, capped at 4, working See all","Hick’s law, progressive disclosure"],
+["First run","Three empty sections","Get started card with Join / Create","Empty state as invitation, H10"],
+["Workspace","Two stat tiles + three Explore tiles","Next 3 tasks + plain rows","Fewer steps to content"],
+["Task cards","Up to 6 signals per card","Only the signals that differ","Signal-to-noise"],
+["Navigation","Floating 350 px pill","Docked full-width bar","Fitts’s law, Jakob’s law"],
+["Create buttons","Unlabeled, different per tab","One labelled button: Add workspace, New chat","Consistency, recognition over recall"],
+["Chat filters","Hidden in a menu, English only","Visible chips, localised","Recognition over recall (H6)"],
+["Sign in","Split English headline, dead footer links","One localised headline, help sheet","Match the real world (H2), help (H10)"],
+["Theme","Manual toggle in two places","Follows the phone; Appearance setting","User control (H3), flexibility (H7)"],
+["Accessibility","20 px links, unmarked headings, English tooltips","44 px targets, header semantics, localised tooltips","WCAG 2.5.5, 1.3.1"]];
+document.getElementById('chg').innerHTML=chg.map(r=>`<tr>${r.map((c,i)=>i===0?`<td><b>${c}</b></td>`:`<td>${c}</td>`).join('')}</tr>`).join('');
+const flw=[["Join a first course from Home","4 taps","2 taps","Home card opens the Join sheet in Workspaces"],["Open a task from a workspace","3 taps","2 taps","Next tasks on the workspace page"],["Show only unread chats","2 taps","1 tap","Visible filter chips"],["Home → all workspaces","Not possible","1 tap","See all switches tab"],["Match the phone’s dark mode","Not possible","Automatic","System theme by default"],["Learn how sign-in works","No help","1 tap","Help sheet with 3 steps"]];
+document.getElementById('flw').innerHTML=flw.map(([a,b,c,d])=>`<tr><td><b>${a}</b></td><td class="n">${b}</td><td class="n">${c}</td><td>${d}</td></tr>`).join('');
+}</script>
+</body>
+</html>

@@ -8,15 +8,18 @@ import '../navigation/chat_route.dart';
 
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
+import '../services/people_directory.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart' show PrivacySettingsStore;
 import '../widgets/chat_list_item.dart';
+import '../widgets/chat_theme.dart';
 import '../widgets/conversation_avatar.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
 import 'chat_detail_screen.dart';
 import 'new_conversation_screen.dart';
+import '../navigation/direct_chat_navigation.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
 
@@ -48,11 +51,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Created with the photo known now; later changes arrive through
   /// [_publishPhotos] (never set while a row is building).
-  ValueNotifier<Uint8List?> _rowPhotoFor(ChatConversation chat) =>
-      _rowPhotos.putIfAbsent(
-        chat.id,
-        () => ValueNotifier<Uint8List?>(_photoFor(chat)),
-      );
+  ValueNotifier<Uint8List?> _rowPhotoFor(ChatConversation chat) => _rowPhotos
+      .putIfAbsent(chat.id, () => ValueNotifier<Uint8List?>(_photoFor(chat)));
 
   /// Tells the rows showing [userIds] that their photo changed.
   void _publishPhotos(Iterable<String> userIds) {
@@ -66,6 +66,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!identical(notifier.value, photo)) notifier.value = photo;
     }
   }
+
   final Set<String> _requestedPhotoChats = {};
 
   List<ChatConversation>? _liveConversations;
@@ -73,14 +74,65 @@ class _ChatScreenState extends State<ChatScreen> {
   StreamSubscription<String>? _avatarChangeSubscription;
 
   int _selectedFilter = 0;
-  final List<String> _filters = ['All', 'Unread', 'Group'];
+
+  /// All / Unread / Groups, shown as chips under the search (they used
+  /// to hide behind an unlabeled "tune" icon menu, N6).
+  List<String> _filterLabels(BuildContext context) => [
+    context.l10n.subTabAll,
+    context.l10n.filterUnread,
+    context.l10n.filterGroups,
+  ];
 
   final TextEditingController _searchController = TextEditingController();
+
+  /// Two panes (list + open conversation) from this window width.
+  static const double _twoPaneFrom = 960;
+  static const double _listPaneWidth = 380;
+  bool _wide = false;
+
+  /// The conversation open next to the list (two-pane layout only).
+  ChatConversation? _openChat;
 
   /// True while the list shown is the saved (cached) copy because the
   /// server could not be reached.
   bool _offline = false;
   String _searchText = '';
+
+  /// Classmates for the "People" part of search (H7): someone you have
+  /// never messaged can be found from Chats and messaged in one tap.
+  List<ChatUserSummary> _people = PeopleDirectory.instance.cached;
+  bool _peopleRequested = false;
+
+  void _ensurePeople() {
+    if (_peopleRequested) return;
+    _peopleRequested = true;
+    PeopleDirectory.instance.people().then((people) {
+      if (mounted) setState(() => _people = people);
+    });
+  }
+
+  List<ChatUserSummary> _peopleMatches(List<ChatConversation> shown) {
+    final q = _searchText.trim();
+    if (q.isEmpty) return const [];
+    return PeopleDirectory.filter(_people, q)
+        // Someone whose chat is already listed above is not repeated.
+        .where(
+          (u) => ChatService.findDirectConversationWith(shown, u.id) == null,
+        )
+        .take(8)
+        .toList();
+  }
+
+  Future<void> _messagePerson(ChatUserSummary person) async {
+    await openDirectChat(
+      context,
+      userId: person.id,
+      name: person.displayName,
+      username: person.username,
+      service: _service,
+    );
+    if (mounted) unawaited(_refreshAfterReturn());
+  }
 
   @override
   void initState() {
@@ -92,8 +144,9 @@ class _ChatScreenState extends State<ChatScreen> {
     // opened. Cached copy first, then the server; the rows listen for it.
     unawaited(PrivacySettingsStore.ensureLoaded());
     _connectForLiveUpdates();
-    _avatarChangeSubscription =
-        UserAvatarCache.instance.changes.listen(_onAvatarChanged);
+    _avatarChangeSubscription = UserAvatarCache.instance.changes.listen(
+      _onAvatarChanged,
+    );
   }
 
   @override
@@ -109,7 +162,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// A peer's profile photo changed or was removed: show the new one.
   Future<void> _onAvatarChanged(String userId) async {
-    final shown = _photos.containsKey(userId) ||
+    final shown =
+        _photos.containsKey(userId) ||
         (_liveConversations ?? const <ChatConversation>[]).any(
           (c) =>
               c.type == ChatType.direct &&
@@ -153,7 +207,6 @@ class _ChatScreenState extends State<ChatScreen> {
         _liveConversations = List<ChatConversation>.from(cached);
       }
       _publishUnreadIndicator();
-
 
       // The app shell refreshed the list moments ago (e.g. at start-up):
       // what SQLite holds is that answer, so don't ask again.
@@ -207,11 +260,12 @@ class _ChatScreenState extends State<ChatScreen> {
         unawaited(_handleMessageDeletedPreview(frame));
         break;
       case 'CONVERSATION_SYNCED':
-        final convId = (frame['conversation_id'] ??
-                frame['conversationId'] ??
-                _service.framePayload(frame)['conversation_id'] ??
-                '')
-            .toString();
+        final convId =
+            (frame['conversation_id'] ??
+                    frame['conversationId'] ??
+                    _service.framePayload(frame)['conversation_id'] ??
+                    '')
+                .toString();
         if (convId.isNotEmpty) {
           unawaited(_refreshSingleConversationPreview(convId));
         }
@@ -239,12 +293,13 @@ class _ChatScreenState extends State<ChatScreen> {
   /// conversation's newest row already carries the new status.
   Future<void> _refreshPreviewForFrame(Map<String, dynamic> frame) async {
     final payload = _service.framePayload(frame);
-    final convId = (frame['conversation_id'] ??
-            frame['conversationId'] ??
-            payload['conversation_id'] ??
-            payload['conversationId'] ??
-            '')
-        .toString();
+    final convId =
+        (frame['conversation_id'] ??
+                frame['conversationId'] ??
+                payload['conversation_id'] ??
+                payload['conversationId'] ??
+                '')
+            .toString();
     if (convId.isEmpty) return;
     await _refreshSingleConversationPreview(convId);
   }
@@ -252,12 +307,13 @@ class _ChatScreenState extends State<ChatScreen> {
   /// SEND_ACK names the message, not the conversation: look it up.
   Future<void> _refreshPreviewForSendAck(Map<String, dynamic> frame) async {
     final payload = _service.framePayload(frame);
-    final localId = (frame['local_id'] ??
-            frame['localId'] ??
-            payload['local_id'] ??
-            payload['localId'] ??
-            '')
-        .toString();
+    final localId =
+        (frame['local_id'] ??
+                frame['localId'] ??
+                payload['local_id'] ??
+                payload['localId'] ??
+                '')
+            .toString();
     if (localId.isEmpty) return;
     final row = await _service.messagesDao.getMessageByLocalId(localId);
     if (row == null || row.conversationId.isEmpty) return;
@@ -272,13 +328,11 @@ class _ChatScreenState extends State<ChatScreen> {
       final conversations = _liveConversations;
       if (conversations == null) return;
 
-      final counts = await _service.getUnreadCounts(
-        [for (final chat in conversations) chat.id],
-      );
+      final counts = await _service.getUnreadCounts([
+        for (final chat in conversations) chat.id,
+      ]);
 
-      ChatUnreadIndicator.setHasUnread(
-        counts.values.any((count) => count > 0),
-      );
+      ChatUnreadIndicator.setHasUnread(counts.values.any((count) => count > 0));
     } catch (e) {
       debugPrint('CHAT_DIAG: DB unread indicator refresh failed: $e');
     }
@@ -300,7 +354,6 @@ class _ChatScreenState extends State<ChatScreen> {
       });
 
       _publishUnreadIndicator();
-
     } catch (e) {
       debugPrint('CHAT_DIAG: unread indicator refresh failed: $e');
     }
@@ -308,18 +361,24 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _handlePushMessagePreview(Map<String, dynamic> frame) async {
     final currentUserId = await _service.getCurrentUserId() ?? '';
-    final incoming = _service.messageFromWs(frame, currentUserId: currentUserId);
+    final incoming = _service.messageFromWs(
+      frame,
+      currentUserId: currentUserId,
+    );
 
     if (incoming.conversationId.isEmpty) return;
 
     final list = _liveConversations;
-    if (list != null && !list.any((chat) => chat.id == incoming.conversationId)) {
+    if (list != null &&
+        !list.any((chat) => chat.id == incoming.conversationId)) {
       final cached = await _service.getCachedConversations();
-      final conversation =
-          cached.where((chat) => chat.id == incoming.conversationId).firstOrNull;
+      final conversation = cached
+          .where((chat) => chat.id == incoming.conversationId)
+          .firstOrNull;
       if (!mounted || conversation == null) return;
       final current = _liveConversations;
-      if (current != null && !current.any((chat) => chat.id == conversation.id)) {
+      if (current != null &&
+          !current.any((chat) => chat.id == conversation.id)) {
         setState(() => _liveConversations = [conversation, ...current]);
         _publishUnreadIndicator();
       }
@@ -340,11 +399,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _handleMessageDeletedPreview(Map<String, dynamic> frame) async {
     final payload = _service.framePayload(frame);
-    final convId = (frame['conversation_id'] ??
-            frame['conversationId'] ??
-            payload['conversation_id'] ??
-            '')
-        .toString();
+    final convId =
+        (frame['conversation_id'] ??
+                frame['conversationId'] ??
+                payload['conversation_id'] ??
+                '')
+            .toString();
 
     if (convId.isEmpty) return;
 
@@ -354,8 +414,9 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _refreshSingleConversationPreview(String conversationId) async {
     // Indexed newest-row lookup: runs on every incoming message while the
     // list is open, so it must not read the conversation's whole history.
-    final row = await _service.messagesDao
-        .getLatestMessageForConversation(conversationId);
+    final row = await _service.messagesDao.getLatestMessageForConversation(
+      conversationId,
+    );
     final unreadCounts = await _service.getUnreadCounts([conversationId]);
     final currentUserId = await _service.getCurrentUserId() ?? '';
 
@@ -377,20 +438,24 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     } else {
       final preview = ChatMessage.fromRow(row, currentUserId: '').previewText;
-      final timestamp = parseServerDateTime(row.createdAt) ??
+      final timestamp =
+          parseServerDateTime(row.createdAt) ??
           parseServerDateTime(row.updatedAt) ??
           current.timestamp;
       next = current.copyWith(
         lastMessage: preview,
         timestamp: timestamp,
         unreadCount: unread,
-        lastMessageStatus:
-            ChatConversation.lastMessageStatusFor(row, currentUserId),
+        lastMessageStatus: ChatConversation.lastMessageStatusFor(
+          row,
+          currentUserId,
+        ),
       );
     }
 
     // Receipt frames arrive often: redraw only when the row changed.
-    final unchanged = next.lastMessage == current.lastMessage &&
+    final unchanged =
+        next.lastMessage == current.lastMessage &&
         next.timestamp == current.timestamp &&
         next.unreadCount == current.unreadCount &&
         next.lastMessageStatus == current.lastMessageStatus;
@@ -473,13 +538,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
     // All at once: the shared cache answers from memory/disk without the
     // network, and concurrent requests for one user share one call.
-    await Future.wait(userIds.map((userId) async {
-      final bytes = await _service.fetchUserAvatarBytes(userId);
-      if (!mounted || bytes == null || bytes.isEmpty) return;
-      if (identical(_photos[userId], bytes)) return;
-      _photos[userId] = bytes;
-      _publishPhotos([userId]);
-    }));
+    await Future.wait(
+      userIds.map((userId) async {
+        final bytes = await _service.fetchUserAvatarBytes(userId);
+        if (!mounted || bytes == null || bytes.isEmpty) return;
+        if (identical(_photos[userId], bytes)) return;
+        _photos[userId] = bytes;
+        _publishPhotos([userId]);
+      }),
+    );
   }
 
   Uint8List? _photoFor(ChatConversation chat) => directChatPhoto(chat, _photos);
@@ -517,7 +584,8 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     final last = _service.lastChatsFetchAt;
-    final stale = last == null ||
+    final stale =
+        last == null ||
         DateTime.now().difference(last) >= ChatScreen.refreshAfter;
     if (stale && mounted) unawaited(_refreshUnreadIndicatorFromServer());
   }
@@ -525,10 +593,17 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _openChatDetails(ChatConversation chat) async {
     _markConversationReadInList(chat.id);
 
+    // Desktop: the conversation opens beside the list, which stays put.
+    if (_wide) {
+      setState(() => _openChat = chat);
+      return;
+    }
+
     await Navigator.push(
       context,
       // Same service as the list, so both always show the same state.
-      ChatRoute(builder: (context) => ChatDetailScreen(chat: chat, service: _service),
+      ChatRoute(
+        builder: (context) => ChatDetailScreen(chat: chat, service: _service),
       ),
     );
 
@@ -537,41 +612,33 @@ class _ChatScreenState extends State<ChatScreen> {
     unawaited(_refreshAfterReturn());
   }
 
-  /// Same flow as "Add a workspace": pick Direct or Group first, then the
-  /// create page opens already set to that type.
+  /// "New chat" opens the people picker straight away (no Direct / Group
+  /// question first). A tapped person opens that direct chat; a created
+  /// group is announced and opened.
   Future<void> _openNewConversation() async {
-    final type = await showNexusActionSheet<ChatType>(
+    final result = await Navigator.push<Object?>(
       context,
-      title: context.l10n.newConversation,
-      actions: [
-        NexusSheetAction(
-          value: ChatType.direct,
-          icon: Icons.person_outline_rounded,
-          label: context.l10n.direct,
-          caption: context.l10n.directChatCaption,
-          tone: NexusTone.blue,
-        ),
-        NexusSheetAction(
-          value: ChatType.group,
-          icon: Icons.groups_outlined,
-          label: context.l10n.group,
-          caption: context.l10n.groupChatCaption,
-          tone: NexusTone.maroon,
-        ),
-      ],
+      nexusPushRoute<Object?>((context) => const NewConversationScreen()),
     );
-    if (!mounted || type == null) return;
+    if (!mounted || result == null) return;
 
-    final created = await Navigator.push(
-      context,
-      nexusPushRoute((context) => NewConversationScreen(initialType: type),
-      ),
-    );
-
-    if (!mounted) return;
-
-    if (created != null) {
+    if (result is NewChatPick) {
+      await openDirectChat(
+        context,
+        userId: result.userId,
+        name: result.name,
+        username: result.username,
+        service: _service,
+      );
+      if (mounted) unawaited(_refreshAfterReturn());
+      return;
+    }
+    if (result is ChatConversation) {
       _retryLoad();
+      if (result.type == ChatType.group) {
+        showNexusSnack(context, context.l10n.groupCreated(result.name));
+      }
+      await _openChatDetails(result);
     }
   }
 
@@ -583,9 +650,7 @@ class _ChatScreenState extends State<ChatScreen> {
           .where(
             (c) =>
                 c.name.toLowerCase().contains(_searchText.toLowerCase()) ||
-                c.lastMessage
-                    .toLowerCase()
-                    .contains(_searchText.toLowerCase()),
+                c.lastMessage.toLowerCase().contains(_searchText.toLowerCase()),
           )
           .toList();
     }
@@ -605,169 +670,248 @@ class _ChatScreenState extends State<ChatScreen> {
     // The inner Scaffold already accounts for the device's safe area.
     final tabBarInset = math.max(
       0.0,
-      MediaQuery.paddingOf(context).bottom - MediaQuery.viewPaddingOf(context).bottom,
+      MediaQuery.paddingOf(context).bottom -
+          MediaQuery.viewPaddingOf(context).bottom,
     );
+    final wide = MediaQuery.sizeOf(context).width >= _twoPaneFrom;
+    if (wide != _wide) {
+      _wide = wide;
+      // Back to one pane: the open chat is no longer on screen.
+      if (!wide) _openChat = null;
+    }
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
         enabled: !widget.useParentBackdrop,
-        child: SafeArea(
-          bottom: false,
-          child: Builder(builder: (context) {
+        child: Builder(
+          builder: (context) {
+            final wide = _wide;
+            final list = _buildListPane(context, tabBarInset);
+            if (!wide) return list;
             final p = NexusScope.of(context);
-            return FutureBuilder<ChatData>(
-              future: _chatDataFuture,
-              builder: (context, snapshot) {
-                final loading =
-                    snapshot.connectionState == ConnectionState.waiting &&
-                        _liveConversations == null;
-                final failed = snapshot.hasError && _liveConversations == null;
-                final all =
-                    _liveConversations ?? snapshot.data?.conversations ?? [];
-                final filtered =
-                    List<ChatConversation>.from(_applyFilters(all))
-                      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-                final unreadTotal =
-                    all.fold<int>(0, (sum, c) => sum + c.unreadCount);
+            final open = _openChat;
+            return Row(
+              children: [
+                SizedBox(width: _listPaneWidth, child: list),
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  color: ChatColors.barLine(p),
+                ),
+                Expanded(
+                  child: open == null
+                      ? _noChatOpen(p)
+                      : ChatDetailScreen(
+                          key: ValueKey('pane-${open.id}'),
+                          chat: open,
+                          service: _service,
+                          onClose: () {
+                            setState(() => _openChat = null);
+                            unawaited(_refreshAfterReturn());
+                          },
+                        ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+      floatingActionButton: _wide
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(bottom: 4 + tabBarInset),
+              child: NexusFab(
+                icon: Icons.edit_outlined,
+                label: context.l10n.newChatFab,
+                semanticLabel: context.l10n.newConversation,
+                onPressed: _openNewConversation,
+              ),
+            ),
+    );
+  }
 
-                return RefreshIndicator(
-                  color: p.primary,
-                  onRefresh: _pullToRefresh,
-                  child: BackdropGroup(
-                    child: CustomScrollView(
+  /// Right pane before any conversation is picked.
+  Widget _noChatOpen(NexusPalette p) {
+    return ColoredBox(
+      color: ChatColors.canvas(p),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.forum_outlined, size: 40, color: p.ink3),
+            const SizedBox(height: 12),
+            Text(context.l10n.selectAConversation, style: NexusText.title(p)),
+            const SizedBox(height: 6),
+            Text(
+              context.l10n.selectAConversationBody,
+              textAlign: TextAlign.center,
+              style: NexusText.small(p),
+            ),
+            const SizedBox(height: 16),
+            NexusButton(
+              label: context.l10n.newChatFab,
+              leadingIcon: Icons.edit_outlined,
+              compact: true,
+              onPressed: _openNewConversation,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildListPane(BuildContext context, double tabBarInset) {
+    return SafeArea(
+      bottom: false,
+      child: Builder(
+        builder: (context) {
+          final p = NexusScope.of(context);
+          return FutureBuilder<ChatData>(
+            future: _chatDataFuture,
+            builder: (context, snapshot) {
+              final loading =
+                  snapshot.connectionState == ConnectionState.waiting &&
+                  _liveConversations == null;
+              final failed = snapshot.hasError && _liveConversations == null;
+              final all =
+                  _liveConversations ?? snapshot.data?.conversations ?? [];
+              final filtered = List<ChatConversation>.from(_applyFilters(all))
+                ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+              final unreadTotal = all.fold<int>(
+                0,
+                (sum, c) => sum + c.unreadCount,
+              );
+              final people = loading || failed
+                  ? const <ChatUserSummary>[]
+                  : _peopleMatches(filtered);
+
+              return RefreshIndicator(
+                color: p.primary,
+                onRefresh: _pullToRefresh,
+                child: BackdropGroup(
+                  child: CustomScrollView(
                     scrollCacheExtent: const ScrollCacheExtent.pixels(250),
                     physics: const AlwaysScrollableScrollPhysics(),
                     slivers: [
                       SliverPadding(
                         padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                        sliver: SliverToBoxAdapter(child: Column(children: [
-                      RiseIn(offsetY: 8, child: _header(p, unreadTotal)),
-                      if (_offline && !failed) ...[
-                        const SizedBox(height: 12),
-                        NexusStatusStrip(
-                          text: context.l10n.youReOfflineShowingSavedChats,
-                          tone: NexusTone.amber,
-                          icon: Icons.wifi_off_rounded,
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      RiseIn(
-                        delay: const Duration(milliseconds: 60),
-                        child: _searchRow(p),
-                      ),
-                      if (_selectedFilter != 0) ...[
-                        const SizedBox(height: 10),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(999),
-                            onTap: () => setState(() => _selectedFilter = 0),
-                            child: NexusToneChip(
-                              label: '${_filters[_selectedFilter]}  ✕',
-                              tone: NexusTone.maroon,
-                              icon: Icons.filter_list_rounded,
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 14),
-                      if (loading)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 60),
-                          child: NexusListSkeleton(),
-                        )
-                      else if (failed)
-                        NexusErrorCard(
-                          title: context.l10n.couldNotLoadChats,
-                          message: snapshot.error is ChatServiceException
-                              ? (snapshot.error as ChatServiceException).message
-                              : context.l10n.somethingWentWrong,
-                          onRetry: _retryLoad,
-                        )
-                      else if (filtered.isEmpty)
-                        GlassSurface(
-                          radius: 24,
-                          padding: const EdgeInsets.all(24),
-                          // Full width so the text sits in the middle.
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.center,
+                        sliver: SliverToBoxAdapter(
+                          child: Column(
                             children: [
-                              Text(
-                                context.l10n.noConversationsFound,
-                                textAlign: TextAlign.center,
-                                style: NexusText.title(p),
+                              RiseIn(
+                                offsetY: 8,
+                                child: _header(p, unreadTotal),
                               ),
-                              const SizedBox(height: 6),
-                              Text(
-                                context.l10n.tryAnotherNameOrStartA,
-                                textAlign: TextAlign.center,
-                                style: NexusText.small(p),
+                              if (_offline && !failed) ...[
+                                const SizedBox(height: 12),
+                                NexusStatusStrip(
+                                  text: context
+                                      .l10n
+                                      .youReOfflineShowingSavedChats,
+                                  tone: NexusTone.amber,
+                                  icon: Icons.wifi_off_rounded,
+                                ),
+                              ],
+                              const SizedBox(height: 13),
+                              RiseIn(
+                                delay: const Duration(milliseconds: 60),
+                                child: _searchRow(p),
                               ),
+                              // 16px between every block: the filter row's
+                              // 44px touch area adds 6px around its pills.
+                              const SizedBox(height: 10),
+                              _filterChips(p),
+                              const SizedBox(height: 10),
+                              if (loading)
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 60),
+                                  child: NexusListSkeleton(),
+                                )
+                              else if (failed)
+                                NexusErrorCard(
+                                  title: context.l10n.couldNotLoadChats,
+                                  message:
+                                      snapshot.error is ChatServiceException
+                                      ? (snapshot.error as ChatServiceException)
+                                            .message
+                                      : context.l10n.somethingWentWrong,
+                                  onRetry: _retryLoad,
+                                )
+                              else if (filtered.isEmpty && people.isEmpty)
+                                _emptyState(p, hasAny: all.isNotEmpty),
                             ],
                           ),
-                          ),
-                        )
-                    ])),
-                    ),
-                    if (!loading && !failed && filtered.isNotEmpty)
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        sliver: SliverList.builder(
-                          itemCount: filtered.length,
-                          findChildIndexCallback: (key) {
-                            final index = filtered.indexWhere((c) => ValueKey(c.id) == key);
-                            return index < 0 ? null : index;
-                          },
-                          itemBuilder: (context, index) {
-                            final chat = filtered[index];
-                            if (_requestedPhotoChats.add(chat.id)) {
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (mounted) unawaited(_prefetchPhotos([chat]));
-                              });
-                            }
-                            // Keyed on the outermost widget, as
-                            // findChildIndexCallback expects.
-                            return ValueListenableBuilder(
-                              key: ValueKey(chat.id),
-                              valueListenable: PrivacySettingsStore.notifier,
-                              builder: (context, _, _) =>
-                                  ValueListenableBuilder<Uint8List?>(
-                                valueListenable: _rowPhotoFor(chat),
-                                builder: (context, photo, _) => ChatListItem(
-                                  chat: chat,
-                                  photo: photo,
-                                  readReceiptsEnabled: PrivacySettingsStore
-                                      .readReceiptsEnabled,
-                                  onTap: () => _openChatDetails(chat),
-                                ),
-                              ),
-                            );
-                          },
                         ),
                       ),
-                    SliverToBoxAdapter(
-                      child: SizedBox(height: 16 + MediaQuery.paddingOf(context).bottom),
-                    ),
+                      if (!loading && !failed && filtered.isNotEmpty)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          sliver: SliverList.builder(
+                            itemCount: filtered.length,
+                            findChildIndexCallback: (key) {
+                              final index = filtered.indexWhere(
+                                (c) => ValueKey(c.id) == key,
+                              );
+                              return index < 0 ? null : index;
+                            },
+                            itemBuilder: (context, index) {
+                              final chat = filtered[index];
+                              if (_requestedPhotoChats.add(chat.id)) {
+                                WidgetsBinding.instance.addPostFrameCallback((
+                                  _,
+                                ) {
+                                  if (mounted) {
+                                    unawaited(_prefetchPhotos([chat]));
+                                  }
+                                });
+                              }
+                              // Keyed on the outermost widget, as
+                              // findChildIndexCallback expects.
+                              return ValueListenableBuilder(
+                                key: ValueKey(chat.id),
+                                valueListenable: PrivacySettingsStore.notifier,
+                                builder: (context, _, _) =>
+                                    ValueListenableBuilder<Uint8List?>(
+                                      valueListenable: _rowPhotoFor(chat),
+                                      builder: (context, photo, _) =>
+                                          ChatListItem(
+                                            chat: chat,
+                                            photo: photo,
+                                            readReceiptsEnabled:
+                                                PrivacySettingsStore
+                                                    .readReceiptsEnabled,
+                                            selected:
+                                                _wide &&
+                                                _openChat?.id == chat.id,
+                                            onTap: () => _openChatDetails(chat),
+                                          ),
+                                    ),
+                              );
+                            },
+                          ),
+                        ),
+                      if (people.isNotEmpty)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                          sliver: SliverToBoxAdapter(
+                            child: _peopleResults(p, people),
+                          ),
+                        ),
+                      SliverToBoxAdapter(
+                        // Room for the "New chat" button over the last row.
+                        child: SizedBox(
+                          height:
+                              (_wide ? 16 : 88) +
+                              MediaQuery.paddingOf(context).bottom,
+                        ),
+                      ),
                     ],
                   ),
-                  ),
-                );
-              },
-            );
-          }),
-        ),
-      ),
-      floatingActionButton: Padding(
-        padding: EdgeInsets.only(bottom: 4 + tabBarInset),
-        child: NexusBrandIconButton(
-          icon: Icons.add_comment_rounded,
-          tooltip: context.l10n.newConversation,
-          size: 60,
-          onPressed: _openNewConversation,
-        ),
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }
@@ -781,27 +925,38 @@ class _ChatScreenState extends State<ChatScreen> {
             container: true,
             header: true,
             child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                context.l10n.tabChats,
-                style: AppTypography.asSerif(TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -.56,
-                  height: 1.15,
-                  color: p.ink,
-                )),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                context.l10n.unreadMessagesCount(unreadTotal),
-                style: NexusText.small(p),
-              ),
-            ],
-          ),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.l10n.tabChats,
+                  style: AppTypography.asSerif(
+                    TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -.56,
+                      height: 1.15,
+                      color: p.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  context.l10n.unreadMessagesCount(unreadTotal),
+                  style: NexusText.small(p),
+                ),
+              ],
+            ),
           ),
         ),
+        if (_wide) ...[
+          IconButton(
+            key: const ValueKey('chat-new-header'),
+            tooltip: context.l10n.newConversation,
+            onPressed: _openNewConversation,
+            icon: Icon(Icons.edit_square, color: ChatColors.accent(p)),
+          ),
+          const SizedBox(width: 4),
+        ],
         NexusBadgeIconButton(
           icon: Icons.notifications_none_rounded,
           tooltip: context.l10n.notifications,
@@ -822,82 +977,247 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _searchRow(NexusPalette p) {
-    return Row(
-      children: [
-        Expanded(
-          child: GlassSurface(
-            radius: 18,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            blurSigma: 12,
-            child: SizedBox(
-              height: 50,
-              child: Row(
-                children: [
-                  Icon(Icons.search_rounded, size: 20, color: p.ink3),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchController,
-                      onChanged: (value) {
-                        setState(() => _searchText = value);
-                      },
-                      cursorColor: p.focusBorder,
-                      style: TextStyle(fontSize: 14, color: p.ink),
-                      decoration: InputDecoration(
-                        hintText: context.l10n.searchConversations,
-                        hintStyle: TextStyle(fontSize: 14, color: p.ink3),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.zero,
+    return GlassSurface(
+      radius: 12,
+      shadow: false,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          children: [
+            Icon(Icons.search_rounded, size: 20, color: p.ink3),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _searchController,
+                onChanged: (value) {
+                  setState(() => _searchText = value);
+                  if (value.trim().isNotEmpty) _ensurePeople();
+                },
+                cursorColor: p.focusBorder,
+                style: TextStyle(fontSize: 15, color: p.ink),
+                decoration: InputDecoration(
+                  hintText: context.l10n.searchConversations,
+                  hintStyle: TextStyle(fontSize: 15, color: p.ink3),
+                  border: InputBorder.none,
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+            ),
+            if (_searchText.isNotEmpty)
+              IconButton(
+                tooltip: context.l10n.clearSearch,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() {
+                  _searchController.clear();
+                  _searchText = '';
+                }),
+                icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Visible filters (recognition over recall). Selected = solid ink chip.
+  Widget _filterChips(NexusPalette p) {
+    final labels = _filterLabels(context);
+    return Semantics(
+      container: true,
+      label: context.l10n.chatFilters,
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Wrap(
+          spacing: 8,
+          children: [
+            for (var i = 0; i < labels.length; i++)
+              Semantics(
+                button: true,
+                selected: i == _selectedFilter,
+                child: InkWell(
+                  key: ValueKey('chat-filter-$i'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => _selectedFilter = i),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Center(
+                      widthFactor: 1,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: i == _selectedFilter ? p.ink : p.glassTop,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: i == _selectedFilter ? p.ink : p.glassBorder,
+                          ),
+                        ),
+                        // Sized to the label: an aligned container
+                        // stretched each chip to the full row width.
+                        child: Center(
+                          widthFactor: 1,
+                          child: Text(
+                            labels[i],
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: i == _selectedFilter ? p.ground : p.ink2,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                  if (_searchText.isNotEmpty)
-                    GestureDetector(
-                      onTap: () => setState(() {
-                        _searchController.clear();
-                        _searchText = '';
-                      }),
-                      child: Icon(Icons.close_rounded, size: 18, color: p.ink3),
-                    ),
-                ],
+                ),
               ),
-            ),
-          ),
+          ],
         ),
-        const SizedBox(width: 10),
-        SizedBox(
-          width: 46,
-          height: 46,
-          child: GlassSurface(
-            radius: 16,
-            padding: EdgeInsets.zero,
-            blurSigma: 10,
-            child: Center(
-              child: NexusMenuButton<int>(
-                tooltip: context.l10n.filter,
-                icon: Icons.tune_rounded,
-                iconColor: _selectedFilter == 0 ? p.ink : p.accent,
-                items: [
-                  for (var i = 0; i < _filters.length; i++)
-                    NexusMenuItem(
-                      value: i,
-                      icon: i == _selectedFilter
-                          ? Icons.check_rounded
-                          : (i == 1
-                              ? Icons.mark_chat_unread_outlined
-                              : i == 2
-                                  ? Icons.groups_outlined
-                                  : Icons.forum_outlined),
-                      label: _filters[i],
+      ),
+    );
+  }
+
+  /// "People" under the matching chats: tap (or the chat icon) starts or
+  /// opens the direct chat with that person.
+  Widget _peopleResults(NexusPalette p, List<ChatUserSummary> people) {
+    return Column(
+      key: const ValueKey('chat-search-people'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        NexusSectionHeader(title: context.l10n.peopleInChats),
+        const SizedBox(height: 8),
+        GlassSurface(
+          padding: EdgeInsets.zero,
+          shadow: false,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Column(
+              children: [
+                for (var i = 0; i < people.length; i++) ...[
+                  if (i > 0)
+                    Divider(height: 1, indent: 66, color: p.glassBorder),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      key: ValueKey('chat-search-person-${people[i].id}'),
+                      onTap: () => _messagePerson(people[i]),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+                        child: Row(
+                          children: [
+                            NexusPersonAvatar(
+                              initials: nexusInitials(people[i].displayName),
+                              tone: nexusToneFor(people[i].id),
+                              size: 42,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    people[i].displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: NexusText.strong(p),
+                                  ),
+                                  if (people[i].roleHint.isNotEmpty)
+                                    Text(
+                                      people[i].roleHint,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: NexusText.small(p),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Tooltip(
+                              message: context.l10n.messagePerson(
+                                people[i].displayName,
+                              ),
+                              child: Icon(
+                                Icons.chat_bubble_outline_rounded,
+                                size: 20,
+                                color: p.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
+                  ),
                 ],
-                onSelected: (i) => setState(() => _selectedFilter = i),
-              ),
+              ],
             ),
           ),
         ),
       ],
+    );
+  }
+
+  /// Empty list: a first-time user is invited to start a chat; a filter
+  /// or search with no match offers the way back to everything.
+  Widget _emptyState(NexusPalette p, {required bool hasAny}) {
+    final l10n = context.l10n;
+    final filtered = _selectedFilter != 0 || _searchText.isNotEmpty;
+    final String title;
+    final String body;
+    if (!hasAny && !filtered) {
+      title = l10n.noChatsYetTitle;
+      body = l10n.noChatsYetBody;
+    } else if (_selectedFilter == 1 && _searchText.isEmpty) {
+      title = l10n.noUnreadChats;
+      body = '';
+    } else {
+      title = l10n.noConversationsFound;
+      body = l10n.tryAnotherNameOrStartA;
+    }
+    return GlassSurface(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+      child: SizedBox(
+        width: double.infinity,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              hasAny ? Icons.search_off_rounded : Icons.forum_outlined,
+              size: 30,
+              color: p.ink3,
+            ),
+            const SizedBox(height: 10),
+            Text(title, textAlign: TextAlign.center, style: NexusText.title(p)),
+            if (body.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                body,
+                textAlign: TextAlign.center,
+                style: NexusText.small(p),
+              ),
+            ],
+            const SizedBox(height: 16),
+            if (filtered)
+              NexusButton(
+                label: l10n.clearFilters,
+                tone: NexusButtonTone.soft,
+                compact: true,
+                onPressed: () => setState(() {
+                  _selectedFilter = 0;
+                  _searchController.clear();
+                  _searchText = '';
+                }),
+              )
+            else
+              NexusButton(
+                label: l10n.startAChat,
+                leadingIcon: Icons.edit_outlined,
+                compact: true,
+                onPressed: _openNewConversation,
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

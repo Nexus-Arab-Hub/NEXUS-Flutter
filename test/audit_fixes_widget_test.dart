@@ -199,26 +199,40 @@ void main() {
     );
   });
 
-  testWidgets('C19: Create is disabled until one person is picked',
+  // Round 4: a direct chat has no Create step any more (tapping a person
+  // opens it), so C19 is pinned on the group picker: "Create group" stays
+  // disabled until two people and a name are there.
+  testWidgets('C19: Create group is disabled until it can succeed',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(app(NewConversationScreen(
+      initialType: ChatType.group,
       searchUsers: (q) async => [
         ChatUserSummary(id: 'u1', displayName: 'Gamal', username: '@gamal'),
+        ChatUserSummary(id: 'u2', displayName: 'Hala', username: '@hala'),
       ],
       loadUserPhoto: (_) async => null,
+      loadSuggestions: () async => const <ChatUserSummary>[],
     )));
     await settle(tester);
-    NexusButton create() =>
-        tester.widget<NexusButton>(find.widgetWithText(NexusButton, 'Create'));
+    NexusButton create() => tester
+        .widget<NexusButton>(find.byKey(const ValueKey('create-group')));
     expect(create().onPressed, isNull, reason: 'nobody selected yet');
 
-    await tester.enterText(find.byType(TextField).first, 'gam');
-    await tester.pump(const Duration(milliseconds: 400));
-    await settle(tester);
-    await tester.tap(find.text('Gamal'));
+    Future<void> pick(String name) async {
+      await tester.enterText(find.byType(TextField).at(1), 'ga');
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      await tester.tap(find.text(name));
+      await settle(tester);
+    }
+
+    await pick('Gamal');
+    await pick('Hala');
+    expect(create().onPressed, isNull, reason: 'no name yet');
+    await tester.enterText(find.byType(TextField).first, 'Study group');
     await settle(tester);
     expect(create().onPressed, isNotNull);
   });

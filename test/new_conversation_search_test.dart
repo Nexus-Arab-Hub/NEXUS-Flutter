@@ -44,14 +44,17 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {ChatType? type}) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       home: NewConversationScreen(
+        initialType: type,
         searchUsers: fakes.search,
         loadUserPhoto: fakes.photo,
+        // No suggestions here: these tests pin the server search.
+        loadSuggestions: () async => const <ChatUserSummary>[],
       ),
     ));
     await settle(tester);
@@ -170,10 +173,12 @@ void main() {
         reason: 'each user is fetched once');
   });
 
+  // Round 4: in a direct chat a tap now opens the chat (no selection), so
+  // selection is checked in group mode, where it still clears the box.
   testWidgets('selecting a user keeps a later in-flight response out', (
     tester,
   ) async {
-    await open(tester);
+    await open(tester, type: ChatType.group);
 
     await type(tester, 'sa');
     await answer(tester, 'sa', [user('a', 'Sara Pick')]);
@@ -184,7 +189,14 @@ void main() {
     await answer(tester, 'sam', [user('b', 'Sami Late')]);
 
     expect(find.text('Sami Late'), findsNothing);
-    expect(find.textContaining('Sara Pick'), findsOneWidget,
-        reason: 'the selected chip');
+    expect(find.byKey(const ValueKey('selected-strip')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('selected-strip')),
+        matching: find.text('Sara'),
+      ),
+      findsOneWidget,
+      reason: 'the picked face in the strip',
+    );
   });
 }

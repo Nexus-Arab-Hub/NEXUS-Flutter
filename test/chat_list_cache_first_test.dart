@@ -9,11 +9,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nexus/local_storage/app_database.dart';
+import 'package:nexus/screens/chat_detail_screen.dart';
 import 'package:nexus/screens/chat_screen.dart';
+import 'package:nexus/widgets/chat_list_item.dart';
 import 'package:nexus/screens/main_layout.dart';
 import 'package:nexus/services/auth_session.dart';
 import 'package:nexus/services/chat_connection_manager.dart';
 import 'package:nexus/services/chat_service.dart';
+import 'package:nexus/services/people_directory.dart';
+import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/services/user_avatar_cache.dart';
 import 'package:nexus/services/workspace_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -236,7 +240,9 @@ void main() {
     final spinners = find.byType(CircularProgressIndicator).evaluate().length;
     final fetchPending = requests.contains('GET /api/v1/conversations');
     final newChatBottom = tester
-        .getBottomRight(find.byTooltip('New Conversation'))
+        // The labelled "New chat" button (redesign N7) replaced the icon
+        // button with the "New Conversation" tooltip.
+        .getBottomRight(find.bySemanticsLabel('New Conversation'))
         .dy;
     final tabBarTop = tester.getTopLeft(find.byType(ChatTabBar)).dy;
 
@@ -253,5 +259,149 @@ void main() {
     expect(fetchPending, isTrue, reason: 'the server refresh was still running');
     expect(newChatBottom, lessThan(tabBarTop),
         reason: 'the entire new-chat button is above the navigation bar');
+  });
+
+  // Round 4 (H7): Chats search also finds classmates you have never
+  // messaged, under "People", one tap from a chat with them.
+  testWidgets('search lists matching classmates under People', (
+    tester,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dexterous.com/flutter/local_notifications'),
+      (_) async => null,
+    );
+    PeopleDirectory.instance.seed(const [
+      ChatUserSummary(
+          id: 'u-lina', displayName: 'Lina Saleh', roleHint: 'Linear Algebra'),
+      ChatUserSummary(id: 'u-omar', displayName: 'Omar Haddad'),
+    ]);
+    addTearDown(PeopleDirectory.instance.clear);
+    late ChatService service;
+    await tester.runAsync(() async {
+      await openDb();
+      service = serviceWith(MockClient(
+          (request) => Completer<http.Response>().future));
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: ChatScreen(service: service)),
+    ));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.text('Sara Cached').evaluate().isNotEmpty) break;
+    }
+
+    await tester.enterText(find.byType(TextField).first, 'lin');
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    final section = find.byKey(const ValueKey('chat-search-people')).evaluate().length;
+    final lina = find.byKey(const ValueKey('chat-search-person-u-lina')).evaluate().length;
+    final omar = find.text('Omar Haddad').evaluate().length;
+    final noMatchCard = find.text('No conversations found').evaluate().length;
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() async {
+      await service.dispose();
+      await db.close();
+    });
+    await tester.pump(const Duration(minutes: 2));
+
+    expect(section, 1);
+    expect(lina, 1);
+    expect(omar, 0, reason: 'does not match "lin"');
+    expect(noMatchCard, 0,
+        reason: 'no "nothing found" card when a person matches');
+  });
+
+  // Round 5: on a wide window the conversation opens beside the list (two
+  // panes); the list stays and marks the open chat as selected.
+  testWidgets('desktop: a chat opens beside the list, which stays', (
+    tester,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dexterous.com/flutter/local_notifications'),
+      (_) async => null,
+    );
+    // Opening a conversation creates the voice recorder and player.
+    for (final name in const [
+      'xyz.luan/audioplayers',
+      'xyz.luan/audioplayers.global',
+      'com.llfbandit.record/messages',
+      'plugins.flutter.io/path_provider',
+    ]) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+    }
+    // Audio event streams and the documents folder have no test platform.
+    final originalOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final e = details.exception;
+      if (e is MissingPluginException ||
+          e.runtimeType.toString() == 'MissingPlatformDirectoryException') {
+        return;
+      }
+      originalOnError?.call(details);
+    };
+    addTearDown(() => FlutterError.onError = originalOnError);
+    tester.view.physicalSize = const Size(1280, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late ChatService service;
+    await tester.runAsync(() async {
+      await openDb();
+      service = serviceWith(
+          MockClient((request) => Completer<http.Response>().future));
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: ChatScreen(service: service)),
+    ));
+    Future<void> real() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await real();
+    final placeholder = find.text('Pick a conversation').evaluate().length;
+    await tester.tap(find.byType(ChatListItem).first);
+    await real();
+
+    final detail = find.byType(ChatDetailScreen).evaluate().length;
+    final listStill = find.byType(ChatListItem).evaluate().isNotEmpty;
+    final selected = tester
+        .widgetList<ChatListItem>(find.byType(ChatListItem))
+        .where((r) => r.selected)
+        .map((r) => r.chat.id)
+        .toList();
+    final routes = find.byType(ChatScreen).evaluate().length;
+    final noBack = find.byTooltip('Back').evaluate().isEmpty;
+
+    await tester.pumpWidget(const SizedBox());
+    await real(); // let the conversation's cache reads finish first
+    await tester.runAsync(() async {
+      await service.dispose();
+      await db.close();
+    });
+    await tester.pump(const Duration(minutes: 2));
+
+    expect(placeholder, 1, reason: 'right pane invites a choice first');
+    expect(detail, 1);
+    expect(listStill, isTrue);
+    expect(routes, 1);
+    expect(selected, ['c1']);
+    expect(noBack, isTrue, reason: 'no Back button inside the pane');
   });
 }

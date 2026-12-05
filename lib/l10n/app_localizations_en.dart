@@ -1973,8 +1973,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get couldNotOpenAutomatically =>
-      'Couldn’t open the file automatically. Try downloading it instead.';
+  String get couldNotOpenAutomatically => 'Could not open it automatically.';
 
   @override
   String typeAtLeastChars(int count) {
@@ -2621,4 +2620,400 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get groupChatCaption => 'Create a group and add people';
+
+  @override
+  String get switchToLightMode => 'Switch to light mode';
+
+  @override
+  String get switchToDarkMode => 'Switch to dark mode';
+
+  @override
+  String get welcomeBackTitle => 'Welcome back';
+
+  @override
+  String get signInSubtitle =>
+      'Enter your university email. We’ll send you a one-time code, no password needed.';
+
+  @override
+  String get deactivatedByMistake => 'Deactivated your account by mistake?';
+
+  @override
+  String get verifyEmailTitle => 'Check your email';
+
+  @override
+  String get confirmDeletionTitle => 'Confirm account deletion';
+
+  @override
+  String get confirmRestoreTitle => 'Confirm account restore';
+
+  @override
+  String get restoreAccountTitle => 'Restore your account';
+
+  @override
+  String get howSignInWorks => 'How sign-in works';
+
+  @override
+  String get signInHelpStep1 =>
+      'Enter the email address your university gave you.';
+
+  @override
+  String get signInHelpStep2 =>
+      'We email you a one-time code. It expires after a few minutes.';
+
+  @override
+  String get signInHelpStep3 =>
+      'Type the code to sign in. There is no password to remember.';
+
+  @override
+  String get signInHelpNoEmail =>
+      'No email? Check your spam folder, then use Resend code.';
+
+  @override
+  String get gotIt => 'Got it';
+
+  @override
+  String get sendMessage => 'Send message';
+
+  @override
+  String get recordVoiceMessage => 'Record voice message';
+
+  @override
+  String get previousMatch => 'Previous match';
+
+  @override
+  String get nextMatch => 'Next match';
+
+  @override
+  String get tapToOpen => 'Tap to open';
+
+  @override
+  String savedToPath(String path) {
+    return 'Saved to $path';
+  }
+
+  @override
+  String get appearance => 'Appearance';
+
+  @override
+  String get appearanceSystem => 'Same as phone';
+
+  @override
+  String get appearanceSystemCaption =>
+      'Switches with your phone’s light or dark setting';
+
+  @override
+  String get appearanceLight => 'Light';
+
+  @override
+  String get appearanceDark => 'Dark';
+
+  @override
+  String get upNext => 'Up next';
+
+  @override
+  String get comingUp => 'Coming up';
+
+  @override
+  String get getStartedTitle => 'Start with your first workspace';
+
+  @override
+  String get getStartedBody =>
+      'Your instructor shares a code to join their course. You can also create a workspace for your own class or study group.';
+
+  @override
+  String get joinWithCode => 'Join with a code';
+
+  @override
+  String get createAWorkspace => 'Create a workspace';
+
+  @override
+  String get homeAllClearBody =>
+      'Nothing is due. New tasks from your workspaces will show up here.';
+
+  @override
+  String get addWorkspaceFab => 'Add workspace';
+
+  @override
+  String get newChatFab => 'New chat';
+
+  @override
+  String get filterUnread => 'Unread';
+
+  @override
+  String get filterGroups => 'Groups';
+
+  @override
+  String get chatFilters => 'Conversation filters';
+
+  @override
+  String get noChatsYetTitle => 'No chats yet';
+
+  @override
+  String get noChatsYetBody =>
+      'Message a classmate or instructor, or start a group for your project team.';
+
+  @override
+  String get startAChat => 'Start a chat';
+
+  @override
+  String get noUnreadChats => 'You’ve read everything';
+
+  @override
+  String get clearFilters => 'Show all chats';
+
+  @override
+  String get inThisWorkspace => 'In this workspace';
+
+  @override
+  String get nothingDueHere => 'Nothing due here right now';
+
+  @override
+  String get openTasksSection => 'Open tasks';
+
+  @override
+  String get noOpenTasksStaff =>
+      'No published tasks are open. Create one from Tasks.';
+
+  @override
+  String resendCodeIn(String time) {
+    return 'Resend code in $time';
+  }
+
+  @override
+  String get newAnnouncement => 'New announcement';
+
+  @override
+  String get inviteCode => 'Invite code';
+
+  @override
+  String get sectionOverview => 'Overview';
+
+  @override
+  String get workspaceSections => 'Workspace sections';
+
+  @override
+  String get peopleSection => 'People';
+
+  @override
+  String get seeEveryone => 'See everyone';
+
+  @override
+  String get instructorsSection => 'Instructors';
+
+  @override
+  String get studentsSection => 'Students';
+
+  @override
+  String get searchMembers => 'Search members';
+
+  @override
+  String noMembersMatch(String query) {
+    return 'No one matches “$query”';
+  }
+
+  @override
+  String membersTotal(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get viewAll => 'View all';
+
+  @override
+  String get noAnnouncementsHere =>
+      'No announcements yet. Updates from your instructors will show here.';
+
+  @override
+  String get noAnnouncementsHereStaff =>
+      'Nothing posted yet. Post the first update for your class.';
+
+  @override
+  String postedBy(String name, String time) {
+    return '$name · $time';
+  }
+
+  @override
+  String andMoreStudents(int count) {
+    return '+$count';
+  }
+
+  @override
+  String get noStudentsYet =>
+      'No students yet. Share the invite code to bring them in.';
+
+  @override
+  String get openWorkspace => 'Open';
+
+  @override
+  String openWorkspaceNamed(String name) {
+    return 'Open $name';
+  }
+
+  @override
+  String get teachingRole => 'Teaching';
+
+  @override
+  String get searchWorkspaces => 'Search workspaces';
+
+  @override
+  String latestPrefix(String title) {
+    return 'Latest: $title';
+  }
+
+  @override
+  String noWorkspaceMatches(String query) {
+    return 'No workspace matches “$query”';
+  }
+
+  @override
+  String get peopleFromWorkspaces => 'People from your workspaces';
+
+  @override
+  String get searchResultsTitle => 'Results';
+
+  @override
+  String get newGroupRowSubtitle => 'Pick two or more people';
+
+  @override
+  String get groupNameLabel => 'Group name';
+
+  @override
+  String get addDescription => 'Add a description';
+
+  @override
+  String get pickAtLeastTwo => 'Pick at least 2 people';
+
+  @override
+  String createGroupCount(int count) {
+    return 'Create group · $count';
+  }
+
+  @override
+  String showMoreCount(int count) {
+    return 'Show more ($count)';
+  }
+
+  @override
+  String get selectExactlyOneMember =>
+      'Select exactly one person for a direct chat.';
+
+  @override
+  String get selectAtLeastTwoMembers =>
+      'Select at least two people for a group.';
+
+  @override
+  String removeFromSelection(String name) {
+    return 'Remove $name';
+  }
+
+  @override
+  String groupCreated(String name) {
+    return 'Group “$name” created';
+  }
+
+  @override
+  String get noPeopleYet =>
+      'Search by name to find someone, or join a workspace to see your classmates here.';
+
+  @override
+  String get addPeopleTitle => 'Add people';
+
+  @override
+  String addPeopleCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Add $count people',
+      one: 'Add 1 person',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get alreadyInGroup => 'Already in the group';
+
+  @override
+  String peopleAdded(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count people added',
+      one: '1 person added',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String personAdded(String name) {
+    return '$name added';
+  }
+
+  @override
+  String serverDidNotAdd(String name) {
+    return 'The server did not add $name.';
+  }
+
+  @override
+  String get peopleInChats => 'People';
+
+  @override
+  String get messageAction => 'Message';
+
+  @override
+  String get editGroup => 'Edit group';
+
+  @override
+  String get mediaAndFiles => 'Media & files';
+
+  @override
+  String groupMembersCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return 'Group · $_temp0';
+  }
+
+  @override
+  String get searchInMembers => 'Search members';
+
+  @override
+  String get noDescriptionYet => 'No description';
+
+  @override
+  String noUsersFoundFor(String query) {
+    return 'No users found for \"$query\".\nThey may not have an account yet, or may hide themselves from search.';
+  }
+
+  @override
+  String get tapPeopleToAdd =>
+      'Tap people to add them. Search finds anyone by username or email.';
+
+  @override
+  String roleChangedTo(String name, String role) {
+    return '$name is now $role';
+  }
+
+  @override
+  String get groupUpdated => 'Group updated';
+
+  @override
+  String memberActionsFor(String name) {
+    return 'Actions for $name';
+  }
+
+  @override
+  String get selectAConversation => 'Pick a conversation';
+
+  @override
+  String get selectAConversationBody =>
+      'Choose a chat on the left, or start a new one.';
 }

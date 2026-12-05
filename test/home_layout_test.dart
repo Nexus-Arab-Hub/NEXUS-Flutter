@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nexus/models/home_models.dart';
 import 'package:nexus/models/workspace_model.dart';
+import 'package:nexus/navigation/workspace_requests.dart';
 import 'package:nexus/screens/announcements_screen.dart';
 import 'package:nexus/screens/home_screen.dart';
 import 'package:nexus/services/home_service.dart';
@@ -53,6 +54,7 @@ Announcement announcement(String id, {bool withWorkspace = true}) =>
 HomeData homeData({
   List<DeadlineItem> deadlines = const [],
   List<Announcement> announcements = const [],
+  List<WorkspaceModel> workspaces = const [],
 }) =>
     HomeData(
       userName: 'Sara',
@@ -60,6 +62,7 @@ HomeData homeData({
       hasUnreadNotifications: false,
       upcomingDeadlines: deadlines,
       announcements: announcements,
+      workspaces: workspaces,
     );
 
 void main() {
@@ -89,6 +92,7 @@ void main() {
     WidgetTester tester,
     HomeData data, {
     WorkspaceService? workspace,
+    ValueChanged<WorkspaceAddRequest>? onAddWorkspace,
   }) async {
     // Tall enough to show every section without scrolling.
     tester.view.physicalSize = const Size(800, 3000);
@@ -99,6 +103,7 @@ void main() {
         service: FixedHomeService(data),
         workspaceService: workspace ?? workspaceService(),
         clock: () => DateTime(2026, 11, 22, 9),
+        onAddWorkspace: onAddWorkspace,
       ),
     ));
     for (var i = 0; i < 10; i++) {
@@ -137,9 +142,25 @@ void main() {
     expect(find.byKey(const ValueKey('deadline-w1-t2')), findsOneWidget);
   });
 
+  testWidgets('a new account with nothing yet gets one next step: '
+      'join or create a workspace', (tester) async {
+    final asked = <WorkspaceAddRequest>[];
+    await pumpHome(tester, homeData(), onAddWorkspace: asked.add);
+    expect(find.byKey(const ValueKey('home-get-started')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('home-join-workspace')));
+    expect(asked, [WorkspaceAddRequest.join]);
+    expect(find.text('You’re all caught up'), findsNothing);
+  });
+
   testWidgets('no deadlines: one "caught up" message, not two',
       (tester) async {
-    await pumpHome(tester, homeData());
+    await pumpHome(
+      tester,
+      homeData(workspaces: [
+        WorkspaceModel.fromJson({'id': 'w1', 'name': 'Networks'}),
+      ]),
+    );
+    expect(find.byKey(const ValueKey('home-get-started')), findsNothing);
     expect(find.text('You’re all caught up'), findsOneWidget);
     expect(find.textContaining('No upcoming deadlines'), findsNothing);
   });

@@ -1,19 +1,15 @@
-import 'dart:math' as math;
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'nexus_glass.dart';
-import 'nexus_motion.dart';
 import 'nexus_palette.dart';
 import 'nexus_theme_controller.dart';
 import '../../l10n/l10n.dart';
 
 enum NexusButtonTone { primary, danger, soft }
 
-/// Full-width 52 px button: maroon "tinted glass" with light inside it,
-/// springy press, and a cross-fade into a spinner while [loading].
+/// Full-width 52 px button (40 px [compact]): solid maroon primary, solid
+/// red danger or tonal soft; cross-fades into a spinner while [loading].
 class NexusButton extends StatelessWidget {
   const NexusButton({
     super.key,
@@ -40,39 +36,24 @@ class NexusButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     final enabled = onPressed != null && !loading;
-    final List<Color> fill;
+    final Color fill;
     final Color fg;
-    final Color glow;
     switch (tone) {
       case NexusButtonTone.primary:
-        fill = [p.primaryTop, p.primary, p.primaryBottom];
+        fill = p.primary;
         fg = Colors.white;
-        glow = p.primary.withValues(alpha: .32);
       case NexusButtonTone.danger:
-        fill = [
-          Color.lerp(p.danger, Colors.white, .12)!,
-          p.isDark ? const Color(0xFFE5484D) : p.danger,
-          Color.lerp(p.danger, Colors.black, .18)!,
-        ];
+        fill = p.isDark ? const Color(0xFFD93B3B) : p.danger;
         fg = Colors.white;
-        glow = p.danger.withValues(alpha: .3);
       case NexusButtonTone.soft:
-        fill = [p.soft, p.soft, p.soft];
+        fill = p.soft;
         fg = p.softInk;
-        glow = Colors.transparent;
     }
-    final radius = BorderRadius.circular(compact ? 14 : 18);
+    final radius = BorderRadius.circular(compact ? 10 : 12);
     final height = compact ? 40.0 : 52.0;
 
     final content = AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      transitionBuilder: (child, a) => FadeTransition(
-        opacity: a,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: .85, end: 1).animate(a),
-          child: child,
-        ),
-      ),
+      duration: const Duration(milliseconds: 180),
       child: loading
           ? SizedBox(
               key: const ValueKey('loading'),
@@ -85,7 +66,7 @@ class NexusButton extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (leadingIcon != null) ...[
-                  Icon(leadingIcon, size: compact ? 16 : 19, color: fg),
+                  Icon(leadingIcon, size: compact ? 16 : 18, color: fg),
                   const SizedBox(width: 8),
                 ],
                 Flexible(
@@ -93,109 +74,46 @@ class NexusButton extends StatelessWidget {
                     label,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: compact ? 13 : 15,
-                      fontWeight: FontWeight.w700,
+                      fontSize: compact ? 13.5 : 15,
+                      fontWeight: FontWeight.w600,
                       color: fg,
                     ),
                   ),
                 ),
                 if (trailingIcon != null) ...[
                   const SizedBox(width: 8),
-                  Icon(trailingIcon, size: compact ? 16 : 19, color: fg),
+                  Icon(trailingIcon, size: compact ? 16 : 18, color: fg),
                 ],
               ],
             ),
     );
 
+    // Solid, flat fill (docs/ux-redesign): no gradient, glow or sheen. The
+    // only motion is the press feedback and the label/spinner swap.
     return Semantics(
       button: true,
       enabled: enabled,
       label: loading ? '$label, loading' : null,
       child: PressScale(
         enabled: enabled,
-        pressedScale: .96,
+        pressedScale: .98,
         child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 200),
-          opacity: onPressed == null && !loading ? .6 : 1,
-          child: LoopAnimation(
-            // Never animates: the glow rests at the middle of what used to
-            // be a 2.8 s "breathing" loop (t = 0 gives b = .5 below). The
-            // loop redrew the button, and the blurred backdrop behind it,
-            // ~45 times a second on every screen with a primary button,
-            // with nothing else happening (measured: Tasks 46 fps idle).
-            active: false,
-            duration: const Duration(milliseconds: 2800),
-            // breathing glow under the button
-            builder: (context, t, child) {
-              final b = enabled && tone != NexusButtonTone.soft
-                  ? (math.sin(t * 2 * math.pi) + 1) / 2
-                  : 0.0;
-              return Container(
+          duration: const Duration(milliseconds: 150),
+          opacity: onPressed == null && !loading ? .5 : 1,
+          child: Material(
+            color: fill,
+            borderRadius: radius,
+            child: InkWell(
+              borderRadius: radius,
+              onTap: enabled ? onPressed : null,
+              splashColor: fg.withValues(alpha: .12),
+              highlightColor: fg.withValues(alpha: .06),
+              child: SizedBox(
                 height: height,
                 width: compact ? null : double.infinity,
-                decoration: BoxDecoration(
-                  borderRadius: radius,
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: fill,
-                    stops: const [0, .6, 1],
-                  ),
-                  boxShadow: [
-                    if (tone != NexusButtonTone.soft)
-                      BoxShadow(
-                        color: glow.withValues(
-                          alpha: (glow.a * (0.75 + 0.55 * b)).clamp(0.0, 1.0),
-                        ),
-                        blurRadius: 20 + 12 * b,
-                        offset: Offset(0, 9 + 3 * b),
-                      ),
-                  ],
-                ),
-                child: child,
-              );
-            },
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                borderRadius: radius,
-                onTap: enabled ? onPressed : null,
-                splashColor: Colors.white.withValues(alpha: .12),
-                highlightColor: Colors.transparent,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    // light caught inside the glass (top edge)
-                    if (tone != NexusButtonTone.soft)
-                      Positioned(
-                        left: 14,
-                        right: 14,
-                        top: 0,
-                        height: 1.5,
-                        child: ColoredBox(
-                          color: Colors.white.withValues(alpha: .42),
-                        ),
-                      ),
-                    // light sweeping across the glass every few seconds
-                    if (enabled && tone != NexusButtonTone.soft)
-                      Positioned.fill(
-                        child: ClipRRect(
-                          borderRadius: radius,
-                          child: const SheenSweep(
-                            duration: Duration(milliseconds: 10000),
-                            delay: Duration(milliseconds: 1500),
-                            opacity: .28,
-                            sweepPortion: .15,
-                          ),
-                        ),
-                      ),
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: compact ? 14 : 20,
-                      ),
-                      child: content,
-                    ),
-                  ],
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20),
+                  child: Center(widthFactor: 1, child: content),
                 ),
               ),
             ),
@@ -206,7 +124,8 @@ class NexusButton extends StatelessWidget {
   }
 }
 
-/// 46 px glass icon button (back button, theme switch).
+/// 46 px outlined icon button (back, notifications, theme): one shape for
+/// every header action.
 class GlassIconButton extends StatelessWidget {
   const GlassIconButton({
     super.key,
@@ -234,19 +153,18 @@ class GlassIconButton extends StatelessWidget {
         label: tooltip,
         child: PressScale(
           enabled: onPressed != null,
-          pressedScale: .9,
+          pressedScale: .94,
           child: SizedBox(
             width: 46,
             height: 46,
             child: GlassSurface(
-              radius: 16,
+              radius: 12,
               padding: EdgeInsets.zero,
-              blurSigma: 10,
               shadow: false,
               child: Material(
                 type: MaterialType.transparency,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(12),
                   onTap: onPressed,
                   child: Center(
                     child: IconTheme(
@@ -291,23 +209,16 @@ class NexusThemeToggle extends StatelessWidget {
     return ValueListenableBuilder<bool>(
       valueListenable: NexusThemeController.instance,
       builder: (context, isDark, _) => GlassIconButton(
-        tooltip: isDark ? 'Switch to light mode' : 'Switch to dark mode',
+        tooltip: isDark
+            ? context.l10n.switchToLightMode
+            : context.l10n.switchToDarkMode,
         iconColor: p.isDark ? const Color(0xFFF7B6C4) : p.primary,
         onPressed: () {
           HapticFeedback.selectionClick();
           NexusThemeController.instance.toggle();
         },
         icon: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 520),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeIn,
-          transitionBuilder: (child, a) => RotationTransition(
-            turns: Tween<double>(begin: -.35, end: 0).animate(a),
-            child: ScaleTransition(
-              scale: a,
-              child: FadeTransition(opacity: a, child: child),
-            ),
-          ),
+          duration: const Duration(milliseconds: 200),
           child: Icon(
             isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
             key: ValueKey(isDark),
@@ -318,7 +229,7 @@ class NexusThemeToggle extends StatelessWidget {
   }
 }
 
-/// Over-line label ("UNIVERSITY EMAIL").
+/// Field label above an input (sentence case: "University email").
 class NexusFieldLabel extends StatelessWidget {
   const NexusFieldLabel(this.text, {super.key});
 
@@ -326,7 +237,7 @@ class NexusFieldLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(text.toUpperCase(), style: NexusText.over(NexusScope.of(context)));
+    return Text(text, style: NexusText.over(NexusScope.of(context)));
   }
 }
 
@@ -388,41 +299,31 @@ class _NexusTextFieldState extends State<NexusTextField> {
     final borderColor = hasError
         ? p.danger
         : focused
-            ? p.focusBorder
-            : p.inputBorder;
+        ? p.focusBorder
+        : p.inputBorder;
     final iconColor = hasError
         ? p.danger
         : focused
-            ? p.accent
-            : p.ink3;
+        ? p.accent
+        : p.ink3;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              height: 54,
+          borderRadius: BorderRadius.circular(12),
+          child: Builder(
+            builder: (context) => Container(
+              height: 52,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               decoration: BoxDecoration(
                 color: focused ? p.inputFocusFill : p.inputFill,
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                   color: borderColor,
                   width: focused || hasError ? 2 : 1,
                 ),
-                boxShadow: focused && !hasError
-                    ? [
-                        BoxShadow(
-                          color: p.focusBorder.withValues(alpha: .14),
-                          blurRadius: 0,
-                          spreadRadius: 4,
-                        ),
-                      ]
-                    : null,
               ),
               child: Row(
                 children: [
@@ -507,7 +408,11 @@ enum NexusStatusKind { error, success }
 
 /// Rounded status banner that pops in (API errors, success messages).
 class NexusStatusBanner extends StatelessWidget {
-  const NexusStatusBanner({super.key, required this.message, required this.kind});
+  const NexusStatusBanner({
+    super.key,
+    required this.message,
+    required this.kind,
+  });
 
   final String? message;
   final NexusStatusKind kind;
@@ -535,8 +440,10 @@ class NexusStatusBanner extends StatelessWidget {
             : Container(
                 key: ValueKey(message),
                 width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: isError ? p.dangerSoft : p.successSoft,
                   borderRadius: BorderRadius.circular(12),
@@ -570,13 +477,15 @@ class NexusStatusBanner extends StatelessWidget {
   }
 }
 
-/// Two-line headline, second line in the accent colour
-/// ("Welcome / back.", "Verify your / email.").
+/// Page headline in the display serif, one localized phrase
+/// ("Welcome back", "Check your email"). [second] is optional and joined
+/// with a space; nothing shimmers or changes colour mid-phrase, so the
+/// headline reads the same in Arabic and English.
 class NexusHeadline extends StatelessWidget {
   const NexusHeadline({
     super.key,
     required this.first,
-    required this.second,
+    this.second = '',
     this.size = 34,
     this.secondColor,
   });
@@ -589,13 +498,10 @@ class NexusHeadline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final style = NexusText.big(p, size: size);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(first, style: style),
-        ShimmerText(second, style: style, color: secondColor ?? p.accent),
-      ],
+    final text = second.trim().isEmpty ? first : '$first $second';
+    return Semantics(
+      header: true,
+      child: Text(text, style: NexusText.big(p, size: size)),
     );
   }
 }
@@ -633,34 +539,92 @@ class NexusDestinationChip extends StatelessWidget {
   }
 }
 
-/// "Help & Support · Privacy Policy" footer with the shield mark.
+/// "How sign-in works": the auth screens' help (H10). Opens a short sheet
+/// with the concrete steps, reachable where the flow starts. (It replaced
+/// "Help & Support · Privacy Policy" links that went nowhere.)
 class NexusAuthFooter extends StatelessWidget {
-  const NexusAuthFooter({super.key, this.onHelp, this.onPrivacy});
+  const NexusAuthFooter({super.key});
 
-  final VoidCallback? onHelp;
-  final VoidCallback? onPrivacy;
+  static Future<void> showHelp(BuildContext context) {
+    final l10n = context.l10n;
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final p = NexusScope.of(context);
+        Widget step(int n, String text) => Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: p.soft,
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  '$n',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: p.softInk,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text(text, style: NexusText.body(p))),
+            ],
+          ),
+        );
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(l10n.howSignInWorks, style: NexusText.title(p)),
+                ),
+                const SizedBox(height: 16),
+                step(1, l10n.signInHelpStep1),
+                step(2, l10n.signInHelpStep2),
+                step(3, l10n.signInHelpStep3),
+                Text(l10n.signInHelpNoEmail, style: NexusText.small(p)),
+                const SizedBox(height: 20),
+                NexusButton(
+                  label: l10n.gotIt,
+                  tone: NexusButtonTone.soft,
+                  onPressed: () => Navigator.pop(sheetContext),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final style = NexusText.cap(p);
-    Widget link(String text, VoidCallback? onTap) => InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap ?? () {},
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-            child: Text(text, style: style),
-          ),
-        );
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(Icons.verified_user_outlined, size: 14, color: p.ink3),
-        const SizedBox(width: 4),
-        link('Help & Support', onHelp),
-        Text('·', style: style),
-        link('Privacy Policy', onPrivacy),
-      ],
+    return Center(
+      child: TextButton.icon(
+        onPressed: () => showHelp(context),
+        style: TextButton.styleFrom(
+          foregroundColor: p.ink2,
+          minimumSize: const Size(48, 48),
+        ),
+        icon: Icon(Icons.help_outline_rounded, size: 18, color: p.ink3),
+        label: Text(
+          context.l10n.howSignInWorks,
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        ),
+      ),
     );
   }
 }

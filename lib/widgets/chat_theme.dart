@@ -31,6 +31,51 @@ const List<ChatTheme> kChatThemes = [
   ChatTheme('Magenta', [Color(0xFFF0ABFC), Color(0xFFC026D3), Color(0xFF701A75)]),
 ];
 
+/// The calm chat palette shared by the Chats list and the conversation:
+/// a soft paper canvas, white bubbles for others, a light tint of the
+/// chosen colour (with dark text) for mine. Nothing saturated covers large
+/// areas; the strong colour is kept for small accents (counts, send).
+class ChatColors {
+  const ChatColors._();
+
+  /// The conversation background.
+  static Color canvas(NexusPalette p) =>
+      p.isDark ? const Color(0xFF121316) : const Color(0xFFF2F0EC);
+
+  /// Header and composer bars.
+  static Color bar(NexusPalette p) =>
+      p.isDark ? const Color(0xFF1A1B1F) : const Color(0xFFFCFBFA);
+
+  static Color barLine(NexusPalette p) =>
+      p.isDark ? const Color(0xFF2A2C31) : const Color(0xFFE6E3DE);
+
+  static Color received(NexusPalette p) =>
+      p.isDark ? const Color(0xFF24262B) : Colors.white;
+
+  /// My bubble for theme colour [main] (null = the app's maroon).
+  static Color sent(NexusPalette p, [Color? main]) {
+    final base = main ?? const Color(0xFFA3283D);
+    return p.isDark
+        ? Color.alphaBlend(base.withValues(alpha: .34), const Color(0xFF1E1F23))
+        : Color.alphaBlend(base.withValues(alpha: .13), Colors.white);
+  }
+
+  /// Text on either bubble.
+  static Color text(NexusPalette p) =>
+      p.isDark ? const Color(0xFFECEDEF) : const Color(0xFF1B1D21);
+
+  static Color muted(NexusPalette p) =>
+      p.isDark ? const Color(0xFFA5A8AF) : const Color(0xFF6E7178);
+
+  /// Small strong accents: unread count, links, reply bar, send.
+  static Color accent(NexusPalette p) =>
+      p.isDark ? const Color(0xFFF08AA0) : const Color(0xFF8E1B30);
+
+  static Color selectedRow(NexusPalette p) => p.isDark
+      ? Colors.white.withValues(alpha: .07)
+      : const Color(0xFF7A1426).withValues(alpha: .07);
+}
+
 /// Persists one appearance preference for the app's conversations.
 class ChatThemeStore {
   ChatThemeStore._();

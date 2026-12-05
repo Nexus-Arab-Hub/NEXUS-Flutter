@@ -138,7 +138,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const NexusHeadline(first: 'Restore your', second: 'account.'),
+                NexusHeadline(first: context.l10n.restoreAccountTitle),
                 const SizedBox(height: 10),
                 Text(
                   context.l10n.enterYourUniversityEmailToReactivate,

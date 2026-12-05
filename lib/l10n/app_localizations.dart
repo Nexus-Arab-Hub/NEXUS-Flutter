@@ -3443,7 +3443,7 @@ abstract class AppLocalizations {
   /// No description provided for @couldNotOpenAutomatically.
   ///
   /// In en, this message translates to:
-  /// **'Couldn’t open the file automatically. Try downloading it instead.'**
+  /// **'Could not open it automatically.'**
   String get couldNotOpenAutomatically;
 
   /// No description provided for @typeAtLeastChars.
@@ -4615,6 +4615,630 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Create a group and add people'**
   String get groupChatCaption;
+
+  /// No description provided for @switchToLightMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to light mode'**
+  String get switchToLightMode;
+
+  /// No description provided for @switchToDarkMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to dark mode'**
+  String get switchToDarkMode;
+
+  /// No description provided for @welcomeBackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Welcome back'**
+  String get welcomeBackTitle;
+
+  /// No description provided for @signInSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your university email. We’ll send you a one-time code, no password needed.'**
+  String get signInSubtitle;
+
+  /// No description provided for @deactivatedByMistake.
+  ///
+  /// In en, this message translates to:
+  /// **'Deactivated your account by mistake?'**
+  String get deactivatedByMistake;
+
+  /// No description provided for @verifyEmailTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your email'**
+  String get verifyEmailTitle;
+
+  /// No description provided for @confirmDeletionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm account deletion'**
+  String get confirmDeletionTitle;
+
+  /// No description provided for @confirmRestoreTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm account restore'**
+  String get confirmRestoreTitle;
+
+  /// No description provided for @restoreAccountTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore your account'**
+  String get restoreAccountTitle;
+
+  /// No description provided for @howSignInWorks.
+  ///
+  /// In en, this message translates to:
+  /// **'How sign-in works'**
+  String get howSignInWorks;
+
+  /// No description provided for @signInHelpStep1.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the email address your university gave you.'**
+  String get signInHelpStep1;
+
+  /// No description provided for @signInHelpStep2.
+  ///
+  /// In en, this message translates to:
+  /// **'We email you a one-time code. It expires after a few minutes.'**
+  String get signInHelpStep2;
+
+  /// No description provided for @signInHelpStep3.
+  ///
+  /// In en, this message translates to:
+  /// **'Type the code to sign in. There is no password to remember.'**
+  String get signInHelpStep3;
+
+  /// No description provided for @signInHelpNoEmail.
+  ///
+  /// In en, this message translates to:
+  /// **'No email? Check your spam folder, then use Resend code.'**
+  String get signInHelpNoEmail;
+
+  /// No description provided for @gotIt.
+  ///
+  /// In en, this message translates to:
+  /// **'Got it'**
+  String get gotIt;
+
+  /// No description provided for @sendMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Send message'**
+  String get sendMessage;
+
+  /// No description provided for @recordVoiceMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Record voice message'**
+  String get recordVoiceMessage;
+
+  /// No description provided for @previousMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous match'**
+  String get previousMatch;
+
+  /// No description provided for @nextMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Next match'**
+  String get nextMatch;
+
+  /// No description provided for @tapToOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to open'**
+  String get tapToOpen;
+
+  /// No description provided for @savedToPath.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to {path}'**
+  String savedToPath(String path);
+
+  /// No description provided for @appearance.
+  ///
+  /// In en, this message translates to:
+  /// **'Appearance'**
+  String get appearance;
+
+  /// No description provided for @appearanceSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Same as phone'**
+  String get appearanceSystem;
+
+  /// No description provided for @appearanceSystemCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Switches with your phone’s light or dark setting'**
+  String get appearanceSystemCaption;
+
+  /// No description provided for @appearanceLight.
+  ///
+  /// In en, this message translates to:
+  /// **'Light'**
+  String get appearanceLight;
+
+  /// No description provided for @appearanceDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark'**
+  String get appearanceDark;
+
+  /// No description provided for @upNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Up next'**
+  String get upNext;
+
+  /// No description provided for @comingUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Coming up'**
+  String get comingUp;
+
+  /// No description provided for @getStartedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Start with your first workspace'**
+  String get getStartedTitle;
+
+  /// No description provided for @getStartedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your instructor shares a code to join their course. You can also create a workspace for your own class or study group.'**
+  String get getStartedBody;
+
+  /// No description provided for @joinWithCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Join with a code'**
+  String get joinWithCode;
+
+  /// No description provided for @createAWorkspace.
+  ///
+  /// In en, this message translates to:
+  /// **'Create a workspace'**
+  String get createAWorkspace;
+
+  /// No description provided for @homeAllClearBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is due. New tasks from your workspaces will show up here.'**
+  String get homeAllClearBody;
+
+  /// No description provided for @addWorkspaceFab.
+  ///
+  /// In en, this message translates to:
+  /// **'Add workspace'**
+  String get addWorkspaceFab;
+
+  /// No description provided for @newChatFab.
+  ///
+  /// In en, this message translates to:
+  /// **'New chat'**
+  String get newChatFab;
+
+  /// No description provided for @filterUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Unread'**
+  String get filterUnread;
+
+  /// No description provided for @filterGroups.
+  ///
+  /// In en, this message translates to:
+  /// **'Groups'**
+  String get filterGroups;
+
+  /// No description provided for @chatFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Conversation filters'**
+  String get chatFilters;
+
+  /// No description provided for @noChatsYetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No chats yet'**
+  String get noChatsYetTitle;
+
+  /// No description provided for @noChatsYetBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Message a classmate or instructor, or start a group for your project team.'**
+  String get noChatsYetBody;
+
+  /// No description provided for @startAChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a chat'**
+  String get startAChat;
+
+  /// No description provided for @noUnreadChats.
+  ///
+  /// In en, this message translates to:
+  /// **'You’ve read everything'**
+  String get noUnreadChats;
+
+  /// No description provided for @clearFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Show all chats'**
+  String get clearFilters;
+
+  /// No description provided for @inThisWorkspace.
+  ///
+  /// In en, this message translates to:
+  /// **'In this workspace'**
+  String get inThisWorkspace;
+
+  /// No description provided for @nothingDueHere.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing due here right now'**
+  String get nothingDueHere;
+
+  /// No description provided for @openTasksSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Open tasks'**
+  String get openTasksSection;
+
+  /// No description provided for @noOpenTasksStaff.
+  ///
+  /// In en, this message translates to:
+  /// **'No published tasks are open. Create one from Tasks.'**
+  String get noOpenTasksStaff;
+
+  /// No description provided for @resendCodeIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Resend code in {time}'**
+  String resendCodeIn(String time);
+
+  /// No description provided for @newAnnouncement.
+  ///
+  /// In en, this message translates to:
+  /// **'New announcement'**
+  String get newAnnouncement;
+
+  /// No description provided for @inviteCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Invite code'**
+  String get inviteCode;
+
+  /// No description provided for @sectionOverview.
+  ///
+  /// In en, this message translates to:
+  /// **'Overview'**
+  String get sectionOverview;
+
+  /// No description provided for @workspaceSections.
+  ///
+  /// In en, this message translates to:
+  /// **'Workspace sections'**
+  String get workspaceSections;
+
+  /// No description provided for @peopleSection.
+  ///
+  /// In en, this message translates to:
+  /// **'People'**
+  String get peopleSection;
+
+  /// No description provided for @seeEveryone.
+  ///
+  /// In en, this message translates to:
+  /// **'See everyone'**
+  String get seeEveryone;
+
+  /// No description provided for @instructorsSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Instructors'**
+  String get instructorsSection;
+
+  /// No description provided for @studentsSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Students'**
+  String get studentsSection;
+
+  /// No description provided for @searchMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Search members'**
+  String get searchMembers;
+
+  /// No description provided for @noMembersMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'No one matches “{query}”'**
+  String noMembersMatch(String query);
+
+  /// No description provided for @membersTotal.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 member} other{{count} members}}'**
+  String membersTotal(int count);
+
+  /// No description provided for @viewAll.
+  ///
+  /// In en, this message translates to:
+  /// **'View all'**
+  String get viewAll;
+
+  /// No description provided for @noAnnouncementsHere.
+  ///
+  /// In en, this message translates to:
+  /// **'No announcements yet. Updates from your instructors will show here.'**
+  String get noAnnouncementsHere;
+
+  /// No description provided for @noAnnouncementsHereStaff.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing posted yet. Post the first update for your class.'**
+  String get noAnnouncementsHereStaff;
+
+  /// No description provided for @postedBy.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} · {time}'**
+  String postedBy(String name, String time);
+
+  /// No description provided for @andMoreStudents.
+  ///
+  /// In en, this message translates to:
+  /// **'+{count}'**
+  String andMoreStudents(int count);
+
+  /// No description provided for @noStudentsYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No students yet. Share the invite code to bring them in.'**
+  String get noStudentsYet;
+
+  /// No description provided for @openWorkspace.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get openWorkspace;
+
+  /// No description provided for @openWorkspaceNamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Open {name}'**
+  String openWorkspaceNamed(String name);
+
+  /// No description provided for @teachingRole.
+  ///
+  /// In en, this message translates to:
+  /// **'Teaching'**
+  String get teachingRole;
+
+  /// No description provided for @searchWorkspaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Search workspaces'**
+  String get searchWorkspaces;
+
+  /// No description provided for @latestPrefix.
+  ///
+  /// In en, this message translates to:
+  /// **'Latest: {title}'**
+  String latestPrefix(String title);
+
+  /// No description provided for @noWorkspaceMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No workspace matches “{query}”'**
+  String noWorkspaceMatches(String query);
+
+  /// No description provided for @peopleFromWorkspaces.
+  ///
+  /// In en, this message translates to:
+  /// **'People from your workspaces'**
+  String get peopleFromWorkspaces;
+
+  /// No description provided for @searchResultsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Results'**
+  String get searchResultsTitle;
+
+  /// No description provided for @newGroupRowSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick two or more people'**
+  String get newGroupRowSubtitle;
+
+  /// No description provided for @groupNameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Group name'**
+  String get groupNameLabel;
+
+  /// No description provided for @addDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a description'**
+  String get addDescription;
+
+  /// No description provided for @pickAtLeastTwo.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick at least 2 people'**
+  String get pickAtLeastTwo;
+
+  /// No description provided for @createGroupCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Create group · {count}'**
+  String createGroupCount(int count);
+
+  /// No description provided for @showMoreCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Show more ({count})'**
+  String showMoreCount(int count);
+
+  /// No description provided for @selectExactlyOneMember.
+  ///
+  /// In en, this message translates to:
+  /// **'Select exactly one person for a direct chat.'**
+  String get selectExactlyOneMember;
+
+  /// No description provided for @selectAtLeastTwoMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Select at least two people for a group.'**
+  String get selectAtLeastTwoMembers;
+
+  /// No description provided for @removeFromSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name}'**
+  String removeFromSelection(String name);
+
+  /// No description provided for @groupCreated.
+  ///
+  /// In en, this message translates to:
+  /// **'Group “{name}” created'**
+  String groupCreated(String name);
+
+  /// No description provided for @noPeopleYet.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by name to find someone, or join a workspace to see your classmates here.'**
+  String get noPeopleYet;
+
+  /// No description provided for @addPeopleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add people'**
+  String get addPeopleTitle;
+
+  /// No description provided for @addPeopleCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Add 1 person} other{Add {count} people}}'**
+  String addPeopleCount(int count);
+
+  /// No description provided for @alreadyInGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Already in the group'**
+  String get alreadyInGroup;
+
+  /// No description provided for @peopleAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 person added} other{{count} people added}}'**
+  String peopleAdded(int count);
+
+  /// No description provided for @personAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} added'**
+  String personAdded(String name);
+
+  /// No description provided for @serverDidNotAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'The server did not add {name}.'**
+  String serverDidNotAdd(String name);
+
+  /// No description provided for @peopleInChats.
+  ///
+  /// In en, this message translates to:
+  /// **'People'**
+  String get peopleInChats;
+
+  /// No description provided for @messageAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Message'**
+  String get messageAction;
+
+  /// No description provided for @editGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit group'**
+  String get editGroup;
+
+  /// No description provided for @mediaAndFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Media & files'**
+  String get mediaAndFiles;
+
+  /// No description provided for @groupMembersCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Group · {count, plural, =1{1 member} other{{count} members}}'**
+  String groupMembersCount(int count);
+
+  /// No description provided for @searchInMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Search members'**
+  String get searchInMembers;
+
+  /// No description provided for @noDescriptionYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No description'**
+  String get noDescriptionYet;
+
+  /// No description provided for @noUsersFoundFor.
+  ///
+  /// In en, this message translates to:
+  /// **'No users found for \"{query}\".\nThey may not have an account yet, or may hide themselves from search.'**
+  String noUsersFoundFor(String query);
+
+  /// No description provided for @tapPeopleToAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap people to add them. Search finds anyone by username or email.'**
+  String get tapPeopleToAdd;
+
+  /// No description provided for @roleChangedTo.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is now {role}'**
+  String roleChangedTo(String name, String role);
+
+  /// No description provided for @groupUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Group updated'**
+  String get groupUpdated;
+
+  /// No description provided for @memberActionsFor.
+  ///
+  /// In en, this message translates to:
+  /// **'Actions for {name}'**
+  String memberActionsFor(String name);
+
+  /// No description provided for @selectAConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a conversation'**
+  String get selectAConversation;
+
+  /// No description provided for @selectAConversationBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a chat on the left, or start a new one.'**
+  String get selectAConversationBody;
 }
 
 class _AppLocalizationsDelegate

@@ -92,77 +92,83 @@ class NexusPalette {
   /// Ambient background blobs (colour already includes its opacity).
   final List<Color> blobs;
 
+  /// "Crest" light: solid white surfaces on a cool grey ground, maroon
+  /// reserved for brand and primary actions (docs/ux-redesign).
   static const NexusPalette light = NexusPalette(
     isDark: false,
-    ground: Color(0xFFEEF0F5),
-    ink: Color(0xFF1B1D22),
-    ink2: Color(0xFF374151),
-    ink3: Color(0xFF4B5563),
+    ground: Color(0xFFF2F3F5),
+    ink: Color(0xFF14161B),
+    ink2: Color(0xFF3C424D),
+    ink3: Color(0xFF5B6270),
     primary: Color(0xFF7A1426),
-    primaryTop: Color(0xFFA3283D),
-    primaryBottom: Color(0xFF5C0F1D),
+    // Solid fills: the old "tinted glass" gradient stops collapse to one
+    // colour so every gradient that still reads them renders flat.
+    primaryTop: Color(0xFF7A1426),
+    primaryBottom: Color(0xFF7A1426),
     accent: Color(0xFF7A1426),
-    glassTop: Color(0xA8FFFFFF), // white 66%
-    glassMid: Color(0x4DFFFFFF), // white 30%
-    glassBottom: Color(0x75FFFFFF), // white 46%
-    glassBorder: Color(0x99FFFFFF), // white 60%
-    rim: Color(0xF2FFFFFF), // white 95%
-    innerGlow: Color(0x80FFFFFF),
-    shadow: Color(0x147A1426), // maroon 8%
-    inputFill: Color(0xB8FFFFFF), // white 72%
-    inputFocusFill: Color(0xF0FFFFFF), // white 94%
-    inputBorder: Color(0xFFD6DEE6),
-    focusBorder: Color(0xFFA3283D),
+    glassTop: Color(0xFFFFFFFF),
+    glassMid: Color(0xFFFFFFFF),
+    glassBottom: Color(0xFFFFFFFF),
+    glassBorder: Color(0xFFE1E4E9),
+    rim: Color(0x00FFFFFF),
+    innerGlow: Color(0x00FFFFFF),
+    shadow: Color(0x1A14161B),
+    inputFill: Color(0xFFF7F8FA),
+    inputFocusFill: Color(0xFFFFFFFF),
+    inputBorder: Color(0xFFDDE0E5),
+    focusBorder: Color(0xFF7A1426),
     danger: Color(0xFFB3261E),
-    dangerSoft: Color(0xD9FBE1E7),
-    dangerInk: Color(0xFF4A0D18),
-    success: Color(0xFF2F6B4F),
-    successSoft: Color(0xFFE3F1EA),
-    soft: Color(0xFFF6DCDF),
-    softInk: Color(0xFF7A1426),
-    slate: Color(0xFF4F6D8F),
+    dangerSoft: Color(0xFFFBE6E4),
+    dangerInk: Color(0xFF5C0F0B),
+    success: Color(0xFF1E6B4A),
+    successSoft: Color(0xFFE2F1E9),
+    soft: Color(0xFFF5E4E7),
+    softInk: Color(0xFF6A1121),
+    slate: Color(0xFF3E5C80),
     blobs: [
-      Color(0x8C7A1426), // maroon 55%
-      Color(0x80FF7A59), // coral 50%
-      Color(0x735B8DEF), // blue 45%
-      Color(0x73F2A93B), // amber 45%
+      Color(0x00000000),
+      Color(0x00000000),
+      Color(0x00000000),
+      Color(0x00000000),
     ],
   );
 
+  /// "Crest" dark: neutral charcoal (no maroon cast on the ground), a
+  /// lighter maroon for fills and a rose accent for text links.
   static const NexusPalette night = NexusPalette(
     isDark: true,
-    ground: Color(0xFF120A10),
-    ink: Color(0xFFF4EEF1),
-    ink2: Color(0xFFCFC6D0),
-    ink3: Color(0xFFA89EAB),
-    primary: Color(0xFFB8304A),
-    primaryTop: Color(0xFFCF4561),
-    primaryBottom: Color(0xFF962239),
+    ground: Color(0xFF0F1013),
+    ink: Color(0xFFF1F2F4),
+    ink2: Color(0xFFC5C9D1),
+    ink3: Color(0xFF9AA0AB),
+    primary: Color(0xFFB0304A),
+    primaryTop: Color(0xFFB0304A),
+    primaryBottom: Color(0xFFB0304A),
     accent: Color(0xFFF08AA0),
-    glassTop: Color(0x21FFFFFF), // white 13%
-    glassMid: Color(0x0AFFFFFF), // white 4%
-    glassBottom: Color(0x14FFFFFF), // white 8%
-    glassBorder: Color(0x21FFFFFF),
-    rim: Color(0x38FFFFFF), // white 22%
-    innerGlow: Color(0x2EF08AA0),
-    shadow: Color(0x61000000),
-    inputFill: Color(0x0FFFFFFF), // white 6%
-    inputFocusFill: Color(0x17FFFFFF), // white 9%
-    inputBorder: Color(0x24FFFFFF), // white 14%
-    focusBorder: Color(0xFFE0466A),
+    glassTop: Color(0xFF181A1F),
+    glassMid: Color(0xFF181A1F),
+    glassBottom: Color(0xFF181A1F),
+    glassBorder: Color(0xFF2A2E36),
+    rim: Color(0x00FFFFFF),
+    innerGlow: Color(0x00FFFFFF),
+    shadow: Color(0x66000000),
+    inputFill: Color(0xFF1E2126),
+    inputFocusFill: Color(0xFF23262C),
+    inputBorder: Color(0xFF2C3038),
+    focusBorder: Color(0xFFF08AA0),
     danger: Color(0xFFFF8A80),
-    dangerSoft: Color(0x2EE5484D),
+    dangerSoft: Color(0xFF3A1D1C),
     dangerInk: Color(0xFFFFB4AB),
     success: Color(0xFF9EE0C0),
-    successSoft: Color(0x332F9E6B),
-    soft: Color(0x2EE0466A),
+    successSoft: Color(0xFF173528),
+    soft: Color(0xFF3A1C24),
     softInk: Color(0xFFF7B6C4),
-    slate: Color(0xFF3B5BB5),
+    slate: Color(0xFF5B7DB5),
     blobs: [
-      Color(0x73B8304A), // maroon 45%
-      Color(0x47FF7A59), // coral 28%
-      Color(0x526E5BEF), // violet 32%
-      Color(0x38F2A93B), // amber 22%
+      Color(0x00000000),
+      Color(0x00000000),
+      Color(0x00000000),
+      Color(0x00000000),
     ],
   );
 
@@ -209,11 +215,7 @@ class NexusPalette {
 
 /// Makes the current (possibly mid-transition) palette available below it.
 class NexusScope extends InheritedWidget {
-  const NexusScope({
-    super.key,
-    required this.palette,
-    required super.child,
-  });
+  const NexusScope({super.key, required this.palette, required super.child});
 
   final NexusPalette palette;
 
@@ -227,67 +229,67 @@ class NexusScope extends InheritedWidget {
   }
 
   @override
-  bool updateShouldNotify(NexusScope oldWidget) =>
-      oldWidget.palette != palette;
+  bool updateShouldNotify(NexusScope oldWidget) => oldWidget.palette != palette;
 }
 
-/// Text styles from the design (Plus Jakarta Sans proportions).
+/// Type scale (docs/ux-redesign/02-design-system.md): serif for display,
+/// the platform sans for everything else.
 class NexusText {
   NexusText._();
 
   static TextStyle big(NexusPalette p, {double size = 34}) =>
-      AppTypography.asSans(TextStyle(
-        fontSize: size,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.01 * size,
-        height: 1.12,
-        color: p.ink,
-      ));
+      AppTypography.asSerif(
+        TextStyle(
+          fontSize: size,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.01 * size,
+          height: 1.12,
+          color: p.ink,
+        ),
+      );
 
-  static TextStyle body(NexusPalette p) => AppTypography.asSans(TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-        height: 1.5,
-        color: p.ink2,
-      ));
+  static TextStyle body(NexusPalette p) => AppTypography.asSans(
+    TextStyle(
+      fontSize: 14,
+      fontWeight: FontWeight.w400,
+      height: 1.45,
+      color: p.ink2,
+    ),
+  );
 
-  static TextStyle small(NexusPalette p) => AppTypography.asSans(TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w500,
-        color: p.ink3,
-      ));
+  static TextStyle small(NexusPalette p) => AppTypography.asSans(
+    TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: p.ink3),
+  );
 
-  static TextStyle cap(NexusPalette p) => AppTypography.asSans(TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-        color: p.ink3,
-      ));
+  static TextStyle cap(NexusPalette p) => AppTypography.asSans(
+    TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink3),
+  );
 
-  /// Small over-label.
-  static TextStyle over(NexusPalette p) => AppTypography.asMono(TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 0.88,
-        color: p.ink3,
-      ));
+  /// Small over-label (sentence case; no tracking).
+  static TextStyle over(NexusPalette p) => AppTypography.asSans(
+    TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink3),
+  );
 
-  static TextStyle title(NexusPalette p) => AppTypography.asSans(TextStyle(
-        fontSize: 15,
-        fontWeight: FontWeight.w700,
-        color: p.ink,
-      ));
+  static TextStyle title(NexusPalette p) => AppTypography.asSans(
+    TextStyle(
+      fontSize: 17,
+      fontWeight: FontWeight.w700,
+      letterSpacing: -0.1,
+      color: p.ink,
+    ),
+  );
 
   /// Times, counters, numbers (tabular figures).
   static TextStyle mono(NexusPalette p, {double size = 11, Color? color}) =>
-      AppTypography.asMono(TextStyle(
-        fontSize: size,
-        fontWeight: FontWeight.w500,
-        color: color ?? p.ink3,
-      ));
+      AppTypography.asMono(
+        TextStyle(
+          fontSize: size,
+          fontWeight: FontWeight.w500,
+          color: color ?? p.ink3,
+        ),
+      );
 
-  static TextStyle strong(NexusPalette p) => AppTypography.asSans(TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w700,
-        color: p.ink,
-      ));
+  static TextStyle strong(NexusPalette p) => AppTypography.asSans(
+    TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink),
+  );
 }

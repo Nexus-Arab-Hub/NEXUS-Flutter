@@ -4,12 +4,14 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
+import '../services/people_directory.dart';
 import '../services/chat_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../widgets/add_conversation_member_sheet.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'conversation_media_screen.dart';
+import '../navigation/direct_chat_navigation.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
 
@@ -392,51 +394,139 @@ class _ConversationManagementScreenState
     return true;
   }
 
-  Future<void> _updateConversationInfo() async {
-    if (!_canUpdateInfo) return;
+  /// Saves a new name / description (PATCH conversation). Returns whether
+  /// it was saved; the edit sheet stays open on failure.
+  Future<bool> _updateConversationInfo(String rawTitle, String rawDesc) async {
+    if (!_canUpdateInfo) return false;
 
-    final title = _titleController.text.trim();
-
+    final title = rawTitle.trim();
+    final description = rawDesc.trim();
     if (title.isEmpty) {
       _showSnackBar(context.l10n.titleCannotBeEmpty);
-      return;
+      return false;
     }
 
     setState(() => _isSavingInfo = true);
-
     try {
       await _service.updateConversation(
         id: _conversationId,
         title: title,
-        description: _descriptionController.text.trim(),
+        description: description,
       );
-
-      if (!mounted) return;
-
+      if (!mounted) return true;
       setState(() {
         _isSavingInfo = false;
-        _chat = _chat.copyWith(
-          name: title,
-          description: _descriptionController.text.trim(),
-        );
+        _titleController.text = title;
+        _descriptionController.text = description;
+        _chat = _chat.copyWith(name: title, description: description);
       });
-
-      _showSnackBar(context.l10n.conversationInformationUpdated);
+      _showSnackBar(context.l10n.groupUpdated);
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _isSavingInfo = false);
       _showSnackBar(
         e is ChatServiceException
             ? e.message
             : context.l10n.couldNotUpdateTheConversation,
       );
+      return false;
     }
   }
 
-  /// Opens the search-and-select sheet and adds ONE person to the group.
+  /// Name and description in a small sheet, opened from "Edit group",
+  /// instead of a form that is always open on the info page.
+  Future<void> _openEditGroup() async {
+    if (!_canUpdateInfo) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _EditGroupSheet(
+        initialTitle: _chat.name,
+        initialDescription: _chat.description,
+        onSave: _updateConversationInfo,
+      ),
+    );
+  }
+
+  /// Tap on a member: what you can do with them, and nothing else.
+  Future<void> _openMemberActions(ChatMember member) async {
+    if (member.isMe) return;
+    final l10n = context.l10n;
+    final name = _memberName(member);
+    final canRole = _canUpdateRoles &&
+        ConversationRolePermissions.canChangeRole(
+          isGroup: _isGroup,
+          actor: _currentUserRole,
+          target: member,
+        );
+    final choice = await showNexusActionSheet<String>(
+      context,
+      title: name,
+      subtitle: member.role.isAdminLike ? member.role.label : null,
+      actions: [
+        NexusSheetAction(
+          value: 'message',
+          icon: Icons.chat_bubble_outline_rounded,
+          label: l10n.messageAction,
+          tone: NexusTone.maroon,
+        ),
+        if (canRole && member.role != ConversationRole.admin)
+          NexusSheetAction(
+            value: 'admin',
+            icon: Icons.shield_outlined,
+            label: l10n.makeAdmin,
+            tone: NexusTone.neutral,
+          ),
+        if (canRole && member.role != ConversationRole.member)
+          NexusSheetAction(
+            value: 'member',
+            icon: Icons.person_outline_rounded,
+            label: l10n.makeMember,
+            tone: NexusTone.neutral,
+          ),
+        if (_canRemoveMember(member))
+          NexusSheetAction(
+            value: 'remove',
+            icon: Icons.person_remove_outlined,
+            label: l10n.remove,
+            danger: true,
+          ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'message':
+        await _messageMember(member);
+      case 'admin':
+        await _changeRole(member, ConversationRole.admin);
+      case 'member':
+        await _changeRole(member, ConversationRole.member);
+      case 'remove':
+        await _removeMember(member);
+    }
+  }
+
+  Future<void> _messageMember(ChatMember member) => openDirectChat(
+        context,
+        userId: member.userId,
+        name: _memberName(member),
+        username: member.username,
+        service: _service,
+      );
+
+  String _memberName(ChatMember m) {
+    if (m.displayName.trim().isNotEmpty) return m.displayName.trim();
+    if (m.username.trim().isNotEmpty) return m.username.trim();
+    return context.l10n.member;
+  }
+
+  /// Opens the "Add people" sheet (classmates listed, search for anyone,
+  /// multi-select) and adds everyone picked in ONE request.
   ///
-  /// The id sent to the server is the `id` of the chosen search result;
-  /// nothing is typed or constructed. Admin/owner-only (see [_canAddMembers]),
+  /// The ids sent to the server are the `id`s of listed people; nothing is
+  /// typed or constructed. Admin/owner-only (see [_canAddMembers]),
   /// enforced again by the server.
   Future<void> _addMember() async {
     if (!_canAddMembers) return;
@@ -449,7 +539,7 @@ class _ConversationManagementScreenState
       }
     }
 
-    final added = await showModalBottomSheet<ChatUserSummary>(
+    final added = await showModalBottomSheet<List<ChatUserSummary>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -458,18 +548,19 @@ class _ConversationManagementScreenState
       ),
       builder: (sheetContext) => AddConversationMemberSheet(
         search: _service.searchUsers,
+        loadSuggestions: PeopleDirectory.instance.people,
         existingMemberIds: _members.map((member) => member.userId).toSet(),
         currentUserId: myUserId,
-        onAdd: (user) => _service.addUsers(
+        onAdd: (users) => _service.addUsers(
           conversationId: _conversationId,
-          userIds: [user.id],
+          userIds: [for (final u in users) u.id],
         ),
       ),
     );
 
     // Dismissed, or the add failed (the sheet showed the error and stayed
     // open until the user closed it): membership is unchanged.
-    if (added == null || !mounted) return;
+    if (added == null || added.isEmpty || !mounted) return;
 
     final refreshed = await _loadConversation();
     if (!mounted || !refreshed) {
@@ -479,16 +570,23 @@ class _ConversationManagementScreenState
     }
 
     // The backend answers success even for an id it treats as already a
-    // member, so confirm the person is really in the refreshed list.
-    final name = added.displayName.trim().isNotEmpty
-        ? added.displayName
-        : added.username;
-    final isMember = _members.any(
-      (member) => member.userId.toLowerCase() == added.id.toLowerCase(),
-    );
-    _showSnackBar(
-      isMember ? '$name added.' : 'The server did not add $name.',
-    );
+    // member, so confirm each person is really in the refreshed list.
+    final l10n = context.l10n;
+    String nameOf(ChatUserSummary u) =>
+        u.displayName.trim().isNotEmpty ? u.displayName : u.username;
+    final missing = [
+      for (final u in added)
+        if (!_members.any(
+            (m) => m.userId.toLowerCase() == u.id.toLowerCase()))
+          u,
+    ];
+    if (missing.isNotEmpty) {
+      _showSnackBar(l10n.serverDidNotAdd(nameOf(missing.first)));
+    } else if (added.length == 1) {
+      _showSnackBar(l10n.personAdded(nameOf(added.single)));
+    } else {
+      _showSnackBar(l10n.peopleAdded(added.length));
+    }
   }
 
   Future<void> _removeMember(ChatMember member) async {
@@ -566,7 +664,8 @@ class _ConversationManagementScreenState
         );
       });
 
-      _showSnackBar('${member.displayName} role changed to ${newRole.label}.');
+      _showSnackBar(
+          context.l10n.roleChangedTo(_memberName(member), newRole.label));
     } catch (e) {
       _showSnackBar(
         e is ChatServiceException ? e.message : context.l10n.couldNotChangeTheRole,
@@ -657,18 +756,7 @@ class _ConversationManagementScreenState
                     child: _profileHeader(p),
                   ),
                   const SizedBox(height: 18),
-                  if (_isGroup)
-                    RiseIn(
-                      delay: const Duration(milliseconds: 110),
-                      child: _ConversationInformationSection(
-                        titleController: _titleController,
-                        descriptionController: _descriptionController,
-                        canUpdate: _canUpdateInfo,
-                        isSaving: _isSavingInfo,
-                        onUpdate: _updateConversationInfo,
-                      ),
-                    )
-                  else
+                  if (!_isGroup)
                     RiseIn(
                       delay: const Duration(milliseconds: 110),
                       child: _DirectContactInfoSection(
@@ -681,20 +769,13 @@ class _ConversationManagementScreenState
                       ),
                     ),
                   if (_isGroup) ...[
-                    const SizedBox(height: 18),
                     RiseIn(
-                      delay: const Duration(milliseconds: 210),
+                      delay: const Duration(milliseconds: 110),
                       child: _MembersSection(
-                        isGroup: _isGroup,
-                        currentUserRole: _currentUserRole,
                         members: _members,
                         photos: _photos,
-                        canAddMembers: _canAddMembers,
-                        canUpdateRoles: _canUpdateRoles,
-                        canRemoveMember: _canRemoveMember,
-                        onAddMember: _addMember,
-                        onRemoveMember: _removeMember,
-                        onChangeRole: _changeRole,
+                        onOpenMember: _openMemberActions,
+                        onMessageMember: _messageMember,
                       ),
                     ),
                   ],
@@ -793,6 +874,58 @@ class _ConversationManagementScreenState
           const SizedBox(height: 2),
           Text(_directUsername, style: NexusText.small(p)),
         ],
+        if (_isGroup) ...[
+          const SizedBox(height: 2),
+          Text(
+            context.l10n.groupMembersCount(_members.length),
+            style: NexusText.small(p),
+          ),
+          if (_chat.description.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              _chat.description.trim(),
+              textAlign: TextAlign.center,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: NexusText.body(p),
+            ),
+          ],
+          const SizedBox(height: 16),
+          // The three things people come here to do, one tap each
+          // (only what your role allows).
+          Row(
+            children: [
+              if (_canAddMembers)
+                Expanded(
+                  child: _QuickAction(
+                    key: const ValueKey('open-add-member'),
+                    icon: Icons.person_add_alt_1_rounded,
+                    label: context.l10n.addPeopleTitle,
+                    onTap: _addMember,
+                  ),
+                ),
+              if (_canUpdateInfo)
+                Expanded(
+                  child: _QuickAction(
+                    key: const ValueKey('group-edit'),
+                    icon: Icons.edit_outlined,
+                    label: context.l10n.editGroup,
+                    busy: _isSavingInfo,
+                    onTap: _openEditGroup,
+                  ),
+                ),
+              Expanded(
+                child: _QuickAction(
+                  key: const ValueKey('group-media'),
+                  icon: Icons.photo_library_outlined,
+                  label: context.l10n.mediaAndFiles,
+                  onTap: () => _openMediaDocs(ConversationMediaTab.media),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+        ] else ...[
         const SizedBox(height: 10),
         Wrap(
           alignment: WrapAlignment.center,
@@ -812,6 +945,7 @@ class _ConversationManagementScreenState
             ),
           ],
         ),
+        ],
       ],
     );
   }
@@ -937,66 +1071,172 @@ class _DirectInfoRow extends StatelessWidget {
   }
 }
 
-class _ConversationInformationSection extends StatelessWidget {
-  final TextEditingController titleController;
-  final TextEditingController descriptionController;
-  final bool canUpdate;
-  final bool isSaving;
-  final VoidCallback onUpdate;
-
-  const _ConversationInformationSection({
-    required this.titleController,
-    required this.descriptionController,
-    required this.canUpdate,
-    required this.isSaving,
-    required this.onUpdate,
+/// One quick action under the group header: icon over label, 56 px tall.
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.busy = false,
   });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    return GlassSurface(
-      radius: 24,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            context.l10n.conversationInformation,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              color: p.ink,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: GlassSurface(
+        padding: EdgeInsets.zero,
+        shadow: false,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: busy ? null : onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  busy
+                      ? Center(
+                          child: SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: p.primary),
+                        ))
+                      : Icon(icon, size: 22, color: p.primary),
+                  const SizedBox(height: 6),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: NexusText.small(p).copyWith(
+                      color: p.ink,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 12),
-          NexusField(
-            label: context.l10n.title,
-            child: NexusInput(
-              controller: titleController,
-              enabled: canUpdate,
-            ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Edit group": name and description, Save. Stays open (with the error in
+/// a snackbar) if saving fails, closes when it succeeds.
+class _EditGroupSheet extends StatefulWidget {
+  const _EditGroupSheet({
+    required this.initialTitle,
+    required this.initialDescription,
+    required this.onSave,
+  });
+
+  final String initialTitle;
+  final String initialDescription;
+  final Future<bool> Function(String title, String description) onSave;
+
+  @override
+  State<_EditGroupSheet> createState() => _EditGroupSheetState();
+}
+
+class _EditGroupSheetState extends State<_EditGroupSheet> {
+  late final TextEditingController _title =
+      TextEditingController(text: widget.initialTitle);
+  late final TextEditingController _description =
+      TextEditingController(text: widget.initialDescription);
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _title.addListener(_changed);
+    _description.addListener(_changed);
+  }
+
+  void _changed() => setState(() {});
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  bool get _dirty =>
+      _title.text.trim() != widget.initialTitle.trim() ||
+      _description.text.trim() != widget.initialDescription.trim();
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    final ok = await widget.onSave(_title.text, _description.text);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_saving,
+      child: NexusSheetPanel(
+        heightFactor: .9,
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              NexusSheetHeader(
+                title: context.l10n.editGroup,
+                onClose: _saving ? null : () => Navigator.maybePop(context),
+              ),
+              const SizedBox(height: 14),
+              NexusField(
+                label: context.l10n.groupNameLabel,
+                child: NexusInput(
+                  key: const ValueKey('edit-group-name'),
+                  controller: _title,
+                  enabled: !_saving,
+                ),
+              ),
+              const SizedBox(height: 12),
+              NexusField(
+                label: context.l10n.description,
+                child: NexusArea(
+                  controller: _description,
+                  enabled: !_saving,
+                  minLines: 2,
+                  maxLines: 4,
+                ),
+              ),
+              const SizedBox(height: 16),
+              NexusButton(
+                key: const ValueKey('edit-group-save'),
+                label: context.l10n.save,
+                leadingIcon: Icons.check_rounded,
+                loading: _saving,
+                onPressed: _saving || !_dirty || _title.text.trim().isEmpty
+                    ? null
+                    : _save,
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          NexusField(
-            label: context.l10n.description,
-            child: NexusArea(
-              controller: descriptionController,
-              enabled: canUpdate,
-              minLines: 2,
-              maxLines: 4,
-            ),
-          ),
-          if (canUpdate) ...[
-            const SizedBox(height: 14),
-            NexusButton(
-              label: context.l10n.update,
-              leadingIcon: Icons.save_outlined,
-              loading: isSaving,
-              onPressed: isSaving ? null : onUpdate,
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -1132,86 +1372,113 @@ class _MediaLinksDocsSection extends StatelessWidget {
   }
 }
 
-class _MembersSection extends StatelessWidget {
-  final bool isGroup;
-  final ConversationRole currentUserRole;
+/// Members: you first, then admins, then everyone by name; a search box
+/// when the group is long. Tap a person for what you can do with them;
+/// the chat icon messages them directly.
+class _MembersSection extends StatefulWidget {
   final List<ChatMember> members;
   final Map<String, Uint8List> photos;
-  final bool canAddMembers;
-  final bool canUpdateRoles;
-  final bool Function(ChatMember member) canRemoveMember;
-  final VoidCallback onAddMember;
-  final ValueChanged<ChatMember> onRemoveMember;
-  final void Function(ChatMember member, ConversationRole newRole) onChangeRole;
+  final ValueChanged<ChatMember> onOpenMember;
+  final ValueChanged<ChatMember> onMessageMember;
 
   const _MembersSection({
-    required this.isGroup,
-    required this.currentUserRole,
     required this.members,
     required this.photos,
-    required this.canAddMembers,
-    required this.canUpdateRoles,
-    required this.canRemoveMember,
-    required this.onAddMember,
-    required this.onRemoveMember,
-    required this.onChangeRole,
+    required this.onOpenMember,
+    required this.onMessageMember,
   });
+
+  static const int searchFrom = 9;
+
+  @override
+  State<_MembersSection> createState() => _MembersSectionState();
+}
+
+class _MembersSectionState extends State<_MembersSection> {
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  static int _rank(ChatMember m) => m.isMe
+      ? 0
+      : switch (m.role) {
+          ConversationRole.owner => 1,
+          ConversationRole.admin => 2,
+          _ => 3,
+        };
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
+    final q = _query.trim().toLowerCase();
+    final sorted = [...widget.members]..sort((a, b) {
+        final r = _rank(a) - _rank(b);
+        if (r != 0) return r;
+        return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
+      });
+    final shown = q.isEmpty
+        ? sorted
+        : sorted
+            .where((m) =>
+                m.displayName.toLowerCase().contains(q) ||
+                m.username.toLowerCase().contains(q))
+            .toList();
+
+    final rows = <Widget>[
+      for (final m in shown)
+        _MemberTile(
+          key: ValueKey('member-${m.userId}'),
+          member: m,
+          photo: widget.photos[m.userId],
+          onTap: m.isMe ? null : () => widget.onOpenMember(m),
+          onMessage: m.isMe ? null : () => widget.onMessageMember(m),
+        ),
+    ];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    context.l10n.members,
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: p.ink,
-                    ),
-                  ),
-                  Text(
-                    '${members.length} participants',
-                    style: NexusText.cap(p),
-                  ),
-                ],
-              ),
-            ),
-            if (canAddMembers)
-              NexusButton(
-                key: const ValueKey('open-add-member'),
-                label: context.l10n.addMember,
-                leadingIcon: Icons.group_add_outlined,
-                tone: NexusButtonTone.soft,
-                compact: true,
-                onPressed: onAddMember,
-              ),
-          ],
+        const SizedBox(height: 18),
+        NexusSectionHeader(
+          title: '${context.l10n.members} · ${widget.members.length}',
         ),
-        const SizedBox(height: 10),
-        for (var i = 0; i < members.length; i++) ...[
-          if (i > 0) const SizedBox(height: 8),
-          _MemberTile(
-            member: members[i],
-            photo: photos[members[i].userId],
-            canUpdateRole: canUpdateRoles &&
-                ConversationRolePermissions.canChangeRole(
-                  isGroup: isGroup,
-                  actor: currentUserRole,
-                  target: members[i],
-                ),
-            canRemove: canRemoveMember(members[i]),
-            onRemove: () => onRemoveMember(members[i]),
-            onChangeRole: (role) => onChangeRole(members[i], role),
+        const SizedBox(height: 8),
+        if (widget.members.length >= _MembersSection.searchFrom) ...[
+          NexusInput(
+            controller: _search,
+            hintText: context.l10n.searchInMembers,
+            icon: Icons.search_rounded,
+            onChanged: (v) => setState(() => _query = v),
           ),
+          const SizedBox(height: 10),
         ],
+        GlassSurface(
+          padding: EdgeInsets.zero,
+          shadow: false,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Column(
+              children: [
+                for (var i = 0; i < rows.length; i++) ...[
+                  if (i > 0)
+                    Divider(height: 1, indent: 66, color: p.glassBorder),
+                  rows[i],
+                ],
+                if (rows.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(context.l10n.noMembersMatch(_query.trim()),
+                        style: NexusText.small(p)),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -1220,18 +1487,15 @@ class _MembersSection extends StatelessWidget {
 class _MemberTile extends StatelessWidget {
   final ChatMember member;
   final Uint8List? photo;
-  final bool canUpdateRole;
-  final bool canRemove;
-  final VoidCallback onRemove;
-  final ValueChanged<ConversationRole> onChangeRole;
+  final VoidCallback? onTap;
+  final VoidCallback? onMessage;
 
   const _MemberTile({
+    super.key,
     required this.member,
     required this.photo,
-    required this.canUpdateRole,
-    required this.canRemove,
-    required this.onRemove,
-    required this.onChangeRole,
+    required this.onTap,
+    required this.onMessage,
   });
 
   @override
@@ -1245,102 +1509,88 @@ class _MemberTile extends StatelessWidget {
         : (member.username.startsWith('@')
             ? member.username
             : '@${member.username}');
-    final roleTone = switch (member.role) {
-      ConversationRole.owner => NexusTone.solid,
-      ConversationRole.admin => NexusTone.pink,
-      _ => NexusTone.neutral,
-    };
 
-    final items = <NexusMenuItem<String>>[
-      if (canUpdateRole) ...[
-        // Backend roles are member|admin|owner only (no moderator).
-        NexusMenuItem(
-          value: 'admin',
-          icon: Icons.shield_outlined,
-          label: context.l10n.makeAdmin,
-        ),
-        NexusMenuItem(
-          value: 'member',
-          icon: Icons.person_outline_rounded,
-          label: context.l10n.makeMember,
-        ),
-      ],
-      if (canRemove)
-        NexusMenuItem(
-          value: 'remove',
-          icon: Icons.person_remove_outlined,
-          label: context.l10n.remove,
-          danger: true,
-        ),
-    ];
-
-    return GlassSurface(
-      radius: 20,
-      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-      child: Row(
-        children: [
-          NexusPersonAvatar(
-            initials: nexusInitials(name),
-            tone: member.isMe ? NexusTone.maroon : nexusToneFor(member.userId),
-            image: photo != null && photo!.isNotEmpty
-                ? Image.memory(photo!, fit: BoxFit.cover)
-                : null,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return Semantics(
+      button: onTap != null,
+      hint: onTap == null ? null : context.l10n.memberActionsFor(name),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: NexusText.strong(p),
-                      ),
-                    ),
-                    if (member.isMe) ...[
-                      const SizedBox(width: 6),
-                      NexusToneChip(
-                        label: context.l10n.you,
-                        tone: NexusTone.neutral,
-                        small: true,
-                      ),
-                    ],
-                  ],
+                NexusPersonAvatar(
+                  initials: nexusInitials(name),
+                  tone: member.isMe
+                      ? NexusTone.maroon
+                      : nexusToneFor(member.userId),
+                  size: 42,
+                  image: photo != null && photo!.isNotEmpty
+                      ? Image.memory(photo!, fit: BoxFit.cover)
+                      : null,
                 ),
-                if (handle.isNotEmpty)
-                  Text(
-                    handle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: NexusText.cap(p),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: NexusText.strong(p),
+                            ),
+                          ),
+                          if (member.isMe) ...[
+                            const SizedBox(width: 6),
+                            NexusToneChip(
+                              label: context.l10n.you,
+                              tone: NexusTone.neutral,
+                              small: true,
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (handle.isNotEmpty)
+                        Text(
+                          handle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.cap(p),
+                        ),
+                    ],
                   ),
+                ),
+                // Only roles that mean something are labelled; "Member" is
+                // everyone else.
+                if (member.role.isAdminLike) ...[
+                  const SizedBox(width: 8),
+                  NexusToneChip(
+                    label: member.role.label,
+                    tone: member.role == ConversationRole.owner
+                        ? NexusTone.solid
+                        : NexusTone.maroon,
+                    small: true,
+                  ),
+                ],
+                if (onMessage != null)
+                  IconButton(
+                    tooltip: context.l10n.messagePerson(name),
+                    onPressed: onMessage,
+                    icon: Icon(Icons.chat_bubble_outline_rounded,
+                        size: 20, color: p.primary),
+                  )
+                else
+                  const SizedBox(width: 12),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          NexusToneChip(label: member.role.label, tone: roleTone),
-          if (items.isNotEmpty)
-            NexusMenuButton<String>(
-              tooltip: context.l10n.changeRoleOrRemove,
-              items: items,
-              onSelected: (value) {
-                switch (value) {
-                  case 'admin':
-                    onChangeRole(ConversationRole.admin);
-                  case 'member':
-                    onChangeRole(ConversationRole.member);
-                  case 'remove':
-                    onRemove();
-                }
-              },
-            )
-          else
-            const SizedBox(width: 8),
-        ],
+        ),
       ),
     );
   }

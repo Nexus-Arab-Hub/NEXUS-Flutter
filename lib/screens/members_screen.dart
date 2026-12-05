@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,10 +29,15 @@ class MembersScreen extends StatefulWidget {
   /// For tests; the screen makes its own otherwise.
   final WorkspaceService? service;
 
+  /// Shown as a section inside the workspace screen: no page chrome, and
+  /// no "Leave" button (Leave lives in the workspace's More menu).
+  final bool embedded;
+
   const MembersScreen({
     super.key,
     required this.workspace,
     this.service,
+    this.embedded = false,
   });
 
   @override
@@ -52,6 +56,8 @@ class _MembersScreenState extends State<MembersScreen> {
   bool _loadingMore = false;
   String? _error;
   String? _currentUserId;
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
 
   WorkspaceRole get _role => widget.workspace.myRole;
 
@@ -72,6 +78,7 @@ class _MembersScreenState extends State<MembersScreen> {
 
   @override
   void dispose() {
+    _search.dispose();
     PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
     _photoRefresh.dispose();
     _service.dispose();
@@ -184,10 +191,8 @@ class _MembersScreenState extends State<MembersScreen> {
     final created = await showDialog<WorkspaceMember>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.35),
-      builder: (context) => AddMemberDialog(
-        workspaceId: widget.workspace.id,
-        service: _service,
-      ),
+      builder: (context) =>
+          AddMemberDialog(workspaceId: widget.workspace.id, service: _service),
     );
     if (created == null || !mounted) return;
 
@@ -230,9 +235,7 @@ class _MembersScreenState extends State<MembersScreen> {
   /// would have nobody to run it). With every member loaded the screen can
   /// tell, so it explains what to do instead of offering Leave.
   bool get _isLastAdmin =>
-      _isAdmin &&
-      !_hasMore &&
-      !_members.any((m) => !m.isYou && m.role.isAdmin);
+      _isAdmin && !_hasMore && !_members.any((m) => !m.isYou && m.role.isAdmin);
 
   Future<void> _onLeave() async {
     final l10n = context.l10n;
@@ -241,8 +244,9 @@ class _MembersScreenState extends State<MembersScreen> {
       await showNexusConfirmDialog(
         context,
         title: l10n.promoteAdminFirstTitle,
-        message:
-            others > 0 ? l10n.promoteAdminFirst : l10n.onlyMemberCannotLeave,
+        message: others > 0
+            ? l10n.promoteAdminFirst
+            : l10n.onlyMemberCannotLeave,
         confirmLabel: l10n.ok,
         icon: Icons.admin_panel_settings_outlined,
       );
@@ -326,83 +330,172 @@ class _MembersScreenState extends State<MembersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.embedded) return _buildEmbedded(context);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
         child: SafeArea(
           bottom: false,
-          child: Builder(builder: (context) {
-            final p = NexusScope.of(context);
-            return RefreshIndicator(
-              color: p.primary,
-              onRefresh: _load,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-                children: [
-                  RiseIn(
-                    offsetY: 8,
-                    child: NexusTopRow(
-                      title: context.l10n.workspaceMembers,
-                      onBack: () => Navigator.pop(context),
-                      trailing: const [CurrentUserAvatar(radius: 20)],
+          child: Builder(
+            builder: (context) {
+              final p = NexusScope.of(context);
+              return RefreshIndicator(
+                color: p.primary,
+                onRefresh: _load,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+                  children: [
+                    RiseIn(
+                      offsetY: 8,
+                      child: NexusTopRow(
+                        title: context.l10n.workspaceMembers,
+                        onBack: () => Navigator.pop(context),
+                        trailing: const [CurrentUserAvatar(radius: 20)],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 22),
-                  RiseIn(
-                    delay: const Duration(milliseconds: 60),
-                    child: NexusDisplayHeader(
-                      title: context.l10n.members,
-                      subtitle:
-                          '${_members.length} members in ${widget.workspace.title}',
+                    const SizedBox(height: 22),
+                    RiseIn(
+                      delay: const Duration(milliseconds: 60),
+                      child: NexusDisplayHeader(
+                        title: context.l10n.members,
+                        subtitle:
+                            '${context.l10n.membersTotal(_members.length)} · '
+                            '${widget.workspace.title}',
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  RiseIn(
-                    delay: const Duration(milliseconds: 120),
-                    child: Row(
-                      children: [
-                        if (_isAdmin) ...[
+                    const SizedBox(height: 16),
+                    RiseIn(
+                      delay: const Duration(milliseconds: 120),
+                      child: Row(
+                        children: [
+                          if (_isAdmin) ...[
+                            Expanded(
+                              child: NexusButton(
+                                label: context.l10n.invite,
+                                leadingIcon: Icons.person_add_alt_1_rounded,
+                                onPressed: _onInvite,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
                           Expanded(
-                            child: NexusButton(
-                              label: context.l10n.invite,
-                              leadingIcon: Icons.person_add_alt_1_rounded,
-                              onPressed: _onInvite,
+                            child: NexusGlassButton(
+                              label: context.l10n.inviteCode,
+                              icon: Icons.qr_code_2_rounded,
+                              onPressed: _openCodeDialog,
                             ),
                           ),
-                          const SizedBox(width: 10),
                         ],
-                        Expanded(
-                          child: NexusGlassButton(
-                            label: context.l10n.code,
-                            icon: Icons.qr_code_2_rounded,
-                            onPressed: _openCodeDialog,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  ..._body(p),
-                  const SizedBox(height: 12),
-                  NexusButton(
-                    label: context.l10n.leaveWorkspace,
-                    leadingIcon: Icons.logout_rounded,
-                    tone: NexusButtonTone.soft,
-                    onPressed: _onLeave,
-                  ),
-                ],
-              ),
-            );
-          }),
+                    const SizedBox(height: 16),
+                    if (_members.length > 6) ...[
+                      _searchField(),
+                      const SizedBox(height: 16),
+                    ],
+                    ..._body(p),
+                    const SizedBox(height: 12),
+                    NexusButton(
+                      label: context.l10n.leaveWorkspace,
+                      leadingIcon: Icons.logout_rounded,
+                      tone: NexusButtonTone.soft,
+                      onPressed: _onLeave,
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
+      ),
+    );
+  }
+
+  /// Section mode: invite actions, search, then instructors and students.
+  Widget _buildEmbedded(BuildContext context) {
+    final p = NexusScope.of(context);
+    return RefreshIndicator(
+      color: p.primary,
+      onRefresh: _load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _loading && _members.isEmpty
+                      ? ''
+                      : context.l10n.membersTotal(_members.length),
+                  style: NexusText.small(p),
+                ),
+              ),
+              TextButton.icon(
+                key: const ValueKey('members-invite-code'),
+                onPressed: _openCodeDialog,
+                style: TextButton.styleFrom(
+                  foregroundColor: p.ink2,
+                  minimumSize: const Size(48, 44),
+                ),
+                icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                label: Text(context.l10n.inviteCode),
+              ),
+              if (_isAdmin) ...[
+                const SizedBox(width: 6),
+                NexusButton(
+                  key: const ValueKey('members-invite'),
+                  label: context.l10n.invite,
+                  leadingIcon: Icons.person_add_alt_1_rounded,
+                  compact: true,
+                  onPressed: _onInvite,
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_members.length > 6) ...[
+            _searchField(),
+            const SizedBox(height: 16),
+          ],
+          ..._body(p),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchField() {
+    return NexusTextField(
+      controller: _search,
+      icon: Icons.search_rounded,
+      hintText: context.l10n.searchMembers,
+      textInputAction: TextInputAction.search,
+      onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+    );
+  }
+
+  Widget _memberRow(WorkspaceMember m, int i) {
+    return Padding(
+      key: ValueKey('member-${m.id}'),
+      padding: const EdgeInsets.only(bottom: NexusSpace.listGap),
+      child: _MemberCard(
+        member: m,
+        photo: _photos[m.userId.trim()],
+        isAdmin: _isAdmin,
+        onRemove: () => _removeMember(m),
+        onChangeRole: (role) => _changeRole(m, role),
+        onTap: () => _openMemberOptions(m),
       ),
     );
   }
 
   List<Widget> _body(NexusPalette p) {
     if (_loading && _members.isEmpty) {
-      return const [SizedBox(height: 40), NexusLoader(), SizedBox(height: 40)];
+      return const [
+        SizedBox(height: 8),
+        NexusListSkeleton(count: 6, rowHeight: 64),
+      ];
     }
 
     if (_error != null && _members.isEmpty) {
@@ -426,24 +519,55 @@ class _MembersScreenState extends State<MembersScreen> {
       ];
     }
 
-    return [
-      for (var i = 0; i < _members.length; i++)
+    // Grouped by what people are to the class (W3): instructors first,
+    // then students; "You" first within your group.
+    final visible = _query.isEmpty
+        ? _members
+        : _members
+              .where(
+                (m) =>
+                    m.displayName.toLowerCase().contains(_query) ||
+                    (m.isYou && m.email.toLowerCase().contains(_query)),
+              )
+              .toList();
+    int byYou(WorkspaceMember a, WorkspaceMember b) =>
+        a.isYou == b.isYou ? 0 : (a.isYou ? -1 : 1);
+    final staff = visible.where((m) => m.role.isStaff).toList()..sort(byYou);
+    final students = visible.where((m) => !m.role.isStaff).toList()
+      ..sort(byYou);
+
+    if (visible.isEmpty) {
+      return [
         Padding(
-          key: ValueKey('member-${_members[i].id}'),
-          padding: const EdgeInsets.only(bottom: 10),
-          child: RiseIn(
-            delay: Duration(milliseconds: (180 + i * 50).clamp(0, 600)),
-            offsetY: 10,
-            child: _MemberCard(
-              member: _members[i],
-              photo: _photos[_members[i].userId.trim()],
-              isAdmin: _isAdmin,
-              onRemove: () => _removeMember(_members[i]),
-              onChangeRole: (role) => _changeRole(_members[i], role),
-              onTap: () => _openMemberOptions(_members[i]),
-            ),
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Text(
+            context.l10n.noMembersMatch(_search.text.trim()),
+            textAlign: TextAlign.center,
+            style: NexusText.body(p),
           ),
         ),
+      ];
+    }
+
+    return [
+      if (staff.isNotEmpty) ...[
+        NexusSectionHeader(
+          title: '${context.l10n.instructorsSection} (${staff.length})',
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < staff.length; i++) _memberRow(staff[i], i),
+        const SizedBox(height: 16),
+      ],
+      NexusSectionHeader(
+        title: '${context.l10n.studentsSection} (${students.length})',
+      ),
+      const SizedBox(height: 8),
+      if (students.isEmpty && _query.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(context.l10n.noStudentsYet, style: NexusText.body(p)),
+        ),
+      for (var i = 0; i < students.length; i++) _memberRow(students[i], i),
       if (_hasMore) _loadMoreButton(),
     ];
   }
@@ -457,7 +581,8 @@ class _MembersScreenState extends State<MembersScreen> {
         : context.l10n.member;
     var hasChat = false;
     try {
-      hasChat = ChatService.findDirectConversationWith(
+      hasChat =
+          ChatService.findDirectConversationWith(
             await ChatService.shared.getCachedConversations(),
             member.userId,
           ) !=
@@ -514,75 +639,89 @@ class _MemberCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final showEmail = member.isYou &&
+    final showEmail =
+        member.isYou &&
         member.email.trim().isNotEmpty &&
         !PrivacySettingsStore.isEmailNobody;
     return GlassSurface(
-      radius: 22,
       padding: EdgeInsets.zero,
+      shadow: false,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
           key: ValueKey('member-card-${member.userId}'),
-          borderRadius: BorderRadius.circular(22),
           onTap: member.isYou ? null : onTap,
           child: Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 6, 12),
-      child: Row(
-        children: [
-          NexusPersonAvatar(
-            initials: nexusInitials(member.displayName),
-            tone: member.isYou
-                ? NexusTone.maroon
-                : nexusToneFor(member.userId),
-            image: photo != null
-                ? Image.memory(photo!, fit: BoxFit.cover)
-                : null,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 6, 12),
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        member.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: NexusText.strong(p),
-                      ),
-                    ),
-                    if (member.isYou) ...[
-                      const SizedBox(width: 6),
-                      NexusToneChip(
-                        label: context.l10n.you,
-                        tone: NexusTone.neutral,
-                        small: true,
-                      ),
-                    ],
-                  ],
+                NexusPersonAvatar(
+                  initials: nexusInitials(member.displayName),
+                  tone: member.isYou
+                      ? NexusTone.maroon
+                      : nexusToneFor(member.userId),
+                  image: photo != null
+                      ? Image.memory(photo!, fit: BoxFit.cover)
+                      : null,
                 ),
-                // Only render email for the "You" row. The backend
-                // GET /api/v1/users/{id} returns email unconditionally and
-                // Flutter cannot check another user's email_visibility
-                // setting (privacy-settings is a self-only endpoint).
-                if (showEmail)
-                  Text(
-                    member.email,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: NexusText.cap(p),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              member.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: NexusText.strong(p),
+                            ),
+                          ),
+                          if (member.isYou) ...[
+                            const SizedBox(width: 6),
+                            NexusToneChip(
+                              label: context.l10n.you,
+                              tone: NexusTone.neutral,
+                              small: true,
+                            ),
+                          ],
+                        ],
+                      ),
+                      // Only render email for the "You" row. The backend
+                      // GET /api/v1/users/{id} returns email unconditionally and
+                      // Flutter cannot check another user's email_visibility
+                      // setting (privacy-settings is a self-only endpoint).
+                      if (showEmail)
+                        Text(
+                          member.email,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.cap(p),
+                        ),
+                    ],
                   ),
+                ),
+                const SizedBox(width: 8),
+                // Students are grouped under "Students"; a "Member" chip on each
+                // row repeated the heading. Staff keep Admin / Moderator.
+                if (member.role.isStaff) _roleBadge(member.role),
+                if (!member.isYou && !(isAdmin && !member.isYou))
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 4),
+                    child: Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      size: 18,
+                      color: p.ink3,
+                    ),
+                  ),
+                if (isAdmin && !member.isYou)
+                  _menu()
+                else
+                  const SizedBox(width: 8),
               ],
             ),
-          ),
-          const SizedBox(width: 8),
-          _roleBadge(member.role),
-          if (isAdmin && !member.isYou) _menu() else const SizedBox(width: 8),
-        ],
-      ),
           ),
         ),
       ),
@@ -726,8 +865,7 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
 
     try {
       // The search is fuzzy, so every match is shown for confirmation.
-      final candidates =
-          await widget.service.findUserCandidatesByEmail(email);
+      final candidates = await widget.service.findUserCandidatesByEmail(email);
 
       if (candidates.isEmpty) {
         if (!mounted) return;
@@ -741,10 +879,8 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
       if (!mounted) return;
       final picked = await showDialog<UserSearchCandidate>(
         context: context,
-        builder: (context) => MemberCandidatePicker(
-          email: email,
-          candidates: candidates,
-        ),
+        builder: (context) =>
+            MemberCandidatePicker(email: email, candidates: candidates),
       );
 
       if (picked == null) {
@@ -779,82 +915,89 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
   @override
   Widget build(BuildContext context) {
     return _GlassDialog(
-      child: Builder(builder: (context) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            NexusSheetHeader(
-              title: context.l10n.addMember,
-              onClose: _isLoading ? null : () => Navigator.pop(context),
-            ),
-            const SizedBox(height: 18),
-            NexusField(
-              label: context.l10n.email,
-              error: _errorMessage,
-              child: NexusInput(
-                controller: _controller,
-                hintText: context.l10n.nameUniversityEdu,
-                icon: Icons.mail_outline_rounded,
-                enabled: !_isLoading,
-                error: _errorMessage != null,
-                keyboardType: TextInputType.emailAddress,
-                textInputAction: TextInputAction.done,
-                onChanged: (_) {
-                  if (_errorMessage != null) {
-                    setState(() => _errorMessage = null);
-                  }
-                },
-                onSubmitted: (_) => _submit(),
+      child: Builder(
+        builder: (context) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              NexusSheetHeader(
+                title: context.l10n.addMember,
+                onClose: _isLoading ? null : () => Navigator.pop(context),
               ),
-            ),
-            const SizedBox(height: 16),
-            NexusField(
-              label: context.l10n.role,
-              child: NexusSegmentedTabs(
-                labels: [context.l10n.member, context.l10n.moderator, context.l10n.admin],
-                selected: switch (_role) {
-                  WorkspaceRole.member => 0,
-                  WorkspaceRole.moderator => 1,
-                  WorkspaceRole.admin => 2,
-                },
-                onChanged: (i) {
-                  if (_isLoading) return;
-                  setState(() {
-                    _role = const [
-                      WorkspaceRole.member,
-                      WorkspaceRole.moderator,
-                      WorkspaceRole.admin,
-                    ][i];
-                  });
-                },
+              const SizedBox(height: 18),
+              NexusField(
+                label: context.l10n.email,
+                error: _errorMessage,
+                child: NexusInput(
+                  controller: _controller,
+                  hintText: context.l10n.nameUniversityEdu,
+                  icon: Icons.mail_outline_rounded,
+                  enabled: !_isLoading,
+                  error: _errorMessage != null,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.done,
+                  onChanged: (_) {
+                    if (_errorMessage != null) {
+                      setState(() => _errorMessage = null);
+                    }
+                  },
+                  onSubmitted: (_) => _submit(),
+                ),
               ),
-            ),
-            const SizedBox(height: 22),
-            Row(
-              children: [
-                Expanded(
-                  child: NexusButton(
-                    label: context.l10n.cancel,
-                    tone: NexusButtonTone.soft,
-                    onPressed:
-                        _isLoading ? null : () => Navigator.pop(context),
-                  ),
+              const SizedBox(height: 16),
+              NexusField(
+                label: context.l10n.role,
+                child: NexusSegmentedTabs(
+                  labels: [
+                    context.l10n.member,
+                    context.l10n.moderator,
+                    context.l10n.admin,
+                  ],
+                  selected: switch (_role) {
+                    WorkspaceRole.member => 0,
+                    WorkspaceRole.moderator => 1,
+                    WorkspaceRole.admin => 2,
+                  },
+                  onChanged: (i) {
+                    if (_isLoading) return;
+                    setState(() {
+                      _role = const [
+                        WorkspaceRole.member,
+                        WorkspaceRole.moderator,
+                        WorkspaceRole.admin,
+                      ][i];
+                    });
+                  },
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: NexusButton(
-                    label: context.l10n.add,
-                    leadingIcon: Icons.person_add_alt_1_rounded,
-                    loading: _isLoading,
-                    onPressed: _isLoading ? null : _submit,
+              ),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                    child: NexusButton(
+                      label: context.l10n.cancel,
+                      tone: NexusButtonTone.soft,
+                      onPressed: _isLoading
+                          ? null
+                          : () => Navigator.pop(context),
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ],
-        );
-      }),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: NexusButton(
+                      label: context.l10n.add,
+                      leadingIcon: Icons.person_add_alt_1_rounded,
+                      loading: _isLoading,
+                      onPressed: _isLoading ? null : _submit,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -874,119 +1017,122 @@ class _WorkspaceCodeDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final chars = _displayCode.split('');
     return _GlassDialog(
-      child: Builder(builder: (context) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            NexusSheetHeader(
-              title: context.l10n.workspaceCode,
-              onClose: () => Navigator.pop(context),
-            ),
-            const SizedBox(height: 16),
-            NexusHeroCard(
-              child: Column(
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: .2),
-                      borderRadius: BorderRadius.circular(18),
+      child: Builder(
+        builder: (context) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              NexusSheetHeader(
+                title: context.l10n.workspaceCode,
+                onClose: () => Navigator.pop(context),
+              ),
+              const SizedBox(height: 16),
+              NexusHeroCard(
+                child: Column(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: .2),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: const Icon(
+                        Icons.vpn_key_outlined,
+                        color: Colors.white,
+                        size: 26,
+                      ),
                     ),
-                    child: const Icon(
-                      Icons.vpn_key_outlined,
-                      color: Colors.white,
-                      size: 26,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < chars.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 6),
-                          RiseIn(
-                            delay: Duration(milliseconds: 50 * (i + 1)),
-                            offsetY: 8,
-                            child: Container(
-                              width: 32,
-                              height: 42,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: .16),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: .3),
+                    const SizedBox(height: 14),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < chars.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 6),
+                            RiseIn(
+                              delay: Duration(milliseconds: 50 * (i + 1)),
+                              offsetY: 8,
+                              child: Container(
+                                width: 32,
+                                height: 42,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: .16),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: .3),
+                                  ),
                                 ),
-                              ),
-                              child: Text(
-                                chars[i],
-                                style: const TextStyle(
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
+                                child: Text(
+                                  chars[i],
+                                  style: const TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      context.l10n.shareThisCodeSoClassmatesCan,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: nexusOnHero,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: NexusButton(
+                      label: context.l10n.close,
+                      tone: NexusButtonTone.soft,
+                      onPressed: () => Navigator.pop(context),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Text(
-                    context.l10n.shareThisCodeSoClassmatesCan,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: nexusOnHero,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: NexusButton(
+                      label: context.l10n.copyCode,
+                      leadingIcon: Icons.copy_rounded,
+                      onPressed: () async {
+                        final raw = code.trim().isEmpty
+                            ? _displayCode
+                            : code.trim();
+                        await Clipboard.setData(ClipboardData(text: raw));
+                        if (!context.mounted) return;
+                        final messenger = ScaffoldMessenger.maybeOf(context);
+                        Navigator.pop(context);
+                        messenger
+                          ?..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              content: Text(context.l10n.codeCopied),
+                            ),
+                          );
+                      },
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: NexusButton(
-                    label: context.l10n.close,
-                    tone: NexusButtonTone.soft,
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: NexusButton(
-                    label: context.l10n.copyCode,
-                    leadingIcon: Icons.copy_rounded,
-                    onPressed: () async {
-                      final raw =
-                          code.trim().isEmpty ? _displayCode : code.trim();
-                      await Clipboard.setData(ClipboardData(text: raw));
-                      if (!context.mounted) return;
-                      final messenger = ScaffoldMessenger.maybeOf(context);
-                      Navigator.pop(context);
-                      messenger
-                        ?..hideCurrentSnackBar()
-                        ..showSnackBar(
-                          SnackBar(
-                            behavior: SnackBarBehavior.floating,
-                            content: Text(context.l10n.codeCopied),
-                          ),
-                        );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ],
-        );
-      }),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -1010,72 +1156,75 @@ class MemberCandidatePicker extends StatefulWidget {
 }
 
 class _MemberCandidatePickerState extends State<MemberCandidatePicker> {
-  late UserSearchCandidate? _selected =
-      widget.candidates.length == 1 ? widget.candidates.first : null;
+  late UserSearchCandidate? _selected = widget.candidates.length == 1
+      ? widget.candidates.first
+      : null;
 
   @override
   Widget build(BuildContext context) {
     final multiple = widget.candidates.length > 1;
 
     return _GlassDialog(
-      child: Builder(builder: (context) {
-        final p = NexusScope.of(context);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            NexusSheetHeader(
-              title: context.l10n.confirmMember,
-              onClose: () => Navigator.pop(context),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              multiple
-                  ? '${widget.candidates.length} users match '
-                      '“${widget.email}”. Select the person to add:'
-                  : context.l10n.confirmAddMemberBody(widget.email),
-              style: NexusText.small(p),
-            ),
-            const SizedBox(height: 12),
-            for (final candidate in widget.candidates) ...[
-              NexusPickRow(
-                key: ValueKey('candidate-${candidate.id}'),
-                selected: identical(candidate, _selected),
-                title: candidate.title,
-                caption: candidate.subtitle,
-                leading: NexusPersonAvatar(
-                  initials: nexusInitials(candidate.title),
-                  tone: nexusToneFor(candidate.id),
-                ),
-                onTap: () => setState(() => _selected = candidate),
+      child: Builder(
+        builder: (context) {
+          final p = NexusScope.of(context);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              NexusSheetHeader(
+                title: context.l10n.confirmMember,
+                onClose: () => Navigator.pop(context),
               ),
               const SizedBox(height: 8),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: NexusButton(
-                    label: context.l10n.cancel,
-                    tone: NexusButtonTone.soft,
-                    onPressed: () => Navigator.pop(context),
+              Text(
+                multiple
+                    ? '${widget.candidates.length} users match '
+                          '“${widget.email}”. Select the person to add:'
+                    : context.l10n.confirmAddMemberBody(widget.email),
+                style: NexusText.small(p),
+              ),
+              const SizedBox(height: 12),
+              for (final candidate in widget.candidates) ...[
+                NexusPickRow(
+                  key: ValueKey('candidate-${candidate.id}'),
+                  selected: identical(candidate, _selected),
+                  title: candidate.title,
+                  caption: candidate.subtitle,
+                  leading: NexusPersonAvatar(
+                    initials: nexusInitials(candidate.title),
+                    tone: nexusToneFor(candidate.id),
                   ),
+                  onTap: () => setState(() => _selected = candidate),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: NexusButton(
-                    label: context.l10n.add,
-                    leadingIcon: Icons.check_rounded,
-                    onPressed: _selected == null
-                        ? null
-                        : () => Navigator.pop(context, _selected),
-                  ),
-                ),
+                const SizedBox(height: 8),
               ],
-            ),
-          ],
-        );
-      }),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: NexusButton(
+                      label: context.l10n.cancel,
+                      tone: NexusButtonTone.soft,
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: NexusButton(
+                      label: context.l10n.add,
+                      leadingIcon: Icons.check_rounded,
+                      onPressed: _selected == null
+                          ? null
+                          : () => Navigator.pop(context, _selected),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

@@ -45,9 +45,14 @@ enum _TasksTab { all, todo, delivered }
 class TasksScreen extends StatefulWidget {
   final WorkspaceModel workspace;
 
+  /// Shown as a section inside the workspace screen: no page chrome
+  /// (background, back button, page title); the workspace provides it.
+  final bool embedded;
+
   const TasksScreen({
     super.key,
     required this.workspace,
+    this.embedded = false,
   });
 
   @override
@@ -787,8 +792,49 @@ class _TasksScreenState extends State<TasksScreen> {
       ? [context.l10n.tabAllTasks, context.l10n.stageDraft, context.l10n.stagePublished]
       : [context.l10n.tabAllTasks, context.l10n.stageTodo, context.l10n.stageSubmitted];
 
+  /// Section mode: the tabs and the list, with staff's "New task" on the
+  /// same row as the tabs' title.
+  Widget _buildEmbedded(BuildContext context) {
+    final p = NexusScope.of(context);
+    return RefreshIndicator(
+      color: p.primary,
+      onRefresh: _load,
+      child: ListView(
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+        children: [
+          if (_isStaff) ...[
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: NexusButton(
+                key: const ValueKey('tasks-new-task'),
+                label: context.l10n.newTask,
+                leadingIcon: Icons.add_rounded,
+                compact: true,
+                onPressed: _openNewTask,
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+          NexusSegmentedTabs(
+            labels: _tabLabels,
+            selected: _tabs.indexOf(_tab),
+            counts: _isLoading || _errorMessage != null
+                ? null
+                : [for (final t in _tabs) _tasksFor(t).length],
+            onChanged: (i) => setState(() => _tab = _tabs[i]),
+          ),
+          const SizedBox(height: 16),
+          ..._content(context),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.embedded) return _buildEmbedded(context);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
@@ -884,7 +930,7 @@ class _TasksScreenState extends State<TasksScreen> {
       for (var i = 0; i < tasks.length; i++)
         Padding(
           key: ValueKey('task-${tasks[i].id}'),
-          padding: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.only(bottom: NexusSpace.listGap),
           child: RiseIn(
             delay: Duration(milliseconds: (150 + i * 70).clamp(0, 600)),
             offsetY: 14,
@@ -1039,7 +1085,13 @@ class _TaskCard extends StatelessWidget {
     if (_status == 'RETURNED') return const Color(0xFFF2A93B);
     if (_memberHasSubmitted) return const Color(0xFF5B8DEF);
     if (_memberMissed) return const Color(0xFFB3261E);
-    return _isDueToday ? const Color(0xFFE0466A) : const Color(0xFF7A1426);
+    // Open work: amber only when due within 48 h, otherwise a quiet rail
+    // (maroon is for actions, not for "this is a task").
+    final d = task.deadline;
+    if (d != null && d.difference(DateTime.now()) < const Duration(hours: 48)) {
+      return const Color(0xFFD08A1E);
+    }
+    return const Color(0xFFDDE0E5);
   }
 
   /// This card's status in the shared vocabulary (TaskStage), the same as
@@ -1064,7 +1116,7 @@ class _TaskCard extends StatelessWidget {
       case TaskStage.todo:
         return NexusToneChip(label: l10n.stageTodo, tone: NexusTone.neutral);
       case TaskStage.dueSoon:
-        return NexusToneChip(label: l10n.stageDueSoon, tone: NexusTone.pink);
+        return NexusToneChip(label: l10n.stageDueSoon, tone: NexusTone.amber);
       case TaskStage.overdue:
         return NexusToneChip(
           label: l10n.stageOverdue,
@@ -1083,12 +1135,15 @@ class _TaskCard extends StatelessWidget {
   List<Widget> _chips(BuildContext context) {
     final l10n = context.l10n;
     final isPrivate = task.visibility.toUpperCase() == 'PRIVATE';
+    // Visibility matters to the person who sets it; members only need to
+    // know when a task is private (C3: fewer chips per card).
     final chips = <Widget>[
-      NexusToneChip(
-        label: isPrivate ? l10n.visibilityPrivate : l10n.visibilityPublic,
-        tone: NexusTone.neutral,
-        icon: isPrivate ? Icons.lock_outline_rounded : Icons.public_rounded,
-      ),
+      if (isStaff || isPrivate)
+        NexusToneChip(
+          label: isPrivate ? l10n.visibilityPrivate : l10n.visibilityPublic,
+          tone: NexusTone.neutral,
+          icon: isPrivate ? Icons.lock_outline_rounded : Icons.public_rounded,
+        ),
       _stageChip(context),
     ];
 
@@ -1102,7 +1157,7 @@ class _TaskCard extends StatelessWidget {
             ? l10n.todayAt(formatTimeOfDay(local, l10n.localeName))
             : formatDeadlineDate(local, l10n.localeName),
         tone: _isDueToday
-            ? NexusTone.pink
+            ? NexusTone.amber
             : (_isDelivered && !_deadlinePassed
                 ? NexusTone.blue
                 : NexusTone.neutral),
@@ -1145,11 +1200,9 @@ class _TaskCard extends StatelessWidget {
           icon: Icons.check_circle_outline_rounded,
         );
       default:
-        return (
-          text: l10n.stripNotSubmitted,
-          tone: NexusTone.amber,
-          icon: Icons.schedule_rounded,
-        );
+        // To do / due soon: the stage chip already says so; a strip on
+        // every open card was noise.
+        return null;
     }
   }
 
@@ -1593,7 +1646,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
             shrinkWrap: true,
             padding: const EdgeInsets.only(bottom: 12),
             itemCount: visible.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 14),
+            separatorBuilder: (_, _) => const SizedBox(height: NexusSpace.listGap),
             itemBuilder: (context, index) => RiseIn(
               delay: Duration(milliseconds: (index * 40).clamp(0, 280)),
               offsetY: 10,

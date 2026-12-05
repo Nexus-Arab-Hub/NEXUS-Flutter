@@ -42,8 +42,7 @@ class AnnouncementPermissions {
   static bool canDelete({
     required WorkspaceRole role,
     required bool isCreator,
-  }) =>
-      isCreator || role.isAdmin;
+  }) => isCreator || role.isAdmin;
 
   /// Pinning an already pinned announcement is a no-op on the server.
   static bool canPin({required WorkspaceRole role, required bool isPinned}) =>
@@ -68,7 +67,11 @@ class AnnouncementsScreen extends StatefulWidget {
     this.workspaceTitle = '',
     this.focusAnnouncementId,
     this.service,
+    this.embedded = false,
   });
+
+  /// Shown as a section inside the workspace screen (no page chrome).
+  final bool embedded;
 
   /// Defaults to a [WorkspaceService] owned by the screen (tests pass one).
   final WorkspaceService? service;
@@ -175,20 +178,19 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   }
 
   bool _canEdit(AnnouncementModel item) => AnnouncementPermissions.canEdit(
-        role: widget.role,
-        isCreator: _isCreator(item),
-      );
+    role: widget.role,
+    isCreator: _isCreator(item),
+  );
 
-  bool _canDelete(AnnouncementModel item) =>
-      AnnouncementPermissions.canDelete(
-        role: widget.role,
-        isCreator: _isCreator(item),
-      );
+  bool _canDelete(AnnouncementModel item) => AnnouncementPermissions.canDelete(
+    role: widget.role,
+    isCreator: _isCreator(item),
+  );
 
   bool _canPin(AnnouncementModel item) => AnnouncementPermissions.canPin(
-        role: widget.role,
-        isPinned: item.isPinned,
-      );
+    role: widget.role,
+    isPinned: item.isPinned,
+  );
 
   AnnouncementModel? get _pinned {
     for (final item in _announcements) {
@@ -226,8 +228,9 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     return incoming.map((item) {
       final old = prev[item.id];
       if (old == null) return item;
-      final materials =
-          item.materials.isNotEmpty ? item.materials : old.materials;
+      final materials = item.materials.isNotEmpty
+          ? item.materials
+          : old.materials;
       final comments = item.commentsCount > 0
           ? item.commentsCount
           : old.commentsCount;
@@ -281,7 +284,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       final previous = _announcements.isNotEmpty
           ? _announcements
           : (_announcementCache[widget.workspaceId]?.announcements ??
-              const <AnnouncementModel>[]);
+                const <AnnouncementModel>[]);
       setState(() {
         _announcements = _keepLocalFiles(data.announcements, previous);
         _hasMore = data.hasMore;
@@ -344,9 +347,8 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     setState(() {
       _announcements = _announcements
           .map(
-            (a) => a.id == announcementId
-                ? a.copyWith(commentsCount: count)
-                : a,
+            (a) =>
+                a.id == announcementId ? a.copyWith(commentsCount: count) : a,
           )
           .toList();
     });
@@ -354,15 +356,17 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   }
 
   Future<void> _hydrateCommentCounts(List<AnnouncementModel> items) async {
-    await Future.wait(items.map((item) async {
-      if (item.id.isEmpty) return;
-      try {
-        final comments = await _service.listAnnouncementComments(item.id);
-        if (!mounted) return;
-        _setCommentCount(item.id, comments.length);
-        _persistCache();
-      } catch (_) {}
-    }));
+    await Future.wait(
+      items.map((item) async {
+        if (item.id.isEmpty) return;
+        try {
+          final comments = await _service.listAnnouncementComments(item.id);
+          if (!mounted) return;
+          _setCommentCount(item.id, comments.length);
+          _persistCache();
+        } catch (_) {}
+      }),
+    );
   }
 
   String _authorName(AnnouncementModel item) {
@@ -419,8 +423,8 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
 
       var name = info.fileName.trim().isEmpty
           ? (material.fileName.trim().isEmpty
-              ? assetId
-              : material.fileName.trim())
+                ? assetId
+                : material.fileName.trim())
           : info.fileName.trim();
       name = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
       final file = File('${Directory.systemTemp.path}/$name');
@@ -430,8 +434,8 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       final result = await OpenFilex.open(file.path);
       if (mounted && result.type != ResultType.done) {
         _showMessage(
-          'Downloaded to ${file.path}\n'
-          'Could not open it automatically.',
+          '${context.l10n.savedToPath(file.path)}\n'
+          '${context.l10n.couldNotOpenAutomatically}',
         );
       }
     } on WorkspaceServiceException catch (e) {
@@ -562,8 +566,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     final ok = await _showDeleteConfirmDialog(
       context,
       title: context.l10n.deleteAnnouncement,
-      body:
-          context.l10n.deleteAnnouncementBody,
+      body: context.l10n.deleteAnnouncementBody,
     );
     if (ok != true || !mounted) return;
 
@@ -583,74 +586,120 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   Future<void> _openComments(AnnouncementModel item) async {
     await Navigator.push<void>(
       context,
-      nexusPushRoute((context) => _CommentsSheet(
-        service: _service,
-        announcement: item,
-        currentUserId: _currentUserId,
-        canManage: _canManage,
-        authorName: _authorName(item),
-        onCount: (count) {
-          if (!mounted) return;
-          _setCommentCount(item.id, count);
-        },
-      )),
+      nexusPushRoute(
+        (context) => _CommentsSheet(
+          service: _service,
+          announcement: item,
+          currentUserId: _currentUserId,
+          canManage: _canManage,
+          authorName: _authorName(item),
+          onCount: (count) {
+            if (!mounted) return;
+            _setCommentCount(item.id, count);
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Section mode: staff's "New announcement" first, then the list.
+  Widget _buildEmbedded(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Stack(
+      children: [
+        RefreshIndicator(
+          color: p.primary,
+          onRefresh: _load,
+          child: ListView(
+            controller: _scroll,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+            children: [
+              if (_canManage) ...[
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: NexusButton(
+                    key: const ValueKey('announcements-new'),
+                    label: context.l10n.newAnnouncement,
+                    leadingIcon: Icons.add_rounded,
+                    compact: true,
+                    onPressed: _isPosting ? null : _openCreate,
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+              ..._buildBody(p),
+            ],
+          ),
+        ),
+        if (_isPosting || _openingAsset)
+          Positioned.fill(
+            child: ColoredBox(
+              color: p.ground.withValues(alpha: .45),
+              child: const NexusLoader(),
+            ),
+          ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.embedded) return _buildEmbedded(context);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
         child: SafeArea(
           bottom: false,
-          child: Builder(builder: (context) {
-            final p = NexusScope.of(context);
-            return Stack(
-              children: [
-                RefreshIndicator(
-                  color: p.primary,
-                  onRefresh: _load,
-                  child: ListView(
-                    controller: _scroll,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-                    children: [
-                      RiseIn(
-                        offsetY: 8,
-                        child: NexusTopRow(
-                          title: context.l10n.announcements,
-                          subtitle: widget.workspaceTitle.trim().isEmpty
-                              ? context.l10n.workspaceAnnouncements
-                              : widget.workspaceTitle.trim(),
-                          onBack: () => Navigator.pop(context),
-                          trailing: [
-                            if (_canManage)
-                              NexusBrandIconButton(
-                                icon: Icons.add_rounded,
-                                tooltip: context.l10n.createAnnouncement,
-                                onPressed: _isPosting ? null : _openCreate,
-                              )
-                            else
-                              const CurrentUserAvatar(radius: 20),
-                          ],
+          child: Builder(
+            builder: (context) {
+              final p = NexusScope.of(context);
+              return Stack(
+                children: [
+                  RefreshIndicator(
+                    color: p.primary,
+                    onRefresh: _load,
+                    child: ListView(
+                      controller: _scroll,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+                      children: [
+                        RiseIn(
+                          offsetY: 8,
+                          child: NexusTopRow(
+                            title: context.l10n.announcements,
+                            subtitle: widget.workspaceTitle.trim().isEmpty
+                                ? context.l10n.workspaceAnnouncements
+                                : widget.workspaceTitle.trim(),
+                            onBack: () => Navigator.pop(context),
+                            trailing: [
+                              if (_canManage)
+                                NexusBrandIconButton(
+                                  icon: Icons.add_rounded,
+                                  tooltip: context.l10n.createAnnouncement,
+                                  onPressed: _isPosting ? null : _openCreate,
+                                )
+                              else
+                                const CurrentUserAvatar(radius: 20),
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 20),
-                      ..._buildBody(p),
-                    ],
-                  ),
-                ),
-                if (_isPosting || _openingAsset)
-                  Positioned.fill(
-                    child: ColoredBox(
-                      color: p.ground.withValues(alpha: .45),
-                      child: const NexusLoader(),
+                        const SizedBox(height: 20),
+                        ..._buildBody(p),
+                      ],
                     ),
                   ),
-              ],
-            );
-          }),
+                  if (_isPosting || _openingAsset)
+                    Positioned.fill(
+                      child: ColoredBox(
+                        color: p.ground.withValues(alpha: .45),
+                        child: const NexusLoader(),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -658,7 +707,10 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
 
   List<Widget> _buildBody(NexusPalette p) {
     if (_isLoading) {
-      return const [SizedBox(height: 80), NexusLoader()];
+      return const [
+        SizedBox(height: 8),
+        NexusListSkeleton(count: 3, rowHeight: 112),
+      ];
     }
 
     if (_errorMessage != null) {
@@ -675,24 +727,12 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
 
     final pinned = _pinned;
     final recent = _recent;
-    final pinInk = p.isDark ? const Color(0xFFF7B6C4) : p.primary;
     _revealFocusSoon();
 
     return [
       // The pinned section shows only when something is pinned; an empty
       // "No pinned announcement" card used to take space on every visit.
       if (pinned != null) ...[
-      RiseIn(
-        delay: const Duration(milliseconds: 60),
-        child: Row(
-          children: [
-            Icon(Icons.push_pin_rounded, size: 16, color: pinInk),
-            const SizedBox(width: 6),
-            NexusOverLabel(context.l10n.pinned, color: pinInk),
-          ],
-        ),
-      ),
-      const SizedBox(height: 10),
         RiseIn(
           delay: const Duration(milliseconds: 100),
           child: _focusable(
@@ -713,19 +753,9 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             p,
           ),
         ),
-      const SizedBox(height: 22),
+        const SizedBox(height: 22),
       ],
-      RiseIn(
-        delay: const Duration(milliseconds: 140),
-        child: Text(
-          context.l10n.recentAnnouncements,
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w800,
-            color: p.ink,
-          ),
-        ),
-      ),
+      NexusSectionHeader(title: context.l10n.recentAnnouncements),
       const SizedBox(height: 10),
       if (recent.isEmpty)
         NexusEmptyCard(
@@ -738,7 +768,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         for (var i = 0; i < recent.length; i++)
           Padding(
             key: ValueKey('announcement-${recent[i].id}'),
-            padding: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.only(bottom: NexusSpace.listGap),
             child: RiseIn(
               delay: Duration(milliseconds: (200 + i * 70).clamp(0, 600)),
               offsetY: 12,
@@ -878,146 +908,21 @@ class AnnouncementCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final name = authorName.trim().isEmpty ? context.l10n.staff : authorName.trim();
+    final name = authorName.trim().isEmpty
+        ? context.l10n.staff
+        : authorName.trim();
     final count = announcement.commentsCount;
     final countText = count > 0
         ? context.l10n.commentsCount(count)
         : context.l10n.noCommentsYet;
 
-    if (pinnedStyle) {
-      return NexusHeroCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  alignment: Alignment.center,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFF6DCDF),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Text(
-                    nexusInitials(name),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF5C0F1D),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                      if (announcement.createdAt != null)
-                        Text(
-                          _formatDateTime(announcement.createdAt!),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: nexusOnHero,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                NexusToneChip(
-                  label: context.l10n.pinned,
-                  tone: NexusTone.hero,
-                  icon: Icons.push_pin_rounded,
-                ),
-                if (_menu(p) != null) _menu(p)!,
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              announcement.title,
-              style: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              announcement.content,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                height: 1.5,
-                color: nexusOnHero,
-              ),
-            ),
-            if (announcement.materials.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              _materials(p),
-            ],
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.only(top: 4),
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: Colors.white.withValues(alpha: .18)),
-                ),
-              ),
-              child: InkWell(
-                onTap: onComments,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 16,
-                        color: Colors.white,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        countText,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        context.l10n.addComment,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFF6DCDF),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
+    // One card style (round 2): a pinned post is the same white card with
+    // a brand border and a Pinned chip, not a maroon gradient block.
     final menu = _menu(p);
     return GlassSurface(
-      radius: 24,
       padding: const EdgeInsets.fromLTRB(16, 16, 10, 14),
-      interactive: true,
+      shadow: false,
+      borderColor: pinnedStyle ? p.primary.withValues(alpha: .45) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1025,9 +930,11 @@ class AnnouncementCard extends StatelessWidget {
             children: [
               NexusPersonAvatar(
                 initials: nexusInitials(name),
-                tone: nexusToneFor(announcement.createdBy.isEmpty
-                    ? name
-                    : announcement.createdBy),
+                tone: nexusToneFor(
+                  announcement.createdBy.isEmpty
+                      ? name
+                      : announcement.createdBy,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1048,6 +955,13 @@ class AnnouncementCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (pinnedStyle)
+                NexusToneChip(
+                  label: context.l10n.pinned,
+                  tone: NexusTone.maroon,
+                  icon: Icons.push_pin_rounded,
+                  small: true,
+                ),
               ?menu,
             ],
           ),
@@ -1209,19 +1123,22 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       if (id.isEmpty || _photos.containsKey(id)) continue;
       ids.add(id);
     }
-    await Future.wait(ids.map((id) async {
-      try {
-        final bytes = await widget.service.fetchUserAvatarBytes(id);
-        if (!mounted || bytes == null || bytes.isEmpty) return;
-        setState(() => _photos[id] = bytes);
-      } catch (_) {}
-    }));
+    await Future.wait(
+      ids.map((id) async {
+        try {
+          final bytes = await widget.service.fetchUserAvatarBytes(id);
+          if (!mounted || bytes == null || bytes.isEmpty) return;
+          setState(() => _photos[id] = bytes);
+        } catch (_) {}
+      }),
+    );
   }
 
   Future<void> _load() async {
     try {
-      final items =
-          await widget.service.listAnnouncementComments(widget.announcement.id);
+      final items = await widget.service.listAnnouncementComments(
+        widget.announcement.id,
+      );
       if (!mounted) return;
       items.sort(_oldestFirst);
       setState(() {
@@ -1352,8 +1269,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     }
   }
 
-  String _formatClock(DateTime date) =>
-      formatActivityTime(date, context.l10n);
+  String _formatClock(DateTime date) => formatActivityTime(date, context.l10n);
 
   String _commentTime(AnnouncementComment comment) {
     final date = comment.createdAt;
@@ -1374,119 +1290,122 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       backgroundColor: Colors.transparent,
       body: NexusBackdrop(
         child: SafeArea(
-          child: Builder(builder: (context) {
-            final p = NexusScope.of(context);
-            final a = widget.announcement;
-            final List<Widget> list;
-            if (_loading) {
-              list = const [SizedBox(height: 60), NexusLoader()];
-            } else if (_error != null) {
-              list = [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 28),
-                  child: Text(
-                    _error!,
-                    textAlign: TextAlign.center,
-                    style: NexusText.body(p),
+          child: Builder(
+            builder: (context) {
+              final p = NexusScope.of(context);
+              final a = widget.announcement;
+              final List<Widget> list;
+              if (_loading) {
+                list = const [
+                  SizedBox(height: 8),
+                  NexusListSkeleton(count: 3, rowHeight: 112),
+                ];
+              } else if (_error != null) {
+                list = [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 28),
+                    child: Text(
+                      _error!,
+                      textAlign: TextAlign.center,
+                      style: NexusText.body(p),
+                    ),
                   ),
-                ),
-              ];
-            } else if (visible.isEmpty) {
-              list = [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 28),
-                  child: Column(
-                    children: [
-                      Text(context.l10n.noCommentsYet, style: NexusText.title(p)),
-                      const SizedBox(height: 6),
-                      Text(
-                        context.l10n.beTheFirstToStartThe,
-                        textAlign: TextAlign.center,
-                        style: NexusText.small(p),
-                      ),
-                    ],
+                ];
+              } else if (visible.isEmpty) {
+                list = [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 28),
+                    child: Column(
+                      children: [
+                        Text(
+                          context.l10n.noCommentsYet,
+                          style: NexusText.title(p),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          context.l10n.beTheFirstToStartThe,
+                          textAlign: TextAlign.center,
+                          style: NexusText.small(p),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ];
-            } else {
-              list = [
-                for (var i = 0; i < visible.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 14),
-                  RiseIn(
-                    key: ValueKey('comment-${visible[i].id}'),
-                    delay: Duration(milliseconds: (i * 40).clamp(0, 280)),
-                    offsetY: 10,
-                    child: _buildCommentRow(visible[i]),
+                ];
+              } else {
+                list = [
+                  for (var i = 0; i < visible.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 14),
+                    RiseIn(
+                      key: ValueKey('comment-${visible[i].id}'),
+                      delay: Duration(milliseconds: (i * 40).clamp(0, 280)),
+                      offsetY: 10,
+                      child: _buildCommentRow(visible[i]),
+                    ),
+                  ],
+                ];
+              }
+
+              final meta = [
+                if (_authorLabel.isNotEmpty) _authorLabel,
+                if (a.createdAt != null) _formatClock(a.createdAt!),
+              ].join(' • ');
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                    child: NexusTopRow(
+                      title: context.l10n.commentsHeader(visible.length),
+                      onBack: () => Navigator.pop(context),
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                      children: [
+                        GlassSurface(
+                          radius: 22,
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (a.isPinned) ...[
+                                NexusToneChip(
+                                  label: context.l10n.pinned,
+                                  tone: NexusTone.maroon,
+                                  icon: Icons.push_pin_rounded,
+                                ),
+                                const SizedBox(height: 6),
+                              ],
+                              Text(a.title, style: NexusText.title(p)),
+                              if (meta.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(meta, style: NexusText.cap(p)),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        ...list,
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    child: NexusComposer(
+                      controller: _controller,
+                      hintText: context.l10n.addAComment,
+                      floating: true,
+                      sending: _sending && _editingId == null,
+                      onSend: _sending ? null : _send,
+                      onSubmitted: (_) => _send(),
+                    ),
                   ),
                 ],
-              ];
-            }
-
-            final meta = [
-              if (_authorLabel.isNotEmpty) _authorLabel,
-              if (a.createdAt != null) _formatClock(a.createdAt!),
-            ].join(' • ');
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                  child: NexusTopRow(
-                    title: context.l10n.commentsHeader(visible.length),
-                    onBack: () => Navigator.pop(context),
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
-                    children: [
-                      GlassSurface(
-                        radius: 22,
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (a.isPinned) ...[
-                              NexusToneChip(
-                                label: context.l10n.pinned,
-                                tone: NexusTone.maroon,
-                                icon: Icons.push_pin_rounded,
-                              ),
-                              const SizedBox(height: 6),
-                            ],
-                            Text(a.title, style: NexusText.title(p)),
-                            if (meta.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text(meta, style: NexusText.cap(p)),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      ...list,
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    12,
-                    4,
-                    12,
-                    12,
-                  ),
-                  child: NexusComposer(
-                    controller: _controller,
-                    hintText: context.l10n.addAComment,
-                    floating: true,
-                    sending: _sending && _editingId == null,
-                    onSend: _sending ? null : _send,
-                    onSubmitted: (_) => _send(),
-                  ),
-                ),
-              ],
-            );
-          }),
+              );
+            },
+          ),
         ),
       ),
     );

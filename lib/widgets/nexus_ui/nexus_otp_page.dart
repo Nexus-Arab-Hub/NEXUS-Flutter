@@ -99,34 +99,36 @@ class NexusOtpPage extends StatelessWidget {
         ),
         RiseIn(
           delay: const Duration(milliseconds: 100),
-          child: Builder(builder: (context) {
-            final p = NexusScope.of(context);
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                NexusHeadline(
-                  first: titleFirst,
-                  second: titleSecond,
-                  secondColor: danger ? p.danger : null,
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  context.l10n.enterThe6DigitVerificationCode,
-                  style: NexusText.body(p),
-                ),
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: NexusDestinationChip(
-                    text: destination,
-                    icon: destination.contains('@')
-                        ? Icons.mail_outline_rounded
-                        : Icons.phone_iphone_rounded,
+          child: Builder(
+            builder: (context) {
+              final p = NexusScope.of(context);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  NexusHeadline(
+                    first: titleFirst,
+                    second: titleSecond,
+                    secondColor: danger ? p.danger : null,
                   ),
-                ),
-              ],
-            );
-          }),
+                  const SizedBox(height: 10),
+                  Text(
+                    context.l10n.enterThe6DigitVerificationCode,
+                    style: NexusText.body(p),
+                  ),
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: NexusDestinationChip(
+                      text: destination,
+                      icon: destination.contains('@')
+                          ? Icons.mail_outline_rounded
+                          : Icons.phone_iphone_rounded,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
         if (warning != null)
           RiseIn(
@@ -147,7 +149,9 @@ class NexusOtpPage extends StatelessWidget {
                 else
                   Row(
                     children: [
-                      Expanded(child: NexusFieldLabel(context.l10n.verificationCode)),
+                      Expanded(
+                        child: NexusFieldLabel(context.l10n.verificationCode),
+                      ),
                       const SizedBox(width: 8),
                       NexusButton(
                         label: context.l10n.pasteCode,
@@ -185,7 +189,9 @@ class NexusOtpPage extends StatelessWidget {
                 NexusButton(
                   label: actionLabel,
                   leadingIcon: actionIcon,
-                  tone: danger ? NexusButtonTone.danger : NexusButtonTone.primary,
+                  tone: danger
+                      ? NexusButtonTone.danger
+                      : NexusButtonTone.primary,
                   loading: isLoading,
                   onPressed: isLoading ? null : onAction,
                 ),
@@ -245,9 +251,10 @@ class _ResendRow extends StatelessWidget {
                     Icon(Icons.schedule_rounded, size: 16, color: p.ink3),
                     const SizedBox(width: 8),
                     Text(
-                      'Resend code in $formattedTime',
-                      style: NexusText.small(p)
-                          .copyWith(fontWeight: FontWeight.w700),
+                      context.l10n.resendCodeIn(formattedTime),
+                      style: NexusText.small(
+                        p,
+                      ).copyWith(fontWeight: FontWeight.w700),
                     ),
                   ],
                 )
@@ -319,8 +326,8 @@ class _WarningBannerState extends State<_WarningBanner>
               final angle = t < .25
                   ? -t / .25
                   : t < .75
-                      ? -1 + (t - .25) / .25
-                      : 1 - (t - .75) / .25;
+                  ? -1 + (t - .25) / .25
+                  : 1 - (t - .75) / .25;
               return Transform.rotate(angle: angle * 0.14, child: child);
             },
             child: Container(
@@ -330,8 +337,11 @@ class _WarningBannerState extends State<_WarningBanner>
                 color: p.danger,
                 borderRadius: BorderRadius.circular(11),
               ),
-              child: const Icon(Icons.warning_amber_rounded,
-                  size: 17, color: Colors.white),
+              child: const Icon(
+                Icons.warning_amber_rounded,
+                size: 17,
+                color: Colors.white,
+              ),
             ),
           ),
           const SizedBox(width: 12),

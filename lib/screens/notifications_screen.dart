@@ -257,7 +257,7 @@ class _FeedTile extends StatelessWidget {
     final p = NexusScope.of(context);
     final c = nexusToneColors(tone, p);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: NexusSpace.listGap),
       child: PressScale(
         pressedScale: onTap == null ? 1 : .97,
         child: GlassSurface(

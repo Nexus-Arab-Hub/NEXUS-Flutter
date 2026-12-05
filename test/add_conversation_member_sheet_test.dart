@@ -13,8 +13,10 @@ ChatUserSummary user(String id, String display, String username) =>
 
 const searchField = ValueKey('add-member-search');
 
-/// The confirmation's "Add" button (showNexusConfirmDialog has no keys).
-final confirmAdd = find.widgetWithText(NexusButton, 'Add');
+/// Round 4: the sheet is a multi-select; one "Add n people" button sends
+/// everyone picked in ONE request. The old per-person "Add member?"
+/// confirmation is gone (picking is the choice, the button names it).
+final submit = find.byKey(const ValueKey('add-members-submit'));
 
 /// Controllable stand-in for ChatService.searchUsers / addUsers.
 class Fakes {
@@ -23,6 +25,7 @@ class Fakes {
   Future<List<ChatUserSummary>> Function(String query)? searchImpl;
 
   final List<ChatUserSummary> added = [];
+  final List<List<String>> requests = [];
   Completer<void>? addGate;
   Object? addError;
 
@@ -44,8 +47,9 @@ class Fakes {
     return completer.future;
   }
 
-  Future<void> add(ChatUserSummary u) async {
-    added.add(u);
+  Future<void> add(List<ChatUserSummary> users) async {
+    requests.add([for (final u in users) u.id]);
+    added.addAll(users);
     await addGate?.future;
     final error = addError;
     if (error != null) throw error;
@@ -54,7 +58,7 @@ class Fakes {
 
 void main() {
   late Fakes fakes;
-  ChatUserSummary? sheetResult;
+  List<ChatUserSummary>? sheetResult;
   var sheetClosed = false;
 
   setUp(() {
@@ -67,6 +71,7 @@ void main() {
     WidgetTester tester, {
     Set<String> existing = const {},
     String? currentUserId,
+    List<ChatUserSummary>? suggestions,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -74,7 +79,8 @@ void main() {
           body: Builder(
             builder: (context) => ElevatedButton(
               onPressed: () async {
-                sheetResult = await showModalBottomSheet<ChatUserSummary>(
+                sheetResult =
+                    await showModalBottomSheet<List<ChatUserSummary>>(
                   context: context,
                   isScrollControlled: true,
                   backgroundColor: Colors.transparent,
@@ -84,6 +90,9 @@ void main() {
                     existingMemberIds: existing,
                     currentUserId: currentUserId,
                     loadUserPhoto: fakes.loadPhoto,
+                    loadSuggestions: suggestions == null
+                        ? null
+                        : () async => suggestions,
                   ),
                 );
                 sheetClosed = true;
@@ -296,21 +305,35 @@ void main() {
       await type(tester, 'sara');
       await completeSearch(tester, 'sara', [sara, saraB]);
 
-      expect(find.text('Already a member'), findsOneWidget);
+      expect(find.text('Already in the group'), findsOneWidget);
 
       await tester.tap(find.byKey(ValueKey('add-member-${sara.id}')));
       await settle(tester);
 
       expect(
-        find.text('Add member?'),
-        findsNothing,
-        reason: 'no confirmation for an existing member',
+        tester.widget<NexusButton>(submit).onPressed,
+        isNull,
+        reason: 'an existing member cannot be picked',
       );
       expect(fakes.added, isEmpty);
     });
   });
 
-  group('select, confirm and add', () {
+  group('suggestions', () {
+    testWidgets('classmates are listed before typing and narrowed locally',
+        (tester) async {
+      await openSheet(tester, suggestions: [sara, saraB], existing: {});
+      expect(find.text('Sara Ahmed'), findsOneWidget);
+      expect(find.text('Sara Bakr'), findsOneWidget);
+
+      await type(tester, 'b');
+      expect(fakes.queries, isEmpty, reason: 'one letter stays local');
+      expect(find.text('Sara Bakr'), findsOneWidget);
+      expect(find.text('Sara Ahmed'), findsNothing);
+    });
+  });
+
+  group('pick several, add once', () {
     Future<void> findAndTap(
       WidgetTester tester,
       ChatUserSummary u,
@@ -322,49 +345,48 @@ void main() {
       await settle(tester);
     }
 
-    testWidgets('confirming adds exactly the chosen person by their real id', (
+    testWidgets('two picks, one request with exactly their real ids', (
       tester,
     ) async {
       await openSheet(tester);
+      expect(tester.widget<NexusButton>(submit).onPressed, isNull,
+          reason: 'nothing picked yet');
 
-      // Several results: pick the SECOND one.
       await findAndTap(tester, saraB, [sara, saraB]);
-      expect(find.text('Add member?'), findsOneWidget);
-      expect(find.textContaining('Sara Bakr'), findsWidgets);
-      expect(
-        fakes.added,
-        isEmpty,
-        reason: 'nothing is added before confirming',
-      );
+      await tester.tap(find.byKey(ValueKey('add-member-${sara.id}')));
+      await settle(tester);
+      expect(fakes.added, isEmpty, reason: 'nothing is sent while picking');
+      expect(find.text('Add 2 people'), findsOneWidget);
+      expect(find.byKey(const ValueKey('add-members-picked')), findsOneWidget);
 
-      await tester.tap(confirmAdd);
+      await tester.tap(submit);
       await settle(tester);
 
-      expect(fakes.added.map((u) => u.id), [
-        saraB.id,
-      ], reason: 'the id comes from the search result');
+      expect(fakes.requests, [
+        [saraB.id, sara.id],
+      ], reason: 'one call, ids from the listed people');
       expect(sheetClosed, isTrue);
-      expect(sheetResult?.id, saraB.id);
+      expect(sheetResult?.map((u) => u.id), [saraB.id, sara.id]);
     });
 
-    testWidgets('cancelling the confirmation changes nothing', (tester) async {
+    testWidgets('tapping a picked person again unpicks them', (tester) async {
       await openSheet(tester);
 
       await findAndTap(tester, sara, [sara]);
-      await tester.tap(find.text('Cancel'));
+      expect(find.text('Add 1 person'), findsOneWidget);
+      await tester.tap(find.byKey(ValueKey('add-member-${sara.id}')));
       await settle(tester);
 
+      expect(tester.widget<NexusButton>(submit).onPressed, isNull);
       expect(fakes.added, isEmpty);
-      expect(sheetClosed, isFalse, reason: 'the sheet stays open');
-      expect(find.byKey(ValueKey('add-member-${sara.id}')), findsOneWidget);
+      expect(sheetClosed, isFalse);
     });
 
     testWidgets('dismissing the sheet without adding returns nothing', (
       tester,
     ) async {
       await openSheet(tester);
-      await type(tester, 'sara');
-      await completeSearch(tester, 'sara', [sara]);
+      await findAndTap(tester, sara, [sara]);
 
       await tester.tapAt(const Offset(10, 10)); // scrim
       await settle(tester);
@@ -375,28 +397,27 @@ void main() {
     });
 
     testWidgets(
-      'a failed add shows the error, keeps the sheet and allows retry',
+      'a failed add shows the error, keeps the picks and allows retry',
       (tester) async {
         fakes.addError = ChatServiceException('You do not have permission.');
         await openSheet(tester);
 
         await findAndTap(tester, sara, [sara]);
-        await tester.tap(confirmAdd);
+        await tester.tap(submit);
         await settle(tester);
 
         expect(find.text('You do not have permission.'), findsOneWidget);
         expect(sheetClosed, isFalse);
         expect(sheetResult, isNull);
+        expect(find.text('Add 1 person'), findsOneWidget,
+            reason: 'the pick survives the error');
 
-        // Fix the problem and try again.
         fakes.addError = null;
-        await tester.tap(find.byKey(ValueKey('add-member-${sara.id}')));
-        await settle(tester);
-        await tester.tap(confirmAdd);
+        await tester.tap(submit);
         await settle(tester);
 
-        expect(fakes.added.length, 2);
-        expect(sheetResult?.id, sara.id);
+        expect(fakes.requests.length, 2);
+        expect(sheetResult?.single.id, sara.id);
       },
     );
 
@@ -407,15 +428,11 @@ void main() {
       await openSheet(tester);
 
       await findAndTap(tester, sara, [sara, saraB]);
-      await tester.tap(confirmAdd);
+      await tester.tap(submit);
       await settle(tester); // add is now in flight
 
-      // Hammer the same and the other tile, plus the clear button.
       for (var i = 0; i < 3; i++) {
-        await tester.tap(
-          find.byKey(ValueKey('add-member-${sara.id}')),
-          warnIfMissed: false,
-        );
+        await tester.tap(submit, warnIfMissed: false);
         await tester.tap(
           find.byKey(ValueKey('add-member-${saraB.id}')),
           warnIfMissed: false,
@@ -423,19 +440,16 @@ void main() {
         await settle(tester);
       }
 
-      expect(
-        find.text('Add member?'),
-        findsNothing,
-        reason: 'no second confirmation while one add is running',
-      );
-      expect(fakes.added.length, 1);
+      expect(fakes.requests.length, 1);
       expect(sheetClosed, isFalse, reason: 'waits for the server result');
 
       fakes.addGate!.complete();
       await settle(tester);
 
-      expect(fakes.added.length, 1);
-      expect(sheetResult?.id, sara.id);
+      expect(fakes.requests, [
+        [sara.id],
+      ], reason: 'saraB was not picked while adding');
+      expect(sheetResult?.single.id, sara.id);
     });
   });
 }
