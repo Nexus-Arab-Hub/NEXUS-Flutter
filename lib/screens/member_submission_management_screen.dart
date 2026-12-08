@@ -11,6 +11,7 @@ import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/text_direction.dart';
 
 /// An attachment on the member's submission. API mapping:
 /// `submission.attachments[].file_name`; sent as `{asset_id, file_type,
@@ -447,7 +448,10 @@ class _MemberSubmissionManagementScreenState
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
+            TypingDirection(
+              controller: feedbackController,
+              builder: (_, typingDirection) => TextField(
+                textDirection: typingDirection,
               controller: feedbackController,
               minLines: 2,
               maxLines: 4,
@@ -455,7 +459,7 @@ class _MemberSubmissionManagementScreenState
                 labelText: context.l10n.feedbackOptional,
                 border: OutlineInputBorder(),
               ),
-            ),
+            )),
           ],
         ),
         actions: [
@@ -744,7 +748,7 @@ class _MemberSubmissionManagementScreenState
             ],
           ),
           const SizedBox(height: 14),
-          Text(
+          ContentText(
             widget.task.title,
             style: AppTypography.asSerif(TextStyle(
               fontSize: 26,
@@ -780,7 +784,7 @@ class _MemberSubmissionManagementScreenState
           Text(
             text,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
               color: foreground,
             ),
@@ -805,7 +809,7 @@ class _MemberSubmissionManagementScreenState
         color: NexusScope.of(context).ground,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Text(
+      child: ContentText(
         description,
         style: TextStyle(
           fontSize: 14,
@@ -868,7 +872,7 @@ class _MemberSubmissionManagementScreenState
       onTap: material.showDownload ? () => _openMaterial(material) : null,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 8, 10),
         decoration: BoxDecoration(
           color: NexusScope.of(context).ground,
           borderRadius: BorderRadius.circular(12),
@@ -890,7 +894,7 @@ class _MemberSubmissionManagementScreenState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  ContentText(
                     material.title,
                     style: TextStyle(
                       fontSize: 14,
@@ -1215,7 +1219,10 @@ class _MemberSubmissionManagementScreenState
           ),
         ),
         const SizedBox(height: 8),
-        TextField(
+        TypingDirection(
+          controller: _noteController,
+          builder: (_, typingDirection) => TextField(
+            textDirection: typingDirection,
           controller: _noteController,
           minLines: 3,
           maxLines: 5,
@@ -1231,11 +1238,11 @@ class _MemberSubmissionManagementScreenState
             contentPadding:
                 const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
           ),
-        ),
+        )),
         const SizedBox(height: 4),
         Text(
           context.l10n.noteIsKeptOnThisScreen,
-          style: TextStyle(fontSize: 11, color: NexusScope.of(context).ink3),
+          style: TextStyle(fontSize: 12, color: NexusScope.of(context).ink3),
         ),
       ],
     );
@@ -1337,7 +1344,7 @@ class _MemberSubmissionManagementScreenState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                ContentText(
                   title,
                   style: TextStyle(
                     fontSize: 14,
@@ -1465,7 +1472,7 @@ class _MemberSubmissionManagementScreenState
           Text(
             text,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: FontWeight.w700,
               color: fg,
             ),
@@ -1702,11 +1709,11 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+              padding: const EdgeInsetsDirectional.fromSTEB(20, 16, 12, 8),
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
+                    child: ContentText(
                       widget.title,
                       style: TextStyle(
                         fontSize: 19,
@@ -1839,7 +1846,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
   Widget _pendingChip(int index) {
     final file = _pending[index];
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+      padding: const EdgeInsetsDirectional.fromSTEB(10, 6, 6, 6),
       decoration: BoxDecoration(
         color: NexusScope.of(context).ground,
         borderRadius: BorderRadius.circular(10),
@@ -1853,7 +1860,7 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
             color: _colorForMime(file.mime),
           ),
           const SizedBox(width: 6),
-          Text(
+          ContentText(
             file.name,
             style: TextStyle(
               fontSize: 12,

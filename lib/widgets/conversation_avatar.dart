@@ -69,14 +69,14 @@ class ConversationHeaderAvatar extends StatelessWidget {
     required this.photo,
     required this.name,
     required this.id,
+    this.size = 40,
   });
 
   final bool isGroup;
   final Uint8List? photo;
   final String name;
   final String id;
-
-  static const double size = 40;
+  final double size;
 
   @override
   Widget build(BuildContext context) {

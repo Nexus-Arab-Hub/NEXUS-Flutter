@@ -6,6 +6,7 @@ import '../services/user_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/text_direction.dart';
 
 class PrivacySettingsScreen extends StatefulWidget {
   const PrivacySettingsScreen({super.key});
@@ -644,7 +645,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(title, style: NexusText.strong(p)),
+                        ContentText(title, style: NexusText.strong(p)),
                         const SizedBox(height: 2),
                         Text(
                           context.l10n.chooseWhoCanSeeThisInformation,
@@ -676,7 +677,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                               child: Container(
                                 height: 36,
                                 padding:
-                                    const EdgeInsets.fromLTRB(12, 0, 8, 0),
+                                    const EdgeInsetsDirectional.fromSTEB(12, 0, 8, 0),
                                 decoration: BoxDecoration(
                                   color: p.soft,
                                   borderRadius: BorderRadius.circular(12),
@@ -826,9 +827,9 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: NexusText.strong(p)),
+                  ContentText(title, style: NexusText.strong(p)),
                   const SizedBox(height: 2),
-                  Text(description, style: NexusText.cap(p)),
+                  ContentText(description, style: NexusText.cap(p)),
                 ],
               ),
             ),
@@ -874,7 +875,7 @@ class _SectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     return Padding(
-      padding: const EdgeInsets.only(left: 2),
+      padding: const EdgeInsetsDirectional.only(start: 2),
       child: Text(text.toUpperCase(), style: NexusText.over(p)),
     );
   }

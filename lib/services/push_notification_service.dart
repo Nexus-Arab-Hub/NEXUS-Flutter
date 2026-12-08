@@ -13,6 +13,7 @@ import '../config/api_config.dart';
 import 'auth_session.dart';
 import 'background_delivery.dart';
 import 'chat_service.dart';
+import 'message_preview_preference.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
 
@@ -32,6 +33,18 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   debugPrint('PUSH: background delivery: ${outcome.name}');
 }
 
+/// Reads and changes "Show message previews" (the switch talks to this,
+/// tests give it a fake).
+abstract class MessagePreviewsController {
+  /// Last confirmed choice for the signed-in account on this device;
+  /// [MessagePreviewPreference.defaultValue] when none was made.
+  Future<bool> loadMessagePreviews();
+
+  /// Sends [value] explicitly (false included). True once the server
+  /// acknowledged it and it was saved; false leaves the old choice.
+  Future<bool> setMessagePreviews(bool value);
+}
+
 /// FCM push integration (Moltaqa push notification guide, Android only).
 ///
 /// - Startup: initialize Firebase, attach `onRegistered`, then `register()`
@@ -42,9 +55,31 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 ///   still valid.
 /// - A push is a doorbell: on tap the app opens the conversation and fetches
 ///   the real data from the chat API. The push itself is never stored.
-class PushNotificationService {
-  PushNotificationService._();
+class PushNotificationService implements MessagePreviewsController {
+  PushNotificationService._()
+      : _tokenStorage = TokenStorage(),
+        _clientOverride = null,
+        _accountIdOverride = null;
+
+  /// Test instance: a fake HTTP client and account, no Firebase.
+  @visibleForTesting
+  PushNotificationService.forTesting({
+    required http.Client client,
+    required Future<String?> Function() accountId,
+    TokenStorage? tokenStorage,
+    this.retryDelays = const [Duration.zero],
+  })  : _tokenStorage = tokenStorage ?? TokenStorage(),
+        _clientOverride = client,
+        _accountIdOverride = accountId;
+
   static final PushNotificationService instance = PushNotificationService._();
+
+  /// Sends `show_message_previews` and shows the switch. Off until the
+  /// gateway with the updated registration API is live: older gateways
+  /// reject unknown JSON fields, which would break registration.
+  /// Build with `--dart-define=NEXUS_MESSAGE_PREVIEWS=true` to enable.
+  static bool messagePreviewsSupported =
+      const bool.fromEnvironment('NEXUS_MESSAGE_PREVIEWS');
 
   static const String _devicesPath = '/api/v1/notifications/devices';
   static const String _registeredFidKey = 'push_registered_fid';
@@ -52,8 +87,24 @@ class PushNotificationService {
   static const String _appVersion =
       String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0');
 
-  final TokenStorage _tokenStorage = TokenStorage();
-  late final http.Client _client = AuthenticatedClient();
+  final TokenStorage _tokenStorage;
+  final http.Client? _clientOverride;
+  final Future<String?> Function()? _accountIdOverride;
+  late final http.Client _client = _clientOverride ?? AuthenticatedClient();
+
+  /// Waits between registration attempts after a server / network error.
+  @visibleForTesting
+  List<Duration> retryDelays = const [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 15),
+  ];
+
+  /// The signed-in account (JWT subject), which scopes the saved choice.
+  Future<String?> _accountId() async {
+    final id = await (_accountIdOverride ?? _tokenStorage.getUserId)();
+    return (id == null || id.isEmpty) ? null : id;
+  }
 
   bool _available = false;
   bool _signedIn = false;
@@ -163,28 +214,56 @@ class PushNotificationService {
     if (_signedIn) unawaited(_sync(fid));
   }
 
+  /// Test hook: a signed-in, Firebase-ready install with [fid].
+  @visibleForTesting
+  void debugActivate(String fid) {
+    _available = true;
+    _signedIn = true;
+    _latestFid = fid;
+  }
+
+  /// Test hook: an FID arrives (or rotates) as from `onRegistered`.
+  @visibleForTesting
+  Future<void> debugFidReceived(String fid) {
+    _latestFid = fid;
+    return _sync(fid);
+  }
+
+  /// Runs [task] after every earlier registration / preference write, so
+  /// writes reach the server one at a time and in order.
+  Future<T> _serialized<T>(Future<T> Function() task) {
+    final previous = _syncInFlight ?? Future<void>.value();
+    final next = previous.then((_) => task());
+    final done = next.then<void>((_) {}, onError: (_) {});
+    _syncInFlight = done;
+    done.whenComplete(() {
+      if (identical(_syncInFlight, done)) _syncInFlight = null;
+    });
+    return next;
+  }
+
   /// Registers [fid] for the current account, then removes the previous FID
   /// when it rotated. Concurrent calls are serialized.
-  Future<void> _sync(String fid) {
-    final previous = _syncInFlight ?? Future<void>.value();
-    final next = previous.then((_) => _syncNow(fid));
-    _syncInFlight = next;
-    return next.whenComplete(() {
-      if (identical(_syncInFlight, next)) _syncInFlight = null;
-    });
-  }
+  Future<void> _sync(String fid) => _serialized(() => _syncNow(fid));
 
   Future<void> _syncNow(String fid) async {
     if (!_signedIn) return;
     final previousFid = _registeredFid;
+    final account = await _accountId();
+    if (account == null) return;
 
-    const delays = [
-      Duration(seconds: 2),
-      Duration(seconds: 5),
-      Duration(seconds: 15),
-    ];
+    final delays = retryDelays;
     for (var attempt = 0; ; attempt++) {
-      final status = await _register(fid);
+      // Read at send time (not when queued): a choice confirmed by an
+      // earlier write in the queue is reapplied, never an older one. Null
+      // (never chosen here) omits the field so the server keeps its value.
+      final previews = messagePreviewsSupported
+          ? await MessagePreviewPreference.savedFor(account)
+          : null;
+      // Another account signed in meanwhile: never send this account's
+      // choice under the new session.
+      if (await _accountId() != account) return;
+      final status = await _register(fid, previews: previews);
       if (status == 204 || (status >= 200 && status < 300)) break;
       // 400: the request is wrong, retrying it unchanged will not help.
       // 401: AuthenticatedClient already tried a refresh; the session layer
@@ -201,6 +280,7 @@ class PushNotificationService {
       await Future<void>.delayed(delays[attempt]);
       if (!_signedIn) return;
     }
+    if (await _accountId() != account) return;
 
     _registeredFid = fid;
     final prefs = await SharedPreferences.getInstance();
@@ -242,8 +322,47 @@ class PushNotificationService {
     } catch (_) {}
   }
 
-  /// Returns the HTTP status (0 on a network error).
-  Future<int> _register(String fid) async {
+  @override
+  Future<bool> loadMessagePreviews() async {
+    final account = await _accountId();
+    if (account == null) return MessagePreviewPreference.defaultValue;
+    return await MessagePreviewPreference.savedFor(account) ??
+        MessagePreviewPreference.defaultValue;
+  }
+
+  @override
+  Future<bool> setMessagePreviews(bool value) =>
+      _serialized(() => _writeMessagePreviews(value));
+
+  Future<bool> _writeMessagePreviews(bool value) async {
+    if (!messagePreviewsSupported || !_available || !_signedIn) return false;
+    final fid = _latestFid ?? _registeredFid;
+    if (fid == null) return false;
+    final account = await _accountId();
+    if (account == null) return false;
+
+    // Sent once: on failure the switch offers Retry, and the user decides.
+    final status = await _register(fid, previews: value);
+    if (status < 200 || status >= 300) return false;
+    // The session changed while the request was out: the answer is not
+    // this account's to keep.
+    if (await _accountId() != account) return false;
+
+    await MessagePreviewPreference.save(account, value);
+    // The same PUT registered this FID for the account.
+    if (_registeredFid != fid) {
+      _registeredFid = fid;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_registeredFidKey, fid);
+      } catch (_) {}
+    }
+    return true;
+  }
+
+  /// Returns the HTTP status (0 on a network error). [previews] is sent
+  /// only when not null (and the gateway supports it).
+  Future<int> _register(String fid, {bool? previews}) async {
     try {
       final headers = await _headers();
       if (headers == null) return 401;
@@ -256,6 +375,8 @@ class PushNotificationService {
               'platform': 'android',
               'app_version': _appVersion,
               'locale': PlatformDispatcher.instance.locale.languageCode,
+              if (messagePreviewsSupported && previews != null)
+                'show_message_previews': previews,
             }),
           )
           .timeout(const Duration(seconds: 15));

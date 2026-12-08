@@ -243,7 +243,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                   : context.l10n.createAnnouncement,
               onClose: _saving ? null : () => Navigator.pop(context),
               below: Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: NexusToneChip(
                   label: context.l10n.adminModeratorAccessOnly,
                   tone: NexusTone.maroon,

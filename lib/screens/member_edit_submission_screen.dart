@@ -10,6 +10,7 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import '../utils/user_messages.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/text_direction.dart';
 
 /// Result returned to the Tasks list when this page pops, so the parent can
 /// keep the task's submission state in sync (mark submitted / refresh status).
@@ -570,7 +571,7 @@ class _MemberEditSubmissionScreenState
             ],
           ),
           const SizedBox(height: 10),
-          Text(
+          ContentText(
             _task.title,
             style: AppTypography.asSerif(TextStyle(
               fontSize: 22,
@@ -652,7 +653,7 @@ class _MemberEditSubmissionScreenState
             if (submission.feedback.trim().isNotEmpty) ...[
               const SizedBox(height: 10),
               Container(
-                padding: const EdgeInsets.only(left: 12),
+                padding: const EdgeInsetsDirectional.only(start: 12),
                 decoration: BoxDecoration(
                   border: Border(
                     left: BorderSide(
@@ -754,7 +755,7 @@ class _MemberEditSubmissionScreenState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      ContentText(
                         name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

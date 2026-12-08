@@ -13,6 +13,7 @@ import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
 import '../utils/date_formatting.dart';
+import '../utils/text_direction.dart';
 
 class _AnnouncementCacheEntry {
   final List<AnnouncementModel> announcements;
@@ -920,7 +921,7 @@ class AnnouncementCard extends StatelessWidget {
     // a brand border and a Pinned chip, not a maroon gradient block.
     final menu = _menu(p);
     return GlassSurface(
-      padding: const EdgeInsets.fromLTRB(16, 16, 10, 14),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 10, 14),
       shadow: false,
       borderColor: pinnedStyle ? p.primary.withValues(alpha: .45) : null,
       child: Column(
@@ -941,7 +942,7 @@ class AnnouncementCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    ContentText(
                       name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -967,13 +968,13 @@ class AnnouncementCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Padding(
-            padding: const EdgeInsets.only(right: 6),
+            padding: const EdgeInsetsDirectional.only(end: 6),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(announcement.title, style: NexusText.title(p)),
+                ContentText(announcement.title, style: NexusText.title(p)),
                 const SizedBox(height: 6),
-                Text(
+                ContentText(
                   announcement.content,
                   style: NexusText.body(p).copyWith(fontSize: 13),
                 ),
@@ -1002,9 +1003,7 @@ class AnnouncementCard extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: p.isDark
-                                ? const Color(0xFFF08AA0)
-                                : p.primary,
+                            color: p.accent,
                           ),
                         ),
                       ],
@@ -1378,7 +1377,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                                 ),
                                 const SizedBox(height: 6),
                               ],
-                              Text(a.title, style: NexusText.title(p)),
+                              ContentText(a.title, style: NexusText.title(p)),
                               if (meta.isNotEmpty) ...[
                                 const SizedBox(height: 4),
                                 Text(meta, style: NexusText.cap(p)),

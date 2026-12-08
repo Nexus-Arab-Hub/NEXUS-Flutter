@@ -18,6 +18,7 @@ import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/text_direction.dart';
 
 class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({
@@ -97,6 +98,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   void dispose() {
     workspaceAddRequests.removeListener(_onAddRequest);
     _searchController.dispose();
+    _fabExtended.dispose();
     if (widget.service == null) _service.dispose();
     super.dispose();
   }
@@ -335,6 +337,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
   // ==================== BUILD ====================
 
+  /// The "Add workspace" button shows its label until the list scrolls
+  /// down. A notifier, so scrolling rebuilds the button only.
+  final ValueNotifier<bool> _fabExtended = ValueNotifier(true);
+
   int get _activeCount =>
       _workspaces.where((w) => w.status == TaskStatus.active).length;
   int get _archivedCount =>
@@ -362,18 +368,33 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         child: _buildHeader(context, wide: w >= _wideBreakpoint),
                       );
                     }),
-                    Expanded(child: _buildBody(context)),
+                    Expanded(
+                      child: NotificationListener<UserScrollNotification>(
+                        onNotification: (n) {
+                          final extended = nexusFabExtendedAfter(n);
+                          if (extended != null) _fabExtended.value = extended;
+                          return false;
+                        },
+                        child: _buildBody(context),
+                      ),
+                    ),
                   ],
                 ),
                 // Bottom-right, just above the tab bar (whose height is part
                 // of the bottom padding: the bar is drawn over the page).
                 // Wide screens have Join / Create in the header instead.
                 if (MediaQuery.sizeOf(context).width < _wideBreakpoint)
-                Positioned(
-                  right: 20,
+                PositionedDirectional(
+                  end: 20,
                   bottom: MediaQuery.paddingOf(context).bottom +
                       _joinButtonGap,
-                  child: _AddButton(onPressed: _openAddMenu),
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: _fabExtended,
+                    builder: (context, extended, _) => _AddButton(
+                      onPressed: _openAddMenu,
+                      extended: extended,
+                    ),
+                  ),
                 ),
               ],
             );
@@ -464,7 +485,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   Widget _searchField(NexusPalette p) {
     return SizedBox(
       height: 48,
-      child: TextField(
+      child: TypingDirection(
+        controller: _searchController,
+        builder: (_, typingDirection) => TextField(
+          textDirection: typingDirection,
         key: const ValueKey('workspaces-search'),
         controller: _searchController,
         onChanged: (v) => setState(() => _searchText = v.trim()),
@@ -500,7 +524,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             borderSide: BorderSide(color: p.focusBorder, width: 1.5),
           ),
         ),
-      ),
+      )),
     );
   }
 
@@ -674,7 +698,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     crossAxisCount: columns,
                     mainAxisSpacing: 16,
                     crossAxisSpacing: 16,
-                    mainAxisExtent: DetailedWorkspaceCard.classCardHeight,
+                    mainAxisExtent: DetailedWorkspaceCard.classCardHeightFor(
+                      MediaQuery.textScalerOf(context),
+                    ),
                   ),
                   delegate: SliverChildBuilderDelegate(
                     childCount: workspaces.length,
@@ -714,11 +740,12 @@ enum _AddChoice { join, create }
 /// Floating "+" at the bottom right: the one entry point for joining or
 /// creating a workspace (opens a small menu with both).
 class _AddButton extends StatelessWidget {
-  const _AddButton({required this.onPressed});
+  const _AddButton({required this.onPressed, this.extended = true});
 
   static const double size = NexusFab.height;
 
   final VoidCallback onPressed;
+  final bool extended;
 
   @override
   Widget build(BuildContext context) {
@@ -728,6 +755,7 @@ class _AddButton extends StatelessWidget {
       label: context.l10n.addWorkspaceFab,
       semanticLabel: context.l10n.joinOrCreateAWorkspace,
       onPressed: onPressed,
+      extended: extended,
     );
   }
 }

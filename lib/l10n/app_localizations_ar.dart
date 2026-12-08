@@ -3066,4 +3066,189 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get selectAConversationBody =>
       'اختر محادثة من القائمة، أو ابدأ محادثة جديدة.';
+
+  @override
+  String get previewPhoto => 'صورة';
+
+  @override
+  String get previewVoiceMessage => 'رسالة صوتية';
+
+  @override
+  String get typingIndicator => 'يكتب…';
+
+  @override
+  String userIsTyping(String name) {
+    return '$name يكتب…';
+  }
+
+  @override
+  String peopleAreTyping(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count شخصًا يكتبون…',
+      few: '$count أشخاص يكتبون…',
+      two: 'شخصان يكتبان…',
+      one: 'شخص واحد يكتب…',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get forwardAction => 'إعادة توجيه';
+
+  @override
+  String get forwardedLabel => 'تمت إعادة توجيهها';
+
+  @override
+  String get forwardToTitle => 'إعادة التوجيه إلى…';
+
+  @override
+  String get forwardSearchChats => 'ابحث في المحادثات';
+
+  @override
+  String get forwardNoChats => 'لا توجد محادثات لإعادة التوجيه إليها بعد.';
+
+  @override
+  String get forwardNoMatches => 'لا توجد محادثات تطابق بحثك.';
+
+  @override
+  String forwardSelectedCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'تم اختيار $count محادثة',
+      few: 'تم اختيار $count محادثات',
+      two: 'تم اختيار محادثتين',
+      one: 'تم اختيار محادثة واحدة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String forwardLimitReached(int max) {
+    return 'يمكنك إعادة التوجيه إلى $max محادثات كحد أقصى في المرة الواحدة.';
+  }
+
+  @override
+  String forwardedToChats(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'تمت إعادة التوجيه إلى $count محادثة',
+      few: 'تمت إعادة التوجيه إلى $count محادثات',
+      two: 'تمت إعادة التوجيه إلى محادثتين',
+      one: 'تمت إعادة التوجيه',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String forwardSomeFailed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'تعذّرت إعادة توجيه $count رسالة.',
+      few: 'تعذّرت إعادة توجيه $count رسائل.',
+      two: 'تعذّرت إعادة توجيه رسالتين.',
+      one: 'تعذّرت إعادة توجيه رسالة واحدة.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get forwardUnavailable => 'يمكن إعادة توجيه الرسائل المرسلة فقط.';
+
+  @override
+  String get reactAction => 'تفاعل';
+
+  @override
+  String get moreReactions => 'المزيد من الرموز';
+
+  @override
+  String get reactionsTitle => 'التفاعلات';
+
+  @override
+  String get reactionTapToRemove => 'اضغط للإزالة';
+
+  @override
+  String get reactionFailed => 'تعذّر حفظ تفاعلك.';
+
+  @override
+  String get reactionOffline =>
+      'أنت غير متصل. حاول التفاعل مرة أخرى عند الاتصال.';
+
+  @override
+  String reactionChipLabel(String emoji, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count تفاعلًا',
+      few: '$count تفاعلات',
+      two: 'تفاعلان',
+      one: 'تفاعل واحد',
+    );
+    return '$emoji $_temp0';
+  }
+
+  @override
+  String reactedWith(String emoji) {
+    return 'تفاعل بـ $emoji';
+  }
+
+  @override
+  String get forwardRecentChats => 'المحادثات الأخيرة';
+
+  @override
+  String forwardingMessages(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'إعادة توجيه $count رسالة',
+      few: 'إعادة توجيه $count رسائل',
+      two: 'إعادة توجيه رسالتين',
+      one: 'إعادة توجيه رسالة واحدة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String reactionsCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count تفاعلًا',
+      few: '$count تفاعلات',
+      two: 'تفاعلان',
+      one: 'تفاعل واحد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get reactionsAll => 'الكل';
+
+  @override
+  String selectAllCount(int count) {
+    return 'تحديد الكل ($count)';
+  }
+
+  @override
+  String get deselectAll => 'إلغاء تحديد الكل';
+
+  @override
+  String recordingInterruptedSendPart(String duration) {
+    return 'الموبايل أوقف التسجيل. يمكن إرسال أول $duration فقط.';
+  }
+
+  @override
+  String get showMessagePreviews => 'عرض معاينة الرسائل';
+
+  @override
+  String get showMessagePreviewsHelp =>
+      'عرض اسم المرسل وجزء قصير من الرسالة في إشعارات هذا الجهاز. قد تظهر على شاشة القفل.';
+
+  @override
+  String get messagePreviewsSaveFailed =>
+      'تعذّر حفظ هذا الإعداد. ما زال اختيارك السابق مطبّقًا.';
 }

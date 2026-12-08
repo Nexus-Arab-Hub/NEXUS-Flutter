@@ -8,6 +8,7 @@ import '../app_database.dart';
 import '../models/message_row.dart';
 import 'asset_cache_dao.dart';
 import 'message_receipts_dao.dart';
+import 'message_reactions_dao.dart';
 
 class MessagesDao {
   const MessagesDao();
@@ -660,6 +661,7 @@ class MessagesDao {
     int? readWatermark,
     Set<int> revivableDeletedSeqIds = const {},
     Set<String> authoritativeCreatedAtLocalIds = const {},
+    Map<int, List<ChatReaction>> reactionsBySeqId = const {},
   }) async {
     final db = await AppDatabase.instance.database;
     final deletedAssetIds = <String>{};
@@ -682,6 +684,14 @@ class MessagesDao {
           revivableDeletedSeqIds: revivableDeletedSeqIds,
           hasAuthoritativeCreatedAt:
               authoritativeCreatedAtLocalIds.contains(message.localId),
+        );
+      }
+
+      if (reactionsBySeqId.isNotEmpty) {
+        await MessageReactionsDao.replaceForMessagesTx(
+          txn,
+          conversationId,
+          reactionsBySeqId,
         );
       }
 
@@ -1055,6 +1065,11 @@ class MessagesDao {
       },
       where: 'conversation_id = ? AND seq_id IN ($placeholders)',
       whereArgs: [conversationId, ...normalizedSeqIds],
+    );
+    await MessageReactionsDao.deleteForMessagesTx(
+      txn,
+      conversationId,
+      normalizedSeqIds,
     );
 
     // If any deleted_seq_id does not exist locally yet (out-of-order delete

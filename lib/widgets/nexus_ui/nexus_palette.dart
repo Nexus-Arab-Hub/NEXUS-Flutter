@@ -109,7 +109,7 @@ class NexusPalette {
     glassTop: Color(0xFFFFFFFF),
     glassMid: Color(0xFFFFFFFF),
     glassBottom: Color(0xFFFFFFFF),
-    glassBorder: Color(0xFFE1E4E9),
+    glassBorder: Color(0xFFD5D9DF),
     rim: Color(0x00FFFFFF),
     innerGlow: Color(0x00FFFFFF),
     shadow: Color(0x1A14161B),
@@ -148,7 +148,7 @@ class NexusPalette {
     glassTop: Color(0xFF181A1F),
     glassMid: Color(0xFF181A1F),
     glassBottom: Color(0xFF181A1F),
-    glassBorder: Color(0xFF2A2E36),
+    glassBorder: Color(0xFF333842),
     rim: Color(0x00FFFFFF),
     innerGlow: Color(0x00FFFFFF),
     shadow: Color(0x66000000),
@@ -280,7 +280,7 @@ class NexusText {
   );
 
   /// Times, counters, numbers (tabular figures).
-  static TextStyle mono(NexusPalette p, {double size = 11, Color? color}) =>
+  static TextStyle mono(NexusPalette p, {double size = 12, Color? color}) =>
       AppTypography.asMono(
         TextStyle(
           fontSize: size,

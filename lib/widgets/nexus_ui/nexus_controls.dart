@@ -5,6 +5,7 @@ import 'nexus_glass.dart';
 import 'nexus_palette.dart';
 import 'nexus_theme_controller.dart';
 import '../../l10n/l10n.dart';
+import '../../utils/text_direction.dart';
 
 enum NexusButtonTone { primary, danger, soft }
 
@@ -90,42 +91,57 @@ class NexusButton extends StatelessWidget {
 
     // Solid, flat fill (docs/ux-redesign): no gradient, glow or sheen. The
     // only motion is the press feedback and the label/spinner swap.
-    return Semantics(
-      button: true,
+    final core = PressScale(
       enabled: enabled,
-      label: loading ? '$label, loading' : null,
-      child: PressScale(
-        enabled: enabled,
-        pressedScale: .98,
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 150),
-          opacity: onPressed == null && !loading ? .5 : 1,
-          child: Material(
-            color: fill,
+      pressedScale: .98,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 150),
+        opacity: onPressed == null && !loading ? .5 : 1,
+        child: Material(
+          color: fill,
+          borderRadius: radius,
+          child: InkWell(
             borderRadius: radius,
-            child: InkWell(
-              borderRadius: radius,
-              onTap: enabled ? onPressed : null,
-              splashColor: fg.withValues(alpha: .12),
-              highlightColor: fg.withValues(alpha: .06),
-              child: SizedBox(
-                height: height,
-                width: compact ? null : double.infinity,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20),
-                  child: Center(widthFactor: 1, child: content),
-                ),
+            onTap: enabled ? onPressed : null,
+            splashColor: fg.withValues(alpha: .12),
+            highlightColor: fg.withValues(alpha: .06),
+            child: SizedBox(
+              height: height,
+              width: compact ? null : double.infinity,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20),
+                child: Center(widthFactor: 1, child: content),
               ),
             ),
           ),
         ),
       ),
     );
+    // The compact look is 40 px; the band around it still takes the tap, so
+    // the touch area (and the screen-reader focus box) is Android's 48 px
+    // minimum.
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: loading ? '$label, loading' : null,
+      child: compact
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTap: enabled ? onPressed : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: core,
+              ),
+            )
+          : core,
+    );
   }
 }
 
-/// 46 px outlined icon button (back, notifications, theme): one shape for
-/// every header action.
+/// 48 px round outlined icon button (back, notifications, theme): one
+/// shape for every header action, matching the round avatars and the
+/// conversation header's pills, at Android's minimum touch size.
 class GlassIconButton extends StatelessWidget {
   const GlassIconButton({
     super.key,
@@ -155,16 +171,17 @@ class GlassIconButton extends StatelessWidget {
           enabled: onPressed != null,
           pressedScale: .94,
           child: SizedBox(
-            width: 46,
-            height: 46,
+            width: 48,
+            height: 48,
             child: GlassSurface(
-              radius: 12,
+              // GlassSurface caps radii under 40 at 16; 999 = full circle.
+              radius: 999,
               padding: EdgeInsets.zero,
               shadow: false,
               child: Material(
                 type: MaterialType.transparency,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
+                  customBorder: const CircleBorder(),
                   onTap: onPressed,
                   child: Center(
                     child: IconTheme(
@@ -212,7 +229,7 @@ class NexusThemeToggle extends StatelessWidget {
         tooltip: isDark
             ? context.l10n.switchToLightMode
             : context.l10n.switchToDarkMode,
-        iconColor: p.isDark ? const Color(0xFFF7B6C4) : p.primary,
+        iconColor: p.isDark ? p.softInk : p.primary,
         onPressed: () {
           HapticFeedback.selectionClick();
           NexusThemeController.instance.toggle();
@@ -330,7 +347,10 @@ class _NexusTextFieldState extends State<NexusTextField> {
                   Icon(widget.icon, size: 20, color: iconColor),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: TextField(
+                    child: TypingDirection(
+                      controller: widget.controller,
+                      builder: (_, typingDirection) => TextField(
+                        textDirection: typingDirection,
                       controller: widget.controller,
                       focusNode: _focus,
                       enabled: widget.enabled,
@@ -357,7 +377,7 @@ class _NexusTextFieldState extends State<NexusTextField> {
                         isDense: true,
                         contentPadding: EdgeInsets.zero,
                       ),
-                    ),
+                    )),
                   ),
                 ],
               ),
@@ -382,7 +402,7 @@ class NexusFeedbackText extends StatelessWidget {
     return AnimatedSize(
       duration: const Duration(milliseconds: 240),
       curve: Curves.easeOutCubic,
-      alignment: Alignment.topLeft,
+      alignment: AlignmentDirectional.topStart,
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 200),
         child: text == null

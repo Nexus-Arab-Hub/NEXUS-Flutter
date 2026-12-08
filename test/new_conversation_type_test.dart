@@ -135,4 +135,26 @@ void main() {
     expect(find.text('New direct chat'), findsOneWidget);
     expect(find.byKey(const ValueKey('new-group-row')), findsNothing);
   });
+
+  testWidgets('New group: "Select all" adds every classmate in one tap; '
+      'direct chat shows no such button', (tester) async {
+    await open(tester, null);
+    expect(find.textContaining('Select all'), findsNothing,
+        reason: 'a direct chat picks one person');
+
+    await tester.tap(find.byKey(const ValueKey('new-group-row')));
+    await settle(tester);
+    await tester.tap(find.text('Select all (3)'));
+    await settle(tester);
+    expect(find.text('3 selected'), findsOneWidget);
+    expect(find.text('Create group · 3'), findsOneWidget);
+
+    // Unticking one brings "Select all" back; it adds only the missing one.
+    await tester.tap(find.text('Omar Haddad'));
+    await settle(tester);
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.tap(find.text('Select all (3)'));
+    await settle(tester);
+    expect(find.text('3 selected'), findsOneWidget);
+  });
 }

@@ -37,6 +37,8 @@ import 'user_avatar_cache.dart';
 import 'workspace_service.dart';
 import '../l10n/l10n.dart';
 import '../utils/log_redaction.dart';
+import '../local_storage/daos/message_reactions_dao.dart';
+import 'chat_typing.dart';
 
 const String frameTypeSendMessage = 'SEND_MESSAGE';
 
@@ -254,6 +256,21 @@ class ChatService {
   final UsersDao _usersDao;
   final AssetCacheDao _assetCacheDao;
   final MessageReceiptsDao _receiptsDao;
+  final MessageReactionsDao _reactionsDao = const MessageReactionsDao();
+
+  /// Who is typing where (incoming TYPING frames).
+  final ChatTypingTracker typingTracker = ChatTypingTracker();
+
+  /// This user's outgoing TYPING pulses.
+  late final ChatTypingSender _typingSender =
+      ChatTypingSender(send: _sendTypingFrame);
+
+  /// Reactions sent but not yet known to have succeeded. The backend sends
+  /// nothing on success and an ERROR without the message's seq_id on
+  /// failure, so a failure is matched to the oldest reaction still inside
+  /// [_reactionConfirmWindow].
+  final List<_PendingReaction> _unconfirmedReactions = [];
+  static const Duration _reactionConfirmWindow = Duration(seconds: 3);
 
   final WebSocketConnector _connectWebSocket;
   WebSocket? _socket;
@@ -2850,6 +2867,7 @@ class ChatService {
                 'asset_id': row.assetId!.trim(),
               if (row.replyToSeqId != null)
                 'replied_to_seq_id': row.replyToSeqId,
+              if (row.isForwarded) 'is_forwarded': true,
             }
         ]);
       } catch (e) {
@@ -3103,6 +3121,8 @@ class ChatService {
         }
 
         final msg = messageFromWs(frame, currentUserId: currentUserId);
+        // Their message arrived: they are no longer typing it.
+        typingTracker.clearUser(msg.conversationId, msg.senderId);
 
         if (msg.localId.isNotEmpty && _deletedUnsentLocalIds.contains(msg.localId)) {
           debugPrint(
@@ -3202,6 +3222,16 @@ class ChatService {
           ackDelete(conversationId: convId, seqId: seqId);
           await refreshUnreadIndicator(conversationIds: [convId]);
         }
+      } else if (type == 'TYPING') {
+        final convId = (frame['conversation_id'] ?? '').toString();
+        final userId = (frame['user_id'] ?? '').toString();
+        if (userId != currentUserId) {
+          typingTracker.onTyping(convId, userId, frame['is_typing'] != false);
+        }
+      } else if (type == 'MESSAGE_REACTION') {
+        await _handleReactionFrame(frame);
+      } else if (type == 'ERROR' && isReactionErrorFrame(frame)) {
+        await _handleReactionFailure(frame);
       } else if (type == 'DELETE_FAILED' || type == 'ERROR') {
         await _handleDeleteFailureFrame(type, frame, payload);
       } else if (type == 'CONVERSATION_UPDATED') {
@@ -3675,9 +3705,13 @@ class ChatService {
     String? assetId,
     int? repliedToSeqId,
     int? durationMs,
+    bool isForwarded = false,
+    Uint8List? voiceWaveform,
   }) async {
     final senderId = await getCurrentUserId() ?? '';
     final safeText = text;
+    // Sending ends this user's "typing…" in that conversation.
+    _typingSender.stop(conversationId);
 
     debugPrint('CHAT_DIAG: SEND START');
     debugPrint(
@@ -3697,6 +3731,8 @@ class ChatService {
       assetId: assetId,
       replyToSeqId: repliedToSeqId,
       durationMs: durationMs,
+      voiceWaveform: voiceWaveform,
+      isForwarded: isForwarded,
       status: 'PENDING',
       createdAt: DateTime.now().toUtc().toIso8601String(),
       updatedAt: DateTime.now().toUtc().toIso8601String(),
@@ -3737,6 +3773,10 @@ class ChatService {
 
       if (repliedToSeqId != null) {
         frame['replied_to_seq_id'] = repliedToSeqId;
+      }
+
+      if (isForwarded) {
+        frame['is_forwarded'] = true;
       }
 
       _lastSentLocalId = localId;
@@ -3781,6 +3821,203 @@ class ChatService {
     } finally {
       _inFlightSends.remove(localId);
     }
+  }
+
+  // ── Typing indicator ────────────────────────────────────────────────────
+
+  /// The user edited the message being written in [conversationId].
+  /// Pulses `TYPING` at most every 2 s; stops by itself after 3 s idle.
+  void notifyTyping(String conversationId) {
+    if (!isConnected) return;
+    _typingSender.notify(conversationId);
+  }
+
+  /// The user cleared the field or left the chat.
+  void stopTyping(String conversationId) => _typingSender.stop(conversationId);
+
+  bool _sendTypingFrame(String conversationId, bool isTyping) {
+    try {
+      sendFrame({
+        'type': 'TYPING',
+        'conversation_id': conversationId,
+        'is_typing': isTyping,
+      });
+      return true;
+    } catch (_) {
+      // Ephemeral: never queued or retried.
+      return false;
+    }
+  }
+
+  // ── Forward ─────────────────────────────────────────────────────────────
+
+  /// Re-sends [messages] (oldest first) to every conversation in
+  /// [targetConversationIds], marked forwarded. Attachments reuse their
+  /// uploaded asset; nothing is uploaded again. A send that cannot leave
+  /// now stays queued in the outbox like any other message. Returns how
+  /// many sends failed outright.
+  Future<int> forwardMessages(
+    List<ChatMessage> messages,
+    List<String> targetConversationIds, {
+    required String Function() newLocalId,
+  }) async {
+    final sendable = messages.where((m) => m.canForward).toList()
+      ..sort((a, b) => (a.seqId ?? 0).compareTo(b.seqId ?? 0));
+    var failed = 0;
+    for (final target in targetConversationIds) {
+      for (final message in sendable) {
+        final assetId = message.attachment?.assetId.trim() ?? '';
+        try {
+          await sendTextMessage(
+            localId: newLocalId(),
+            conversationId: target,
+            text: message.text ?? '',
+            assetId: assetId.isEmpty ? null : assetId,
+            durationMs: message.attachment?.duration?.inMilliseconds,
+            voiceWaveform: message.voiceWaveform,
+            isForwarded: true,
+          );
+        } on ChatTransportException {
+          // Queued: the reconnect outbox sends it.
+        } catch (e) {
+          failed++;
+          debugPrint('CHAT_DIAG: forward to $target failed: $e');
+        }
+      }
+    }
+    return failed;
+  }
+
+  // ── Reactions ───────────────────────────────────────────────────────────
+
+  /// Adds ([add]) or removes [emoji] on the sent message [seqId].
+  ///
+  /// Saved locally first so the chip appears at once (the server sends no
+  /// confirmation). Throws [ChatTransportException], with the local change
+  /// undone, when the frame cannot be sent.
+  Future<void> reactToMessage({
+    required String conversationId,
+    required int seqId,
+    required String emoji,
+    required bool add,
+  }) async {
+    final userId = await getCurrentUserId() ?? '';
+    final trimmed = emoji.trim();
+    if (userId.isEmpty || trimmed.isEmpty || seqId <= 0) return;
+    final pending = _PendingReaction(
+      conversationId: conversationId,
+      seqId: seqId,
+      userId: userId,
+      emoji: trimmed,
+      add: add,
+      sentAt: DateTime.now(),
+    );
+    await _applyReaction(pending, add: add);
+    try {
+      await connect();
+      sendFrame({
+        'type': 'REACT_MESSAGE',
+        'conversation_id': conversationId,
+        'seq_id': seqId,
+        'emoji': trimmed,
+        'action': add ? 'ADD' : 'REMOVE',
+      });
+      _unconfirmedReactions.add(pending);
+    } catch (_) {
+      await _applyReaction(pending, add: !add);
+      throw ChatTransportException('Reaction could not be sent.');
+    }
+  }
+
+  /// Stored reactions of [seqIds] in [conversationId].
+  Future<Map<int, List<ChatReaction>>> loadReactions(
+    String conversationId,
+    Iterable<int> seqIds,
+  ) =>
+      _reactionsDao.getReactions(conversationId, seqIds);
+
+  /// [messages] with their stored reactions.
+  Future<List<ChatMessage>> withReactions(
+    String conversationId,
+    List<ChatMessage> messages,
+  ) async {
+    final reactions = await _reactionsDao.getReactions(conversationId, [
+      for (final m in messages)
+        if (m.canReact) m.seqId!,
+    ]);
+    if (reactions.isEmpty) return messages;
+    return [
+      for (final m in messages)
+        m.seqId != null && reactions.containsKey(m.seqId) && m.canReact
+            ? m.copyWith(reactions: reactions[m.seqId])
+            : m,
+    ];
+  }
+
+  static bool isReactionErrorFrame(Map<String, dynamic> frame) {
+    final code = (frame['code'] ?? '').toString().toUpperCase();
+    return code == 'REACTION_FAILED' || code == 'INVALID_REACTION_ACTION';
+  }
+
+  Future<void> _applyReaction(_PendingReaction r, {required bool add}) async {
+    if (add) {
+      await _reactionsDao.addReaction(
+        conversationId: r.conversationId,
+        seqId: r.seqId,
+        userId: r.userId,
+        emoji: r.emoji,
+        createdAt: r.sentAt,
+      );
+    } else {
+      await _reactionsDao.removeReaction(
+        conversationId: r.conversationId,
+        seqId: r.seqId,
+        userId: r.userId,
+        emoji: r.emoji,
+      );
+    }
+  }
+
+  Future<void> _handleReactionFrame(Map<String, dynamic> frame) async {
+    final convId = (frame['conversation_id'] ?? '').toString();
+    final seqId = parseSeqId(frame['seq_id']);
+    final userId = (frame['user_id'] ?? '').toString();
+    final emoji = (frame['emoji'] ?? '').toString().trim();
+    final action = (frame['action'] ?? '').toString().toUpperCase();
+    if (convId.isEmpty || seqId == null || userId.isEmpty || emoji.isEmpty) {
+      return;
+    }
+    if (action == 'ADD') {
+      await _reactionsDao.addReaction(
+        conversationId: convId,
+        seqId: seqId,
+        userId: userId,
+        emoji: emoji,
+        createdAt: parseServerDateTime(frame['created_at']?.toString()),
+      );
+    } else if (action == 'REMOVE') {
+      await _reactionsDao.removeReaction(
+        conversationId: convId,
+        seqId: seqId,
+        userId: userId,
+        emoji: emoji,
+      );
+    }
+  }
+
+  /// A REACT_MESSAGE failed: undo it locally and tell listeners which
+  /// message it was (the server's ERROR names none).
+  Future<void> _handleReactionFailure(Map<String, dynamic> frame) async {
+    final now = DateTime.now();
+    _unconfirmedReactions.removeWhere(
+      (r) => now.difference(r.sentAt) > _reactionConfirmWindow,
+    );
+    if (_unconfirmedReactions.isEmpty) return;
+    final failed = _unconfirmedReactions.removeAt(0);
+    await _applyReaction(failed, add: !failed.add);
+    frame['conversation_id'] = failed.conversationId;
+    frame['seq_id'] = failed.seqId;
+    frame['reaction_reverted'] = true;
   }
 
   Future<void> sendBatch(List<Map<String, dynamic>> messages) async {
@@ -3915,6 +4152,8 @@ class ChatService {
       );
     }
 
+    messages = await withReactions(conversationId, messages);
+
     return hydrateMessagesWithAttachmentMetadata(
       messages,
       resolveMissingMetadata: resolveMissingMetadata,
@@ -4006,6 +4245,7 @@ class ChatService {
         quoteRows.map(fromRow).toList(),
       );
     }
+    messages = await withReactions(conversationId, messages);
 
     return (
       // Local metadata only: this page is what a chat shows the moment it
@@ -4325,6 +4565,21 @@ class ChatService {
           if (seq != null && seq > maxSeq) maxSeq = seq;
         }
 
+        // Each page message carries its complete reaction list (omitted
+        // when it has none). A reaction this device just sent and the
+        // server may not have stored yet is not overwritten.
+        final unconfirmedSeqIds = {
+          for (final pending in _unconfirmedReactions)
+            if (pending.conversationId == conversationId) pending.seqId,
+        };
+        final reactionsBySeqId = <int, List<ChatReaction>>{
+          for (final message in pageItems)
+            if (message.seqId != null &&
+                !message.isDeleted &&
+                !unconfirmedSeqIds.contains(message.seqId))
+              message.seqId!: message.reactions,
+        };
+
         if (ownRows.isNotEmpty ||
             incomingRows.isNotEmpty ||
             deletedIds.isNotEmpty ||
@@ -4349,6 +4604,7 @@ class ChatService {
           readWatermark: await getReadWatermark(conversationId),
           revivableDeletedSeqIds: _revivableSeqIdsFor(conversationId),
           authoritativeCreatedAtLocalIds: authoritativeIncomingLocalIds,
+          reactionsBySeqId: reactionsBySeqId,
         );
 
         if (_disposed) return const [];
@@ -4692,6 +4948,9 @@ class ChatService {
     _socket = null;
     _socketSub = null;
     _clearSendAckTimers();
+    // No pulse can arrive or leave any more; receivers expire ours.
+    typingTracker.clearAll();
+    _typingSender.reset();
 
     final pendingSync = _pendingSync;
     _pendingSync = null;
@@ -4848,6 +5107,7 @@ class ChatService {
     _disposed = true;
     _connectionManager.dispose();
     await disconnect();
+    typingTracker.dispose();
 
     if (!_frames.isClosed) {
       await _frames.close();
@@ -4856,6 +5116,24 @@ class ChatService {
     _client.close();
     _workspace.dispose();
   }
+}
+
+class _PendingReaction {
+  final String conversationId;
+  final int seqId;
+  final String userId;
+  final String emoji;
+  final bool add;
+  final DateTime sentAt;
+
+  const _PendingReaction({
+    required this.conversationId,
+    required this.seqId,
+    required this.userId,
+    required this.emoji,
+    required this.add,
+    required this.sentAt,
+  });
 }
 
 /// Kept so older screens that still construct LocalChatService compile.

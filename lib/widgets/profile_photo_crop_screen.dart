@@ -199,7 +199,7 @@ class _ProfilePhotoCropScreenState extends State<ProfilePhotoCropScreen> {
                       ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 16, 16),
+                padding: const EdgeInsetsDirectional.fromSTEB(12, 12, 16, 16),
                 child: Row(
                   children: [
                     TextButton(

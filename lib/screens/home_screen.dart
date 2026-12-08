@@ -22,6 +22,7 @@ import 'workspace_overview_screen.dart';
 import '../l10n/l10n.dart';
 import '../models/task_status.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/text_direction.dart';
 
 class HomeScreen extends StatefulWidget {
   /// Defaults to [ApiHomeService].
@@ -621,7 +622,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 ),
                               ),
                               const SizedBox(height: 6),
-                              Text(
+                              ContentText(
                                 w.title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -853,7 +854,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Text(
+                ContentText(
                   deadline.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -982,7 +983,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         Text(
                           formatMonthShort(deadline.dueDate, l10n.localeName),
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: stamp.fg,
                           ),
@@ -995,7 +996,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        ContentText(
                           deadline.title,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -1146,14 +1147,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ],
             ),
             const SizedBox(height: 8),
-            Text(
+            ContentText(
               announcement.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: NexusText.strong(p),
             ),
             const SizedBox(height: 4),
-            Text(
+            ContentText(
               announcement.body,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,

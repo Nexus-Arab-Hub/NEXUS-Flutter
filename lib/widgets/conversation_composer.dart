@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import 'nexus_ui/nexus_ui.dart';
+import 'chat_preview_text.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 class ConversationComposer extends StatefulWidget {
   final TextEditingController controller;
@@ -12,6 +14,10 @@ class ConversationComposer extends StatefulWidget {
   final int pendingOfflineCount;
   final bool isRecording;
   final Duration recordingDuration;
+
+  /// The system stopped the microphone: the timer is frozen and only the
+  /// audio captured so far can be sent.
+  final bool recordingInterrupted;
   final ValueListenable<List<double>>? recordingLevels;
   final VoidCallback onSendText;
   final VoidCallback onCancelReply;
@@ -33,6 +39,7 @@ class ConversationComposer extends StatefulWidget {
     required this.pendingOfflineCount,
     required this.isRecording,
     this.recordingDuration = Duration.zero,
+    this.recordingInterrupted = false,
     this.recordingLevels,
     required this.onSendText,
     required this.onCancelReply,
@@ -135,6 +142,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                   ? _RecordingControlsBar(
                       key: const ValueKey('recording-controls'),
                       duration: widget.recordingDuration,
+                      interrupted: widget.recordingInterrupted,
                       levels: widget.recordingLevels,
                       onCancel: widget.onCancelVoiceRecording,
                       onSend: widget.onSendVoiceRecording,
@@ -176,6 +184,9 @@ class _ConversationComposerState extends State<ConversationComposer> {
                     maxLines: 5,
                     cursorColor: p.focusBorder,
                     textInputAction: TextInputAction.newline,
+                    // Follows what is typed: Arabic is right-to-left even
+                    // in the English app (null keeps the app's direction).
+                    textDirection: textDirectionOf(widget.controller.text),
                     style: TextStyle(
                       color: p.ink,
                       fontSize: 15,
@@ -233,6 +244,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
 
 class _RecordingControlsBar extends StatelessWidget {
   final Duration duration;
+  final bool interrupted;
   final ValueListenable<List<double>>? levels;
   final Future<void> Function()? onCancel;
   final Future<void> Function()? onSend;
@@ -240,6 +252,7 @@ class _RecordingControlsBar extends StatelessWidget {
   const _RecordingControlsBar({
     super.key,
     required this.duration,
+    this.interrupted = false,
     required this.levels,
     required this.onCancel,
     required this.onSend,
@@ -289,7 +302,16 @@ class _RecordingControlsBar extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              const _PulseDot(),
+              // Stopped: a still pause mark instead of the live red dot.
+              if (interrupted)
+                Icon(
+                  Icons.pause_circle_filled_rounded,
+                  key: const ValueKey('recording-interrupted-icon'),
+                  size: 16,
+                  color: p.ink3,
+                )
+              else
+                const _PulseDot(),
               const SizedBox(width: 8),
               Text(
                 _durationLabel,
@@ -324,7 +346,18 @@ class _RecordingControlsBar extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        Text(context.l10n.recordingVoiceMessage, style: NexusText.cap(p)),
+        if (interrupted)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              context.l10n.recordingInterruptedSendPart(_durationLabel),
+              key: const ValueKey('recording-interrupted-note'),
+              textAlign: TextAlign.center,
+              style: NexusText.cap(p).copyWith(color: p.dangerInk),
+            ),
+          )
+        else
+          Text(context.l10n.recordingVoiceMessage, style: NexusText.cap(p)),
       ],
     );
   }
@@ -376,7 +409,7 @@ class _LiveWave extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final color = p.isDark ? const Color(0xFFF7B6C4) : p.primary;
+    final color = p.isDark ? p.softInk : p.primary;
     return SizedBox(
       height: 28,
       child: LayoutBuilder(
@@ -422,7 +455,7 @@ class _PendingOfflineBanner extends StatelessWidget {
     final c = nexusToneColors(NexusTone.amber, p);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
+      padding: const EdgeInsetsDirectional.fromSTEB(14, 4, 8, 4),
       decoration: BoxDecoration(
         color: c.bg,
         borderRadius: BorderRadius.circular(18),
@@ -444,7 +477,7 @@ class _PendingOfflineBanner extends StatelessWidget {
           TextButton(
             onPressed: onRetryAll,
             style: TextButton.styleFrom(
-              foregroundColor: p.isDark ? const Color(0xFFF08AA0) : p.primary,
+              foregroundColor: p.accent,
               textStyle: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
@@ -501,10 +534,8 @@ class _ComposerReplyPreview extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: NexusText.cap(p).copyWith(color: p.accent),
                             ),
-                            Text(
+                            ChatPreviewText(
                               reply.previewText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                               style: NexusText.cap(p),
                             ),
                           ],

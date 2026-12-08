@@ -13,6 +13,7 @@ import '../services/chat_media_preview.dart';
 import '../services/sticker_store.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 // URL regex matching web links
 final RegExp _urlRegex = RegExp(
@@ -675,7 +676,10 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                           Icon(Icons.search_rounded, size: 20, color: p.ink3),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: TextField(
+                            child: TypingDirection(
+                              controller: _searchController,
+                              builder: (_, typingDirection) => TextField(
+                                textDirection: typingDirection,
                               controller: _searchController,
                               cursorColor: p.focusBorder,
                               style: TextStyle(fontSize: 14, color: p.ink),
@@ -689,7 +693,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                               ),
                               onChanged: (val) =>
                                   setState(() => _searchQuery = val.trim()),
-                            ),
+                            )),
                           ),
                           if (_searchQuery.isNotEmpty)
                             GestureDetector(
@@ -885,7 +889,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                         item.attachment.readableDuration,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -1009,7 +1013,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                           extLabel,
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 11,
+                            fontSize: 12,
                             fontWeight: FontWeight.w800,
                           ),
                         )

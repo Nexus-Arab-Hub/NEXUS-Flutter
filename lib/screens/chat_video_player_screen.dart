@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 /// Full-screen player for a video sent in a chat. Plays a local file (the
 /// chat downloads/caches the asset first, exactly like opening any other
@@ -177,7 +178,7 @@ class _ChatVideoPlayerScreenState extends State<ChatVideoPlayerScreen> {
                 duration: const Duration(milliseconds: 200),
                 child: SafeArea(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 4, 16, 0),
+                    padding: const EdgeInsetsDirectional.fromSTEB(8, 4, 16, 0),
                     child: Row(
                       children: [
                         IconButton(
@@ -188,7 +189,7 @@ class _ChatVideoPlayerScreenState extends State<ChatVideoPlayerScreen> {
                         ),
                         const SizedBox(width: 4),
                         Expanded(
-                          child: Text(
+                          child: ContentText(
                             widget.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

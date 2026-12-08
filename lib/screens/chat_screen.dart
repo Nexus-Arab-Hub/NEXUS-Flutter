@@ -22,6 +22,7 @@ import 'new_conversation_screen.dart';
 import '../navigation/direct_chat_navigation.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/text_direction.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, this.service, this.useParentBackdrop = false});
@@ -90,6 +91,13 @@ class _ChatScreenState extends State<ChatScreen> {
   static const double _listPaneWidth = 380;
   bool _wide = false;
 
+  /// The search box's field, focused by a tap anywhere in the box.
+  final FocusNode _searchFocus = FocusNode();
+
+  /// The "New chat" button shows its label until the list scrolls down.
+  /// A notifier, so scrolling rebuilds the button only, never the list.
+  final ValueNotifier<bool> _fabExtended = ValueNotifier(true);
+
   /// The conversation open next to the list (two-pane layout only).
   ChatConversation? _openChat;
 
@@ -154,6 +162,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _frameSubscription?.cancel();
     _avatarChangeSubscription?.cancel();
     _searchController.dispose();
+    _searchFocus.dispose();
+    _fabExtended.dispose();
     for (final notifier in _rowPhotos.values) {
       notifier.dispose();
     }
@@ -590,6 +600,24 @@ class _ChatScreenState extends State<ChatScreen> {
     if (stale && mounted) unawaited(_refreshUnreadIndicatorFromServer());
   }
 
+  /// "typing…" for a direct chat, who is typing for a group, else null.
+  String? _typingLabelFor(ChatConversation chat, List<String> userIds) {
+    if (userIds.isEmpty) return null;
+    if (!chat.isGroup) return context.l10n.typingIndicator;
+    if (userIds.length > 1) return context.l10n.peopleAreTyping(userIds.length);
+    final member = chat.members
+        .where((m) => m.userId == userIds.single)
+        .firstOrNull;
+    final name = member == null
+        ? ''
+        : (member.displayName.trim().isNotEmpty
+              ? member.displayName.trim()
+              : member.username.trim());
+    return name.isEmpty
+        ? context.l10n.typingIndicator
+        : context.l10n.userIsTyping(name);
+  }
+
   Future<void> _openChatDetails(ChatConversation chat) async {
     _markConversationReadInList(chat.id);
 
@@ -686,7 +714,14 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Builder(
           builder: (context) {
             final wide = _wide;
-            final list = _buildListPane(context, tabBarInset);
+            final list = NotificationListener<UserScrollNotification>(
+              onNotification: (n) {
+                final extended = nexusFabExtendedAfter(n);
+                if (extended != null) _fabExtended.value = extended;
+                return false;
+              },
+              child: _buildListPane(context, tabBarInset),
+            );
             if (!wide) return list;
             final p = NexusScope.of(context);
             final open = _openChat;
@@ -720,11 +755,15 @@ class _ChatScreenState extends State<ChatScreen> {
           ? null
           : Padding(
               padding: EdgeInsets.only(bottom: 4 + tabBarInset),
-              child: NexusFab(
-                icon: Icons.edit_outlined,
-                label: context.l10n.newChatFab,
-                semanticLabel: context.l10n.newConversation,
-                onPressed: _openNewConversation,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _fabExtended,
+                builder: (context, extended, _) => NexusFab(
+                  icon: Icons.edit_outlined,
+                  label: context.l10n.newChatFab,
+                  semanticLabel: context.l10n.newConversation,
+                  onPressed: _openNewConversation,
+                  extended: extended,
+                ),
               ),
             ),
     );
@@ -817,11 +856,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                 delay: const Duration(milliseconds: 60),
                                 child: _searchRow(p),
                               ),
-                              // 16px between every block: the filter row's
-                              // 44px touch area adds 6px around its pills.
-                              const SizedBox(height: 10),
+                              // 16px from the search box to the pills: the
+                              // 48px touch area adds 8px around each pill.
+                              const SizedBox(height: 8),
                               _filterChips(p),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 4),
                               if (loading)
                                 const Padding(
                                   padding: EdgeInsets.only(top: 60),
@@ -845,7 +884,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                       if (!loading && !failed && filtered.isNotEmpty)
                         SliverPadding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          // Rows pad 8 themselves: text lines up at 20.
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
                           sliver: SliverList.builder(
                             itemCount: filtered.length,
                             findChildIndexCallback: (key) {
@@ -874,16 +914,28 @@ class _ChatScreenState extends State<ChatScreen> {
                                     ValueListenableBuilder<Uint8List?>(
                                       valueListenable: _rowPhotoFor(chat),
                                       builder: (context, photo, _) =>
-                                          ChatListItem(
-                                            chat: chat,
-                                            photo: photo,
-                                            readReceiptsEnabled:
-                                                PrivacySettingsStore
-                                                    .readReceiptsEnabled,
-                                            selected:
-                                                _wide &&
-                                                _openChat?.id == chat.id,
-                                            onTap: () => _openChatDetails(chat),
+                                          ValueListenableBuilder<
+                                            Map<String, List<String>>
+                                          >(
+                                            valueListenable:
+                                                _service.typingTracker.typing,
+                                            builder: (context, typing, _) =>
+                                                ChatListItem(
+                                                  chat: chat,
+                                                  photo: photo,
+                                                  readReceiptsEnabled:
+                                                      PrivacySettingsStore
+                                                          .readReceiptsEnabled,
+                                                  selected:
+                                                      _wide &&
+                                                      _openChat?.id == chat.id,
+                                                  typingLabel: _typingLabelFor(
+                                                    chat,
+                                                    typing[chat.id] ?? const [],
+                                                  ),
+                                                  onTap: () =>
+                                                      _openChatDetails(chat),
+                                                ),
                                           ),
                                     ),
                               );
@@ -977,45 +1029,57 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _searchRow(NexusPalette p) {
-    return GlassSurface(
-      radius: 12,
-      shadow: false,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: SizedBox(
-        height: 48,
-        child: Row(
-          children: [
-            Icon(Icons.search_rounded, size: 20, color: p.ink3),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
-                controller: _searchController,
-                onChanged: (value) {
-                  setState(() => _searchText = value);
-                  if (value.trim().isNotEmpty) _ensurePeople();
-                },
-                cursorColor: p.focusBorder,
-                style: TextStyle(fontSize: 15, color: p.ink),
-                decoration: InputDecoration(
-                  hintText: context.l10n.searchConversations,
-                  hintStyle: TextStyle(fontSize: 15, color: p.ink3),
-                  border: InputBorder.none,
-                  isDense: true,
-                  contentPadding: EdgeInsets.zero,
+    // The whole 48 px box (icon included) puts the cursor in the field.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: _searchFocus.requestFocus,
+      child: GlassSurface(
+        radius: 12,
+        shadow: false,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: SizedBox(
+          height: 48,
+          child: Row(
+            children: [
+              Icon(Icons.search_rounded, size: 20, color: p.ink3),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TypingDirection(
+                  controller: _searchController,
+                  builder: (_, typingDirection) => TextField(
+                    textDirection: typingDirection,
+                  controller: _searchController,
+                  focusNode: _searchFocus,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (value) {
+                    setState(() => _searchText = value);
+                    if (value.trim().isNotEmpty) _ensurePeople();
+                  },
+                  cursorColor: p.focusBorder,
+                  style: TextStyle(fontSize: 15, color: p.ink),
+                  decoration: InputDecoration(
+                    hintText: context.l10n.searchConversations,
+                    hintStyle: TextStyle(fontSize: 15, color: p.ink3),
+                    border: InputBorder.none,
+                    isDense: true,
+                    // Fills the 48 px box, so a tap anywhere in it counts.
+                    contentPadding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                )),
+              ),
+              if (_searchText.isNotEmpty)
+                IconButton(
+                  tooltip: context.l10n.clearSearch,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() {
+                    _searchController.clear();
+                    _searchText = '';
+                  }),
+                  icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
                 ),
-              ),
-            ),
-            if (_searchText.isNotEmpty)
-              IconButton(
-                tooltip: context.l10n.clearSearch,
-                visualDensity: VisualDensity.compact,
-                onPressed: () => setState(() {
-                  _searchController.clear();
-                  _searchText = '';
-                }),
-                icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1027,10 +1091,11 @@ class _ChatScreenState extends State<ChatScreen> {
     return Semantics(
       container: true,
       label: context.l10n.chatFilters,
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
+      // Centred under the search box, equal-width pills, even gaps.
+      child: Center(
         child: Wrap(
-          spacing: 8,
+          alignment: WrapAlignment.center,
+          spacing: 10,
           children: [
             for (var i = 0; i < labels.length; i++)
               Semantics(
@@ -1041,18 +1106,25 @@ class _ChatScreenState extends State<ChatScreen> {
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => setState(() => _selectedFilter = i),
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 44),
+                    // 32 px pill, 48 px touch area (Android minimum).
+                    constraints: const BoxConstraints(
+                      minHeight: 48,
+                      minWidth: 48,
+                    ),
                     child: Center(
                       widthFactor: 1,
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 150),
                         height: 32,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        constraints: const BoxConstraints(minWidth: 84),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
                         decoration: BoxDecoration(
-                          color: i == _selectedFilter ? p.ink : p.glassTop,
+                          color: i == _selectedFilter ? p.soft : p.glassTop,
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: i == _selectedFilter ? p.ink : p.glassBorder,
+                            color: i == _selectedFilter
+                                ? p.primary.withValues(alpha: .45)
+                                : p.glassBorder,
                           ),
                         ),
                         // Sized to the label: an aligned container
@@ -1064,7 +1136,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
-                              color: i == _selectedFilter ? p.ground : p.ink2,
+                              color: i == _selectedFilter ? p.softInk : p.ink2,
                             ),
                           ),
                         ),
@@ -1104,7 +1176,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       key: ValueKey('chat-search-person-${people[i].id}'),
                       onTap: () => _messagePerson(people[i]),
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+                        padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 14, 10),
                         child: Row(
                           children: [
                             NexusPersonAvatar(
@@ -1187,10 +1259,10 @@ class _ChatScreenState extends State<ChatScreen> {
               color: p.ink3,
             ),
             const SizedBox(height: 10),
-            Text(title, textAlign: TextAlign.center, style: NexusText.title(p)),
+            ContentText(title, textAlign: TextAlign.center, style: NexusText.title(p)),
             if (body.isNotEmpty) ...[
               const SizedBox(height: 6),
-              Text(
+              ContentText(
                 body,
                 textAlign: TextAlign.center,
                 style: NexusText.small(p),

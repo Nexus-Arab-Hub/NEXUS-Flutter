@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:jwt_decoder/jwt_decoder.dart';
 
 import '../config/api_config.dart';
 import 'auth_service.dart';
@@ -187,6 +188,11 @@ class AuthenticatedClient extends http.BaseClient {
     final freshToken = await _tokenStorage.getAccessToken();
     if (freshToken == null || freshToken.isEmpty) return response;
 
+    // Another account signed in while this request was out: replaying it
+    // would act as that account (e.g. save the previous account's push
+    // preview choice under the new one). Hand back the 401 instead.
+    if (!sameAccount(sentAuth, 'Bearer $freshToken')) return response;
+
     // Release the first response's connection before replaying.
     await response.stream.drain<void>();
 
@@ -195,6 +201,26 @@ class AuthenticatedClient extends http.BaseClient {
 
   @override
   void close() => _inner.close();
+
+  /// Whether two `Bearer` headers belong to the same account (JWT `sub`).
+  /// Tokens that cannot be read are treated as the same, as before.
+  @visibleForTesting
+  static bool sameAccount(String a, String b) {
+    final subA = _subjectOf(a);
+    final subB = _subjectOf(b);
+    if (subA == null || subB == null) return true;
+    return subA == subB;
+  }
+
+  static String? _subjectOf(String header) {
+    final token = header.startsWith('Bearer ') ? header.substring(7) : header;
+    try {
+      final sub = JwtDecoder.decode(token)['sub'];
+      return sub is String && sub.isNotEmpty ? sub : null;
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /// Everything needed to replay a buffered [http.Request] once it has been

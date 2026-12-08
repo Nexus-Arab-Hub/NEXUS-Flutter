@@ -1357,5 +1357,140 @@
     }
   },
   "selectAConversation": "Pick a conversation",
-  "selectAConversationBody": "Choose a chat on the left, or start a new one."
+  "selectAConversationBody": "Choose a chat on the left, or start a new one.",
+  "previewPhoto": "Photo",
+  "@previewPhoto": {
+    "description": "Chat preview of a photo message"
+  },
+  "previewVoiceMessage": "Voice message",
+  "@previewVoiceMessage": {
+    "description": "Chat preview of a voice message"
+  },
+  "typingIndicator": "typing…",
+  "userIsTyping": "{name} is typing…",
+  "@userIsTyping": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "peopleAreTyping": "{count, plural, =1{1 person is typing…} other{{count} people are typing…}}",
+  "@peopleAreTyping": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardAction": "Forward",
+  "forwardedLabel": "Forwarded",
+  "forwardToTitle": "Forward to…",
+  "forwardSearchChats": "Search chats",
+  "forwardNoChats": "No chats to forward to yet.",
+  "forwardNoMatches": "No chats match your search.",
+  "forwardSelectedCount": "{count, plural, =1{1 chat selected} other{{count} chats selected}}",
+  "@forwardSelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardLimitReached": "You can forward to up to {max} chats at once.",
+  "@forwardLimitReached": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardedToChats": "{count, plural, =1{Forwarded} other{Forwarded to {count} chats}}",
+  "@forwardedToChats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardSomeFailed": "{count, plural, =1{1 message couldn’t be forwarded.} other{{count} messages couldn’t be forwarded.}}",
+  "@forwardSomeFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardUnavailable": "Only sent messages can be forwarded.",
+  "reactAction": "React",
+  "moreReactions": "More emojis",
+  "reactionsTitle": "Reactions",
+  "reactionTapToRemove": "Tap to remove",
+  "reactionFailed": "Your reaction couldn’t be saved.",
+  "reactionOffline": "You’re offline. Try reacting again when you’re connected.",
+  "reactionChipLabel": "{emoji} {count, plural, =1{1 reaction} other{{count} reactions}}",
+  "@reactionChipLabel": {
+    "placeholders": {
+      "emoji": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "reactedWith": "Reacted with {emoji}",
+  "@reactedWith": {
+    "placeholders": {
+      "emoji": {
+        "type": "String"
+      }
+    }
+  },
+  "forwardRecentChats": "Recent chats",
+  "forwardingMessages": "{count, plural, =1{Forwarding 1 message} other{Forwarding {count} messages}}",
+  "@forwardingMessages": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "reactionsCount": "{count, plural, =1{1 reaction} other{{count} reactions}}",
+  "@reactionsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "reactionsAll": "All",
+  "selectAllCount": "Select all ({count})",
+  "@selectAllCount": {
+    "description": "Group picker: ticks every person in the list",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deselectAll": "Deselect all",
+  "@deselectAll": {
+    "description": "Group picker: unticks every person in the list"
+  },
+  "recordingInterruptedSendPart": "Recording stopped by your phone. Only the first {duration} can be sent.",
+  "@recordingInterruptedSendPart": {
+    "description": "Voice recorder: the system stopped the microphone; duration like 00:07",
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "showMessagePreviews": "Show message previews",
+  "@showMessagePreviews": {
+    "description": "Profile switch: sender and excerpt in closed-app chat pushes"
+  },
+  "showMessagePreviewsHelp": "Show the sender and a short message excerpt in push notifications on this device. These may appear on your lock screen.",
+  "messagePreviewsSaveFailed": "Couldn't save this setting. Your previous choice is still on."
 }

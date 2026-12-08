@@ -130,7 +130,7 @@ class AppDatabase {
   }
 
   /// Current schema version. Bump together with [upgradeSchema].
-  static const int schemaVersion = 8;
+  static const int schemaVersion = 9;
 
   static Future<void> configureConnection(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -190,6 +190,17 @@ class AppDatabase {
     }
     if (oldVersion < 8) {
       await _addColumns(db, 'messages', ['voice_waveform'], type: 'BLOB');
+    }
+    // v8 → v9: forwarded flag and emoji reactions (backend chat update).
+    // Additive only: existing messages read as not forwarded, no reactions.
+    if (oldVersion < 9) {
+      await _addColumns(
+        db,
+        'messages',
+        ['is_forwarded'],
+        type: 'INTEGER NOT NULL DEFAULT 0',
+      );
+      await _ensureTable(db, Tables.messageReactions);
     }
   }
 

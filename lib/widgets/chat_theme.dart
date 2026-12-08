@@ -204,7 +204,7 @@ class _ChatThemePickerState extends State<ChatThemePicker> {
           borderRadius: BorderRadius.circular(24),
           onTap: () => setState(() => _expanded = !_expanded),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 14, 14),
             child: Row(
               children: [
                 // A small "my message" bubble in the colours chats use.
@@ -453,7 +453,7 @@ class ChatStreakBadge extends StatelessWidget {
         final n = ChatStreakStore.streakFor(conversationId);
         if (n < 2) return const SizedBox.shrink();
         return Container(
-          margin: const EdgeInsets.only(left: 6),
+          margin: const EdgeInsetsDirectional.only(start: 6),
           padding: EdgeInsets.symmetric(
             horizontal: compact ? 6 : 8,
             vertical: compact ? 1 : 2,

@@ -16,6 +16,7 @@ import 'task_details_screen.dart';
 import '../l10n/l10n.dart';
 import '../models/task_status.dart';
 import '../utils/date_formatting.dart';
+import '../utils/text_direction.dart';
 
 /// Filter tabs for the Tasks page. Each is mutually exclusive (a single
 /// active chip at a time), local UI state only — no API request.
@@ -1305,7 +1306,7 @@ class _TaskCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Text(
+                ContentText(
                   task.title,
                   style: TextStyle(
                     fontSize: 17,
@@ -1317,7 +1318,7 @@ class _TaskCard extends StatelessWidget {
                 ),
                 if (task.description.isNotEmpty) ...[
                   const SizedBox(height: 6),
-                  Text(
+                  ContentText(
                     task.description,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,

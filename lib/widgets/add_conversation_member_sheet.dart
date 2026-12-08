@@ -8,6 +8,7 @@ import '../services/user_avatar_cache.dart';
 import 'nexus_ui/nexus_ui.dart';
 import '../utils/user_messages.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 /// Searches users by username or email (ChatService.searchUsers).
 typedef UserSearch = Future<List<ChatUserSummary>> Function(String query);
@@ -311,7 +312,10 @@ class _AddConversationMemberSheetState
           Icon(Icons.search_rounded, size: 20, color: p.accent),
           const SizedBox(width: 10),
           Expanded(
-            child: TextField(
+            child: TypingDirection(
+              controller: _controller,
+              builder: (_, typingDirection) => TextField(
+                textDirection: typingDirection,
               key: const ValueKey('add-member-search'),
               controller: _controller,
               enabled: !_adding,
@@ -338,7 +342,7 @@ class _AddConversationMemberSheetState
                   _runSearch(query);
                 }
               },
-            ),
+            )),
           ),
           if (_controller.text.isNotEmpty && !_adding)
             InkWell(
@@ -524,7 +528,7 @@ class _AddConversationMemberSheetState
                   borderRadius: BorderRadius.circular(12),
                   onTap: enabled ? () => _toggle(user) : null,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
+                    padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 10, 8),
                     child: Row(
                       children: [
                         _avatar(user, 42),

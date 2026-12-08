@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/workspace_model.dart';
 import '../widgets/detailed_workspace_card.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
+import '../utils/text_direction.dart';
 
 /// Full-screen workspace search (replaces the Material SearchDelegate with
 /// the glass design). Same matching rules as before: title, code or
@@ -110,8 +111,8 @@ class _WorkspaceSearchScreenState extends State<WorkspaceSearchScreen> {
                                     const EdgeInsets.fromLTRB(20, 0, 20, 24),
                                 children: [
                                   Padding(
-                                    padding: const EdgeInsets.only(
-                                        left: 2, bottom: 10),
+                                    padding: const EdgeInsetsDirectional.only(
+                                        start: 2, bottom: 10),
                                     child: Text(
                                       '${results.length} '
                                       '${results.length == 1 ? 'RESULT' : 'RESULTS'}',
@@ -148,7 +149,7 @@ class _WorkspaceSearchScreenState extends State<WorkspaceSearchScreen> {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       height: 50,
-      padding: const EdgeInsets.only(left: 14, right: 4),
+      padding: const EdgeInsetsDirectional.only(start: 14, end: 4),
       decoration: BoxDecoration(
         color: focused ? p.inputFocusFill : p.inputFill,
         borderRadius: BorderRadius.circular(18),
@@ -163,7 +164,10 @@ class _WorkspaceSearchScreenState extends State<WorkspaceSearchScreen> {
               size: 20, color: focused ? p.accent : p.ink3),
           const SizedBox(width: 10),
           Expanded(
-            child: TextField(
+            child: TypingDirection(
+              controller: _controller,
+              builder: (_, typingDirection) => TextField(
+                textDirection: typingDirection,
               controller: _controller,
               focusNode: _focus,
               autofocus: true,
@@ -185,7 +189,7 @@ class _WorkspaceSearchScreenState extends State<WorkspaceSearchScreen> {
                 isDense: true,
                 contentPadding: EdgeInsets.zero,
               ),
-            ),
+            )),
           ),
           if (_query.isNotEmpty)
             IconButton(

@@ -10,6 +10,7 @@ import '../utils/bounded_concurrency.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 /// Workspace Members page — wired to:
 ///   GET    /api/v1/workspaces/{id}/members
@@ -672,7 +673,7 @@ class _MemberCard extends StatelessWidget {
                       Row(
                         children: [
                           Flexible(
-                            child: Text(
+                            child: ContentText(
                               member.displayName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,

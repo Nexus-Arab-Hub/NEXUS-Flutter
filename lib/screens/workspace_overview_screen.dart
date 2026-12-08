@@ -20,6 +20,7 @@ import '../l10n/l10n.dart';
 import '../models/task_status.dart';
 import '../core/theme/app_typography.dart';
 import '../utils/date_formatting.dart';
+import '../utils/text_direction.dart';
 
 /// Result popped back to the workspace list.
 class WorkspaceOverviewResult {
@@ -467,7 +468,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        ContentText(
                           _workspace.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -597,7 +598,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
+                          ContentText(
                             title,
                             style: NexusText.strong(p).copyWith(
                               color: danger ? p.danger : p.ink,
@@ -732,7 +733,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         NexusBackButton(onPressed: () => _popWith()),
         const SizedBox(width: 12),
         Expanded(
-          child: Text(
+          child: ContentText(
             _workspace.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -839,7 +840,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                         child: Text(
                           '$count',
                           style: const TextStyle(
-                            fontSize: 11,
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: Colors.white,
                           ),
@@ -968,7 +969,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         const SizedBox(height: 36),
         Semantics(
           header: true,
-          child: Text(
+          child: ContentText(
             _workspace.title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -986,7 +987,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         ],
         if (_workspace.description.trim().isNotEmpty) ...[
           const SizedBox(height: 8),
-          Text(
+          ContentText(
             _workspace.description,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
@@ -1101,7 +1102,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         child: InkWell(
           onTap: () => _openAnnouncement(a),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 12, 14),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1186,7 +1187,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   key: const ValueKey('ws-people-students'),
                   onTap: () => _goTo(_membersSection),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                    padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 12),
                     child: Row(
                       children: [
                         _faces(p, students),
@@ -1217,7 +1218,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     final role = m.role.isAdmin ? l10n.admin : l10n.moderator;
     return Padding(
       key: ValueKey('ws-staff-${m.userId}'),
-      padding: const EdgeInsets.fromLTRB(16, 10, 6, 10),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 6, 10),
       child: Row(
         children: [
           NexusPersonAvatar(
@@ -1296,7 +1297,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                 child: Text(
                   context.l10n.andMoreStudents(extra),
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w700,
                     color: p.ink2,
                   ),
@@ -1409,7 +1410,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         child: InkWell(
           onTap: () => _openTask(task),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 12),
             child: Row(
               children: [
                 // Urgency only: red overdue, amber within 48 h.

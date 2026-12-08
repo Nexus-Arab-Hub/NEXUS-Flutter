@@ -7,6 +7,7 @@ import '../services/sticker_store.dart';
 import '../widgets/image_framing.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 class StickerPackImportScreen extends StatefulWidget {
   const StickerPackImportScreen({super.key, required this.files});
@@ -188,7 +189,10 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                         onBack: () => Navigator.maybePop(context),
                       ),
                       const SizedBox(height: 12),
-                      TextField(
+                      TypingDirection(
+                        controller: _name,
+                        builder: (_, typingDirection) => TextField(
+                          textDirection: typingDirection,
                         controller: _name,
                         enabled: !_saving,
                         maxLength: 30,
@@ -205,7 +209,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                             borderSide: BorderSide(color: p.primary, width: 2),
                           ),
                         ),
-                      ),
+                      )),
                       if (_loading || _saving || _opening)
                         const LinearProgressIndicator(),
                       Expanded(

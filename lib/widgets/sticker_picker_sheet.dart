@@ -299,7 +299,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 6, 12, 4),
+                  padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 12, 4),
                   child: Row(
                     children: [
                       Expanded(
@@ -405,7 +405,7 @@ class _TabChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     return Padding(
-      padding: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsetsDirectional.only(end: 6),
       child: Tooltip(
         message: tooltip,
         child: GestureDetector(
@@ -462,7 +462,7 @@ class _CreateTile extends StatelessWidget {
               context.l10n.create,
               style: TextStyle(
                 color: p.primary,
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
             ),

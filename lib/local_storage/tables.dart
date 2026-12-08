@@ -57,6 +57,7 @@ CREATE TABLE messages (
   reply_to_seq_id INTEGER,
   duration_ms INTEGER,
   voice_waveform BLOB,
+  is_forwarded INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -162,6 +163,22 @@ CREATE TABLE locally_deleted_messages (
 )
 ''';
 
+  /// Emoji reactions (backend MESSAGE_REACTION / BATCH_PUSH `reactions`).
+  /// One row per (message, member, emoji): a member may add several
+  /// different emojis to one message. Keyed by the server identity of the
+  /// message, so only sent messages (with a seq_id) can carry reactions.
+  static const String messageReactions = '''
+CREATE TABLE message_reactions (
+  conversation_id TEXT NOT NULL,
+  seq_id INTEGER NOT NULL,
+  user_id TEXT NOT NULL,
+  emoji TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (conversation_id, seq_id, user_id, emoji),
+  FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+)
+''';
+
   static const List<String> createStatements = [
     users,
     conversations,
@@ -175,5 +192,6 @@ CREATE TABLE locally_deleted_messages (
     privacySettings,
     locallyDeletedMessages,
     indexMessagesPending,
+    messageReactions,
   ];
 }

@@ -11,6 +11,7 @@ import '../l10n/l10n.dart';
 import '../models/task_status.dart';
 import '../utils/date_formatting.dart';
 import '../utils/user_messages.dart';
+import '../utils/text_direction.dart';
 
 /// Activity feed opened from the bell icon (Home / Workspaces / Chats).
 ///
@@ -287,7 +288,7 @@ class _FeedTile extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
+                          ContentText(
                             title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -314,7 +315,7 @@ class _FeedTile extends StatelessWidget {
                     ),
                     if (busy)
                       const Padding(
-                        padding: EdgeInsets.only(left: 8, top: 10),
+                        padding: EdgeInsetsDirectional.only(start: 8, top: 10),
                         child: SizedBox(
                           width: 16,
                           height: 16,
@@ -323,7 +324,7 @@ class _FeedTile extends StatelessWidget {
                       )
                     else if (onTap != null)
                       Padding(
-                        padding: const EdgeInsets.only(left: 8, top: 10),
+                        padding: const EdgeInsetsDirectional.only(start: 8, top: 10),
                         child: Icon(
                           Icons.chevron_right_rounded,
                           color: p.ink3,

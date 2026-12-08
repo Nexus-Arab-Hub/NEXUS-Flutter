@@ -8,6 +8,7 @@ import '../services/chat_service.dart';
 import '../services/people_directory.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 /// What "New chat" returns when a person is tapped: the caller opens the
 /// direct chat with them (an existing one is reused, see `openDirectChat`).
@@ -162,8 +163,8 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   }
 
   /// Direct: the person is the answer, the chat opens. Group: toggles the
-  /// round check. A pick from server results clears the box, so the next
-  /// name can be typed at once.
+  /// round check. The search stays as it is, so several people can be
+  /// ticked from the same results before creating the group.
   void _onPersonTap(_ConversationUser user, {required bool fromSearch}) {
     if (_conversationType == ChatType.direct) {
       Navigator.pop(
@@ -183,9 +184,40 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
         _photoCache.containsKey(user.id)
             ? user.copyWith(photo: _photoCache[user.id])
             : user,
-        clearSearch: fromSearch,
+        clearSearch: false,
       );
     }
+  }
+
+  /// Group: ticks every person in [users] (or unticks them all when they
+  /// are all ticked already), so a whole class is added in one tap.
+  void _toggleAll(List<_ConversationUser> users) {
+    if (users.isEmpty) return;
+    final allPicked = users.every(_isMemberSelected);
+    setState(() {
+      _memberValidationMessage = null;
+      if (allPicked) {
+        final ids = {for (final u in users) u.id};
+        _selectedMembers =
+            _selectedMembers.where((m) => !ids.contains(m.id)).toList();
+      } else {
+        _selectedMembers = [
+          ..._selectedMembers,
+          for (final u in users)
+            if (!_isMemberSelected(u))
+              _photoCache.containsKey(u.id)
+                  ? u.copyWith(photo: _photoCache[u.id])
+                  : u,
+        ];
+      }
+    });
+  }
+
+  String? _toggleAllLabel(List<_ConversationUser> users) {
+    if (users.length < 2) return null;
+    return users.every(_isMemberSelected)
+        ? context.l10n.deselectAll
+        : context.l10n.selectAllCount(users.length);
   }
 
   static String _nameOf(_ConversationUser person) {
@@ -637,7 +669,12 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
               const SizedBox(height: 18),
             ],
             if (searching) ...[
-              NexusSectionHeader(title: l10n.searchResultsTitle),
+              NexusSectionHeader(
+                key: const ValueKey('search-results-header'),
+                title: l10n.searchResultsTitle,
+                actionLabel: isGroup ? _toggleAllLabel(_visibleUsers) : null,
+                onAction: () => _toggleAll(_visibleUsers),
+              ),
               const SizedBox(height: 8),
               if (_visibleUsers.isEmpty)
                 _hint(p, _isSearching ? l10n.searching : l10n.noUsersFound)
@@ -677,7 +714,12 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
               ),
             // Classmates, before anything is typed (H2); typing narrows them.
             if (local.isNotEmpty) ...[
-              NexusSectionHeader(title: l10n.peopleFromWorkspaces),
+              NexusSectionHeader(
+                key: const ValueKey('suggestions-header'),
+                title: l10n.peopleFromWorkspaces,
+                actionLabel: isGroup ? _toggleAllLabel(local) : null,
+                onAction: () => _toggleAll(local),
+              ),
               const SizedBox(height: 8),
               _PeopleCard(
                 children: [
@@ -748,7 +790,10 @@ class _GroupNameField extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide(color: c, width: w),
     );
-    return TextFormField(
+    return TypingDirection(
+      controller: controller,
+      builder: (_, typingDirection) => TextFormField(
+        textDirection: typingDirection,
       key: const ValueKey('group-name'),
       controller: controller,
       textInputAction: TextInputAction.next,
@@ -768,7 +813,7 @@ class _GroupNameField extends StatelessWidget {
       ),
       validator: (value) =>
           (value ?? '').trim().isEmpty ? context.l10n.titleIsRequired : null,
-    );
+    ));
   }
 }
 
@@ -881,7 +926,7 @@ class _NewGroupRow extends StatelessWidget {
           key: const ValueKey('new-group-row'),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 12, 12),
             child: Row(
               children: [
                 Container(
@@ -990,7 +1035,7 @@ class _PersonRow extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      ContentText(
                         user.displayName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

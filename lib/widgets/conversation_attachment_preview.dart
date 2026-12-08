@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../services/chat_media_preview.dart';
 import 'nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 Future<bool> confirmConversationAttachment(
   BuildContext context, {
@@ -84,7 +85,7 @@ Future<bool> confirmConversationAttachment(
                 size: 48,
               ),
             const SizedBox(height: 12),
-            Text(name, style: NexusText.strong(palette)),
+            ContentText(name, style: NexusText.strong(palette)),
             const SizedBox(height: 4),
             Text(
               '${mimeType == 'application/octet-stream' ? context.l10n.file : mimeType} · ${_sizeLabel(size)}',

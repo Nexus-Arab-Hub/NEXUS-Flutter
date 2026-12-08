@@ -11,6 +11,7 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import 'submission_management_screen.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/text_direction.dart';
 
 /// Result returned when a task's details page pops.
 ///
@@ -586,7 +587,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          Text(
+          ContentText(
             _task.title,
             style: AppTypography.asSerif(TextStyle(
               fontSize: 24,
@@ -680,7 +681,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          Text(
+          ContentText(
             _task.title,
             style: AppTypography.asSerif(TextStyle(
               fontSize: 24,
@@ -952,7 +953,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       if (submission.isGraded && submission.feedback.trim().isNotEmpty) ...[
         const SizedBox(height: 12),
         Container(
-          padding: const EdgeInsets.only(left: 12),
+          padding: const EdgeInsetsDirectional.only(start: 12),
           decoration: BoxDecoration(
             border: Border(
               left: BorderSide(

@@ -8,7 +8,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, HapticFeedback;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -17,6 +18,7 @@ import 'package:record/record.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
+import '../navigation/chat_route.dart';
 import '../navigation/direct_chat_navigation.dart';
 import '../models/voice_waveform.dart';
 import '../services/chat_service.dart';
@@ -42,6 +44,9 @@ import 'sticker_creator_screen.dart';
 import 'conversation_management.dart';
 import '../l10n/l10n.dart';
 import 'package:image_picker/image_picker.dart';
+import '../widgets/chat_reactions.dart';
+import 'forward_picker_screen.dart';
+import '../utils/text_direction.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final ChatConversation chat;
@@ -82,6 +87,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   final _recordingLevels = ValueNotifier<List<double>>(const []);
   VoiceWaveformCapture? _recordingWaveform;
   StreamSubscription<Amplitude>? _recordingAmplitude;
+  StreamSubscription<RecordState>? _recordingState;
+
+  /// The recorder stopped by itself (the OS took the microphone): the
+  /// timer is frozen and only what was captured before can be sent.
+  bool _recordingInterrupted = false;
   bool _finishingRecording = false;
   final AudioPlayer _audioPlayer = AudioPlayer();
 
@@ -228,6 +238,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     unawaited(StickerStore.instance.warmUp());
 
     _chat = widget.chat;
+    _messageController.addListener(_onComposerTextChanged);
     ActiveConversationTracker.instance.pushConversation(_chat.id);
     unawaited(NotificationService.instance.cancelNotification(_chat.id));
 
@@ -309,6 +320,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _retryEligibilityTimer?.cancel();
     _retryEligibilityTimer = null;
     PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
+    _messageController.removeListener(_onComposerTextChanged);
+    _service.stopTyping(_chat.id);
     _messageController.dispose();
     _searchController.dispose();
     _messageFocusNode.dispose();
@@ -320,6 +333,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _avatarChangeSubscription?.cancel();
 
     unawaited(_recordingAmplitude?.cancel());
+    unawaited(_recordingState?.cancel());
     _recordingLevels.dispose();
     _recordingTimer?.cancel();
     _replyJumpHighlightTimer?.cancel();
@@ -1813,6 +1827,19 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         // second ack from here would duplicate the service's.
         if (mounted) _leave();
         break;
+      case 'MESSAGE_REACTION':
+        unawaited(_onReactionFrame(frame));
+        break;
+      case 'ERROR' when ChatService.isReactionErrorFrame(frame):
+        // ChatService already undid the reaction it matched to this error
+        // and named its message here.
+        final convId = (frame['conversation_id'] ?? '').toString();
+        final seq = parseSeqId(frame['seq_id']);
+        if (convId == _chat.id && seq != null) {
+          unawaited(_refreshReactions(seq));
+          _showSnackBar(context.l10n.reactionFailed);
+        }
+        break;
       case 'DELETE_FAILED':
       case 'ERROR':
         // When this answers OUR outstanding delete request, ChatService
@@ -2846,7 +2873,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   : Image.memory(photo, fit: BoxFit.cover),
             ),
             const SizedBox(height: 12),
-            Text(
+            ContentText(
               name,
               textAlign: TextAlign.center,
               style: NexusText.big(p, size: 22),
@@ -3555,6 +3582,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           encoder: AudioEncoder.aacLc,
           bitRate: 128000,
           sampleRate: 44100,
+          // The default (pause) asks for audio focus and silently pauses
+          // the recorder when another app starts playing (e.g. a song from
+          // the notification shade), while our timer kept counting: the
+          // sent message stopped at that point. Media playback must not
+          // end a voice message; a real stop is caught below.
+          audioInterruption: AudioInterruptionMode.none,
         ),
         path: path,
       );
@@ -3578,10 +3611,28 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             },
           );
 
+      unawaited(_recordingState?.cancel());
+      _recordingState = _audioRecorder.onStateChanged().listen((state) {
+        if (!mounted ||
+            !identical(_recordingWaveform, capture) ||
+            !isRecordingInterruption(
+              state,
+              recording: _isRecording,
+              finishing: _finishingRecording,
+              alreadyInterrupted: _recordingInterrupted,
+            )) {
+          return;
+        }
+        debugPrint('CHAT: Voice recording interrupted ($state)');
+        _recordingTimer?.cancel();
+        setState(() => _recordingInterrupted = true);
+      });
+
       _recordingTimer?.cancel();
       setState(() {
         _recordingPath = path;
         _recordingDuration = Duration.zero;
+        _recordingInterrupted = false;
         _isRecording = true;
       });
 
@@ -3616,9 +3667,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       final amplitude = _recordingAmplitude;
       _recordingAmplitude = null;
       unawaited(amplitude?.cancel());
+      final stateSub = _recordingState;
+      _recordingState = null;
+      unawaited(stateSub?.cancel());
       _recordingTimer?.cancel();
       setState(() {
         _isRecording = false;
+        _recordingInterrupted = false;
         _recordingDuration = Duration.zero;
         _recordingPath = null;
       });
@@ -4433,6 +4488,229 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     return ConversationRole.member;
   }
 
+  // ── Typing ──────────────────────────────────────────────────────────────
+
+  String _lastComposerText = '';
+
+  void _onComposerTextChanged() {
+    final text = _messageController.text;
+    if (text == _lastComposerText) return; // cursor moves only
+    _lastComposerText = text;
+    if (text.trim().isEmpty) {
+      _service.stopTyping(_chat.id);
+    } else {
+      _service.notifyTyping(_chat.id);
+    }
+  }
+
+  /// "typing…" in a direct chat; who is typing in a group.
+  String? _typingLabel(List<String> userIds) {
+    if (userIds.isEmpty) return null;
+    if (!_chat.isGroup) return context.l10n.typingIndicator;
+    if (userIds.length == 1) {
+      return context.l10n.userIsTyping(_userName(userIds.single));
+    }
+    return context.l10n.peopleAreTyping(userIds.length);
+  }
+
+  String _userName(String userId) {
+    final member =
+        _chat.members.where((m) => m.userId == userId).firstOrNull;
+    if (member != null) {
+      final name = _memberName(member).trim();
+      if (name.isNotEmpty) return name;
+    }
+    final sender = _messages
+        .where((m) => m.senderId == userId && m.senderName.trim().isNotEmpty)
+        .lastOrNull;
+    return sender?.senderName.trim() ?? context.l10n.unknownSender;
+  }
+
+  // ── Reactions ───────────────────────────────────────────────────────────
+
+  final LayerLink _reactionLink = LayerLink();
+  bool _reactionBarBelow = false;
+
+  /// WhatsApp's emoji bar, pinned to the long-pressed message on its side
+  /// (mine on the end side) and moving with it while the list scrolls.
+  Widget _anchoredReactionBar(BuildContext context, ChatMessage target) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final right = target.isMe != rtl;
+    final below = _reactionBarBelow;
+    // Incoming group messages are indented by the sender's photo.
+    final inset = 12.0 + (_chat.isGroup && !target.isMe ? 36 : 0);
+    return Positioned(
+      left: 0,
+      top: 0,
+      child: CompositedTransformFollower(
+        link: _reactionLink,
+        showWhenUnlinked: false,
+        targetAnchor: below
+            ? (right ? Alignment.bottomRight : Alignment.bottomLeft)
+            : (right ? Alignment.topRight : Alignment.topLeft),
+        followerAnchor: below
+            ? (right ? Alignment.topRight : Alignment.topLeft)
+            : (right ? Alignment.bottomRight : Alignment.bottomLeft),
+        offset: Offset(right ? -inset : inset, below ? 2 : -2),
+        child: ReactionPickerBar(
+          key: ValueKey('reaction-bar-${target.localId}'),
+          mine: {
+            for (final r in target.reactions)
+              if (r.userId == _currentUserId) r.emoji,
+          },
+          onPick: (emoji) => _reactFromSelection(target, emoji),
+          onMore: () => _pickMoreReaction(target),
+        ),
+      ),
+    );
+  }
+
+  /// The message the emoji bar reacts to: exactly one sent message selected.
+  ChatMessage? get _reactionTarget {
+    final message = _singleSelectedMessage;
+    return message != null && message.canReact ? message : null;
+  }
+
+  void _reactFromSelection(ChatMessage message, String emoji) {
+    _clearMessageSelection();
+    unawaited(_toggleReaction(message, emoji));
+  }
+
+  Future<void> _pickMoreReaction(ChatMessage message) async {
+    final emoji = await showMoreReactionsSheet(context);
+    if (emoji == null || !mounted) return;
+    _reactFromSelection(message, emoji);
+  }
+
+  /// One reaction per person, like WhatsApp: the same emoji again removes
+  /// it, another emoji replaces it.
+  Future<void> _toggleReaction(ChatMessage message, String emoji) async {
+    final seq = message.seqId;
+    if (seq == null || !message.canReact) return;
+    final current = _messages
+            .where((m) => m.localId == message.localId)
+            .firstOrNull ??
+        message;
+    final mine = [
+      for (final r in current.reactions)
+        if (r.userId == _currentUserId) r.emoji,
+    ];
+    final removing = mine.contains(emoji);
+    try {
+      for (final old in mine) {
+        if (old == emoji) continue;
+        await _service.reactToMessage(
+          conversationId: _chat.id,
+          seqId: seq,
+          emoji: old,
+          add: false,
+        );
+      }
+      await _service.reactToMessage(
+        conversationId: _chat.id,
+        seqId: seq,
+        emoji: emoji,
+        add: !removing,
+      );
+    } on ChatTransportException {
+      if (mounted) _showSnackBar(context.l10n.reactionOffline);
+    } catch (_) {
+      if (mounted) _showSnackBar(context.l10n.reactionFailed);
+    }
+    await _refreshReactions(seq);
+  }
+
+  Future<void> _onReactionFrame(Map<String, dynamic> frame) async {
+    if ((frame['conversation_id'] ?? '').toString() != _chat.id) return;
+    final seq = parseSeqId(frame['seq_id']);
+    if (seq != null) await _refreshReactions(seq);
+  }
+
+  /// Re-reads one message's reactions from SQLite.
+  Future<void> _refreshReactions(int seqId) async {
+    final stored = await _service.loadReactions(_chat.id, [seqId]);
+    if (!mounted) return;
+    final index = _messages.indexWhere((m) => m.seqId == seqId);
+    if (index < 0) return;
+    setState(() {
+      final updated = List<ChatMessage>.of(_messages);
+      updated[index] =
+          updated[index].copyWith(reactions: stored[seqId] ?? const []);
+      _messages = updated;
+    });
+  }
+
+  void _openReactions(ChatMessage message) {
+    if (_selectedMessageIds.isNotEmpty) return;
+    unawaited(showReactionsSheet(
+      context,
+      reactions: message.reactions,
+      currentUserId: _currentUserId,
+      nameOf: _userName,
+      loadPhoto: _service.fetchUserAvatarBytes,
+      onRemoveMine: (emoji) => unawaited(_toggleReaction(message, emoji)),
+    ));
+  }
+
+  // ── Forward ─────────────────────────────────────────────────────────────
+
+  List<ChatMessage> _selectedForForward() {
+    final selected = [
+      for (final m in _messages)
+        if (_selectedMessageIds.contains(m.localId)) m,
+    ];
+    return selected.isNotEmpty && selected.every((m) => m.canForward)
+        ? selected
+        : const [];
+  }
+
+  Future<void> _forwardSelected() async {
+    final messages = _selectedForForward();
+    if (messages.isEmpty) {
+      _showSnackBar(context.l10n.forwardUnavailable);
+      return;
+    }
+    _clearMessageSelection();
+    final targets = await Navigator.of(context).push<List<ChatConversation>>(
+      ChatRoute(
+        builder: (_) => ForwardPickerScreen(
+          loadChats: () async =>
+              (await _service.getCachedChats()).conversations,
+          loadPhoto: _service.fetchUserAvatarBytes,
+          messageCount: messages.length,
+        ),
+      ),
+    );
+    if (targets == null || targets.isEmpty || !mounted) return;
+    final failed = await _service.forwardMessages(
+      messages,
+      [for (final t in targets) t.id],
+      newLocalId: _newLocalUuid,
+    );
+    if (!mounted) return;
+    if (failed > 0) {
+      _showSnackBar(context.l10n.forwardSomeFailed(failed));
+    }
+    final single = targets.length == 1 ? targets.single : null;
+    // Like WhatsApp: forwarding to one chat takes you there (on a phone;
+    // in the desktop side pane the list beside it stays in charge).
+    if (failed == 0 &&
+        single != null &&
+        single.id != _chat.id &&
+        widget.onClose == null) {
+      await Navigator.of(context).pushReplacement(
+        ChatRoute(
+          builder: (_) => ChatDetailScreen(chat: single, service: _service),
+        ),
+      );
+      return;
+    }
+    if (targets.any((t) => t.id == _chat.id)) unawaited(_loadMessages());
+    if (failed == 0) {
+      _showSnackBar(context.l10n.forwardedToChats(targets.length));
+    }
+  }
+
   void _showSnackBar(String message) {
     if (!mounted) return;
     showNexusSnack(context, message);
@@ -4449,11 +4727,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       return;
     }
     _messageFocusNode.unfocus();
+    final starting = _selectedMessageIds.isEmpty;
     setState(() {
       if (!_selectedMessageIds.remove(message.localId)) {
         _selectedMessageIds.add(message.localId);
       }
+      if (starting) _reactionBarBelow = _bubbleNearTop(message);
     });
+    if (starting) HapticFeedback.mediumImpact();
+  }
+
+  /// The emoji bar goes above the message unless that would cover the
+  /// header; then it goes below, as in WhatsApp.
+  bool _bubbleNearTop(ChatMessage message) {
+    final box = _messageKeys[message.localId]?.currentContext
+        ?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    final top = box.localToGlobal(Offset.zero).dy;
+    return top < _headerHeight + 68;
   }
 
   void _clearMessageSelection() => setState(_selectedMessageIds.clear);
@@ -4561,13 +4852,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 children: [
                   _buildMessagesArea(),
                   Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: _headerHeight + 14,
-                    child: const NexusEdgeFade(alignment: Alignment.topCenter),
-                  ),
-                  Positioned(
                     bottom: 0,
                     left: 0,
                     right: 0,
@@ -4586,46 +4870,61 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                           setState(() => _headerHeight = height);
                         }
                       },
-                      child: SafeArea(
-                        bottom: false,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _buildHeader(context),
-                            AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 180),
-                              child: _isSearchActive
-                                  ? ConversationSearchBar(
-                                      key: const ValueKey(
-                                        'conversation-search',
-                                      ),
-                                      controller: _searchController,
-                                      focusNode: _searchFocusNode,
-                                      onChanged: _onSearchChanged,
-                                      onClose: _closeSearch,
-                                      // Disabled at either end: no wrap-around.
-                                      onPrevious:
-                                          _search.canStepOlder(_messages)
-                                          ? () => _moveSearchResult(-1)
-                                          : null,
-                                      onNext: _search.canStepNewer(_messages)
-                                          ? () => _moveSearchResult(1)
-                                          : null,
-                                      matchCount: matches.length,
-                                      currentMatchIndex: safeMatchIndex,
-                                    )
-                                  : const SizedBox(
-                                      key: ValueKey(
-                                        'conversation-search-empty',
-                                      ),
-                                      height: 0,
-                                    ),
+                      // Solid bar with a hairline: messages scroll under it
+                      // instead of showing through a fade.
+                      child: DecoratedBox(
+                        key: const ValueKey('chat-header-bar'),
+                        decoration: BoxDecoration(
+                          color: NexusScope.of(context).ground,
+                          border: Border(
+                            bottom: BorderSide(
+                              color: NexusScope.of(context).glassBorder,
                             ),
-                          ],
+                          ),
+                        ),
+                        child: SafeArea(
+                          bottom: false,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _buildHeader(context),
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 180),
+                                child: _isSearchActive
+                                    ? ConversationSearchBar(
+                                        key: const ValueKey(
+                                          'conversation-search',
+                                        ),
+                                        controller: _searchController,
+                                        focusNode: _searchFocusNode,
+                                        onChanged: _onSearchChanged,
+                                        onClose: _closeSearch,
+                                        // Disabled at either end: no wrap-around.
+                                        onPrevious:
+                                            _search.canStepOlder(_messages)
+                                            ? () => _moveSearchResult(-1)
+                                            : null,
+                                        onNext: _search.canStepNewer(_messages)
+                                            ? () => _moveSearchResult(1)
+                                            : null,
+                                        matchCount: matches.length,
+                                        currentMatchIndex: safeMatchIndex,
+                                      )
+                                    : const SizedBox(
+                                        key: ValueKey(
+                                          'conversation-search-empty',
+                                        ),
+                                        height: 0,
+                                      ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
+                  if (_reactionTarget case final target?)
+                    _anchoredReactionBar(context, target),
                   Positioned(
                     bottom: 0,
                     left: 0,
@@ -4647,6 +4946,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                                 pendingOfflineCount: _pendingOfflineCount,
                                 isRecording: _isRecording,
                                 recordingDuration: _recordingDuration,
+                                recordingInterrupted: _recordingInterrupted,
                                 recordingLevels: _recordingLevels,
                                 onSendText: _sendTextMessage,
                                 onCancelReply: _cancelReply,
@@ -4766,8 +5066,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   List<Widget> _selectionActions(BuildContext context, NexusPalette p) {
+    final forward = IconButton(
+      key: const ValueKey('selection-forward'),
+      tooltip: context.l10n.forwardAction,
+      onPressed: _forwardSelected,
+      icon: Icon(Icons.shortcut_rounded, color: p.ink),
+    );
     final message = _singleSelectedMessage;
-    if (message == null) return const [];
+    if (message == null) {
+      // Several messages: forwarding is the one action for all of them.
+      return _selectedForForward().isNotEmpty ? [forward] : const [];
+    }
     final id = message.localId;
     final text = message.text ?? '';
     final canCopy =
@@ -4821,6 +5130,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           onPressed: () => _actOnSelectedMessage(id, _startReply),
           icon: Icon(Icons.reply_rounded, color: p.ink),
         ),
+      if (message.canForward) forward,
       if (message.seqId != null || message.canDeleteUnsentMessage)
         IconButton(
           tooltip: context.l10n.deleteMessage,
@@ -4933,7 +5243,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               final showTrailingDay =
                   next != null && !_sameDay(message.createdAt, next.createdAt);
 
-              final bubble = Container(
+              Widget bubble = Container(
                 key: key,
                 child: ConversationMessageBubble(
                   message: message,
@@ -4991,8 +5301,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   onVoiceSpeed: _playingVoiceMessageLocalId == message.localId
                       ? _cycleVoiceSpeed
                       : null,
+                  currentUserId: _currentUserId,
+                  onReactionsTap: _openReactions,
                 ),
               );
+
+              // The long-pressed message anchors the emoji bar.
+              if (_reactionTarget?.localId == message.localId) {
+                bubble = CompositedTransformTarget(
+                  link: _reactionLink,
+                  child: bubble,
+                );
+              }
 
               if (!showLeadingDay && !showTrailingDay) {
                 return KeyedSubtree(
@@ -5161,7 +5481,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       unseen > 99 ? '99+' : '$unseen',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -5331,19 +5651,44 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    ContentText(
                       name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: NexusText.strong(p),
                     ),
-                    if (isGroup && memberCount > 0)
-                      Text(
-                        context.l10n.membersCount(memberCount),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: NexusText.cap(p),
-                      ),
+                    ValueListenableBuilder<Map<String, List<String>>>(
+                      valueListenable: _service.typingTracker.typing,
+                      builder: (context, typing, _) {
+                        final typingLabel = _typingLabel(
+                          typing[_chat.id] ?? const [],
+                        );
+                        if (typingLabel != null) {
+                          return Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              typingLabel,
+                              key: const ValueKey('chat-typing'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: NexusText.cap(p).copyWith(
+                                color: p.accent,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          );
+                        }
+                        if (isGroup && memberCount > 0) {
+                          return Text(
+                            context.l10n.membersCount(memberCount),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: NexusText.cap(p),
+                          );
+                        }
+                        return const SizedBox.shrink();
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -5414,3 +5759,17 @@ String _extensionOf(String fileName) {
 
 /// Where a chat attachment comes from (the paperclip chooser).
 enum AttachmentSource { camera, gallery, document }
+
+/// Whether a recorder [state] change means the recording was cut short by
+/// the system (not by our own send / cancel): the recorder paused or
+/// stopped while the composer still shows it as recording.
+@visibleForTesting
+bool isRecordingInterruption(
+  RecordState state, {
+  required bool recording,
+  required bool finishing,
+  required bool alreadyInterrupted,
+}) {
+  if (!recording || finishing || alreadyInterrupted) return false;
+  return state == RecordState.pause || state == RecordState.stop;
+}

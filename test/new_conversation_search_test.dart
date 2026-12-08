@@ -173,30 +173,50 @@ void main() {
         reason: 'each user is fetched once');
   });
 
-  // Round 4: in a direct chat a tap now opens the chat (no selection), so
-  // selection is checked in group mode, where it still clears the box.
-  testWidgets('selecting a user keeps a later in-flight response out', (
+  // Group mode: a pick keeps the search and its results, so several
+  // people can be ticked from one search ("add them all at once").
+  testWidgets('group: several people ticked from the same search', (
     tester,
   ) async {
     await open(tester, type: ChatType.group);
 
     await type(tester, 'sa');
-    await answer(tester, 'sa', [user('a', 'Sara Pick')]);
-    await type(tester, 'sam'); // second search pending
+    await answer(tester, 'sa', [user('a', 'Sara Pick'), user('b', 'Sami Two')]);
 
     await tester.tap(find.text('Sara Pick'));
     await settle(tester);
-    await answer(tester, 'sam', [user('b', 'Sami Late')]);
-
-    expect(find.text('Sami Late'), findsNothing);
-    expect(find.byKey(const ValueKey('selected-strip')), findsOneWidget);
+    expect(find.text('Sami Two'), findsOneWidget, reason: 'results stay');
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('selected-strip')),
-        matching: find.text('Sara'),
-      ),
-      findsOneWidget,
-      reason: 'the picked face in the strip',
+      tester.widget<TextField>(searchField).controller!.text,
+      'sa',
+      reason: 'the box keeps the query',
     );
+
+    await tester.tap(find.text('Sami Two'));
+    await settle(tester);
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(find.text('Create group · 2'), findsOneWidget);
+  });
+
+  testWidgets('group: "Select all" ticks every search result at once', (
+    tester,
+  ) async {
+    await open(tester, type: ChatType.group);
+    await type(tester, 'sa');
+    await answer(tester, 'sa', [
+      user('a', 'Sara One'),
+      user('b', 'Sami Two'),
+      user('c', 'Saad Three'),
+    ]);
+
+    await tester.tap(find.text('Select all (3)'));
+    await settle(tester);
+    expect(find.text('3 selected'), findsOneWidget);
+    expect(find.text('Deselect all'), findsOneWidget);
+
+    await tester.tap(find.text('Deselect all'));
+    await settle(tester);
+    expect(find.text('3 selected'), findsNothing);
+    expect(find.text('Select all (3)'), findsOneWidget);
   });
 }

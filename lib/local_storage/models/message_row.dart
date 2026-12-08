@@ -16,6 +16,9 @@ class MessageRow {
   final int? durationMs;
   final Uint8List? voiceWaveform;
 
+  /// Sent with "Forward" (backend `is_forwarded`).
+  final bool isForwarded;
+
   final String status;
   final String createdAt;
   final String updatedAt;
@@ -30,6 +33,7 @@ class MessageRow {
     this.replyToSeqId,
     this.durationMs,
     this.voiceWaveform,
+    this.isForwarded = false,
     required this.status,
     required this.createdAt,
     required this.updatedAt,
@@ -45,6 +49,9 @@ class MessageRow {
     'reply_to_seq_id': replyToSeqId,
     'duration_ms': durationMs,
     if (voiceWaveform != null) 'voice_waveform': voiceWaveform,
+    // Written only when set (column default 0), like voice_waveform, so
+    // rows still map onto a pre-v9 table before its upgrade runs.
+    if (isForwarded) 'is_forwarded': 1,
     'status': status,
     'created_at': createdAt,
     'updated_at': updatedAt,
@@ -60,6 +67,7 @@ class MessageRow {
     replyToSeqId: map['reply_to_seq_id'] as int?,
     durationMs: map['duration_ms'] as int?,
     voiceWaveform: map['voice_waveform'] as Uint8List?,
+    isForwarded: (map['is_forwarded'] as int? ?? 0) != 0,
     status: map['status'] as String,
     createdAt: map['created_at'] as String,
     updatedAt: map['updated_at'] as String,

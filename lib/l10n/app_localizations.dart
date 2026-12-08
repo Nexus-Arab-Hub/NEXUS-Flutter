@@ -5239,6 +5239,210 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Choose a chat on the left, or start a new one.'**
   String get selectAConversationBody;
+
+  /// Chat preview of a photo message
+  ///
+  /// In en, this message translates to:
+  /// **'Photo'**
+  String get previewPhoto;
+
+  /// Chat preview of a voice message
+  ///
+  /// In en, this message translates to:
+  /// **'Voice message'**
+  String get previewVoiceMessage;
+
+  /// No description provided for @typingIndicator.
+  ///
+  /// In en, this message translates to:
+  /// **'typing…'**
+  String get typingIndicator;
+
+  /// No description provided for @userIsTyping.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is typing…'**
+  String userIsTyping(String name);
+
+  /// No description provided for @peopleAreTyping.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 person is typing…} other{{count} people are typing…}}'**
+  String peopleAreTyping(int count);
+
+  /// No description provided for @forwardAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward'**
+  String get forwardAction;
+
+  /// No description provided for @forwardedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Forwarded'**
+  String get forwardedLabel;
+
+  /// No description provided for @forwardToTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward to…'**
+  String get forwardToTitle;
+
+  /// No description provided for @forwardSearchChats.
+  ///
+  /// In en, this message translates to:
+  /// **'Search chats'**
+  String get forwardSearchChats;
+
+  /// No description provided for @forwardNoChats.
+  ///
+  /// In en, this message translates to:
+  /// **'No chats to forward to yet.'**
+  String get forwardNoChats;
+
+  /// No description provided for @forwardNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No chats match your search.'**
+  String get forwardNoMatches;
+
+  /// No description provided for @forwardSelectedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 chat selected} other{{count} chats selected}}'**
+  String forwardSelectedCount(int count);
+
+  /// No description provided for @forwardLimitReached.
+  ///
+  /// In en, this message translates to:
+  /// **'You can forward to up to {max} chats at once.'**
+  String forwardLimitReached(int max);
+
+  /// No description provided for @forwardedToChats.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Forwarded} other{Forwarded to {count} chats}}'**
+  String forwardedToChats(int count);
+
+  /// No description provided for @forwardSomeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 message couldn’t be forwarded.} other{{count} messages couldn’t be forwarded.}}'**
+  String forwardSomeFailed(int count);
+
+  /// No description provided for @forwardUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Only sent messages can be forwarded.'**
+  String get forwardUnavailable;
+
+  /// No description provided for @reactAction.
+  ///
+  /// In en, this message translates to:
+  /// **'React'**
+  String get reactAction;
+
+  /// No description provided for @moreReactions.
+  ///
+  /// In en, this message translates to:
+  /// **'More emojis'**
+  String get moreReactions;
+
+  /// No description provided for @reactionsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reactions'**
+  String get reactionsTitle;
+
+  /// No description provided for @reactionTapToRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to remove'**
+  String get reactionTapToRemove;
+
+  /// No description provided for @reactionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your reaction couldn’t be saved.'**
+  String get reactionFailed;
+
+  /// No description provided for @reactionOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'You’re offline. Try reacting again when you’re connected.'**
+  String get reactionOffline;
+
+  /// No description provided for @reactionChipLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'{emoji} {count, plural, =1{1 reaction} other{{count} reactions}}'**
+  String reactionChipLabel(String emoji, int count);
+
+  /// No description provided for @reactedWith.
+  ///
+  /// In en, this message translates to:
+  /// **'Reacted with {emoji}'**
+  String reactedWith(String emoji);
+
+  /// No description provided for @forwardRecentChats.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent chats'**
+  String get forwardRecentChats;
+
+  /// No description provided for @forwardingMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Forwarding 1 message} other{Forwarding {count} messages}}'**
+  String forwardingMessages(int count);
+
+  /// No description provided for @reactionsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 reaction} other{{count} reactions}}'**
+  String reactionsCount(int count);
+
+  /// No description provided for @reactionsAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get reactionsAll;
+
+  /// Group picker: ticks every person in the list
+  ///
+  /// In en, this message translates to:
+  /// **'Select all ({count})'**
+  String selectAllCount(int count);
+
+  /// Group picker: unticks every person in the list
+  ///
+  /// In en, this message translates to:
+  /// **'Deselect all'**
+  String get deselectAll;
+
+  /// Voice recorder: the system stopped the microphone; duration like 00:07
+  ///
+  /// In en, this message translates to:
+  /// **'Recording stopped by your phone. Only the first {duration} can be sent.'**
+  String recordingInterruptedSendPart(String duration);
+
+  /// Profile switch: sender and excerpt in closed-app chat pushes
+  ///
+  /// In en, this message translates to:
+  /// **'Show message previews'**
+  String get showMessagePreviews;
+
+  /// No description provided for @showMessagePreviewsHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Show the sender and a short message excerpt in push notifications on this device. These may appear on your lock screen.'**
+  String get showMessagePreviewsHelp;
+
+  /// No description provided for @messagePreviewsSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save this setting. Your previous choice is still on.'**
+  String get messagePreviewsSaveFailed;
 }
 
 class _AppLocalizationsDelegate

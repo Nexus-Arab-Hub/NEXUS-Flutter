@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/workspace_model.dart';
@@ -7,6 +9,7 @@ import 'workspace_cover_image.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
 import '../utils/date_formatting.dart';
+import '../utils/text_direction.dart';
 
 class DetailedWorkspaceCard extends StatelessWidget {
   final WorkspaceModel workspace;
@@ -24,10 +27,22 @@ class DetailedWorkspaceCard extends StatelessWidget {
   final DateTime? latestTime;
 
   /// Height of a class card's banner; the grid sizes cards from it.
-  static const double classCardBannerHeight = 108;
+  static const double classCardBannerHeight = 76;
 
-  /// Fixed height of a class card (the grid uses it as the item extent).
-  static const double classCardHeight = 268;
+  /// Height of a class card at the default text size (the grid uses
+  /// [classCardHeightFor] as the item extent). Compact, so two or three fit
+  /// on a phone screen.
+  static const double classCardHeight = 150;
+
+  /// [classCardHeight] grown with the phone's text size, so the two body
+  /// lines are never cut off when the user picks larger text.
+  static double classCardHeightFor(TextScaler scaler) {
+    final about = scaler.scale(14) * 1.3;
+    final meta = math.max(16.0, scaler.scale(13) * 1.4);
+    // Banner, body padding, gap between the lines, and breathing room.
+    final height = classCardBannerHeight + 16 + 4 + about + meta + 17.6;
+    return math.max(classCardHeight, height);
+  }
 
   const DetailedWorkspaceCard({
     super.key,
@@ -39,10 +54,10 @@ class DetailedWorkspaceCard extends StatelessWidget {
     this.latestTime,
   });
 
-  /// Class-card layout for the Workspaces grid: a cover banner in the
-  /// class colour with the name on it, the class tile overlapping the
-  /// banner's edge (the same identity as the workspace header), then
-  /// description, the latest announcement, member count and "Open".
+  /// Class-card layout for the Workspaces grid: a short cover banner in the
+  /// class colour with the name on it, then one line about the class
+  /// (description, or department and instructor) and one meta line
+  /// (members, latest announcement). The whole card opens the workspace.
   Widget _buildClassCard(BuildContext context) {
     const classCardBannerHeight = DetailedWorkspaceCard.classCardBannerHeight;
     final p = NexusScope.of(context);
@@ -54,11 +69,15 @@ class DetailedWorkspaceCard extends StatelessWidget {
       workspace.instructor.name.trim(),
     ].where((s) => s.isNotEmpty).join(' · ');
     final description = workspace.description.trim();
+    final about = description.isNotEmpty ? description : subline;
     final latest = latestTitle?.trim() ?? '';
     final latestMeta = [
       if (latest.isNotEmpty) l10n.latestPrefix(latest),
       if (latestTime != null) formatActivityTime(latestTime!.toLocal(), l10n),
     ].join(' · ');
+    final members = workspace.studentsCount > 0
+        ? l10n.membersTotal(workspace.studentsCount)
+        : '';
 
     return Semantics(
       container: true,
@@ -73,183 +92,116 @@ class DetailedWorkspaceCard extends StatelessWidget {
             child: InkWell(
               key: ValueKey('workspace-card-${workspace.id}'),
               onTap: onTap,
-              child: Stack(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Banner.
-                      SizedBox(
-                        height: classCardBannerHeight,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            ColoredBox(color: classTheme.deep),
-                            ClassroomArt(
-                              theme: classTheme,
-                              showIcon: false,
-                              shine: false,
+                  // Banner.
+                  SizedBox(
+                    height: classCardBannerHeight,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ColoredBox(color: classTheme.deep),
+                        ClassroomArt(
+                          theme: classTheme,
+                          showIcon: false,
+                          shine: false,
+                        ),
+                        if (workspace.imageUrl.trim().isNotEmpty)
+                          Opacity(
+                            opacity: .5,
+                            child: WorkspaceCoverImage(
+                              workspace: workspace,
+                              fallback: const SizedBox.shrink(),
                             ),
-                            if (workspace.imageUrl.trim().isNotEmpty)
-                              Opacity(
-                                opacity: .5,
-                                child: WorkspaceCoverImage(
-                                  workspace: workspace,
-                                  fallback: const SizedBox.shrink(),
-                                ),
-                              ),
-                            // Scrim so white text reads on any cover.
-                            const DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [Color(0x00000000), Color(0x66000000)],
-                                ),
-                              ),
+                          ),
+                        // Scrim so white text reads on any cover.
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Color(0x00000000), Color(0x66000000)],
                             ),
-                            Padding(
-                              padding:
-                                  const EdgeInsetsDirectional.fromSTEB(16, 12, 80, 14),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      if (workspace.myRole.isStaff)
-                                        _bannerChip(l10n.teachingRole),
-                                      if (archived) ...[
-                                        const SizedBox(width: 6),
-                                        _bannerChip(l10n.archived),
-                                      ],
-                                    ],
-                                  ),
-                                  const Spacer(),
-                                  Text(
-                                    workspace.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTypography.asSerif(const TextStyle(
-                                      fontSize: 21,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            16,
+                            10,
+                            16,
+                            10,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: ContentText(
+                                  workspace.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.asSerif(
+                                    const TextStyle(
+                                      fontSize: 20,
                                       fontWeight: FontWeight.w700,
                                       height: 1.2,
                                       color: Colors.white,
-                                    )),
-                                  ),
-                                  if (subline.isNotEmpty)
-                                    Text(
-                                      subline,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w500,
-                                        color: Colors.white.withValues(alpha: .9),
-                                      ),
                                     ),
-                                ],
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      // Body.
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (description.isNotEmpty)
-                                Padding(
-                                  padding:
-                                      const EdgeInsetsDirectional.only(end: 56),
-                                  child: Text(
-                                    description,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: NexusText.body(p),
-                                  ),
-                                ),
-                              const Spacer(),
-                              if (latestMeta.isNotEmpty)
-                                Row(
-                                  children: [
-                                    Icon(Icons.campaign_outlined,
-                                        size: 16, color: p.ink3),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        latestMeta,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: NexusText.small(p),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              const SizedBox(height: 10),
+                              if (workspace.myRole.isStaff) ...[
+                                const SizedBox(width: 6),
+                                _bannerChip(l10n.teachingRole),
+                              ],
+                              if (archived) ...[
+                                const SizedBox(width: 6),
+                                _bannerChip(l10n.archived),
+                              ],
                             ],
                           ),
                         ),
-                      ),
-                      Divider(height: 1, color: p.glassBorder),
-                      // Footer.
-                      Padding(
-                        padding:
-                            const EdgeInsetsDirectional.fromSTEB(16, 4, 6, 4),
-                        child: Row(
-                          children: [
-                            Icon(Icons.group_outlined, size: 18, color: p.ink3),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                workspace.studentsCount > 0
-                                    ? l10n.membersTotal(workspace.studentsCount)
-                                    : '',
-                                style: NexusText.small(p),
-                              ),
-                            ),
-                            ExcludeSemantics(
-                              child: TextButton(
-                                onPressed: onTap,
-                                style: TextButton.styleFrom(
-                                  foregroundColor: p.primary,
-                                  minimumSize: const Size(48, 44),
-                                  textStyle: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(l10n.openWorkspace),
-                                    const SizedBox(width: 4),
-                                    const Icon(Icons.arrow_forward_rounded,
-                                        size: 18),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                  // Class tile on the banner's lower edge.
-                  PositionedDirectional(
-                    end: 16,
-                    top: classCardBannerHeight - 28,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: p.glassTop, width: 3),
+                  // Body: one line about the class, one meta line.
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        16,
+                        8,
+                        10,
+                        8,
                       ),
-                      child: ClassroomTile(
-                        workspace: workspace,
-                        size: 52,
-                        radius: 13,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (about.isNotEmpty) ...[
+                                  Text(
+                                    about,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: NexusText.body(
+                                      p,
+                                    ).copyWith(color: p.ink, height: 1.3),
+                                  ),
+                                  const SizedBox(height: 4),
+                                ],
+                                _metaLine(p, members, latestMeta),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Directionality.of(context) == TextDirection.rtl
+                                ? Icons.chevron_left_rounded
+                                : Icons.chevron_right_rounded,
+                            color: p.ink3,
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -259,6 +211,34 @@ class DetailedWorkspaceCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  /// "5 members · 📣 Latest: Next lab quiz · Nov 22" on one line.
+  Widget _metaLine(NexusPalette p, String members, String latestMeta) {
+    final style = NexusText.small(p);
+    return Row(
+      children: [
+        if (members.isNotEmpty) ...[
+          Icon(Icons.group_outlined, size: 16, color: p.ink3),
+          const SizedBox(width: 4),
+          Text(members, maxLines: 1, style: style),
+        ],
+        if (members.isNotEmpty && latestMeta.isNotEmpty)
+          Text('  ·  ', style: style),
+        if (latestMeta.isNotEmpty) ...[
+          Icon(Icons.campaign_outlined, size: 16, color: p.ink3),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              latestMeta,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -323,7 +303,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
+                          ContentText(
                             workspace.title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -360,8 +340,11 @@ class DetailedWorkspaceCard extends StatelessWidget {
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(Icons.person_outline_rounded,
-                                        size: 14, color: p.ink3),
+                                    Icon(
+                                      Icons.person_outline_rounded,
+                                      size: 14,
+                                      color: p.ink3,
+                                    ),
                                     const SizedBox(width: 4),
                                     Text(
                                       context.l10n.membersCount(members),
@@ -398,7 +381,11 @@ class DetailedWorkspaceCard extends StatelessWidget {
         dimension: size,
         child: WorkspaceCoverImage(
           workspace: workspace,
-          fallback: ClassroomTile(workspace: workspace, size: size, radius: radius),
+          fallback: ClassroomTile(
+            workspace: workspace,
+            size: size,
+            radius: radius,
+          ),
         ),
       ),
     );
@@ -725,17 +712,36 @@ WorkspaceAccent workspaceAccentFor(WorkspaceModel workspace) {
   }
 
   // Physics
-  if (_matches(haystack, const ['physics', 'mechanic', 'thermo', 'quantum', 'optics', 'astro'])) {
+  if (_matches(haystack, const [
+    'physics',
+    'mechanic',
+    'thermo',
+    'quantum',
+    'optics',
+    'astro',
+  ])) {
     return _physicsAccent;
   }
 
   // Art & Design
-  if (_matches(haystack, const ['art', 'sculpture', 'photograph', 'drawing', 'graphic'])) {
+  if (_matches(haystack, const [
+    'art',
+    'sculpture',
+    'photograph',
+    'drawing',
+    'graphic',
+  ])) {
     return _artAccent;
   }
 
   // Music & Audio
-  if (_matches(haystack, const ['music', 'band', 'orchestra', 'sound', 'audio'])) {
+  if (_matches(haystack, const [
+    'music',
+    'band',
+    'orchestra',
+    'sound',
+    'audio',
+  ])) {
     return _musicAccent;
   }
 

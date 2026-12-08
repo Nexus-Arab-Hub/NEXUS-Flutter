@@ -11,6 +11,7 @@ import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/text_direction.dart';
 
 /// Result of a grading action from the grade sheet.
 class _GradeSheetResult {
@@ -678,7 +679,7 @@ class _SubmissionManagementScreenState
                 Text(
                   ringCaption,
                   style: const TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: nexusOnHero,
                   ),
@@ -859,7 +860,7 @@ class _SubmissionManagementScreenState
               if (hasFeedback) ...[
                 const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.only(left: 12),
+                  padding: const EdgeInsetsDirectional.only(start: 12),
                   decoration: BoxDecoration(
                     border: Border(
                       left: BorderSide(
@@ -1102,7 +1103,7 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        ContentText(
                           name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

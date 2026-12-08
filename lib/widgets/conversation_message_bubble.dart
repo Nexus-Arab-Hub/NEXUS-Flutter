@@ -9,11 +9,23 @@ import '../models/text_match.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/sticker_store.dart';
+import 'chat_preview_text.dart';
 import 'chat_theme.dart';
 import 'message_status_tick.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'swipe_to_reply.dart';
 import '../l10n/l10n.dart';
+import 'chat_reactions.dart';
+import '../utils/text_direction.dart';
+
+/// Fill of other people's bubbles: a raised surface above the chat ground.
+Color receivedBubbleFill(NexusPalette p) =>
+    p.isDark ? const Color(0xFF23262C) : p.glassTop;
+
+/// Hairline around other people's bubbles (about 1.6:1 against the fill in
+/// light mode, 1.8:1 against the ground in dark mode).
+Color receivedBubbleBorder(NexusPalette p) =>
+    p.isDark ? const Color(0xFF3A3F48) : const Color(0xFFC9CED6);
 
 class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
@@ -91,6 +103,12 @@ class ConversationMessageBubble extends StatelessWidget {
   /// Cycles the playback speed of the playing voice note.
   final VoidCallback? onVoiceSpeed;
 
+  /// Marks this user's own reaction chips.
+  final String currentUserId;
+
+  /// Tap on the reaction chips: who reacted, remove mine.
+  final ValueChanged<ChatMessage>? onReactionsTap;
+
   const ConversationMessageBubble({
     super.key,
     required this.message,
@@ -132,6 +150,8 @@ class ConversationMessageBubble extends StatelessWidget {
     this.themeColors,
     this.voiceSpeed = 1.0,
     this.onVoiceSpeed,
+    this.currentUserId = '',
+    this.onReactionsTap,
   });
 
   @override
@@ -254,6 +274,21 @@ class ConversationMessageBubble extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (message.reactions.isNotEmpty &&
+                          !_isDeletedMessage)
+                        // Overlaps the bubble's lower edge, like WhatsApp.
+                        Transform.translate(
+                          offset: const Offset(0, -9),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: MessageReactionChips(
+                              reactions: message.reactions,
+                              currentUserId: currentUserId,
+                              alignEnd: isMe,
+                              onTap: () => onReactionsTap?.call(message),
+                            ),
+                          ),
+                        ),
                       if (message.status == ChatMessageStatus.failed) ...[
                         const SizedBox(height: 4),
                         _FailureActionLine(
@@ -442,16 +477,12 @@ class ConversationMessageBubble extends StatelessWidget {
       );
     }
 
+    // Received: a raised surface with a visible hairline so it separates
+    // from the chat background in both themes (was ~1.1:1 against ground).
     return BoxDecoration(
       borderRadius: radius,
-      color: p.isDark
-          ? const Color(0xFF30242C) : const Color(0xFFFAF7F8),
-      border: highlightBorder ??
-          Border.all(
-            color: p.isDark
-                ? Colors.white.withValues(alpha: .12)
-                : Colors.white.withValues(alpha: .85),
-          ),
+      color: receivedBubbleFill(p),
+      border: highlightBorder ?? Border.all(color: receivedBubbleBorder(p)),
     );
   }
 
@@ -719,14 +750,34 @@ class ConversationMessageBubble extends StatelessWidget {
       );
     }
 
-    if (message.replyTo != null) {
+    if (message.isForwarded) {
       children.add(
-        _BubbleReplyPreview(
-          reply: message.replyTo!,
-          isMe: message.isMe,
-          onTap: onReplyPreviewTap == null
-              ? null
-              : () => onReplyPreviewTap!.call(message.replyTo!),
+        Padding(
+          padding: overlayTime
+              ? const EdgeInsetsDirectional.fromSTEB(8, 4, 8, 4)
+              : const EdgeInsets.only(bottom: 3),
+          child: _ForwardedLabel(isMe: message.isMe),
+        ),
+      );
+    }
+
+    if (message.replyTo != null) {
+      // Fills the bubble's width: an Arabic reply under a short quote no
+      // longer leaves the quote as a narrow box on one side.
+      children.add(
+        Row(
+          key: const ValueKey('bubble-reply-row'),
+          children: [
+            Expanded(
+              child: _BubbleReplyPreview(
+                reply: message.replyTo!,
+                isMe: message.isMe,
+                onTap: onReplyPreviewTap == null
+                    ? null
+                    : () => onReplyPreviewTap!.call(message.replyTo!),
+              ),
+            ),
+          ],
         ),
       );
       children.add(const SizedBox(height: 8));
@@ -833,13 +884,24 @@ class ConversationMessageBubble extends StatelessWidget {
             ),
         );
         if (attachment == null) {
-          children.add(Wrap(
+          final textAndTime = Wrap(
             alignment: WrapAlignment.end,
             crossAxisAlignment: WrapCrossAlignment.end,
             spacing: 8,
             runSpacing: 3,
             children: [content, footer],
-          ));
+          );
+          // Under a wider quote the text starts on its own reading side:
+          // Arabic on the right, English on the left.
+          children.add(message.replyTo == null
+              ? textAndTime
+              : Align(
+                  alignment: contentDirection(context, text) ==
+                          TextDirection.rtl
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  child: textAndTime,
+                ));
           footerPlaced = true;
         } else {
           children.add(content);
@@ -866,11 +928,14 @@ class ConversationMessageBubble extends StatelessWidget {
         Align(alignment: AlignmentDirectional.centerEnd, child: footer),
       ]);
     }
-    return Column(
+    final column = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: children,
     );
+    // The quote fills the content's width, so size the content to its
+    // widest part first (the quote or the message).
+    return message.replyTo == null ? column : IntrinsicWidth(child: column);
   }
 }
 
@@ -1106,7 +1171,7 @@ class _SenderMetaLine extends StatelessWidget {
                 text: '${message.senderUsername} ',
                 style: const TextStyle(
                   color: Color(0xFF6C7378),
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -1114,13 +1179,13 @@ class _SenderMetaLine extends StatelessWidget {
               text: context.l10n.you,
               style: TextStyle(
                 color: Color(0xFF111315),
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
             ),
           ],
         ),
-        textAlign: TextAlign.right,
+        textAlign: TextAlign.end,
       );
     }
 
@@ -1142,15 +1207,48 @@ class _SenderMetaLine extends StatelessWidget {
               text: ' ${message.senderUsername}'.trimRight(),
               style: TextStyle(
                 color: NexusScope.of(context).ink3,
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w500,
               ),
             ),
         ],
       ),
-      textAlign: TextAlign.left,
+      textAlign: TextAlign.start,
     );
     // (sender line is shown for other people only)
+  }
+}
+
+/// "↪ Forwarded" above a forwarded message, like WhatsApp.
+class _ForwardedLabel extends StatelessWidget {
+  const _ForwardedLabel({required this.isMe});
+
+  final bool isMe;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final color = isMe ? Colors.white.withValues(alpha: .82) : p.ink3;
+    return Row(
+      key: const ValueKey('forwarded-label'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.shortcut_rounded, size: 14, color: color),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            context.l10n.forwardedLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontStyle: FontStyle.italic,
+              color: color,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -1189,7 +1287,7 @@ class _BubbleFooter extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(timeLabel,
-          style: AppTypography.asMono(TextStyle(color: ink, fontSize: 11,
+          style: AppTypography.asMono(TextStyle(color: ink, fontSize: 12,
             fontWeight: FontWeight.w600, height: 1.15))),
         if (outgoing) ...[
           const SizedBox(width: 4),
@@ -1248,7 +1346,7 @@ class _FailureActionLine extends StatelessWidget {
           failureText,
           style: const TextStyle(
             color: kChatAccentColor,
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: FontWeight.w800,
           ),
         ),
@@ -1267,7 +1365,7 @@ class _FailureActionLine extends StatelessWidget {
                 context.l10n.retry,
                 style: TextStyle(
                   color: kChatAccentColor,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -1289,7 +1387,7 @@ class _FailureActionLine extends StatelessWidget {
                 context.l10n.delete,
                 style: TextStyle(
                   color: kChatAccentColor,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -1339,6 +1437,7 @@ class _BubbleReplyPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
     final canNavigate = onTap != null && reply.seqId != null;
 
     final content = Container(
@@ -1347,11 +1446,14 @@ class _BubbleReplyPreview extends StatelessWidget {
       decoration: BoxDecoration(
         color: isMe
             ? Colors.white.withValues(alpha: 0.14)
-            : const Color(0xFFF6DCDF).withValues(alpha: 0.55),
+            : (p.isDark
+                  ? Colors.white.withValues(alpha: 0.06)
+                  : p.soft.withValues(alpha: 0.7)),
         borderRadius: BorderRadius.circular(10),
-        border: Border(
-          left: BorderSide(
-            color: isMe ? const Color(0xFFFF7A59) : kChatAccentColor,
+        // Start edge, so the bar sits on the reading side in Arabic too.
+        border: BorderDirectional(
+          start: BorderSide(
+            color: isMe ? const Color(0xFFFF7A59) : p.accent,
             width: 3,
           ),
         ),
@@ -1359,26 +1461,25 @@ class _BubbleReplyPreview extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
+          ContentText(
             reply.senderName.trim().isEmpty
                 ? context.l10n.repliedMessage
                 : reply.senderName,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: isMe ? Colors.white : kChatAccentColor,
-              fontSize: 11.5,
+              color: isMe ? Colors.white : p.accent,
+              fontSize: 12,
               fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(height: 2),
-          Text(
+          ChatPreviewText(
             reply.previewText,
             maxLines: 2,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: isMe ? const Color(0xFFF6DCDF) : const Color(0xFF4E5960),
-              fontSize: 11.3,
+              color: isMe ? const Color(0xFFF6DCDF) : p.ink2,
+              fontSize: 12,
               height: 1.22,
               fontWeight: FontWeight.w500,
             ),
@@ -1457,6 +1558,8 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
       baseStyle: widget.style,
       onTapUrl: _launchUrl,
       recognizers: _recognizers,
+      // Theme accent: the fixed dark maroon was unreadable in dark mode.
+      linkColor: NexusScope.of(context).accent,
     );
 
     _builtForText = widget.text;
@@ -1493,7 +1596,10 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
 
   @override
   Widget build(BuildContext context) {
+    // Each message keeps its own direction: Arabic with English words
+    // reads right-to-left even in the English app (and the reverse).
     return RichText(
+      textDirection: contentDirection(context, widget.text),
       text: TextSpan(style: widget.style, children: _spans()),
     );
   }
@@ -1686,7 +1792,7 @@ class _DocumentAttachmentCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: muted,
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -1756,7 +1862,7 @@ class _AssetInlineChip extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: Color(0xFF4C555B),
-                  fontSize: 11.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -1828,12 +1934,12 @@ class _AttachmentCard extends StatelessWidget {
             if (attachment.readableSize.isNotEmpty) ...[
               const SizedBox(height: 2),
               Padding(
-                padding: const EdgeInsets.only(left: 30),
+                padding: const EdgeInsetsDirectional.only(start: 30),
                 child: Text(
                   attachment.readableSize,
                   style: const TextStyle(
                     color: Color(0xFF68737A),
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -1898,7 +2004,7 @@ class _AttachmentProgressLine extends StatelessWidget {
             isFailed ? failedLabel : uploadingLabel,
             style: TextStyle(
               color: isFailed ? kChatAccentColor : const Color(0xFF68737A),
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: isFailed ? FontWeight.w800 : FontWeight.w600,
             ),
           ),
@@ -2221,7 +2327,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                   color: widget.message.isMe
                       ? Colors.white
                       : NexusScope.of(context).ink,
-                  fontSize: 11.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2251,7 +2357,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
             isFailed ? context.l10n.voiceUploadFailed : context.l10n.preparingVoiceUpload,
             style: TextStyle(
               color: isFailed ? kChatAccentColor : const Color(0xFF68737A),
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: isFailed ? FontWeight.w800 : FontWeight.w600,
             ),
           ),
@@ -2342,6 +2448,7 @@ List<InlineSpan> _buildMessageSpans({
   required void Function(String url) onTapUrl,
   required List<TapGestureRecognizer> recognizers,
   bool isActiveMatch = false,
+  Color linkColor = kChatAccentColor,
 }) {
   // Matches are found once over the whole message (the same rule as the
   // search count), then applied to every segment, links included — so what
@@ -2377,10 +2484,10 @@ List<InlineSpan> _buildMessageSpans({
     recognizers.add(recognizer);
 
     final linkStyle = baseStyle.copyWith(
-      color: baseStyle.color == Colors.white ? Colors.white : kChatAccentColor,
+      color: baseStyle.color == Colors.white ? Colors.white : linkColor,
       decoration: TextDecoration.underline,
       decorationColor:
-          baseStyle.color == Colors.white ? Colors.white : kChatAccentColor,
+          baseStyle.color == Colors.white ? Colors.white : linkColor,
       fontWeight: FontWeight.w600,
     );
 
@@ -2739,7 +2846,7 @@ class _VideoAttachmentCard extends StatelessWidget {
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
                             child: Text(meta.isEmpty ? context.l10n.video : meta,
-                              style: const TextStyle(color: Colors.white, fontSize: 11)),
+                              style: const TextStyle(color: Colors.white, fontSize: 12)),
                           ),
                         ),
                       ),

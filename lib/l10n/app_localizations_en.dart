@@ -3016,4 +3016,175 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get selectAConversationBody =>
       'Choose a chat on the left, or start a new one.';
+
+  @override
+  String get previewPhoto => 'Photo';
+
+  @override
+  String get previewVoiceMessage => 'Voice message';
+
+  @override
+  String get typingIndicator => 'typing…';
+
+  @override
+  String userIsTyping(String name) {
+    return '$name is typing…';
+  }
+
+  @override
+  String peopleAreTyping(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count people are typing…',
+      one: '1 person is typing…',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get forwardAction => 'Forward';
+
+  @override
+  String get forwardedLabel => 'Forwarded';
+
+  @override
+  String get forwardToTitle => 'Forward to…';
+
+  @override
+  String get forwardSearchChats => 'Search chats';
+
+  @override
+  String get forwardNoChats => 'No chats to forward to yet.';
+
+  @override
+  String get forwardNoMatches => 'No chats match your search.';
+
+  @override
+  String forwardSelectedCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count chats selected',
+      one: '1 chat selected',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String forwardLimitReached(int max) {
+    return 'You can forward to up to $max chats at once.';
+  }
+
+  @override
+  String forwardedToChats(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Forwarded to $count chats',
+      one: 'Forwarded',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String forwardSomeFailed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages couldn’t be forwarded.',
+      one: '1 message couldn’t be forwarded.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get forwardUnavailable => 'Only sent messages can be forwarded.';
+
+  @override
+  String get reactAction => 'React';
+
+  @override
+  String get moreReactions => 'More emojis';
+
+  @override
+  String get reactionsTitle => 'Reactions';
+
+  @override
+  String get reactionTapToRemove => 'Tap to remove';
+
+  @override
+  String get reactionFailed => 'Your reaction couldn’t be saved.';
+
+  @override
+  String get reactionOffline =>
+      'You’re offline. Try reacting again when you’re connected.';
+
+  @override
+  String reactionChipLabel(String emoji, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count reactions',
+      one: '1 reaction',
+    );
+    return '$emoji $_temp0';
+  }
+
+  @override
+  String reactedWith(String emoji) {
+    return 'Reacted with $emoji';
+  }
+
+  @override
+  String get forwardRecentChats => 'Recent chats';
+
+  @override
+  String forwardingMessages(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Forwarding $count messages',
+      one: 'Forwarding 1 message',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String reactionsCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count reactions',
+      one: '1 reaction',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get reactionsAll => 'All';
+
+  @override
+  String selectAllCount(int count) {
+    return 'Select all ($count)';
+  }
+
+  @override
+  String get deselectAll => 'Deselect all';
+
+  @override
+  String recordingInterruptedSendPart(String duration) {
+    return 'Recording stopped by your phone. Only the first $duration can be sent.';
+  }
+
+  @override
+  String get showMessagePreviews => 'Show message previews';
+
+  @override
+  String get showMessagePreviewsHelp =>
+      'Show the sender and a short message excerpt in push notifications on this device. These may appear on your lock screen.';
+
+  @override
+  String get messagePreviewsSaveFailed =>
+      'Couldn\'t save this setting. Your previous choice is still on.';
 }

@@ -13,6 +13,8 @@ import 'privacy_settings_screen.dart';
 import '../utils/user_messages.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
+import '../services/push_notification_service.dart';
+import '../widgets/message_previews_row.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, this.userService});
@@ -593,6 +595,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onTap: _chooseLanguage,
           ),
         ),
+        // Closed-app push copy; Android only, and only once the gateway
+        // accepts the field (see messagePreviewsSupported).
+        if (PushNotificationService.messagePreviewsSupported &&
+            PushNotificationService.instance.isAvailable) ...[
+          const SizedBox(height: 10),
+          const MessagePreviewsRow(),
+        ],
         const SizedBox(height: 10),
         NexusActionRow(
           icon: Icons.shield_outlined,

@@ -967,6 +967,76 @@ class ChatReplyPreview {
   }
 }
 
+/// One member's emoji on a message (backend `reactions[]` /
+/// MESSAGE_REACTION).
+class ChatReaction {
+  final String userId;
+  final String emoji;
+  final DateTime createdAt;
+
+  const ChatReaction({
+    required this.userId,
+    required this.emoji,
+    required this.createdAt,
+  });
+
+  static List<ChatReaction> listFromJson(Object? raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw.whereType<Map>())
+        if (_asString(item['user_id'] ?? item['userId']).isNotEmpty &&
+            _asString(item['emoji']).trim().isNotEmpty)
+          ChatReaction(
+            userId: _asString(item['user_id'] ?? item['userId']),
+            emoji: _asString(item['emoji']).trim(),
+            createdAt: _asDateTime(item['created_at'] ?? item['createdAt']),
+          ),
+    ];
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChatReaction && other.userId == userId && other.emoji == emoji;
+
+  @override
+  int get hashCode => Object.hash(userId, emoji);
+}
+
+/// Reactions of one message grouped per emoji, for the chips under it.
+class ChatReactionGroup {
+  final String emoji;
+  final List<String> userIds;
+  final bool mine;
+
+  const ChatReactionGroup({
+    required this.emoji,
+    required this.userIds,
+    required this.mine,
+  });
+
+  int get count => userIds.length;
+
+  /// Groups in the order each emoji was first used.
+  static List<ChatReactionGroup> of(
+    List<ChatReaction> reactions,
+    String currentUserId,
+  ) {
+    final byEmoji = <String, List<String>>{};
+    for (final reaction in reactions) {
+      final users = byEmoji.putIfAbsent(reaction.emoji, () => []);
+      if (!users.contains(reaction.userId)) users.add(reaction.userId);
+    }
+    return [
+      for (final entry in byEmoji.entries)
+        ChatReactionGroup(
+          emoji: entry.key,
+          userIds: entry.value,
+          mine: entry.value.contains(currentUserId),
+        ),
+    ];
+  }
+}
+
 class ChatMessage {
   final String localId;
   final String? clientLabel;
@@ -988,6 +1058,12 @@ class ChatMessage {
   final bool hasAuthoritativeCreatedAt;
   final bool isDeleted;
 
+  /// Sent with "Forward" (backend `is_forwarded`).
+  final bool isForwarded;
+
+  /// Emoji reactions, oldest first. Only sent messages carry them.
+  final List<ChatReaction> reactions;
+
   const ChatMessage({
     required this.localId,
     this.clientLabel,
@@ -1008,7 +1084,24 @@ class ChatMessage {
     this.lastAttemptAt,
     this.hasAuthoritativeCreatedAt = false,
     this.isDeleted = false,
+    this.isForwarded = false,
+    this.reactions = const [],
   });
+
+  /// Reactions can be added to sent, not deleted messages.
+  bool get canReact =>
+      seqId != null && !isDeleted && kind != ChatMessageKind.deleted;
+
+  /// Forwarding re-sends what the server already has: the text and the
+  /// uploaded attachment of a sent, not deleted message.
+  bool get canForward {
+    if (seqId == null || isDeleted || kind == ChatMessageKind.deleted) {
+      return false;
+    }
+    final assetId = attachment?.assetId.trim() ?? '';
+    if (assetId.startsWith('local_file:')) return false;
+    return assetId.isNotEmpty || (text?.trim().isNotEmpty ?? false);
+  }
 
   DateTime get effectiveLastAttemptAt => lastAttemptAt ?? createdAt;
 
@@ -1151,6 +1244,8 @@ class ChatMessage {
     DateTime? lastAttemptAt,
     bool? hasAuthoritativeCreatedAt,
     bool? isDeleted,
+    bool? isForwarded,
+    List<ChatReaction>? reactions,
   }) {
     return ChatMessage(
       localId: localId ?? this.localId,
@@ -1173,6 +1268,8 @@ class ChatMessage {
       hasAuthoritativeCreatedAt:
           hasAuthoritativeCreatedAt ?? this.hasAuthoritativeCreatedAt,
       isDeleted: isDeleted ?? this.isDeleted,
+      isForwarded: isForwarded ?? this.isForwarded,
+      reactions: reactions ?? this.reactions,
     );
   }
 
@@ -1247,6 +1344,8 @@ class ChatMessage {
       seqId: _asInt(map['seq_id'] ?? map['seqId']),
       createdAt: _asDateTime(rawCreatedAt),
       hasAuthoritativeCreatedAt: hasAuthoritativeCreatedAt,
+      isForwarded: _asBool(map['is_forwarded'] ?? map['isForwarded'], false),
+      reactions: ChatReaction.listFromJson(map['reactions']),
     );
   }
 
@@ -1332,6 +1431,7 @@ class ChatMessage {
       replyToSeqId: replyTo?.seqId,
       durationMs: attachment?.duration?.inMilliseconds,
       voiceWaveform: voiceWaveform,
+      isForwarded: isForwarded,
       status: isDeleted ? 'DELETED' : status.backendValue,
       createdAt: createdAt.toUtc().toIso8601String(),
       updatedAt: (lastAttemptAt ?? createdAt).toUtc().toIso8601String(),
@@ -1404,6 +1504,7 @@ class ChatMessage {
       createdAt: _asDateTime(row.createdAt),
       lastAttemptAt: parseServerDateTime(row.updatedAt) ?? _asDateTime(row.createdAt),
       isDeleted: isDeleted,
+      isForwarded: !isDeleted && row.isForwarded,
     );
   }
 }

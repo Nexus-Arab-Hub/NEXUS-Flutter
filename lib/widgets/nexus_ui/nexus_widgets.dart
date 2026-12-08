@@ -11,6 +11,7 @@ import 'nexus_kit.dart';
 import 'nexus_palette.dart';
 import 'nexus_theme_controller.dart';
 import '../../l10n/l10n.dart';
+import '../../utils/text_direction.dart';
 
 /// Avatar wrapped in a slowly spinning conic ring
 /// (pink → amber → blue → maroon), as in the design's header.
@@ -215,7 +216,7 @@ class NexusSectionHeader extends StatelessWidget {
             // between sections (A2).
             child: Semantics(
               header: true,
-              child: Text(
+              child: ContentText(
                 title,
                 style: TextStyle(
                   fontSize: 17,
@@ -382,7 +383,7 @@ class NexusActionRow extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        ContentText(
                           title,
                           style: NexusText.strong(
                             p,
@@ -588,7 +589,7 @@ Future<bool?> showNexusConfirmDialog(
                         iconSize: 26,
                       ),
                       const SizedBox(height: 14),
-                      Text(
+                      ContentText(
                         title,
                         textAlign: TextAlign.center,
                         style: TextStyle(
@@ -708,7 +709,8 @@ class NexusSegmentedTabs extends StatelessWidget {
               ),
             );
             return SizedBox(
-              height: followsViewport ? 48 : 42,
+              // 48: Android's minimum touch height for each tab.
+              height: 48,
               child: Stack(
                 children: [
                   if (followsViewport)
@@ -791,7 +793,7 @@ class NexusSegmentedTabs extends StatelessWidget {
                                           child: Text(
                                             '${counts![i]}',
                                             style: TextStyle(
-                                              fontSize: 11,
+                                              fontSize: 12,
                                               fontWeight: FontWeight.w700,
                                               color: i == selected
                                                   ? p.softInk
@@ -1163,7 +1165,10 @@ class _NexusTextAreaState extends State<NexusTextArea> {
           width: focused ? 2 : 1,
         ),
       ),
-      child: TextField(
+      child: TypingDirection(
+        controller: widget.controller,
+        builder: (_, typingDirection) => TextField(
+          textDirection: typingDirection,
         controller: widget.controller,
         focusNode: _focus,
         minLines: widget.minLines,
@@ -1187,7 +1192,7 @@ class _NexusTextAreaState extends State<NexusTextArea> {
           isDense: true,
           contentPadding: EdgeInsets.zero,
         ),
-      ),
+      )),
     );
   }
 }

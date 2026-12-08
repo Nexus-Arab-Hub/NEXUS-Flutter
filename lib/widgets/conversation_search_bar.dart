@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 class ConversationSearchBar extends StatelessWidget {
   final TextEditingController controller;
@@ -69,7 +70,7 @@ class ConversationSearchBar extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 10, 14, 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(10, 10, 14, 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -94,7 +95,10 @@ class ConversationSearchBar extends StatelessWidget {
                       Icon(Icons.search_rounded, size: 19, color: p.accent),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: TextField(
+                        child: TypingDirection(
+                          controller: controller,
+                          builder: (_, typingDirection) => TextField(
+                            textDirection: typingDirection,
                           controller: controller,
                           focusNode: focusNode,
                           onChanged: onChanged,
@@ -115,7 +119,7 @@ class ConversationSearchBar extends StatelessWidget {
                             isDense: true,
                             contentPadding: EdgeInsets.zero,
                           ),
-                        ),
+                        )),
                       ),
                     ],
                   ),
@@ -125,7 +129,7 @@ class ConversationSearchBar extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Padding(
-            padding: const EdgeInsets.only(left: 14),
+            padding: const EdgeInsetsDirectional.only(start: 14),
             child: Row(
               children: [
                 Expanded(

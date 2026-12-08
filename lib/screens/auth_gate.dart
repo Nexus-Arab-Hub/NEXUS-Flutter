@@ -330,7 +330,7 @@ class _NexusSplash extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 2),
                     child: ShimmerText(
                       'NEXUS'[i],
-                      color: p.isDark ? const Color(0xFFF7B6C4) : p.primary,
+                      color: p.isDark ? p.softInk : p.primary,
                       style: AppTypography.asSerif(TextStyle(
                         fontSize: 40,
                         fontWeight: FontWeight.w800,
@@ -360,7 +360,7 @@ class _NexusSplash extends StatelessWidget {
             offsetY: 10,
             child: GlassSurface(
               radius: 999,
-              padding: const EdgeInsets.fromLTRB(14, 10, 18, 10),
+              padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 18, 10),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

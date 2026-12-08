@@ -83,7 +83,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
       children: [
         RiseIn(
           child: Align(
-            alignment: Alignment.centerLeft,
+            alignment: AlignmentDirectional.centerStart,
             child: NexusBackButton(
               onPressed: _isLoading
                   ? null
@@ -100,7 +100,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
           child: Builder(builder: (context) {
             final p = NexusScope.of(context);
             return Align(
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: Container(
                 width: 84,
                 height: 84,

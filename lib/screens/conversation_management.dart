@@ -14,6 +14,7 @@ import 'conversation_media_screen.dart';
 import '../navigation/direct_chat_navigation.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/text_direction.dart';
 
 /// Role-change rules mirroring the messaging service's UpdateMemberRole:
 /// only group conversations, only an admin/owner may change roles, never
@@ -860,7 +861,7 @@ class _ConversationManagementScreenState
       children: [
         NexusAvatarRing(size: 96, ringWidth: 3, child: face()),
         const SizedBox(height: 12),
-        Text(
+        ContentText(
           name,
           textAlign: TextAlign.center,
           style: AppTypography.asSerif(TextStyle(
@@ -1518,7 +1519,7 @@ class _MemberTile extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+            padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 4, 8),
             child: Row(
               children: [
                 NexusPersonAvatar(
@@ -1539,7 +1540,7 @@ class _MemberTile extends StatelessWidget {
                       Row(
                         children: [
                           Flexible(
-                            child: Text(
+                            child: ContentText(
                               name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1610,7 +1611,7 @@ class _DangerZoneSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final danger = p.isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E);
+    final danger = p.isDark ? p.dangerInk : p.danger;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
