@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
+
 import '../models/workspace_model.dart';
 import '../widgets/detailed_workspace_card.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
@@ -96,7 +98,7 @@ class _WorkspaceSearchScreenState extends State<WorkspaceSearchScreen> {
                             p,
                             key: const ValueKey('hint'),
                             icon: Icons.search_rounded,
-                            text: 'Search by workspace name or instructor',
+                            text: context.l10n.searchWorkspacesHint,
                           )
                         : results.isEmpty
                             ? _message(

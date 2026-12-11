@@ -157,6 +157,8 @@ class ChatService {
     instance._pendingDeliveryAcks.clear();
     instance._pendingReadAcks.clear();
     instance._pendingDeleteAcks.clear();
+    instance._pendingEditAcks.clear();
+    instance._unconfirmedEdits.clear();
     instance._pendingDeleteSnapshots.clear();
     _deliveredCursorByMember.clear();
     _readCursorByMember.clear();
@@ -272,6 +274,12 @@ class ChatService {
   final List<_PendingReaction> _unconfirmedReactions = [];
   static const Duration _reactionConfirmWindow = Duration(seconds: 3);
 
+  /// Edits sent but not yet known to have succeeded, oldest first: like
+  /// reactions, the backend answers only a failure (EDIT_FAILED), without
+  /// naming the message.
+  final List<_PendingEdit> _unconfirmedEdits = [];
+  static const Duration _editConfirmWindow = Duration(seconds: 15);
+
   final WebSocketConnector _connectWebSocket;
   WebSocket? _socket;
   StreamSubscription? _socketSub;
@@ -377,6 +385,7 @@ class ChatService {
   final Map<String, int> _pendingDeliveryAcks = {};
   final Map<String, int> _pendingReadAcks = {};
   final Map<String, Set<int>> _pendingDeleteAcks = {};
+  final Map<String, Set<int>> _pendingEditAcks = {};
 
   /// Per-member receipt cursors, mirroring the backend's
   /// conversation_members.last_synced_seq_id / last_read_seq_id:
@@ -651,6 +660,16 @@ class ChatService {
             'conversation_id': entry.key,
             'seq_id': seqId,
           });
+        }
+      }
+    }
+
+    if (_pendingEditAcks.isNotEmpty) {
+      final queued = Map<String, Set<int>>.from(_pendingEditAcks);
+      _pendingEditAcks.clear();
+      for (final entry in queued.entries) {
+        for (final seqId in entry.value) {
+          ackEdit(conversationId: entry.key, seqId: seqId);
         }
       }
     }
@@ -2795,6 +2814,44 @@ class ChatService {
   /// INTERNAL_ERROR case needs the post-failure repair sync.
   static const int _sendBatchChunkSize = 50;
 
+  /// The gateway closes the socket on any frame over 64 KB; frames stay
+  /// below that with room to spare.
+  static const int maxFrameBytes = 60 * 1024;
+
+  /// What is left of [maxFrameBytes] for one message's text: the rest of
+  /// its frame (ids, time) is well under 2 KB.
+  static const int _maxTextBytes = maxFrameBytes - 2 * 1024;
+
+  static int _encodedBytes(Object value) =>
+      utf8.encode(jsonEncode(value)).length;
+
+  /// True when [text] can never be sent as one message. Counted in encoded
+  /// bytes: an Arabic letter takes two.
+  static bool isTextTooLong(String text) => _encodedBytes(text) > _maxTextBytes;
+
+  /// Splits outgoing [messages], in order, into SEND_BATCH lists of at most
+  /// [_sendBatchChunkSize] that each fit in one frame.
+  @visibleForTesting
+  static List<List<Map<String, dynamic>>> splitIntoBatches(
+    List<Map<String, dynamic>> messages,
+  ) {
+    const envelope = 64; // {"type":"SEND_BATCH","messages":[]}
+    final batches = <List<Map<String, dynamic>>>[];
+    var size = 0;
+    for (final message in messages) {
+      final bytes = _encodedBytes(message) + 1; // + the comma
+      if (batches.isEmpty ||
+          batches.last.length >= _sendBatchChunkSize ||
+          size + bytes > maxFrameBytes) {
+        batches.add([]);
+        size = envelope;
+      }
+      batches.last.add(message);
+      size += bytes;
+    }
+    return batches;
+  }
+
   Future<void> _flushOutboxOnConnect(WebSocket socket) async {
     // A previous socket's flush may still be unwinding. Its snapshot
     // cannot replace this socket's replay of all unconfirmed rows.
@@ -2851,32 +2908,52 @@ class ChatService {
 
     if (pending.isEmpty || _disposed || !isConnected) return;
 
+    // A text that fits in no frame would close the socket on every
+    // reconnect and block the messages behind it: it fails instead.
+    final tooLong =
+        pending.where((row) => isTextTooLong(row.text ?? '')).toList();
+    for (final row in tooLong) {
+      try {
+        await _messagesDao.markMessageFailed(row.localId);
+      } catch (e) {
+        debugPrint('CHAT_DIAG: marking over-long message failed: $e');
+      }
+      if (!_frames.isClosed) {
+        _frames.add({
+          'type': 'SEND_ACK',
+          'local_id': row.localId,
+          'status': 'FAILED',
+        });
+      }
+    }
+    pending.removeWhere(tooLong.contains);
+
+    final batches = splitIntoBatches([
+      for (final row in pending)
+        {
+          'local_id': row.localId,
+          'conversation_id': row.conversationId,
+          'text': row.text ?? '',
+          'created_at': row.createdAt,
+          if (row.assetId != null &&
+              row.assetId!.trim().isNotEmpty &&
+              !row.assetId!.trim().startsWith('local_file:'))
+            'asset_id': row.assetId!.trim(),
+          if (row.replyToSeqId != null) 'replied_to_seq_id': row.replyToSeqId,
+          if (row.isForwarded) 'is_forwarded': true,
+        },
+    ]);
+
     debugPrint(
       'CHAT_DIAG: flushing outbox — ${pending.length} pending message(s) '
-      'in chunks of $_sendBatchChunkSize',
+      'in ${batches.length} batch(es)',
     );
 
-    for (var i = 0; i < pending.length; i += _sendBatchChunkSize) {
+    for (final batch in batches) {
       if (_disposed || !isConnected) return;
-      final chunk = pending.skip(i).take(_sendBatchChunkSize).toList();
 
       try {
-        await sendBatch([
-          for (final row in chunk)
-            {
-              'local_id': row.localId,
-              'conversation_id': row.conversationId,
-              'text': row.text ?? '',
-              'created_at': row.createdAt,
-              if (row.assetId != null &&
-                  row.assetId!.trim().isNotEmpty &&
-                  !row.assetId!.trim().startsWith('local_file:'))
-                'asset_id': row.assetId!.trim(),
-              if (row.replyToSeqId != null)
-                'replied_to_seq_id': row.replyToSeqId,
-              if (row.isForwarded) 'is_forwarded': true,
-            }
-        ]);
+        await sendBatch(batch);
       } catch (e) {
         // Rows stay PENDING; the next successful connect flushes them again.
         debugPrint(
@@ -3229,6 +3306,8 @@ class ChatService {
           ackDelete(conversationId: convId, seqId: seqId);
           await refreshUnreadIndicator(conversationIds: [convId]);
         }
+      } else if (type == 'MESSAGE_EDITED') {
+        await _handleEditFrame(frame, payload);
       } else if (type == 'TYPING') {
         final convId = (frame['conversation_id'] ?? '').toString();
         final userId = (frame['user_id'] ?? '').toString();
@@ -3239,6 +3318,8 @@ class ChatService {
         await _handleReactionFrame(frame);
       } else if (type == 'ERROR' && isReactionErrorFrame(frame)) {
         await _handleReactionFailure(frame);
+      } else if (type == 'ERROR' && isEditErrorFrame(frame)) {
+        await _handleEditFailure(frame);
       } else if (type == 'DELETE_FAILED' || type == 'ERROR') {
         await _handleDeleteFailureFrame(type, frame, payload);
       } else if (type == 'CONVERSATION_UPDATED') {
@@ -3715,6 +3796,9 @@ class ChatService {
     bool isForwarded = false,
     Uint8List? voiceWaveform,
   }) async {
+    if (isTextTooLong(text)) {
+      throw ChatServiceException(currentL10n().messageTooLong);
+    }
     final senderId = await getCurrentUserId() ?? '';
     final safeText = text;
     // Sending ends this user's "typing…" in that conversation.
@@ -4025,6 +4109,133 @@ class ChatService {
     frame['conversation_id'] = failed.conversationId;
     frame['seq_id'] = failed.seqId;
     frame['reaction_reverted'] = true;
+  }
+
+  // ── Editing ─────────────────────────────────────────────────────────────
+
+  /// Changes the text of this user's own sent message [seqId].
+  ///
+  /// Saved locally first (the server confirms nothing to the sender) and
+  /// undone if the server refuses. Throws [ChatTransportException], with
+  /// nothing changed, when it cannot be sent now.
+  Future<void> editMessage({
+    required String conversationId,
+    required int seqId,
+    required String text,
+  }) async {
+    final newText = text.trim();
+    if (isTextTooLong(newText)) {
+      throw ChatServiceException(currentL10n().messageTooLong);
+    }
+    final userId = await getCurrentUserId() ?? '';
+    final original = await _messagesDao.getMessageBySeqId(
+      conversationId,
+      seqId,
+    );
+    if (newText.isEmpty ||
+        original == null ||
+        original.status == 'DELETED' ||
+        original.senderId != userId) {
+      throw ChatServiceException(currentL10n().editFailed);
+    }
+    if (original.text == newText) return;
+
+    final assetId = original.assetId?.trim() ?? '';
+    final pending = _PendingEdit(original: original, text: newText);
+    try {
+      await connect();
+      await _messagesDao.applyEdit(conversationId, (
+        seqId: seqId,
+        text: newText,
+        assetId: original.assetId,
+      ));
+      _unconfirmedEdits.add(pending);
+      sendFrame({
+        'type': 'EDIT_MESSAGE',
+        'conversation_id': conversationId,
+        'seq_id': seqId,
+        'text': newText,
+        // The backend removes the attachment when this is missing.
+        if (assetId.isNotEmpty) 'asset_id': assetId,
+      });
+    } catch (e) {
+      _unconfirmedEdits.remove(pending);
+      await _messagesDao.revertEdit(original, newText);
+      throw ChatTransportException(currentL10n().editOffline);
+    }
+    _announceEdit(conversationId, seqId);
+  }
+
+  static bool isEditErrorFrame(Map<String, dynamic> frame) =>
+      (frame['code'] ?? '').toString().toUpperCase() == 'EDIT_FAILED';
+
+  /// Another member edited a message.
+  Future<void> _handleEditFrame(
+    Map<String, dynamic> frame,
+    Map<String, dynamic> payload,
+  ) async {
+    final convId =
+        (frame['conversation_id'] ?? payload['conversation_id'] ?? '')
+            .toString();
+    final edit = _parseEdit(payload);
+    if (convId.isEmpty || edit == null) return;
+    await _messagesDao.applyEdit(convId, edit);
+    ackEdit(conversationId: convId, seqId: edit.seqId);
+  }
+
+  /// `{seq_id, text, asset_id?}`, as in MESSAGE_EDITED and BATCH_PUSH
+  /// `edited_messages`.
+  static MessageEdit? _parseEdit(Map<dynamic, dynamic> json) {
+    final seqId = parseSeqId(json['seq_id'] ?? json['seqId']);
+    if (seqId == null || seqId <= 0) return null;
+    final text = (json['text'] ?? '').toString();
+    final assetId =
+        (json['asset_id'] ?? json['assetId'] ?? '').toString().trim();
+    if (text.isEmpty && assetId.isEmpty) return null; // never sent so
+    return (
+      seqId: seqId,
+      text: text,
+      assetId: assetId.isEmpty ? null : assetId,
+    );
+  }
+
+  /// Tells the open screens that a stored message has new content.
+  void _announceEdit(String conversationId, int seqId) {
+    if (_frames.isClosed) return;
+    _frames.add({
+      'type': 'MESSAGE_EDITED',
+      'conversation_id': conversationId,
+      'seq_id': seqId,
+    });
+  }
+
+  /// EDIT_FAILED: undoes the oldest edit it can be about, and names that
+  /// message in the frame for the open screen.
+  Future<void> _handleEditFailure(Map<String, dynamic> frame) async {
+    final now = DateTime.now();
+    _unconfirmedEdits.removeWhere(
+      (e) => now.difference(e.sentAt) > _editConfirmWindow,
+    );
+    if (_unconfirmedEdits.isEmpty) return;
+    final failed = _unconfirmedEdits.removeAt(0);
+    await _messagesDao.revertEdit(failed.original, failed.text);
+    final convId = failed.original.conversationId;
+    final seqId = failed.original.seqId!;
+    frame['conversation_id'] = convId;
+    frame['seq_id'] = seqId;
+    _announceEdit(convId, seqId);
+  }
+
+  void ackEdit({required String conversationId, required int seqId}) {
+    if (!isConnected) {
+      _pendingEditAcks.putIfAbsent(conversationId, () => <int>{}).add(seqId);
+      return;
+    }
+    sendFrame({
+      'type': 'EDIT_ACK',
+      'conversation_id': conversationId,
+      'seq_id': seqId,
+    });
   }
 
   Future<void> sendBatch(List<Map<String, dynamic>> messages) async {
@@ -4501,6 +4712,13 @@ class ChatService {
           }
         }
 
+        final edited =
+            payload['edited_messages'] ?? batch['edited_messages'];
+        final edits = <MessageEdit>[
+          if (edited is List)
+            for (final item in edited.whereType<Map>()) ?_parseEdit(item),
+        ];
+
         final reads = payload['messages_reads'] ??
             payload['messagesReads'] ??
             batch['messages_reads'] ??
@@ -4590,6 +4808,7 @@ class ChatService {
         if (ownRows.isNotEmpty ||
             incomingRows.isNotEmpty ||
             deletedIds.isNotEmpty ||
+            edits.isNotEmpty ||
             messagesReads.isNotEmpty ||
             messagesDelivered.isNotEmpty) {
           anyRowsMutated = true;
@@ -4604,6 +4823,7 @@ class ChatService {
           ownMessages: ownRows,
           incomingMessages: incomingRows,
           deletedSeqIds: deletedIds,
+          edits: edits,
           messagesReads: messagesReads,
           messagesDelivered: messagesDelivered,
           newCursorSeqId: maxSeq > cursor ? maxSeq : null,
@@ -4683,7 +4903,14 @@ class ChatService {
           'conversation_id': conversationId,
           'updated_last_seq_id': maxSeq,
           'acked_deleted_seq_ids': deletedIds,
+          'acked_edited_seq_ids': [for (final edit in edits) edit.seqId],
         });
+
+        // A sync reaches screens as a whole; edits change messages already
+        // on screen, so each is announced like a live one.
+        for (final edit in edits) {
+          _announceEdit(conversationId, edit.seqId);
+        }
 
         cursor = maxSeq;
 
@@ -5132,6 +5359,15 @@ class ChatService {
     _client.close();
     _workspace.dispose();
   }
+}
+
+class _PendingEdit {
+  /// The message as it was before the edit.
+  final MessageRow original;
+  final String text;
+  final DateTime sentAt = DateTime.now();
+
+  _PendingEdit({required this.original, required this.text});
 }
 
 class _PendingReaction {

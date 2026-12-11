@@ -919,7 +919,7 @@ class _SubmissionManagementScreenState
   String _statusSubtitle(TaskSubmission submission) {
     if (submission.isGraded) {
       final at = submission.gradedAt ?? submission.submittedAt;
-      return at != null ? 'Graded ${_formatDateTime(at)}' : context.l10n.subStatGraded;
+      return at != null ? context.l10n.reviewedOn(_formatDateTime(at)) : context.l10n.subStatGraded;
     }
     if (submission.isReturned) {
       final at = submission.submittedAt;
@@ -942,7 +942,8 @@ class _SubmissionManagementScreenState
     final String status = submission.status.toUpperCase();
     return switch (status) {
       'GRADED' => NexusToneChip(
-          label: 'Graded: ${_formatGrade(submission.grade, widget.task.points)}',
+          label: context.l10n.scoreValue(
+              _formatGrade(submission.grade, widget.task.points)),
           tone: NexusTone.mint,
         ),
       'RETURNED' => NexusToneChip(label: context.l10n.stageReturned, tone: NexusTone.amber),
@@ -1140,7 +1141,7 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
             NexusField(
               label: context.l10n.score,
               error: invalid
-                  ? 'Enter a valid grade from 0 to ${widget.maxGrade}.'
+                  ? context.l10n.enterAValidScoreFrom('${widget.maxGrade}')
                   : null,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

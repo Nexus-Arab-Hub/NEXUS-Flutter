@@ -184,6 +184,17 @@ class UserAvatarCache {
     await _persistPhotoId(id, normalized);
   }
 
+  /// Records that the app itself just removed [userId]'s photo (own profile
+  /// change): every screen drops it at once, and a profile fetched before
+  /// the removal cannot bring it back for a while.
+  Future<void> removeUserPhoto(String userId) async {
+    final id = userId.trim();
+    if (id.isEmpty) return;
+    _setPhotoId(id, '');
+    _ownUploadUntil[id] = _clock().add(_ownUploadWins);
+    await _persistPhotoId(id, '');
+  }
+
   /// Makes the next request for [userId] ask the server again; the known
   /// photo keeps showing meanwhile.
   void invalidateUser(String userId) {

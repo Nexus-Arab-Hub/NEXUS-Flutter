@@ -153,6 +153,43 @@ void main() {
     }
   }
 
+  testWidgets('a photo can be removed: confirmed, sent as the nil id, and '
+      'the placeholder returns', (tester) async {
+    backend.user['profile_image_id'] = '11111111-2222-3333-4444-555555555555';
+    final result = await open(tester);
+    expect(find.text('Tap the photo to change or remove it'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.photo_camera_rounded));
+    await settle(tester);
+    expect(find.text('Choose a new photo'), findsOneWidget);
+    await tester.tap(find.text('Remove photo'));
+    await settle(tester);
+
+    // Asked first; nothing is sent before the answer.
+    expect(find.text('Remove your profile photo?'), findsOneWidget);
+    expect(backend.patches, isEmpty);
+    await tester.tap(find.text('Remove photo').last);
+    await settle(tester, 40);
+
+    expect(backend.patches, [
+      {'profile_image_id': '00000000-0000-0000-0000-000000000000'},
+    ]);
+    expect(find.byIcon(Icons.person_rounded), findsOneWidget);
+    expect(find.text('Tap the photo to change it'), findsOneWidget);
+
+    await tester.pageBack();
+    await settle(tester);
+    expect(result(), true, reason: 'the Profile page reloads on true');
+  });
+
+  testWidgets('without a photo, tapping it opens no remove choice', (
+    tester,
+  ) async {
+    await open(tester);
+    expect(find.text('Tap the photo to change it'), findsOneWidget);
+    expect(find.text('Remove photo'), findsNothing);
+  });
+
   testWidgets('Save sends the same PATCH as before and returns true', (
     tester,
   ) async {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/home_models.dart';
+import '../navigation/announcement_navigation.dart';
 import '../navigation/task_navigation.dart';
 import '../services/home_service.dart';
 import '../services/workspace_service.dart';
@@ -21,10 +22,13 @@ import '../utils/text_direction.dart';
 ///  • "Due soon": tasks not finished yet, overdue or due in the next 7 days
 ///  • "Announcements": the latest announcements across workspaces
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({super.key, this.service});
+  const NotificationsScreen({super.key, this.service, this.workspaceService});
 
   /// Defaults to [ApiHomeService].
   final HomeService? service;
+
+  /// Defaults to [WorkspaceService].
+  final WorkspaceService? workspaceService;
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
@@ -32,7 +36,8 @@ class NotificationsScreen extends StatefulWidget {
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
   late final HomeService _service = widget.service ?? ApiHomeService();
-  final WorkspaceService _workspaceService = WorkspaceService();
+  late final WorkspaceService _workspaceService =
+      widget.workspaceService ?? WorkspaceService();
 
   HomeData? _data;
   Object? _error;
@@ -78,6 +83,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(e.message)));
     }
+    if (mounted) unawaited(_load());
+  }
+
+  Future<void> _openAnnouncement(Announcement announcement) async {
+    if (_openingId != null) return; // ignore double taps
+    setState(() => _openingId = announcement.id);
+    await openAnnouncement(
+      context,
+      _workspaceService,
+      announcement,
+      onResolved: () => setState(() => _openingId = null),
+    );
+    // It may have been edited, pinned or deleted meanwhile.
     if (mounted) unawaited(_load());
   }
 
@@ -220,6 +238,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                             body: announcements[i].body.trim().isEmpty
                                 ? null
                                 : announcements[i].body.trim(),
+                            busy: announcements[i].canOpen &&
+                                _openingId == announcements[i].id,
+                            onTap: announcements[i].canOpen
+                                ? () => _openAnnouncement(announcements[i])
+                                : null,
                           ),
                         ),
                     ],

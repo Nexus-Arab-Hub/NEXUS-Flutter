@@ -58,6 +58,7 @@ CREATE TABLE messages (
   duration_ms INTEGER,
   voice_waveform BLOB,
   is_forwarded INTEGER NOT NULL DEFAULT 0,
+  is_edited INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,

@@ -9,7 +9,7 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get appTitle => 'Nexus Academic System';
+  String get appTitle => 'Nexus';
 
   @override
   String get retry => 'Retry';
@@ -202,7 +202,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get stageSubmitted => 'Submitted';
 
   @override
-  String get stageGraded => 'Graded';
+  String get stageGraded => 'Reviewed';
 
   @override
   String get stageReturned => 'Returned';
@@ -318,8 +318,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get joinWorkspace => 'Join workspace';
 
   @override
-  String get joinCodeHelp =>
-      'Ask your instructor or workspace admin for the code.';
+  String get joinCodeHelp => 'Ask a workspace admin for the code.';
 
   @override
   String get joinCodeLabel => '8-character join code';
@@ -329,7 +328,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get joinCodeNotFound =>
-      'No workspace uses this code. Check it with your instructor.';
+      'No workspace uses this code. Check it with the workspace admin.';
 
   @override
   String get joinAlreadyMember => 'You’re already a member of this workspace.';
@@ -507,8 +506,8 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count students',
-      one: '1 student',
+      other: '$count members',
+      one: '1 member',
     );
     return '$_temp0';
   }
@@ -518,8 +517,8 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count instructors',
-      one: '1 instructor',
+      other: '$count managers',
+      one: '1 manager',
     );
     return '$_temp0';
   }
@@ -617,7 +616,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'The deadline has passed and nothing was submitted.';
 
   @override
-  String get stripGraded => 'Graded — view your feedback';
+  String get stripGraded => 'Reviewed — see the feedback';
 
   @override
   String get stripReturned => 'Returned — update your work';
@@ -647,7 +646,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get viewSubmissions => 'View submissions';
 
   @override
-  String get viewSubmissionsCaption => 'Grade and return student work';
+  String get viewSubmissionsCaption => 'Review work and send it back';
 
   @override
   String get deleteTask => 'Delete task';
@@ -676,13 +675,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tasksAndAssignments => 'Tasks & Assignments';
 
   @override
-  String get manageDeadlines => 'Manage deadlines and deliverables';
+  String get manageDeadlines => 'Manage deadlines and tasks';
 
   @override
   String get postUpdates => 'Post updates for members';
 
   @override
-  String get recentUpdates => 'Recent updates from instructors';
+  String get recentUpdates => 'Recent updates from your managers';
 
   @override
   String get members => 'Members';
@@ -705,10 +704,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subTabAll => 'All';
 
   @override
-  String get subTabGraded => 'Graded';
+  String get subTabGraded => 'Reviewed';
 
   @override
-  String get subTabNotGraded => 'To grade';
+  String get subTabNotGraded => 'To review';
 
   @override
   String get subTabNotSubmitted => 'Missing';
@@ -717,7 +716,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subStatSubmitted => 'Submitted';
 
   @override
-  String get subStatGraded => 'Graded';
+  String get subStatGraded => 'Reviewed';
 
   @override
   String get subStatTotalSubmissions => 'Submissions';
@@ -726,7 +725,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subRingSubmitted => 'submitted';
 
   @override
-  String get subRingGraded => 'graded';
+  String get subRingGraded => 'reviewed';
 
   @override
   String subOfStudents(int submitted, int students) {
@@ -738,30 +737,30 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get subNoneNotSubmittedBody =>
-      'Every student in this workspace handed in this task.';
+      'Every member of this workspace handed in this task.';
 
   @override
   String get subMembersUnavailable =>
-      'Couldn’t load the member list, so students who haven’t submitted aren’t shown.';
+      'Couldn’t load the member list, so members who haven’t submitted aren’t shown.';
 
   @override
-  String get subNoGraded => 'No graded submissions';
+  String get subNoGraded => 'No reviewed submissions';
 
   @override
-  String get subNoGradedBody => 'Submissions you grade will appear here.';
+  String get subNoGradedBody => 'Submissions you review will appear here.';
 
   @override
-  String get subNoUngraded => 'No ungraded submissions';
+  String get subNoUngraded => 'Nothing left to review';
 
   @override
-  String get subNoUngradedBody => 'All submissions have been graded.';
+  String get subNoUngradedBody => 'All submissions have been reviewed.';
 
   @override
   String get subNoneYet => 'No submissions yet';
 
   @override
   String get subNoneYetBody =>
-      'Student submissions will appear here once they’ve been submitted.';
+      'Members’ submissions will appear here once they’ve been submitted.';
 
   @override
   String get couldNotLoadSubmissions => 'Couldn’t load submissions';
@@ -787,7 +786,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get enterACodeFromYourInstructor =>
-      'Enter a code from your instructor';
+      'Enter a code from a workspace admin';
 
   @override
   String get create => 'Create';
@@ -1000,13 +999,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aSpaceForYourCourseClub =>
-      'A space for your course, club, or study group.';
+      'A space for your team, project or department.';
 
   @override
   String get tapToUploadCover => 'Tap to upload cover';
 
   @override
-  String get eGAdvancedPhysics101 => 'e.g. Advanced Physics 101';
+  String get eGAdvancedPhysics101 => 'e.g. Marketing team';
 
   @override
   String get whatIsThisWorkspaceFor => 'What is this workspace for?';
@@ -1055,7 +1054,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updatesFromYourInstructorsWillAppear =>
-      'Updates from your instructors will appear here.';
+      'Updates from your managers will appear here.';
 
   @override
   String get loadMore => 'Load more';
@@ -1098,7 +1097,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not update the announcement.';
 
   @override
-  String get learnShareGrowTogether => 'Learn · Share · Grow together';
+  String get learnShareGrowTogether => 'Talk · Plan · Work together';
 
   @override
   String get gettingThingsReady => 'Getting things ready…';
@@ -1301,23 +1300,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get nexus => 'Nexus';
 
   @override
-  String get academicSystem => 'Academic System';
+  String get academicSystem => 'Team workspace';
 
   @override
   String get signInWithYourUniversityCredentials =>
-      'Sign in with your university credentials';
+      'Sign in with your work email';
 
   @override
   String get restoreMyAccount => 'Restore my account';
 
   @override
-  String get studentUniversityEdu => 'student@university.edu';
+  String get studentUniversityEdu => 'name@company.com';
 
   @override
   String get continueAction => 'Continue';
 
   @override
-  String get universityEmail => 'University email';
+  String get universityEmail => 'Work email';
 
   @override
   String get editSubmission => 'Edit submission';
@@ -1353,7 +1352,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get thisSubmissionHasBeenGradedAnd =>
-      'This submission has been graded and is now read-only.';
+      'This submission has been reviewed and is now read-only.';
 
   @override
   String get lockedDeadlinePassed => 'Locked — Deadline passed';
@@ -1389,7 +1388,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get existingSubmission => 'Existing submission';
 
   @override
-  String get saveGrade => 'Save Grade';
+  String get saveGrade => 'Save score';
 
   @override
   String get attachments => 'Attachments';
@@ -1420,7 +1419,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mySubmission => 'My Submission';
 
   @override
-  String get gradeFeedback => 'Grade & Feedback';
+  String get gradeFeedback => 'Score & feedback';
 
   @override
   String get theDeadlineHasPassedYouCan =>
@@ -1431,20 +1430,20 @@ class AppLocalizationsEn extends AppLocalizations {
       'No files attached yet. Add at least one to continue.';
 
   @override
-  String get grade => 'Grade';
+  String get grade => 'Score';
 
   @override
   String get feedbackOptional => 'Feedback (optional)';
 
   @override
-  String get addANoteForYourInstructor => 'Add a note for your instructor...';
+  String get addANoteForYourInstructor => 'Add a note for the reviewer...';
 
   @override
   String get addAtLeastOneAttachment => 'Add at least one attachment.';
 
   @override
   String get submissionReturnedByYourInstructorUpdate =>
-      'Submission returned by your instructor. Update it.';
+      'Your submission was sent back for changes. Update it.';
 
   @override
   String get draftSaved => 'Draft saved.';
@@ -1456,20 +1455,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get couldNotLoadTheSubmissions => 'Could not load the submissions.';
 
   @override
-  String get enterAValidGrade => 'Enter a valid grade.';
+  String get enterAValidGrade => 'Enter a valid score.';
 
   @override
-  String get gradeSaved => 'Grade saved.';
+  String get gradeSaved => 'Score saved.';
 
   @override
-  String get couldNotGradeTheSubmission => 'Could not grade the submission.';
+  String get couldNotGradeTheSubmission => 'Could not review the submission.';
 
   @override
   String get invalidDownloadLink => 'Invalid download link.';
 
   @override
   String get shareThisCodeSoClassmatesCan =>
-      'Share this code so classmates can join this workspace.';
+      'Share this code so teammates can join this workspace.';
 
   @override
   String get codeCopied => 'Code copied';
@@ -1494,7 +1493,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shareTheWorkspaceCodeSoClassmates =>
-      'Share the workspace code so classmates can join.';
+      'Share the workspace code so teammates can join.';
 
   @override
   String get memberActions => 'Member actions';
@@ -1503,7 +1502,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get makeModerator => 'Make moderator';
 
   @override
-  String get nameUniversityEdu => 'name@university.edu';
+  String get nameUniversityEdu => 'name@company.com';
 
   @override
   String get role => 'Role';
@@ -1557,7 +1556,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get enterYourUniversityEmailToReactivate =>
-      'Enter your university email to reactivate your account';
+      'Enter your work email to reactivate your account';
 
   @override
   String get sendRestoreCode => 'Send restore code';
@@ -1618,7 +1617,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noAttachments2 => 'No attachments.';
 
   @override
-  String get gradeSubmission => 'Grade submission';
+  String get gradeSubmission => 'Review submission';
 
   @override
   String get score => 'Score';
@@ -1633,13 +1632,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get addConstructiveFeedback => 'Add constructive feedback...';
 
   @override
-  String get submitGrade => 'Submit grade';
+  String get submitGrade => 'Submit review';
 
   @override
   String get couldNotLoadMoreSubmissions => 'Could not load more submissions.';
 
   @override
-  String get submissionGraded => 'Submission graded.';
+  String get submissionGraded => 'Submission reviewed.';
 
   @override
   String get toUpdateYourFilesUseEdit =>
@@ -1675,7 +1674,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'The deadline has passed. You can no longer submit.';
 
   @override
-  String get returnedByYourInstructor => 'Returned by your instructor.';
+  String get returnedByYourInstructor => 'Sent back for changes.';
 
   @override
   String get submissionSent => 'Submission sent.';
@@ -1729,7 +1728,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get comments => 'Comments';
 
   @override
-  String get taskCreated => 'Task created.';
+  String get saveAsDraft => 'Save as draft';
+
+  @override
+  String get newTaskPublishHint =>
+      'Members can see this task only after you publish it.';
+
+  @override
+  String get taskSavedAsDraft =>
+      'Saved as a draft. Publish it when you’re ready for members to see it.';
+
+  @override
+  String get taskSavedButNotPublished =>
+      'Saved as a draft, but it couldn’t be published. Try again from the task’s menu (⋮).';
 
   @override
   String get couldNotCreateTheTask => 'Could not create the task.';
@@ -2264,7 +2275,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get submissionSubmitted => 'Submission submitted.';
 
   @override
-  String get student => 'Student';
+  String get student => 'Member';
 
   @override
   String get taskDetails2 => 'Task Details';
@@ -2273,7 +2284,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noSubmissionTime => 'No submission time';
 
   @override
-  String get gradeSubmission2 => 'Grade Submission';
+  String get gradeSubmission2 => 'Review submission';
 
   @override
   String get submitTask2 => 'Submit Task';
@@ -2298,11 +2309,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get submittedFile => 'Submitted file';
 
   @override
-  String get manageWorkspaceDeliverables => 'Manage workspace deliverables.';
+  String get manageWorkspaceDeliverables => 'Manage the workspace’s tasks.';
 
   @override
   String get viewAndSubmitYourDeliverables =>
-      'View and submit your deliverables.';
+      'See your tasks and hand in your work.';
 
   @override
   String get noDrafts => 'No drafts';
@@ -2333,7 +2344,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tasksYourInstructorPublishesWillAppear =>
-      'Tasks your instructor publishes will appear here.';
+      'Tasks your managers publish will appear here.';
 
   @override
   String get task => 'Task';
@@ -2380,7 +2391,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Hidden from Active. Restore it any time.';
 
   @override
-  String get regrade => 'Regrade';
+  String get regrade => 'Review again';
 
   @override
   String get couldNotCreateTheConversation =>
@@ -2460,7 +2471,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get active => 'Active';
 
   @override
-  String get searchByNameOrInstructor => 'Search by name or instructor';
+  String get searchByNameOrInstructor => 'Search by name or manager';
 
   @override
   String get uploadingPhoto2 => 'Uploading photo...';
@@ -2530,7 +2541,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get enterYourEmail => 'Please enter your email.';
 
   @override
-  String get enterUniversityEmail => 'Please enter your university email.';
+  String get enterUniversityEmail => 'Please enter your work email.';
 
   @override
   String commentsHeader(int count) {
@@ -2632,7 +2643,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get signInSubtitle =>
-      'Enter your university email. We’ll send you a one-time code, no password needed.';
+      'Enter your work email. We’ll send you a one-time code, no password needed.';
 
   @override
   String get deactivatedByMistake => 'Deactivated your account by mistake?';
@@ -2653,8 +2664,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get howSignInWorks => 'How sign-in works';
 
   @override
-  String get signInHelpStep1 =>
-      'Enter the email address your university gave you.';
+  String get signInHelpStep1 => 'Enter your work email address.';
 
   @override
   String get signInHelpStep2 =>
@@ -2718,7 +2728,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get getStartedBody =>
-      'Your instructor shares a code to join their course. You can also create a workspace for your own class or study group.';
+      'A workspace admin can give you a code to join their team. You can also create a workspace for your own team or project.';
 
   @override
   String get joinWithCode => 'Join with a code';
@@ -2750,7 +2760,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noChatsYetBody =>
-      'Message a classmate or instructor, or start a group for your project team.';
+      'Message a colleague, or start a group for your team.';
 
   @override
   String get startAChat => 'Start a chat';
@@ -2798,10 +2808,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get seeEveryone => 'See everyone';
 
   @override
-  String get instructorsSection => 'Instructors';
+  String get instructorsSection => 'Managers';
 
   @override
-  String get studentsSection => 'Students';
+  String get studentsSection => 'Members';
 
   @override
   String get searchMembers => 'Search members';
@@ -2827,11 +2837,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noAnnouncementsHere =>
-      'No announcements yet. Updates from your instructors will show here.';
+      'No announcements yet. Updates from your managers will show here.';
 
   @override
   String get noAnnouncementsHereStaff =>
-      'Nothing posted yet. Post the first update for your class.';
+      'Nothing posted yet. Post the first update for your team.';
 
   @override
   String postedBy(String name, String time) {
@@ -2845,7 +2855,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noStudentsYet =>
-      'No students yet. Share the invite code to bring them in.';
+      'No members yet. Share the invite code to bring them in.';
 
   @override
   String get openWorkspace => 'Open';
@@ -2856,7 +2866,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get teachingRole => 'Teaching';
+  String get teachingRole => 'Managing';
 
   @override
   String get searchWorkspaces => 'Search workspaces';
@@ -2919,7 +2929,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noPeopleYet =>
-      'Search by name to find someone, or join a workspace to see your classmates here.';
+      'Search by name to find someone, or join a workspace to see your teammates here.';
 
   @override
   String get addPeopleTitle => 'Add people';
@@ -3112,6 +3122,29 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get reactionTapToRemove => 'Tap to remove';
+
+  @override
+  String get editingMessage => 'Editing message';
+
+  @override
+  String get cancelEdit => 'Cancel editing';
+
+  @override
+  String get saveEdit => 'Save changes';
+
+  @override
+  String get editedLabel => 'Edited';
+
+  @override
+  String get editFailed => 'Your edit couldn’t be saved.';
+
+  @override
+  String get editOffline =>
+      'You’re offline. Try editing again when you’re connected.';
+
+  @override
+  String get messageTooLong =>
+      'This message is too long. Shorten it or send it in parts.';
 
   @override
   String get reactionFailed => 'Your reaction couldn’t be saved.';
@@ -3311,4 +3344,65 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get couldNotShareMedia => 'Couldn\'t open sharing. Try again.';
+
+  @override
+  String submittedAndReviewed(String score) {
+    return 'Submitted — reviewed, score $score.';
+  }
+
+  @override
+  String scoreValue(String score) {
+    return 'Score: $score';
+  }
+
+  @override
+  String reviewedWithScore(String score) {
+    return 'Reviewed — $score';
+  }
+
+  @override
+  String reviewPerson(String name) {
+    return 'Review $name';
+  }
+
+  @override
+  String reviewedOn(String date) {
+    return 'Reviewed $date';
+  }
+
+  @override
+  String enterAValidScoreFrom(String max) {
+    return 'Enter a valid score from 0 to $max.';
+  }
+
+  @override
+  String get sentBackUpdateBelow =>
+      'Sent back for changes. Update your work below.';
+
+  @override
+  String get searchWorkspacesHint => 'Search by workspace name or manager';
+
+  @override
+  String get chooseNewPhoto => 'Choose a new photo';
+
+  @override
+  String get removePhoto => 'Remove photo';
+
+  @override
+  String get removeProfilePhotoQuestion => 'Remove your profile photo?';
+
+  @override
+  String get removeProfilePhotoMessage =>
+      'People will see your initials instead. You can add a photo again at any time.';
+
+  @override
+  String get profilePhotoRemoved => 'Profile photo removed.';
+
+  @override
+  String get couldNotRemoveThePhoto =>
+      'Couldn\'t remove the photo. Check your connection and try again.';
+
+  @override
+  String get tapThePhotoToChangeOrRemoveIt =>
+      'Tap the photo to change or remove it';
 }

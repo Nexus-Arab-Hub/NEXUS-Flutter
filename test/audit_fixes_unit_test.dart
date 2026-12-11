@@ -132,7 +132,7 @@ void main() {
       expect(
         joinErrorMessage(
             WorkspaceServiceException('x', statusCode: 404), en),
-        'No workspace uses this code. Check it with your instructor.',
+        'No workspace uses this code. Check it with the workspace admin.',
       );
       expect(
         joinErrorMessage(
@@ -213,7 +213,7 @@ void main() {
     test('English plurals (they read "1 items", "1 Instructors")', () {
       expect(en.itemsCount(1), '1 item');
       expect(en.itemsCount(3), '3 items');
-      expect(en.instructorsCount(1), '1 instructor');
+      expect(en.instructorsCount(1), '1 manager');
       expect(en.announcementsCount(1), '1 announcement');
       expect(en.searchMatchPosition(1, 1), '1 of 1 match');
       expect(en.pointsCount(10), '10 points');

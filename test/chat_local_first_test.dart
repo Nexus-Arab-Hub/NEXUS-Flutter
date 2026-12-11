@@ -243,6 +243,51 @@ void main() {
           'unsent draft',
         );
         expect(tester.widget<TextField>(composer).focusNode!.hasFocus, isTrue);
+
+        // Editing my message takes over the field, then gives the draft back.
+        await tester.longPress(find.text('cached message 2', findRichText: true));
+        await tester.pump();
+        await tester.tap(find.byTooltip('More message actions'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+        expect(find.text('Editing message'), findsOneWidget);
+        expect(find.textContaining('Replying to'), findsNothing);
+        expect(
+          tester.widget<TextField>(composer).controller!.text,
+          'cached message 2',
+        );
+        // Offline: refused with a message, and the edited text is not lost.
+        await tester.enterText(composer, 'changed');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Save changes'));
+        for (var i = 0; i < 10; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(find.textContaining('Try editing again'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(composer).controller!.text,
+          'changed',
+        );
+        // The snackbar covers the composer while it shows.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Cancel editing'));
+        await tester.pump();
+        expect(find.text('Editing message'), findsNothing);
+        expect(
+          tester.widget<TextField>(composer).controller!.text,
+          'unsent draft',
+        );
+        // Someone else's message offers no Edit.
+        await tester.longPress(received);
+        await tester.pump();
+        await tester.tap(find.byTooltip('More message actions'));
+        await tester.pumpAndSettle();
+        expect(find.text('Edit'), findsNothing);
       }
 
       // Close the screen and the service, and let their timers (sync and

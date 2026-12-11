@@ -168,7 +168,7 @@ void main() {
     expect(find.text('Add a workspace'), findsOneWidget);
     expect(find.text('Join'), findsOneWidget);
     expect(find.text('Create'), findsOneWidget);
-    expect(find.text('Enter a code from your instructor'), findsOneWidget);
+    expect(find.text('Enter a code from a workspace admin'), findsOneWidget);
     expect(find.text('Start a new workspace and invite others'),
         findsOneWidget);
     expect(find.byIcon(Icons.login_rounded), findsOneWidget);
@@ -274,7 +274,7 @@ void main() {
     expect(backend.posts, isEmpty);
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'e.g. Advanced Physics 101'),
+      find.widgetWithText(TextField, 'e.g. Marketing team'),
       'Robotics Lab',
     );
     await settle(tester, 4);

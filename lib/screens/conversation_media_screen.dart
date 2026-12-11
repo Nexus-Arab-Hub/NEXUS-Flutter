@@ -428,6 +428,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
       final type = _service.frameType(frame);
       if (type == 'PUSH_MESSAGE' ||
           type == 'BATCH_PUSH' ||
+          type == 'MESSAGE_EDITED' ||
           type == 'MESSAGE_DELETED') {
         _reloadFromCache();
       }

@@ -376,7 +376,8 @@ class _MemberSubmissionManagementScreenState
 
       if (result.isGraded) {
         _showMessage(
-            'Submitted — graded ${_formatGrade(result.grade, widget.task.points.toDouble())}.');
+            context.l10n.submittedAndReviewed(
+                _formatGrade(result.grade, widget.task.points.toDouble())));
       } else if (result.isReturned) {
         _showMessage(context.l10n.submissionReturnedByYourInstructorUpdate);
       } else if (result.isDraft) {
@@ -433,7 +434,7 @@ class _MemberSubmissionManagementScreenState
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Grade ${_memberName(submission.userId)}'),
+        title: Text(context.l10n.reviewPerson(_memberName(submission.userId))),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1305,13 +1306,13 @@ class _MemberSubmissionManagementScreenState
 
     if (graded) {
       title = context.l10n.subStatGraded;
-      subtitle = 'This submission has been graded and is now read-only.';
+      subtitle = context.l10n.thisSubmissionHasBeenGradedAnd;
       bg = NexusScope.of(context).successSoft;
       fg = NexusScope.of(context).success;
       icon = Icons.check_circle_outline_rounded;
     } else if (returned) {
       title = 'Returned';
-      subtitle = 'Your instructor returned this. Update your work below.';
+      subtitle = context.l10n.sentBackUpdateBelow;
       bg = const Color(0xFFFFE7CC);
       fg = const Color(0xFFB45309);
       icon = Icons.replay_rounded;
@@ -1517,7 +1518,7 @@ class _MemberSubmissionManagementScreenState
           if (submission.gradedAt != null) ...[
             const SizedBox(height: 8),
             Text(
-              'Graded ${_formatDateTime(submission.gradedAt!)}',
+              context.l10n.reviewedOn(_formatDateTime(submission.gradedAt!)),
               style: TextStyle(fontSize: 12, color: NexusScope.of(context).ink3),
             ),
           ],

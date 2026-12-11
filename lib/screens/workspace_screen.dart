@@ -418,15 +418,21 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                context.l10n.tabWorkspaces,
-                style: AppTypography.asSerif(TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.3,
-                  height: 1.15,
-                  color: p.ink,
-                )),
+              // One word: shrinks to fit instead of breaking mid-word.
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  context.l10n.tabWorkspaces,
+                  maxLines: 1,
+                  style: AppTypography.asSerif(TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                    height: 1.15,
+                    color: p.ink,
+                  )),
+                ),
               ),
               const SizedBox(height: 2),
               Text(subtitle, style: NexusText.small(p)),

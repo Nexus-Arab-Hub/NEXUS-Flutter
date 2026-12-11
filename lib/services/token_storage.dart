@@ -21,14 +21,17 @@ class TokenStorage {
   }) async {
     _tokensVersion++;
     try {
-      await _storage.write(
-        key: _accessTokenKey,
-        value: accessToken,
-      );
-
+      // Refresh token first: the server accepts each one only once, so if
+      // the app is killed between the two writes the new one must already
+      // be saved. An old access token is harmless (it just gets refreshed).
       await _storage.write(
         key: _refreshTokenKey,
         value: refreshToken,
+      );
+
+      await _storage.write(
+        key: _accessTokenKey,
+        value: accessToken,
       );
     } finally {
       // Again after the write, so nothing verified mid-write is trusted.

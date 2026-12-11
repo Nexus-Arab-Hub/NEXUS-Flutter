@@ -340,7 +340,7 @@ class _TasksScreenState extends State<TasksScreen> {
 
       if (created.id.isEmpty) {
         await _load();
-        _showMessage(currentL10n().taskCreated);
+        _showMessage(currentL10n().taskSavedAsDraft);
         return;
       }
 
@@ -368,13 +368,46 @@ class _TasksScreenState extends State<TasksScreen> {
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
       }
-      _showMessage(context.l10n.taskCreated);
+      if (result.publish) {
+        await _publish(
+          created.id,
+          failureMessage: context.l10n.taskSavedButNotPublished,
+        );
+      } else {
+        _showMessage(context.l10n.taskSavedAsDraft);
+      }
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
       _showMessage(context.l10n.couldNotCreateTheTask);
+    }
+  }
+
+  /// Publishes a draft to members and updates its card. [failureMessage]
+  /// replaces the server's message when the task itself was saved fine.
+  Future<void> _publish(String taskId, {String? failureMessage}) async {
+    try {
+      final published = await _service.publishTask(taskId);
+      if (!mounted) return;
+      setState(() {
+        final index = _tasks.indexWhere((t) => t.id == taskId);
+        if (index != -1) {
+          _tasks[index] = _tasks[index].copyWith(
+            isDelivered: true,
+            deliveredAt: published.deliveredAt ?? DateTime.now(),
+            deadline: published.deadline ?? _tasks[index].deadline,
+          );
+        }
+      });
+      _showMessage(context.l10n.taskDeliveredToMembers);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      _showMessage(failureMessage ?? e.message);
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage(failureMessage ?? context.l10n.couldNotDeliverTheTask);
     }
   }
 
@@ -401,27 +434,7 @@ class _TasksScreenState extends State<TasksScreen> {
         _editTask(task);
         break;
       case _TaskCardAction.deliver:
-        try {
-          final published = await _service.publishTask(task.id);
-          if (!mounted) return;
-          setState(() {
-            final index = _tasks.indexWhere((t) => t.id == task.id);
-            if (index != -1) {
-              _tasks[index] = _tasks[index].copyWith(
-                isDelivered: true,
-                deliveredAt: published.deliveredAt ?? DateTime.now(),
-                deadline: published.deadline ?? _tasks[index].deadline,
-              );
-            }
-          });
-          _showMessage(context.l10n.taskDeliveredToMembers);
-        } on WorkspaceServiceException catch (e) {
-          if (!mounted) return;
-          _showMessage(e.message);
-        } catch (_) {
-          if (!mounted) return;
-          _showMessage(context.l10n.couldNotDeliverTheTask);
-        }
+        await _publish(task.id);
         break;
       case _TaskCardAction.delete:
         final ok = await _showDeleteConfirmDialog(
@@ -1739,6 +1752,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
           : null,
       name: name,
       time: _commentTime(comment),
+      text: editing ? null : comment.content,
       mine: mine,
       highlighted: editing,
       onEdit: !editing && _canEdit(comment) ? () => _startEdit(comment) : null,

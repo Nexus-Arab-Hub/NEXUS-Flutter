@@ -11,6 +11,12 @@ class ConversationComposer extends StatefulWidget {
   final TextEditingController controller;
   final FocusNode? focusNode;
   final ChatReplyPreview? replyingTo;
+
+  /// The field holds a sent message being edited ([editingText] = its text
+  /// before): the send button saves it, and nothing else can be sent.
+  final bool editing;
+  final String editingText;
+  final VoidCallback? onCancelEdit;
   final int pendingOfflineCount;
   final bool isRecording;
   final Duration recordingDuration;
@@ -36,6 +42,9 @@ class ConversationComposer extends StatefulWidget {
     required this.controller,
     this.focusNode,
     required this.replyingTo,
+    this.editing = false,
+    this.editingText = '',
+    this.onCancelEdit,
     required this.pendingOfflineCount,
     required this.isRecording,
     this.recordingDuration = Duration.zero,
@@ -106,7 +115,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
       return widget.onSendText;
     }
 
-    if (widget.onStartVoiceRecording == null) {
+    if (widget.editing || widget.onStartVoiceRecording == null) {
       return null;
     }
 
@@ -130,9 +139,23 @@ class _ConversationComposerState extends State<ConversationComposer> {
                 pendingCount: widget.pendingOfflineCount,
                 onRetryAll: widget.onRetryAll,
               ),
-            if (widget.replyingTo != null)
-              _ComposerReplyPreview(
-                reply: widget.replyingTo!,
+            if (widget.editing)
+              _ComposerContextBar(
+                key: const ValueKey('composer-editing'),
+                icon: Icons.edit_outlined,
+                title: context.l10n.editingMessage,
+                preview: widget.editingText,
+                cancelTooltip: context.l10n.cancelEdit,
+                onCancel: () => widget.onCancelEdit?.call(),
+              )
+            else if (widget.replyingTo case final reply?)
+              _ComposerContextBar(
+                icon: Icons.reply_rounded,
+                title: reply.senderName.trim().isEmpty
+                    ? context.l10n.replyingToMessage
+                    : context.l10n.replyingTo(reply.senderName),
+                preview: reply.previewText,
+                cancelTooltip: context.l10n.cancelReply,
                 onCancel: widget.onCancelReply,
                 onOpen: widget.onOpenReply,
               ),
@@ -169,7 +192,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (widget.onStickerPressed != null)
+                if (widget.onStickerPressed != null && !widget.editing)
                   IconButton(
                     tooltip: context.l10n.stickers,
                     style: actionSize,
@@ -199,9 +222,13 @@ class _ConversationComposerState extends State<ConversationComposer> {
                       border: InputBorder.none,
                       isDense: true,
                       contentPadding: EdgeInsetsDirectional.fromSTEB(
-                        widget.onStickerPressed == null ? 14 : 0,
+                        widget.onStickerPressed == null || widget.editing
+                            ? 14
+                            : 0,
                         14,
-                        widget.onAttachmentPressed == null ? 14 : 0,
+                        widget.onAttachmentPressed == null || widget.editing
+                            ? 14
+                            : 0,
                         14,
                       ),
                     ),
@@ -210,7 +237,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                     },
                   ),
                 ),
-                if (widget.onAttachmentPressed != null)
+                if (widget.onAttachmentPressed != null && !widget.editing)
                   IconButton(
                     tooltip: context.l10n.attachFile,
                     style: actionSize,
@@ -225,7 +252,9 @@ class _ConversationComposerState extends State<ConversationComposer> {
         SizedBox.square(
           dimension: 48,
           child: IconButton.filled(
-            tooltip: _hasText
+            tooltip: widget.editing
+                ? context.l10n.saveEdit
+                : _hasText
                 ? context.l10n.sendMessage
                 : context.l10n.recordVoiceMessage,
             style: IconButton.styleFrom(
@@ -234,7 +263,13 @@ class _ConversationComposerState extends State<ConversationComposer> {
               foregroundColor: Colors.white,
             ),
             onPressed: _mainAction,
-            icon: Icon(_hasText ? Icons.send_rounded : Icons.mic_rounded),
+            icon: Icon(
+              widget.editing
+                  ? Icons.check_rounded
+                  : _hasText
+                  ? Icons.send_rounded
+                  : Icons.mic_rounded,
+            ),
           ),
         ),
       ],
@@ -491,13 +526,21 @@ class _PendingOfflineBanner extends StatelessWidget {
   }
 }
 
-class _ComposerReplyPreview extends StatelessWidget {
-  final ChatReplyPreview reply;
+/// Above the field: the message being replied to or edited.
+class _ComposerContextBar extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String preview;
+  final String cancelTooltip;
   final VoidCallback onCancel;
   final VoidCallback? onOpen;
 
-  const _ComposerReplyPreview({
-    required this.reply,
+  const _ComposerContextBar({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.preview,
+    required this.cancelTooltip,
     required this.onCancel,
     this.onOpen,
   });
@@ -520,22 +563,20 @@ class _ComposerReplyPreview extends StatelessWidget {
                   padding: const EdgeInsetsDirectional.fromSTEB(10, 7, 4, 7),
                   child: Row(
                     children: [
-                      Icon(Icons.reply_rounded, color: p.accent, size: 19),
+                      Icon(icon, color: p.accent, size: 19),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              reply.senderName.trim().isEmpty
-                                  ? context.l10n.replyingToMessage
-                                  : context.l10n.replyingTo(reply.senderName),
+                              title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: NexusText.cap(p).copyWith(color: p.accent),
                             ),
                             ChatPreviewText(
-                              reply.previewText,
+                              preview,
                               style: NexusText.cap(p),
                             ),
                           ],
@@ -550,7 +591,7 @@ class _ComposerReplyPreview extends StatelessWidget {
               onPressed: onCancel,
               style: IconButton.styleFrom(minimumSize: const Size.square(48)),
               icon: Icon(Icons.close_rounded, size: 18, color: p.ink2),
-              tooltip: context.l10n.cancelReply,
+              tooltip: cancelTooltip,
             ),
           ],
         ),

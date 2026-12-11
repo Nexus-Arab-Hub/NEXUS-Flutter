@@ -47,7 +47,7 @@ class HomeData {
                 map['display_name'] ??
                 map['displayName'],
           ).isEmpty
-          ? 'Student'
+          ? ''
           : _asString(
               map['userName'] ??
                   map['user_name'] ??

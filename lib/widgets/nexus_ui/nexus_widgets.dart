@@ -46,7 +46,7 @@ class NexusAvatarRing extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          border: Border.all(color: p.inputBorder, width: 1),
+          border: Border.all(color: p.glassBorder, width: 1),
         ),
         child: Padding(
           padding: const EdgeInsets.all(2),
@@ -680,12 +680,17 @@ class NexusSegmentedTabs extends StatelessWidget {
         ? Duration.zero
         : const Duration(milliseconds: 250);
     // A sunken track with a raised thumb (the platform segmented-control
-    // pattern): the selection reads by contrast and position, and maroon
-    // stays reserved for primary actions.
+    // pattern): the selection reads by position, the white thumb and its
+    // label in the app's red; the others stay a calm grey. The track is a
+    // step darker than the page with a hairline, so the control is visible
+    // without shouting.
+    final base = DefaultTextStyle.of(context).style;
+    final selectedInk = p.isDark ? p.accent : p.primary;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: p.isDark ? const Color(0xFF1E2126) : const Color(0xFFE6E8EC),
+        color: p.isDark ? const Color(0xFF1A1D22) : const Color(0xFFE0E3E8),
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.glassBorder),
       ),
       child: Padding(
         padding: const EdgeInsets.all(3),
@@ -753,13 +758,15 @@ class NexusSegmentedTabs extends StatelessWidget {
                                       Flexible(
                                         child: AnimatedDefaultTextStyle(
                                           duration: labelDuration,
-                                          style: TextStyle(
+                                          // The app's font, not the
+                                          // platform default.
+                                          style: base.copyWith(
                                             fontSize: 13.5,
                                             fontWeight: i == selected
-                                                ? FontWeight.w600
+                                                ? FontWeight.w700
                                                 : FontWeight.w500,
                                             color: i == selected
-                                                ? p.ink
+                                                ? selectedInk
                                                 : p.ink2,
                                           ),
                                           child: Text(

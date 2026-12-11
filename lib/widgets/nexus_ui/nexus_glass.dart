@@ -83,9 +83,14 @@ class _GlassSurfaceState extends State<GlassSurface> {
         boxShadow: widget.shadow && !p.isDark
             ? const [
                 BoxShadow(
-                  color: Color(0x0A14161B),
+                  color: Color(0x0F14161B),
                   blurRadius: 2,
                   offset: Offset(0, 1),
+                ),
+                BoxShadow(
+                  color: Color(0x0D14161B),
+                  blurRadius: 10,
+                  offset: Offset(0, 3),
                 ),
               ]
             : null,

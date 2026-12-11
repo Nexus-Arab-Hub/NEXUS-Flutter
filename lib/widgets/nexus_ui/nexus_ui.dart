@@ -15,3 +15,4 @@ export 'nexus_motion.dart';
 export 'nexus_widgets.dart';
 export 'nexus_kit.dart';
 export 'nexus_material_theme.dart';
+export 'text_with_meta.dart';

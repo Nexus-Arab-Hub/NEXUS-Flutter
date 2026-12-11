@@ -291,6 +291,7 @@ class _ChatScreenState extends State<ChatScreen> {
         unawaited(_refreshPreviewForFrame(frame));
         break;
       case 'MESSAGE_DELIVERED':
+      case 'MESSAGE_EDITED':
         unawaited(_refreshPreviewForFrame(frame));
         break;
       case 'SEND_ACK':
@@ -856,11 +857,9 @@ class _ChatScreenState extends State<ChatScreen> {
                                 delay: const Duration(milliseconds: 60),
                                 child: _searchRow(p),
                               ),
-                              // 16px from the search box to the pills: the
-                              // 48px touch area adds 8px around each pill.
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 12),
                               _filterChips(p),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 8),
                               if (loading)
                                 const Padding(
                                   padding: EdgeInsets.only(top: 60),
@@ -1086,67 +1085,23 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// Visible filters (recognition over recall). Selected = solid ink chip.
+  /// All / Unread / Groups: the same segmented control as the Workspaces
+  /// filter, across the full width, each with its count.
   Widget _filterChips(NexusPalette p) {
-    final labels = _filterLabels(context);
+    final all = _liveConversations ?? const <ChatConversation>[];
     return Semantics(
       container: true,
       label: context.l10n.chatFilters,
-      // Centred under the search box, equal-width pills, even gaps.
-      child: Center(
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 10,
-          children: [
-            for (var i = 0; i < labels.length; i++)
-              Semantics(
-                button: true,
-                selected: i == _selectedFilter,
-                child: InkWell(
-                  key: ValueKey('chat-filter-$i'),
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => setState(() => _selectedFilter = i),
-                  child: ConstrainedBox(
-                    // 32 px pill, 48 px touch area (Android minimum).
-                    constraints: const BoxConstraints(
-                      minHeight: 48,
-                      minWidth: 48,
-                    ),
-                    child: Center(
-                      widthFactor: 1,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 150),
-                        height: 32,
-                        constraints: const BoxConstraints(minWidth: 84),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        decoration: BoxDecoration(
-                          color: i == _selectedFilter ? p.soft : p.glassTop,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: i == _selectedFilter
-                                ? p.primary.withValues(alpha: .45)
-                                : p.glassBorder,
-                          ),
-                        ),
-                        // Sized to the label: an aligned container
-                        // stretched each chip to the full row width.
-                        child: Center(
-                          widthFactor: 1,
-                          child: Text(
-                            labels[i],
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: i == _selectedFilter ? p.softInk : p.ink2,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+      child: NexusSegmentedTabs(
+        key: const ValueKey('chat-filters'),
+        labels: _filterLabels(context),
+        counts: [
+          all.length,
+          all.where((c) => c.hasUnread).length,
+          all.where((c) => c.type == ChatType.group).length,
+        ],
+        selected: _selectedFilter,
+        onChanged: (index) => setState(() => _selectedFilter = index),
       ),
     );
   }

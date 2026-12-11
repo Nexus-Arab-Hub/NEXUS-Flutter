@@ -1431,6 +1431,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
           : null,
       name: name,
       time: _commentTime(comment),
+      text: editing ? null : comment.content,
       mine: mine,
       highlighted: editing,
       onEdit: !editing && _canEdit(comment) ? () => _startEdit(comment) : null,

@@ -859,7 +859,9 @@ class ChatAttachment {
         _asString(json['upload_state'] ?? json['uploadState']),
       ),
       duration: durationSeconds == null
-          ? null
+          ? voiceDurationFromFileName(
+              _asString(json['file_name'] ?? json['fileName']),
+            )
           : Duration(seconds: durationSeconds),
     );
   }
@@ -1062,6 +1064,9 @@ class ChatMessage {
   /// Sent with "Forward" (backend `is_forwarded`).
   final bool isForwarded;
 
+  /// Changed by its sender after it was sent (backend `is_edited`).
+  final bool isEdited;
+
   /// Emoji reactions, oldest first. Only sent messages carry them.
   final List<ChatReaction> reactions;
 
@@ -1086,12 +1091,23 @@ class ChatMessage {
     this.hasAuthoritativeCreatedAt = false,
     this.isDeleted = false,
     this.isForwarded = false,
+    this.isEdited = false,
     this.reactions = const [],
   });
 
   /// Reactions can be added to sent, not deleted messages.
   bool get canReact =>
       seqId != null && !isDeleted && kind != ChatMessageKind.deleted;
+
+  /// Only the sender may edit, and only plain text: an attachment's text
+  /// is its file name.
+  bool get canEdit =>
+      isMe &&
+      seqId != null &&
+      !isDeleted &&
+      kind == ChatMessageKind.text &&
+      attachment == null &&
+      (text?.trim().isNotEmpty ?? false);
 
   /// Forwarding re-sends what the server already has: the text and the
   /// uploaded attachment of a sent, not deleted message.
@@ -1250,6 +1266,7 @@ class ChatMessage {
     bool? hasAuthoritativeCreatedAt,
     bool? isDeleted,
     bool? isForwarded,
+    bool? isEdited,
     List<ChatReaction>? reactions,
   }) {
     return ChatMessage(
@@ -1274,6 +1291,7 @@ class ChatMessage {
           hasAuthoritativeCreatedAt ?? this.hasAuthoritativeCreatedAt,
       isDeleted: isDeleted ?? this.isDeleted,
       isForwarded: isForwarded ?? this.isForwarded,
+      isEdited: isEdited ?? this.isEdited,
       reactions: reactions ?? this.reactions,
     );
   }
@@ -1350,6 +1368,7 @@ class ChatMessage {
       createdAt: _asDateTime(rawCreatedAt),
       hasAuthoritativeCreatedAt: hasAuthoritativeCreatedAt,
       isForwarded: _asBool(map['is_forwarded'] ?? map['isForwarded'], false),
+      isEdited: _asBool(map['is_edited'] ?? map['isEdited'], false),
       reactions: ChatReaction.listFromJson(map['reactions']),
     );
   }
@@ -1439,6 +1458,7 @@ class ChatMessage {
       durationMs: attachment?.duration?.inMilliseconds,
       voiceWaveform: voiceWaveform,
       isForwarded: isForwarded,
+      isEdited: isEdited,
       status: isDeleted ? 'DELETED' : status.backendValue,
       createdAt: createdAt.toUtc().toIso8601String(),
       updatedAt: (lastAttemptAt ?? createdAt).toUtc().toIso8601String(),
@@ -1474,7 +1494,7 @@ class ChatMessage {
             sizeBytes: 0,
             uploadState: uploadState,
             duration: row.durationMs == null
-                ? null
+                ? voiceDurationFromFileName(row.text)
                 : Duration(milliseconds: row.durationMs!),
           );
 
@@ -1513,6 +1533,7 @@ class ChatMessage {
           parseServerDateTime(row.updatedAt) ?? _asDateTime(row.createdAt),
       isDeleted: isDeleted,
       isForwarded: !isDeleted && row.isForwarded,
+      isEdited: !isDeleted && row.isEdited,
     );
   }
 }
@@ -1555,6 +1576,28 @@ ChatMessageStatus mergeChatMessageStatus(
 /// The length shown on a voice note just recorded: the file's own length
 /// when it is plausible, else the time the recorder ran. Never under 1 s
 /// (a "0:00" note looks broken).
+/// The file name a voice note is sent under: its length is in the name
+/// (`voice_<time>_<ms>ms.m4a`). The message's text is this name, and it
+/// reaches the other phone with the message, so the length shows at once
+/// instead of after the recording is downloaded (the backend has no
+/// duration field).
+String voiceNoteFileName(DateTime at, Duration duration) =>
+    'voice_${at.millisecondsSinceEpoch}_${duration.inMilliseconds}ms.m4a';
+
+final RegExp _voiceNameDuration = RegExp(r'^voice_\d+_(\d+)ms\.m4a$');
+
+/// The length written into a voice note's file name by [voiceNoteFileName],
+/// or null for any other name (older notes, other files).
+Duration? voiceDurationFromFileName(String? name) {
+  final match = _voiceNameDuration.firstMatch((name ?? '').trim());
+  if (match == null) return null;
+  final ms = int.tryParse(match.group(1)!);
+  if (ms == null || ms <= 0 || ms > const Duration(hours: 6).inMilliseconds) {
+    return null;
+  }
+  return Duration(milliseconds: ms);
+}
+
 Duration voiceNoteDuration({Duration? fromFile, required Duration recorded}) {
   const minimum = Duration(seconds: 1);
   Duration pick;

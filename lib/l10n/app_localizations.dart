@@ -101,7 +101,7 @@ abstract class AppLocalizations {
   /// No description provided for @appTitle.
   ///
   /// In en, this message translates to:
-  /// **'Nexus Academic System'**
+  /// **'Nexus'**
   String get appTitle;
 
   /// No description provided for @retry.
@@ -377,7 +377,7 @@ abstract class AppLocalizations {
   /// No description provided for @stageGraded.
   ///
   /// In en, this message translates to:
-  /// **'Graded'**
+  /// **'Reviewed'**
   String get stageGraded;
 
   /// No description provided for @stageReturned.
@@ -497,7 +497,7 @@ abstract class AppLocalizations {
   /// No description provided for @joinCodeHelp.
   ///
   /// In en, this message translates to:
-  /// **'Ask your instructor or workspace admin for the code.'**
+  /// **'Ask a workspace admin for the code.'**
   String get joinCodeHelp;
 
   /// No description provided for @joinCodeLabel.
@@ -515,7 +515,7 @@ abstract class AppLocalizations {
   /// No description provided for @joinCodeNotFound.
   ///
   /// In en, this message translates to:
-  /// **'No workspace uses this code. Check it with your instructor.'**
+  /// **'No workspace uses this code. Check it with the workspace admin.'**
   String get joinCodeNotFound;
 
   /// No description provided for @joinAlreadyMember.
@@ -749,13 +749,13 @@ abstract class AppLocalizations {
   /// No description provided for @studentsCount.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{1 student} other{{count} students}}'**
+  /// **'{count, plural, =1{1 member} other{{count} members}}'**
   String studentsCount(int count);
 
   /// No description provided for @instructorsCount.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{1 instructor} other{{count} instructors}}'**
+  /// **'{count, plural, =1{1 manager} other{{count} managers}}'**
   String instructorsCount(int count);
 
   /// No description provided for @pendingOfflineCount.
@@ -875,7 +875,7 @@ abstract class AppLocalizations {
   /// No description provided for @stripGraded.
   ///
   /// In en, this message translates to:
-  /// **'Graded — view your feedback'**
+  /// **'Reviewed — see the feedback'**
   String get stripGraded;
 
   /// No description provided for @stripReturned.
@@ -935,7 +935,7 @@ abstract class AppLocalizations {
   /// No description provided for @viewSubmissionsCaption.
   ///
   /// In en, this message translates to:
-  /// **'Grade and return student work'**
+  /// **'Review work and send it back'**
   String get viewSubmissionsCaption;
 
   /// No description provided for @deleteTask.
@@ -989,7 +989,7 @@ abstract class AppLocalizations {
   /// No description provided for @manageDeadlines.
   ///
   /// In en, this message translates to:
-  /// **'Manage deadlines and deliverables'**
+  /// **'Manage deadlines and tasks'**
   String get manageDeadlines;
 
   /// No description provided for @postUpdates.
@@ -1001,7 +1001,7 @@ abstract class AppLocalizations {
   /// No description provided for @recentUpdates.
   ///
   /// In en, this message translates to:
-  /// **'Recent updates from instructors'**
+  /// **'Recent updates from your managers'**
   String get recentUpdates;
 
   /// No description provided for @members.
@@ -1043,13 +1043,13 @@ abstract class AppLocalizations {
   /// No description provided for @subTabGraded.
   ///
   /// In en, this message translates to:
-  /// **'Graded'**
+  /// **'Reviewed'**
   String get subTabGraded;
 
   /// No description provided for @subTabNotGraded.
   ///
   /// In en, this message translates to:
-  /// **'To grade'**
+  /// **'To review'**
   String get subTabNotGraded;
 
   /// No description provided for @subTabNotSubmitted.
@@ -1067,7 +1067,7 @@ abstract class AppLocalizations {
   /// No description provided for @subStatGraded.
   ///
   /// In en, this message translates to:
-  /// **'Graded'**
+  /// **'Reviewed'**
   String get subStatGraded;
 
   /// No description provided for @subStatTotalSubmissions.
@@ -1085,7 +1085,7 @@ abstract class AppLocalizations {
   /// No description provided for @subRingGraded.
   ///
   /// In en, this message translates to:
-  /// **'graded'**
+  /// **'reviewed'**
   String get subRingGraded;
 
   /// No description provided for @subOfStudents.
@@ -1103,37 +1103,37 @@ abstract class AppLocalizations {
   /// No description provided for @subNoneNotSubmittedBody.
   ///
   /// In en, this message translates to:
-  /// **'Every student in this workspace handed in this task.'**
+  /// **'Every member of this workspace handed in this task.'**
   String get subNoneNotSubmittedBody;
 
   /// No description provided for @subMembersUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'Couldn’t load the member list, so students who haven’t submitted aren’t shown.'**
+  /// **'Couldn’t load the member list, so members who haven’t submitted aren’t shown.'**
   String get subMembersUnavailable;
 
   /// No description provided for @subNoGraded.
   ///
   /// In en, this message translates to:
-  /// **'No graded submissions'**
+  /// **'No reviewed submissions'**
   String get subNoGraded;
 
   /// No description provided for @subNoGradedBody.
   ///
   /// In en, this message translates to:
-  /// **'Submissions you grade will appear here.'**
+  /// **'Submissions you review will appear here.'**
   String get subNoGradedBody;
 
   /// No description provided for @subNoUngraded.
   ///
   /// In en, this message translates to:
-  /// **'No ungraded submissions'**
+  /// **'Nothing left to review'**
   String get subNoUngraded;
 
   /// No description provided for @subNoUngradedBody.
   ///
   /// In en, this message translates to:
-  /// **'All submissions have been graded.'**
+  /// **'All submissions have been reviewed.'**
   String get subNoUngradedBody;
 
   /// No description provided for @subNoneYet.
@@ -1145,7 +1145,7 @@ abstract class AppLocalizations {
   /// No description provided for @subNoneYetBody.
   ///
   /// In en, this message translates to:
-  /// **'Student submissions will appear here once they’ve been submitted.'**
+  /// **'Members’ submissions will appear here once they’ve been submitted.'**
   String get subNoneYetBody;
 
   /// No description provided for @couldNotLoadSubmissions.
@@ -1193,7 +1193,7 @@ abstract class AppLocalizations {
   /// No description provided for @enterACodeFromYourInstructor.
   ///
   /// In en, this message translates to:
-  /// **'Enter a code from your instructor'**
+  /// **'Enter a code from a workspace admin'**
   String get enterACodeFromYourInstructor;
 
   /// No description provided for @create.
@@ -1601,7 +1601,7 @@ abstract class AppLocalizations {
   /// No description provided for @aSpaceForYourCourseClub.
   ///
   /// In en, this message translates to:
-  /// **'A space for your course, club, or study group.'**
+  /// **'A space for your team, project or department.'**
   String get aSpaceForYourCourseClub;
 
   /// No description provided for @tapToUploadCover.
@@ -1613,7 +1613,7 @@ abstract class AppLocalizations {
   /// No description provided for @eGAdvancedPhysics101.
   ///
   /// In en, this message translates to:
-  /// **'e.g. Advanced Physics 101'**
+  /// **'e.g. Marketing team'**
   String get eGAdvancedPhysics101;
 
   /// No description provided for @whatIsThisWorkspaceFor.
@@ -1709,7 +1709,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesFromYourInstructorsWillAppear.
   ///
   /// In en, this message translates to:
-  /// **'Updates from your instructors will appear here.'**
+  /// **'Updates from your managers will appear here.'**
   String get updatesFromYourInstructorsWillAppear;
 
   /// No description provided for @loadMore.
@@ -1793,7 +1793,7 @@ abstract class AppLocalizations {
   /// No description provided for @learnShareGrowTogether.
   ///
   /// In en, this message translates to:
-  /// **'Learn · Share · Grow together'**
+  /// **'Talk · Plan · Work together'**
   String get learnShareGrowTogether;
 
   /// No description provided for @gettingThingsReady.
@@ -2171,13 +2171,13 @@ abstract class AppLocalizations {
   /// No description provided for @academicSystem.
   ///
   /// In en, this message translates to:
-  /// **'Academic System'**
+  /// **'Team workspace'**
   String get academicSystem;
 
   /// No description provided for @signInWithYourUniversityCredentials.
   ///
   /// In en, this message translates to:
-  /// **'Sign in with your university credentials'**
+  /// **'Sign in with your work email'**
   String get signInWithYourUniversityCredentials;
 
   /// No description provided for @restoreMyAccount.
@@ -2189,7 +2189,7 @@ abstract class AppLocalizations {
   /// No description provided for @studentUniversityEdu.
   ///
   /// In en, this message translates to:
-  /// **'student@university.edu'**
+  /// **'name@company.com'**
   String get studentUniversityEdu;
 
   /// No description provided for @continueAction.
@@ -2201,7 +2201,7 @@ abstract class AppLocalizations {
   /// No description provided for @universityEmail.
   ///
   /// In en, this message translates to:
-  /// **'University email'**
+  /// **'Work email'**
   String get universityEmail;
 
   /// No description provided for @editSubmission.
@@ -2267,7 +2267,7 @@ abstract class AppLocalizations {
   /// No description provided for @thisSubmissionHasBeenGradedAnd.
   ///
   /// In en, this message translates to:
-  /// **'This submission has been graded and is now read-only.'**
+  /// **'This submission has been reviewed and is now read-only.'**
   String get thisSubmissionHasBeenGradedAnd;
 
   /// No description provided for @lockedDeadlinePassed.
@@ -2333,7 +2333,7 @@ abstract class AppLocalizations {
   /// No description provided for @saveGrade.
   ///
   /// In en, this message translates to:
-  /// **'Save Grade'**
+  /// **'Save score'**
   String get saveGrade;
 
   /// No description provided for @attachments.
@@ -2393,7 +2393,7 @@ abstract class AppLocalizations {
   /// No description provided for @gradeFeedback.
   ///
   /// In en, this message translates to:
-  /// **'Grade & Feedback'**
+  /// **'Score & feedback'**
   String get gradeFeedback;
 
   /// No description provided for @theDeadlineHasPassedYouCan.
@@ -2411,7 +2411,7 @@ abstract class AppLocalizations {
   /// No description provided for @grade.
   ///
   /// In en, this message translates to:
-  /// **'Grade'**
+  /// **'Score'**
   String get grade;
 
   /// No description provided for @feedbackOptional.
@@ -2423,7 +2423,7 @@ abstract class AppLocalizations {
   /// No description provided for @addANoteForYourInstructor.
   ///
   /// In en, this message translates to:
-  /// **'Add a note for your instructor...'**
+  /// **'Add a note for the reviewer...'**
   String get addANoteForYourInstructor;
 
   /// No description provided for @addAtLeastOneAttachment.
@@ -2435,7 +2435,7 @@ abstract class AppLocalizations {
   /// No description provided for @submissionReturnedByYourInstructorUpdate.
   ///
   /// In en, this message translates to:
-  /// **'Submission returned by your instructor. Update it.'**
+  /// **'Your submission was sent back for changes. Update it.'**
   String get submissionReturnedByYourInstructorUpdate;
 
   /// No description provided for @draftSaved.
@@ -2459,19 +2459,19 @@ abstract class AppLocalizations {
   /// No description provided for @enterAValidGrade.
   ///
   /// In en, this message translates to:
-  /// **'Enter a valid grade.'**
+  /// **'Enter a valid score.'**
   String get enterAValidGrade;
 
   /// No description provided for @gradeSaved.
   ///
   /// In en, this message translates to:
-  /// **'Grade saved.'**
+  /// **'Score saved.'**
   String get gradeSaved;
 
   /// No description provided for @couldNotGradeTheSubmission.
   ///
   /// In en, this message translates to:
-  /// **'Could not grade the submission.'**
+  /// **'Could not review the submission.'**
   String get couldNotGradeTheSubmission;
 
   /// No description provided for @invalidDownloadLink.
@@ -2483,7 +2483,7 @@ abstract class AppLocalizations {
   /// No description provided for @shareThisCodeSoClassmatesCan.
   ///
   /// In en, this message translates to:
-  /// **'Share this code so classmates can join this workspace.'**
+  /// **'Share this code so teammates can join this workspace.'**
   String get shareThisCodeSoClassmatesCan;
 
   /// No description provided for @codeCopied.
@@ -2531,7 +2531,7 @@ abstract class AppLocalizations {
   /// No description provided for @shareTheWorkspaceCodeSoClassmates.
   ///
   /// In en, this message translates to:
-  /// **'Share the workspace code so classmates can join.'**
+  /// **'Share the workspace code so teammates can join.'**
   String get shareTheWorkspaceCodeSoClassmates;
 
   /// No description provided for @memberActions.
@@ -2549,7 +2549,7 @@ abstract class AppLocalizations {
   /// No description provided for @nameUniversityEdu.
   ///
   /// In en, this message translates to:
-  /// **'name@university.edu'**
+  /// **'name@company.com'**
   String get nameUniversityEdu;
 
   /// No description provided for @role.
@@ -2651,7 +2651,7 @@ abstract class AppLocalizations {
   /// No description provided for @enterYourUniversityEmailToReactivate.
   ///
   /// In en, this message translates to:
-  /// **'Enter your university email to reactivate your account'**
+  /// **'Enter your work email to reactivate your account'**
   String get enterYourUniversityEmailToReactivate;
 
   /// No description provided for @sendRestoreCode.
@@ -2771,7 +2771,7 @@ abstract class AppLocalizations {
   /// No description provided for @gradeSubmission.
   ///
   /// In en, this message translates to:
-  /// **'Grade submission'**
+  /// **'Review submission'**
   String get gradeSubmission;
 
   /// No description provided for @score.
@@ -2801,7 +2801,7 @@ abstract class AppLocalizations {
   /// No description provided for @submitGrade.
   ///
   /// In en, this message translates to:
-  /// **'Submit grade'**
+  /// **'Submit review'**
   String get submitGrade;
 
   /// No description provided for @couldNotLoadMoreSubmissions.
@@ -2813,7 +2813,7 @@ abstract class AppLocalizations {
   /// No description provided for @submissionGraded.
   ///
   /// In en, this message translates to:
-  /// **'Submission graded.'**
+  /// **'Submission reviewed.'**
   String get submissionGraded;
 
   /// No description provided for @toUpdateYourFilesUseEdit.
@@ -2879,7 +2879,7 @@ abstract class AppLocalizations {
   /// No description provided for @returnedByYourInstructor.
   ///
   /// In en, this message translates to:
-  /// **'Returned by your instructor.'**
+  /// **'Sent back for changes.'**
   String get returnedByYourInstructor;
 
   /// No description provided for @submissionSent.
@@ -2978,11 +2978,29 @@ abstract class AppLocalizations {
   /// **'Comments'**
   String get comments;
 
-  /// No description provided for @taskCreated.
+  /// No description provided for @saveAsDraft.
   ///
   /// In en, this message translates to:
-  /// **'Task created.'**
-  String get taskCreated;
+  /// **'Save as draft'**
+  String get saveAsDraft;
+
+  /// No description provided for @newTaskPublishHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Members can see this task only after you publish it.'**
+  String get newTaskPublishHint;
+
+  /// No description provided for @taskSavedAsDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved as a draft. Publish it when you’re ready for members to see it.'**
+  String get taskSavedAsDraft;
+
+  /// No description provided for @taskSavedButNotPublished.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved as a draft, but it couldn’t be published. Try again from the task’s menu (⋮).'**
+  String get taskSavedButNotPublished;
 
   /// No description provided for @couldNotCreateTheTask.
   ///
@@ -3965,7 +3983,7 @@ abstract class AppLocalizations {
   /// No description provided for @student.
   ///
   /// In en, this message translates to:
-  /// **'Student'**
+  /// **'Member'**
   String get student;
 
   /// No description provided for @taskDetails2.
@@ -3983,7 +4001,7 @@ abstract class AppLocalizations {
   /// No description provided for @gradeSubmission2.
   ///
   /// In en, this message translates to:
-  /// **'Grade Submission'**
+  /// **'Review submission'**
   String get gradeSubmission2;
 
   /// No description provided for @submitTask2.
@@ -4031,13 +4049,13 @@ abstract class AppLocalizations {
   /// No description provided for @manageWorkspaceDeliverables.
   ///
   /// In en, this message translates to:
-  /// **'Manage workspace deliverables.'**
+  /// **'Manage the workspace’s tasks.'**
   String get manageWorkspaceDeliverables;
 
   /// No description provided for @viewAndSubmitYourDeliverables.
   ///
   /// In en, this message translates to:
-  /// **'View and submit your deliverables.'**
+  /// **'See your tasks and hand in your work.'**
   String get viewAndSubmitYourDeliverables;
 
   /// No description provided for @noDrafts.
@@ -4091,7 +4109,7 @@ abstract class AppLocalizations {
   /// No description provided for @tasksYourInstructorPublishesWillAppear.
   ///
   /// In en, this message translates to:
-  /// **'Tasks your instructor publishes will appear here.'**
+  /// **'Tasks your managers publish will appear here.'**
   String get tasksYourInstructorPublishesWillAppear;
 
   /// No description provided for @task.
@@ -4175,7 +4193,7 @@ abstract class AppLocalizations {
   /// No description provided for @regrade.
   ///
   /// In en, this message translates to:
-  /// **'Regrade'**
+  /// **'Review again'**
   String get regrade;
 
   /// No description provided for @couldNotCreateTheConversation.
@@ -4325,7 +4343,7 @@ abstract class AppLocalizations {
   /// No description provided for @searchByNameOrInstructor.
   ///
   /// In en, this message translates to:
-  /// **'Search by name or instructor'**
+  /// **'Search by name or manager'**
   String get searchByNameOrInstructor;
 
   /// No description provided for @uploadingPhoto2.
@@ -4463,7 +4481,7 @@ abstract class AppLocalizations {
   /// No description provided for @enterUniversityEmail.
   ///
   /// In en, this message translates to:
-  /// **'Please enter your university email.'**
+  /// **'Please enter your work email.'**
   String get enterUniversityEmail;
 
   /// No description provided for @commentsHeader.
@@ -4637,7 +4655,7 @@ abstract class AppLocalizations {
   /// No description provided for @signInSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Enter your university email. We’ll send you a one-time code, no password needed.'**
+  /// **'Enter your work email. We’ll send you a one-time code, no password needed.'**
   String get signInSubtitle;
 
   /// No description provided for @deactivatedByMistake.
@@ -4679,7 +4697,7 @@ abstract class AppLocalizations {
   /// No description provided for @signInHelpStep1.
   ///
   /// In en, this message translates to:
-  /// **'Enter the email address your university gave you.'**
+  /// **'Enter your work email address.'**
   String get signInHelpStep1;
 
   /// No description provided for @signInHelpStep2.
@@ -4793,7 +4811,7 @@ abstract class AppLocalizations {
   /// No description provided for @getStartedBody.
   ///
   /// In en, this message translates to:
-  /// **'Your instructor shares a code to join their course. You can also create a workspace for your own class or study group.'**
+  /// **'A workspace admin can give you a code to join their team. You can also create a workspace for your own team or project.'**
   String get getStartedBody;
 
   /// No description provided for @joinWithCode.
@@ -4853,7 +4871,7 @@ abstract class AppLocalizations {
   /// No description provided for @noChatsYetBody.
   ///
   /// In en, this message translates to:
-  /// **'Message a classmate or instructor, or start a group for your project team.'**
+  /// **'Message a colleague, or start a group for your team.'**
   String get noChatsYetBody;
 
   /// No description provided for @startAChat.
@@ -4943,13 +4961,13 @@ abstract class AppLocalizations {
   /// No description provided for @instructorsSection.
   ///
   /// In en, this message translates to:
-  /// **'Instructors'**
+  /// **'Managers'**
   String get instructorsSection;
 
   /// No description provided for @studentsSection.
   ///
   /// In en, this message translates to:
-  /// **'Students'**
+  /// **'Members'**
   String get studentsSection;
 
   /// No description provided for @searchMembers.
@@ -4979,13 +4997,13 @@ abstract class AppLocalizations {
   /// No description provided for @noAnnouncementsHere.
   ///
   /// In en, this message translates to:
-  /// **'No announcements yet. Updates from your instructors will show here.'**
+  /// **'No announcements yet. Updates from your managers will show here.'**
   String get noAnnouncementsHere;
 
   /// No description provided for @noAnnouncementsHereStaff.
   ///
   /// In en, this message translates to:
-  /// **'Nothing posted yet. Post the first update for your class.'**
+  /// **'Nothing posted yet. Post the first update for your team.'**
   String get noAnnouncementsHereStaff;
 
   /// No description provided for @postedBy.
@@ -5003,7 +5021,7 @@ abstract class AppLocalizations {
   /// No description provided for @noStudentsYet.
   ///
   /// In en, this message translates to:
-  /// **'No students yet. Share the invite code to bring them in.'**
+  /// **'No members yet. Share the invite code to bring them in.'**
   String get noStudentsYet;
 
   /// No description provided for @openWorkspace.
@@ -5021,7 +5039,7 @@ abstract class AppLocalizations {
   /// No description provided for @teachingRole.
   ///
   /// In en, this message translates to:
-  /// **'Teaching'**
+  /// **'Managing'**
   String get teachingRole;
 
   /// No description provided for @searchWorkspaces.
@@ -5117,7 +5135,7 @@ abstract class AppLocalizations {
   /// No description provided for @noPeopleYet.
   ///
   /// In en, this message translates to:
-  /// **'Search by name to find someone, or join a workspace to see your classmates here.'**
+  /// **'Search by name to find someone, or join a workspace to see your teammates here.'**
   String get noPeopleYet;
 
   /// No description provided for @addPeopleTitle.
@@ -5359,6 +5377,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Tap to remove'**
   String get reactionTapToRemove;
+
+  /// No description provided for @editingMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Editing message'**
+  String get editingMessage;
+
+  /// No description provided for @cancelEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel editing'**
+  String get cancelEdit;
+
+  /// No description provided for @saveEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Save changes'**
+  String get saveEdit;
+
+  /// No description provided for @editedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Edited'**
+  String get editedLabel;
+
+  /// No description provided for @editFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your edit couldn’t be saved.'**
+  String get editFailed;
+
+  /// No description provided for @editOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'You’re offline. Try editing again when you’re connected.'**
+  String get editOffline;
+
+  /// No description provided for @messageTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'This message is too long. Shorten it or send it in parts.'**
+  String get messageTooLong;
 
   /// No description provided for @reactionFailed.
   ///
@@ -5665,6 +5725,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t open sharing. Try again.'**
   String get couldNotShareMedia;
+
+  /// No description provided for @submittedAndReviewed.
+  ///
+  /// In en, this message translates to:
+  /// **'Submitted — reviewed, score {score}.'**
+  String submittedAndReviewed(String score);
+
+  /// No description provided for @scoreValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Score: {score}'**
+  String scoreValue(String score);
+
+  /// No description provided for @reviewedWithScore.
+  ///
+  /// In en, this message translates to:
+  /// **'Reviewed — {score}'**
+  String reviewedWithScore(String score);
+
+  /// No description provided for @reviewPerson.
+  ///
+  /// In en, this message translates to:
+  /// **'Review {name}'**
+  String reviewPerson(String name);
+
+  /// No description provided for @reviewedOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Reviewed {date}'**
+  String reviewedOn(String date);
+
+  /// No description provided for @enterAValidScoreFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid score from 0 to {max}.'**
+  String enterAValidScoreFrom(String max);
+
+  /// No description provided for @sentBackUpdateBelow.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent back for changes. Update your work below.'**
+  String get sentBackUpdateBelow;
+
+  /// No description provided for @searchWorkspacesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by workspace name or manager'**
+  String get searchWorkspacesHint;
+
+  /// No description provided for @chooseNewPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a new photo'**
+  String get chooseNewPhoto;
+
+  /// No description provided for @removePhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove photo'**
+  String get removePhoto;
+
+  /// No description provided for @removeProfilePhotoQuestion.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove your profile photo?'**
+  String get removeProfilePhotoQuestion;
+
+  /// No description provided for @removeProfilePhotoMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'People will see your initials instead. You can add a photo again at any time.'**
+  String get removeProfilePhotoMessage;
+
+  /// No description provided for @profilePhotoRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile photo removed.'**
+  String get profilePhotoRemoved;
+
+  /// No description provided for @couldNotRemoveThePhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t remove the photo. Check your connection and try again.'**
+  String get couldNotRemoveThePhoto;
+
+  /// No description provided for @tapThePhotoToChangeOrRemoveIt.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap the photo to change or remove it'**
+  String get tapThePhotoToChangeOrRemoveIt;
 }
 
 class _AppLocalizationsDelegate

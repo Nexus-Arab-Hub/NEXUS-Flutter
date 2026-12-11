@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// How the app picks light or dark.
@@ -13,7 +16,7 @@ enum NexusThemeMode { system, light, dark }
 class NexusThemeController extends ValueNotifier<bool> {
   NexusThemeController._() : super(_platformIsDark()) {
     _listenToPlatform();
-    _restore();
+    restored = _restore();
   }
 
   static final NexusThemeController instance = NexusThemeController._();
@@ -24,6 +27,22 @@ class NexusThemeController extends ValueNotifier<bool> {
 
   NexusThemeMode _mode = NexusThemeMode.system;
   bool _changedByUser = false;
+
+  /// Completes once the saved choice is showing.
+  late final Future<void> restored;
+
+  static const MethodChannel _channel = MethodChannel('nexus/theme');
+
+  /// Tells Android the choice, so the launch screen it draws before Flutter
+  /// starts uses the same colours (Android 12+, remembered by the system).
+  Future<void> _tellSystem(NexusThemeMode m) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _channel.invokeMethod<void>('setMode', m.name);
+    } catch (_) {
+      // Only the launch screen's colour is at stake.
+    }
+  }
 
   /// The current choice (system, light or dark).
   final ValueNotifier<NexusThemeMode> mode = ValueNotifier<NexusThemeMode>(
@@ -54,6 +73,7 @@ class NexusThemeController extends ValueNotifier<bool> {
   void _apply(NexusThemeMode m) {
     _mode = m;
     mode.value = m;
+    unawaited(_tellSystem(m));
     value = switch (m) {
       NexusThemeMode.system => _platformIsDark(),
       NexusThemeMode.light => false,

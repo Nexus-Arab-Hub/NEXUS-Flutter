@@ -381,6 +381,29 @@ void main() {
           reason: 'one failed re-check, then backoff');
     });
 
+    test('removing my photo drops it at once, and a slow lookup with the '
+        'old id does not bring it back', () async {
+      final cache = newCache();
+      expect(await cache.photoFor('sara'), png(1));
+      final changed = <String>[];
+      final sub = cache.changes.listen(changed.add);
+      now = now.add(const Duration(minutes: 11));
+
+      net.gate = Completer<void>();
+      final stale = cache.photoFor('sara');
+      await cache.removeUserPhoto('sara');
+      net.gate!.complete(); // server still says p1
+      await stale;
+      await pump();
+
+      expect(await cache.photoFor('sara'), isNull);
+      expect(cache.cachedPhotoFor('sara'), isNull);
+      expect(store.ids['sara'], '');
+      await Future<void>.delayed(Duration.zero);
+      expect(changed, contains('sara'));
+      await sub.cancel();
+    });
+
     test('a slow lookup answering with the old photo does not undo my new '
         'photo', () async {
       final cache = newCache();

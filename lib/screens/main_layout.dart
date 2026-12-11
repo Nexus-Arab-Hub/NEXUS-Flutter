@@ -480,13 +480,18 @@ class ChatTabBar extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 3),
-                        Text(
-                          _labelOf(context, index),
-                          textAlign: TextAlign.center,
-                          style: NexusText.cap(p).copyWith(
-                            color: foreground,
-                            fontWeight:
-                                selected ? FontWeight.w700 : FontWeight.w500,
+                        // One line at any text size: a long label shrinks
+                        // to its tab instead of breaking mid-word.
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            _labelOf(context, index),
+                            maxLines: 1,
+                            style: NexusText.cap(p).copyWith(
+                              color: foreground,
+                              fontWeight:
+                                  selected ? FontWeight.w700 : FontWeight.w500,
+                            ),
                           ),
                         ),
                       ],

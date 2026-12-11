@@ -9,7 +9,7 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
-  String get appTitle => 'نظام نكسس الأكاديمي';
+  String get appTitle => 'نكسس';
 
   @override
   String get retry => 'إعادة المحاولة';
@@ -217,7 +217,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get stageSubmitted => 'تم التسليم';
 
   @override
-  String get stageGraded => 'تم التقييم';
+  String get stageGraded => 'تمت المراجعة';
 
   @override
   String get stageReturned => 'أُعيدت';
@@ -348,7 +348,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get joinWorkspace => 'الانضمام إلى مساحة عمل';
 
   @override
-  String get joinCodeHelp => 'اطلب الرمز من المحاضر أو مسؤول مساحة العمل.';
+  String get joinCodeHelp => 'اطلب الرمز من مسؤول مساحة العمل.';
 
   @override
   String get joinCodeLabel => 'رمز الانضمام (8 خانات)';
@@ -358,7 +358,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get joinCodeNotFound =>
-      'لا توجد مساحة عمل بهذا الرمز. تحقّق منه مع المحاضر.';
+      'لا توجد مساحة عمل بهذا الرمز. تحقّق منه مع مسؤول مساحة العمل.';
 
   @override
   String get joinAlreadyMember => 'أنت عضو في مساحة العمل هذه بالفعل.';
@@ -550,11 +550,11 @@ class AppLocalizationsAr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count طالب',
-      many: '$count طالبًا',
-      few: '$count طلاب',
-      two: 'طالبان',
-      one: 'طالب واحد',
+      other: '$count عضو',
+      many: '$count عضوًا',
+      few: '$count أعضاء',
+      two: 'عضوان',
+      one: 'عضو واحد',
     );
     return '$_temp0';
   }
@@ -564,11 +564,11 @@ class AppLocalizationsAr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count محاضر',
-      many: '$count محاضرًا',
-      few: '$count محاضرين',
-      two: 'محاضران',
-      one: 'محاضر واحد',
+      other: '$count مدير',
+      many: '$count مديرًا',
+      few: '$count مديرين',
+      two: 'مديران',
+      one: 'مدير واحد',
     );
     return '$_temp0';
   }
@@ -673,7 +673,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get stripOverdue => 'انتهى الموعد النهائي ولم يتم تسليم شيء.';
 
   @override
-  String get stripGraded => 'تم التقييم — اطّلع على الملاحظات';
+  String get stripGraded => 'تمت المراجعة — اطّلع على الملاحظات';
 
   @override
   String get stripReturned => 'أُعيدت — حدّث عملك';
@@ -703,7 +703,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get viewSubmissions => 'عرض التسليمات';
 
   @override
-  String get viewSubmissionsCaption => 'قيّم أعمال الطلاب وأعدها';
+  String get viewSubmissionsCaption => 'راجِع الأعمال وأعِدها';
 
   @override
   String get deleteTask => 'حذف المهمة';
@@ -732,13 +732,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get tasksAndAssignments => 'المهام والتكليفات';
 
   @override
-  String get manageDeadlines => 'إدارة المواعيد والتسليمات';
+  String get manageDeadlines => 'إدارة المواعيد والمهام';
 
   @override
   String get postUpdates => 'انشر تحديثات للأعضاء';
 
   @override
-  String get recentUpdates => 'آخر التحديثات من المحاضرين';
+  String get recentUpdates => 'آخر التحديثات من المديرين';
 
   @override
   String get members => 'الأعضاء';
@@ -761,10 +761,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get subTabAll => 'الكل';
 
   @override
-  String get subTabGraded => 'مقيّمة';
+  String get subTabGraded => 'تمت مراجعتها';
 
   @override
-  String get subTabNotGraded => 'للتقييم';
+  String get subTabNotGraded => 'للمراجعة';
 
   @override
   String get subTabNotSubmitted => 'لم يسلّم';
@@ -773,7 +773,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get subStatSubmitted => 'تم التسليم';
 
   @override
-  String get subStatGraded => 'تم التقييم';
+  String get subStatGraded => 'تمت المراجعة';
 
   @override
   String get subStatTotalSubmissions => 'التسليمات';
@@ -782,7 +782,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get subRingSubmitted => 'سلّموا';
 
   @override
-  String get subRingGraded => 'مقيّمة';
+  String get subRingGraded => 'تمت مراجعتها';
 
   @override
   String subOfStudents(int submitted, int students) {
@@ -793,29 +793,29 @@ class AppLocalizationsAr extends AppLocalizations {
   String get subNoneNotSubmitted => 'سلّم الجميع';
 
   @override
-  String get subNoneNotSubmittedBody => 'سلّم كل طلاب مساحة العمل هذه المهمة.';
+  String get subNoneNotSubmittedBody => 'سلّم كل أعضاء مساحة العمل هذه المهمة.';
 
   @override
   String get subMembersUnavailable =>
-      'تعذّر تحميل قائمة الأعضاء، لذا لا يظهر الطلاب الذين لم يسلّموا.';
+      'تعذّر تحميل قائمة الأعضاء، لذا لا يظهر الأعضاء الذين لم يسلّموا.';
 
   @override
-  String get subNoGraded => 'لا توجد تسليمات مقيّمة';
+  String get subNoGraded => 'لا توجد تسليمات تمت مراجعتها';
 
   @override
-  String get subNoGradedBody => 'ستظهر هنا التسليمات التي تقيّمها.';
+  String get subNoGradedBody => 'ستظهر هنا التسليمات التي تراجعها.';
 
   @override
-  String get subNoUngraded => 'لا توجد تسليمات غير مقيّمة';
+  String get subNoUngraded => 'لا يوجد ما يحتاج إلى مراجعة';
 
   @override
-  String get subNoUngradedBody => 'تم تقييم كل التسليمات.';
+  String get subNoUngradedBody => 'تمت مراجعة كل التسليمات.';
 
   @override
   String get subNoneYet => 'لا توجد تسليمات بعد';
 
   @override
-  String get subNoneYetBody => 'ستظهر تسليمات الطلاب هنا بعد تسليمها.';
+  String get subNoneYetBody => 'ستظهر تسليمات الأعضاء هنا بعد تسليمها.';
 
   @override
   String get couldNotLoadSubmissions => 'تعذّر تحميل التسليمات';
@@ -841,7 +841,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get enterACodeFromYourInstructor =>
-      'أدخل الرمز الذي أعطاك إياه المحاضر';
+      'أدخل الرمز الذي أعطاك إياه مسؤول مساحة العمل';
 
   @override
   String get create => 'إنشاء';
@@ -1051,14 +1051,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get createWorkspace => 'إنشاء مساحة عمل';
 
   @override
-  String get aSpaceForYourCourseClub =>
-      'مساحة لمقررك أو ناديك أو مجموعة دراستك.';
+  String get aSpaceForYourCourseClub => 'مساحة لفريقك أو مشروعك أو قسمك.';
 
   @override
   String get tapToUploadCover => 'اضغط لرفع صورة الغلاف';
 
   @override
-  String get eGAdvancedPhysics101 => 'مثال: فيزياء متقدمة 101';
+  String get eGAdvancedPhysics101 => 'مثال: فريق التسويق';
 
   @override
   String get whatIsThisWorkspaceFor => 'ما الغرض من مساحة العمل هذه؟';
@@ -1107,7 +1106,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get updatesFromYourInstructorsWillAppear =>
-      'ستظهر هنا التحديثات من المحاضرين.';
+      'ستظهر هنا التحديثات من المديرين.';
 
   @override
   String get loadMore => 'تحميل المزيد';
@@ -1149,7 +1148,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get couldNotUpdateTheAnnouncement => 'تعذّر تحديث الإعلان.';
 
   @override
-  String get learnShareGrowTogether => 'تعلّم · شارك · انمُ معًا';
+  String get learnShareGrowTogether => 'تواصل · خطّط · اعمل معًا';
 
   @override
   String get gettingThingsReady => 'جارٍ التجهيز…';
@@ -1348,23 +1347,22 @@ class AppLocalizationsAr extends AppLocalizations {
   String get nexus => 'نكسس';
 
   @override
-  String get academicSystem => 'النظام الأكاديمي';
+  String get academicSystem => 'مساحة عمل الفريق';
 
   @override
-  String get signInWithYourUniversityCredentials =>
-      'سجّل الدخول ببيانات جامعتك';
+  String get signInWithYourUniversityCredentials => 'سجّل الدخول ببريد العمل';
 
   @override
   String get restoreMyAccount => 'استعادة حسابي';
 
   @override
-  String get studentUniversityEdu => 'student@university.edu';
+  String get studentUniversityEdu => 'name@company.com';
 
   @override
   String get continueAction => 'متابعة';
 
   @override
-  String get universityEmail => 'البريد الجامعي';
+  String get universityEmail => 'بريد العمل';
 
   @override
   String get editSubmission => 'تعديل التسليم';
@@ -1399,7 +1397,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get thisSubmissionHasBeenGradedAnd =>
-      'تم تقييم هذا التسليم وأصبح للقراءة فقط.';
+      'تمت مراجعة هذا التسليم وأصبح للقراءة فقط.';
 
   @override
   String get lockedDeadlinePassed => 'مقفل — انتهى الموعد النهائي';
@@ -1434,7 +1432,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get existingSubmission => 'التسليم الحالي';
 
   @override
-  String get saveGrade => 'حفظ الدرجة';
+  String get saveGrade => 'حفظ النتيجة';
 
   @override
   String get attachments => 'المرفقات';
@@ -1465,7 +1463,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get mySubmission => 'تسليمي';
 
   @override
-  String get gradeFeedback => 'الدرجة والملاحظات';
+  String get gradeFeedback => 'النتيجة والملاحظات';
 
   @override
   String get theDeadlineHasPassedYouCan =>
@@ -1476,20 +1474,20 @@ class AppLocalizationsAr extends AppLocalizations {
       'لم تُرفق ملفات بعد. أضف ملفًا واحدًا على الأقل للمتابعة.';
 
   @override
-  String get grade => 'الدرجة';
+  String get grade => 'النتيجة';
 
   @override
   String get feedbackOptional => 'ملاحظات (اختياري)';
 
   @override
-  String get addANoteForYourInstructor => 'أضف ملاحظة للمحاضر...';
+  String get addANoteForYourInstructor => 'أضف ملاحظة للمراجِع...';
 
   @override
   String get addAtLeastOneAttachment => 'أضف مرفقًا واحدًا على الأقل.';
 
   @override
   String get submissionReturnedByYourInstructorUpdate =>
-      'أعاد المحاضر تسليمك. حدّثه.';
+      'أُعيد تسليمك لإجراء تعديلات. حدّثه.';
 
   @override
   String get draftSaved => 'تم حفظ المسودة.';
@@ -1501,20 +1499,20 @@ class AppLocalizationsAr extends AppLocalizations {
   String get couldNotLoadTheSubmissions => 'تعذّر تحميل التسليمات.';
 
   @override
-  String get enterAValidGrade => 'أدخل درجة صحيحة.';
+  String get enterAValidGrade => 'أدخل نتيجة صحيحة.';
 
   @override
-  String get gradeSaved => 'تم حفظ الدرجة.';
+  String get gradeSaved => 'تم حفظ النتيجة.';
 
   @override
-  String get couldNotGradeTheSubmission => 'تعذّر تقييم التسليم.';
+  String get couldNotGradeTheSubmission => 'تعذّرت مراجعة التسليم.';
 
   @override
   String get invalidDownloadLink => 'رابط التنزيل غير صالح.';
 
   @override
   String get shareThisCodeSoClassmatesCan =>
-      'شارك هذا الرمز لينضم زملاؤك إلى مساحة العمل.';
+      'شارك هذا الرمز لينضم زملاؤك في الفريق إلى مساحة العمل.';
 
   @override
   String get codeCopied => 'تم نسخ الرمز';
@@ -1539,7 +1537,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get shareTheWorkspaceCodeSoClassmates =>
-      'شارك رمز مساحة العمل لينضم زملاؤك.';
+      'شارك رمز مساحة العمل لينضم زملاؤك في الفريق.';
 
   @override
   String get memberActions => 'إجراءات العضو';
@@ -1548,7 +1546,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get makeModerator => 'تعيين كمشرف';
 
   @override
-  String get nameUniversityEdu => 'name@university.edu';
+  String get nameUniversityEdu => 'name@company.com';
 
   @override
   String get role => 'الدور';
@@ -1603,7 +1601,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get enterYourUniversityEmailToReactivate =>
-      'أدخل بريدك الجامعي لإعادة تفعيل حسابك';
+      'أدخل بريد العمل لإعادة تفعيل حسابك';
 
   @override
   String get sendRestoreCode => 'إرسال رمز الاستعادة';
@@ -1663,7 +1661,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get noAttachments2 => 'لا توجد مرفقات.';
 
   @override
-  String get gradeSubmission => 'تقييم التسليم';
+  String get gradeSubmission => 'مراجعة التسليم';
 
   @override
   String get score => 'الدرجة';
@@ -1678,13 +1676,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get addConstructiveFeedback => 'أضف ملاحظات بنّاءة...';
 
   @override
-  String get submitGrade => 'إرسال الدرجة';
+  String get submitGrade => 'إرسال المراجعة';
 
   @override
   String get couldNotLoadMoreSubmissions => 'تعذّر تحميل المزيد من التسليمات.';
 
   @override
-  String get submissionGraded => 'تم تقييم التسليم.';
+  String get submissionGraded => 'تمت مراجعة التسليم.';
 
   @override
   String get toUpdateYourFilesUseEdit =>
@@ -1720,7 +1718,7 @@ class AppLocalizationsAr extends AppLocalizations {
       'انتهى الموعد النهائي. لم يعد بإمكانك التسليم.';
 
   @override
-  String get returnedByYourInstructor => 'أعاده المحاضر.';
+  String get returnedByYourInstructor => 'أُعيد لإجراء تعديلات.';
 
   @override
   String get submissionSent => 'تم إرسال التسليم.';
@@ -1774,7 +1772,18 @@ class AppLocalizationsAr extends AppLocalizations {
   String get comments => 'التعليقات';
 
   @override
-  String get taskCreated => 'تم إنشاء المهمة.';
+  String get saveAsDraft => 'حفظ كمسودة';
+
+  @override
+  String get newTaskPublishHint => 'لن يرى الأعضاء هذه المهمة إلا بعد نشرها.';
+
+  @override
+  String get taskSavedAsDraft =>
+      'تم الحفظ كمسودة. انشرها عندما تريد أن يراها الأعضاء.';
+
+  @override
+  String get taskSavedButNotPublished =>
+      'تم الحفظ كمسودة، لكن تعذّر النشر. حاول مجددًا من قائمة المهمة (⋮).';
 
   @override
   String get couldNotCreateTheTask => 'تعذّر إنشاء المهمة.';
@@ -2308,7 +2317,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get submissionSubmitted => 'تم التسليم.';
 
   @override
-  String get student => 'طالب';
+  String get student => 'عضو';
 
   @override
   String get taskDetails2 => 'تفاصيل المهمة';
@@ -2317,7 +2326,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get noSubmissionTime => 'لا يوجد وقت تسليم';
 
   @override
-  String get gradeSubmission2 => 'تقييم التسليم';
+  String get gradeSubmission2 => 'مراجعة التسليم';
 
   @override
   String get submitTask2 => 'تسليم المهمة';
@@ -2342,10 +2351,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get submittedFile => 'الملف المسلّم';
 
   @override
-  String get manageWorkspaceDeliverables => 'أدِر تسليمات مساحة العمل.';
+  String get manageWorkspaceDeliverables => 'أدِر مهام مساحة العمل.';
 
   @override
-  String get viewAndSubmitYourDeliverables => 'اعرض المطلوب منك وسلّمه.';
+  String get viewAndSubmitYourDeliverables => 'اعرض مهامك وسلّم عملك.';
 
   @override
   String get noDrafts => 'لا توجد مسودات';
@@ -2374,7 +2383,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get tasksYourInstructorPublishesWillAppear =>
-      'ستظهر هنا المهام التي ينشرها المحاضر.';
+      'ستظهر هنا المهام التي ينشرها المديرون.';
 
   @override
   String get task => 'مهمة';
@@ -2421,7 +2430,7 @@ class AppLocalizationsAr extends AppLocalizations {
       'مخفية من النشطة. يمكنك استعادتها في أي وقت.';
 
   @override
-  String get regrade => 'إعادة التقييم';
+  String get regrade => 'إعادة المراجعة';
 
   @override
   String get couldNotCreateTheConversation => 'تعذّر إنشاء المحادثة.';
@@ -2500,7 +2509,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get active => 'نشطة';
 
   @override
-  String get searchByNameOrInstructor => 'ابحث بالاسم أو المحاضر';
+  String get searchByNameOrInstructor => 'ابحث بالاسم أو المدير';
 
   @override
   String get uploadingPhoto2 => 'جارٍ رفع الصورة...';
@@ -2570,7 +2579,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get enterYourEmail => 'أدخل بريدك الإلكتروني.';
 
   @override
-  String get enterUniversityEmail => 'أدخل بريدك الجامعي.';
+  String get enterUniversityEmail => 'أدخل بريد العمل.';
 
   @override
   String commentsHeader(int count) {
@@ -2672,7 +2681,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get signInSubtitle =>
-      'أدخل بريدك الجامعي وسنرسل إليك رمزاً لمرة واحدة، دون الحاجة إلى كلمة مرور.';
+      'أدخل بريد العمل وسنرسل إليك رمزاً لمرة واحدة، دون الحاجة إلى كلمة مرور.';
 
   @override
   String get deactivatedByMistake => 'هل عطّلت حسابك عن طريق الخطأ؟';
@@ -2693,8 +2702,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get howSignInWorks => 'كيف يعمل تسجيل الدخول';
 
   @override
-  String get signInHelpStep1 =>
-      'أدخل البريد الإلكتروني الذي منحتك إياه جامعتك.';
+  String get signInHelpStep1 => 'أدخل عنوان بريد العمل.';
 
   @override
   String get signInHelpStep2 =>
@@ -2758,7 +2766,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get getStartedBody =>
-      'يشارك أستاذك رمزاً للانضمام إلى مقرره. ويمكنك أيضاً إنشاء مساحة عمل لصفّك أو لمجموعة دراستك.';
+      'يمكن لمسؤول مساحة العمل أن يعطيك رمزاً للانضمام إلى فريقه. ويمكنك أيضاً إنشاء مساحة عمل لفريقك أو مشروعك.';
 
   @override
   String get joinWithCode => 'انضم برمز';
@@ -2789,8 +2797,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get noChatsYetTitle => 'لا توجد محادثات بعد';
 
   @override
-  String get noChatsYetBody =>
-      'راسِل زميلاً أو أستاذاً، أو أنشئ مجموعة لفريق مشروعك.';
+  String get noChatsYetBody => 'راسِل زميلاً، أو أنشئ مجموعة لفريقك.';
 
   @override
   String get startAChat => 'ابدأ محادثة';
@@ -2838,10 +2845,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get seeEveryone => 'عرض الجميع';
 
   @override
-  String get instructorsSection => 'المدرّسون';
+  String get instructorsSection => 'المديرون';
 
   @override
-  String get studentsSection => 'الطلاب';
+  String get studentsSection => 'الأعضاء';
 
   @override
   String get searchMembers => 'ابحث عن عضو';
@@ -2871,11 +2878,11 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get noAnnouncementsHere =>
-      'لا توجد إعلانات بعد. ستظهر هنا تحديثات المدرّسين.';
+      'لا توجد إعلانات بعد. ستظهر هنا تحديثات المديرين.';
 
   @override
   String get noAnnouncementsHereStaff =>
-      'لم يُنشر شيء بعد. انشر أول تحديث لصفك.';
+      'لم يُنشر شيء بعد. انشر أول تحديث لفريقك.';
 
   @override
   String postedBy(String name, String time) {
@@ -2888,7 +2895,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get noStudentsYet => 'لا يوجد طلاب بعد. شارك رمز الدعوة لدعوتهم.';
+  String get noStudentsYet => 'لا يوجد أعضاء بعد. شارك رمز الدعوة لدعوتهم.';
 
   @override
   String get openWorkspace => 'فتح';
@@ -2899,7 +2906,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get teachingRole => 'تدرّس';
+  String get teachingRole => 'تديرها';
 
   @override
   String get searchWorkspaces => 'ابحث في مساحات العمل';
@@ -3172,6 +3179,28 @@ class AppLocalizationsAr extends AppLocalizations {
   String get reactionTapToRemove => 'اضغط للإزالة';
 
   @override
+  String get editingMessage => 'بتعدّل الرسالة';
+
+  @override
+  String get cancelEdit => 'إلغاء التعديل';
+
+  @override
+  String get saveEdit => 'حفظ التعديل';
+
+  @override
+  String get editedLabel => 'معدّلة';
+
+  @override
+  String get editFailed => 'معرفناش نحفظ تعديلك.';
+
+  @override
+  String get editOffline =>
+      'مفيش اتصال بالإنترنت. جرّب تعدّل تاني لما الاتصال يرجع.';
+
+  @override
+  String get messageTooLong => 'الرسالة طويلة أوي. قصّرها أو ابعتها على أجزاء.';
+
+  @override
   String get reactionFailed => 'تعذّر حفظ تفاعلك.';
 
   @override
@@ -3377,4 +3406,64 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get couldNotShareMedia => 'معرفناش نفتح المشاركة. جرّب تاني.';
+
+  @override
+  String submittedAndReviewed(String score) {
+    return 'تم التسليم — تمت المراجعة، النتيجة $score.';
+  }
+
+  @override
+  String scoreValue(String score) {
+    return 'النتيجة: $score';
+  }
+
+  @override
+  String reviewedWithScore(String score) {
+    return 'تمت المراجعة — $score';
+  }
+
+  @override
+  String reviewPerson(String name) {
+    return 'مراجعة $name';
+  }
+
+  @override
+  String reviewedOn(String date) {
+    return 'تمت المراجعة $date';
+  }
+
+  @override
+  String enterAValidScoreFrom(String max) {
+    return 'أدخل نتيجة صحيحة من 0 إلى $max.';
+  }
+
+  @override
+  String get sentBackUpdateBelow => 'أُعيد لإجراء تعديلات. حدّث عملك أدناه.';
+
+  @override
+  String get searchWorkspacesHint => 'ابحث باسم مساحة العمل أو المدير';
+
+  @override
+  String get chooseNewPhoto => 'اختيار صورة جديدة';
+
+  @override
+  String get removePhoto => 'حذف الصورة';
+
+  @override
+  String get removeProfilePhotoQuestion => 'حذف صورة الملف الشخصي؟';
+
+  @override
+  String get removeProfilePhotoMessage =>
+      'هيظهر للناس الحروف الأولى من اسمك بدل الصورة. تقدر تضيف صورة تاني في أي وقت.';
+
+  @override
+  String get profilePhotoRemoved => 'تم حذف صورة الملف الشخصي.';
+
+  @override
+  String get couldNotRemoveThePhoto =>
+      'تعذر حذف الصورة. تأكد من الاتصال وحاول مرة أخرى.';
+
+  @override
+  String get tapThePhotoToChangeOrRemoveIt =>
+      'اضغط على الصورة لتغييرها أو حذفها';
 }

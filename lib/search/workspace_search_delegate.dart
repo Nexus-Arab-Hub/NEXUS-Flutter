@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
+
 import '../models/workspace_model.dart';
 import '../widgets/detailed_workspace_card.dart';
 
@@ -87,9 +89,9 @@ class WorkspaceSearchDelegate extends SearchDelegate {
 
     if (query.trim().isEmpty) {
       stateKey = 'hint';
-      child = const Center(
-        key: ValueKey('hint'),
-        child: Text('Search by workspace name or instructor'),
+      child = Center(
+        key: const ValueKey('hint'),
+        child: Text(context.l10n.searchWorkspacesHint),
       );
     } else {
       final lower = query.toLowerCase();

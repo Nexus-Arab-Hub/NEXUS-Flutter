@@ -94,7 +94,7 @@ void main() {
       expect(calls, 1);
       expect(find.byType(JoinWorkspaceSheet), findsOneWidget, reason: 'still open');
       expect(find.byKey(const ValueKey('join-error')), findsOneWidget);
-      expect(find.text('No workspace uses this code. Check it with your instructor.'),
+      expect(find.text('No workspace uses this code. Check it with the workspace admin.'),
           findsOneWidget);
       expect(find.text('workspace not found'), findsNothing,
           reason: 'never the raw server text');

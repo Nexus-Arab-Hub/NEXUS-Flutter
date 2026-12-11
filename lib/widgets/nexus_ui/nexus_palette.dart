@@ -96,7 +96,8 @@ class NexusPalette {
   /// reserved for brand and primary actions (docs/ux-redesign).
   static const NexusPalette light = NexusPalette(
     isDark: false,
-    ground: Color(0xFFF2F3F5),
+    // A step darker than white cards so they read as separate surfaces.
+    ground: Color(0xFFECEEF2),
     ink: Color(0xFF14161B),
     ink2: Color(0xFF3C424D),
     ink3: Color(0xFF5B6270),
@@ -109,13 +110,14 @@ class NexusPalette {
     glassTop: Color(0xFFFFFFFF),
     glassMid: Color(0xFFFFFFFF),
     glassBottom: Color(0xFFFFFFFF),
-    glassBorder: Color(0xFFD5D9DF),
+    glassBorder: Color(0xFFCBD0D7),
     rim: Color(0x00FFFFFF),
     innerGlow: Color(0x00FFFFFF),
     shadow: Color(0x1A14161B),
     inputFill: Color(0xFFF7F8FA),
     inputFocusFill: Color(0xFFFFFFFF),
-    inputBorder: Color(0xFFDDE0E5),
+    // 3:1 against the field, so a field's edge is visible (WCAG 1.4.11).
+    inputBorder: Color(0xFF8A919C),
     focusBorder: Color(0xFF7A1426),
     danger: Color(0xFFB3261E),
     dangerSoft: Color(0xFFFBE6E4),

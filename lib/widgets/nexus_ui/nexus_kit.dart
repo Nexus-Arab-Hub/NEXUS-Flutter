@@ -12,6 +12,7 @@ import 'nexus_widgets.dart';
 import '../../l10n/l10n.dart';
 import '../../core/theme/app_typography.dart';
 import '../../utils/text_direction.dart';
+import 'text_with_meta.dart';
 
 // =============================================================================
 // Shared pieces for the workspace pages (tasks, submissions, announcements,
@@ -2265,6 +2266,7 @@ class NexusCommentBubble extends StatelessWidget {
     required this.name,
     required this.time,
     required this.child,
+    this.text,
     this.role,
     this.roleSolid = false,
     this.mine = false,
@@ -2281,6 +2283,11 @@ class NexusCommentBubble extends StatelessWidget {
 
   /// The comment text, or an inline editor while editing.
   final Widget child;
+
+  /// The comment as plain text. When set it is shown instead of [child],
+  /// with the time at the end of its last line (as in chat); the header
+  /// then shows only the name.
+  final String? text;
   final String? role;
   final bool roleSolid;
   final bool mine;
@@ -2344,16 +2351,33 @@ class NexusCommentBubble extends StatelessWidget {
                         small: true,
                       ),
                     ],
-                    const Spacer(),
-                    const SizedBox(width: 6),
-                    Text(time, style: NexusText.cap(p)),
+                    if (text == null) ...[
+                      const Spacer(),
+                      const SizedBox(width: 6),
+                      Text(time, style: NexusText.cap(p)),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 6),
-                DefaultTextStyle.merge(
-                  style: NexusText.body(p).copyWith(fontSize: 13),
-                  child: child,
-                ),
+                if (text case final text?)
+                  TextWithMeta(
+                    text: TextSpan(
+                      text: text,
+                      style: NexusText.body(p).copyWith(fontSize: 13),
+                    ),
+                    textDirection: contentDirection(context, text),
+                    meta: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(time, style: NexusText.cap(p)),
+                    ),
+                    // The bubble is full width: the time keeps its corner.
+                    fill: true,
+                  )
+                else
+                  DefaultTextStyle.merge(
+                    style: NexusText.body(p).copyWith(fontSize: 13),
+                    child: child,
+                  ),
                 if (onEdit != null || onDelete != null) ...[
                   const SizedBox(height: 2),
                   Row(
@@ -2611,11 +2635,13 @@ class NexusPickRow extends StatelessWidget {
   }
 }
 
-/// Floating snack bar styled like the design's toasts.
+/// Floating snack bar styled like the design's toasts. [bottomOffset] lifts
+/// it above something at the bottom of the page (a message box).
 void showNexusSnack(
   BuildContext context,
   String message, {
   bool error = false,
+  double bottomOffset = 0,
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
@@ -2625,7 +2651,7 @@ void showNexusSnack(
     ..showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        margin: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomOffset),
         elevation: 0,
         backgroundColor: error
             ? (p.isDark ? p.dangerSoft : p.danger)

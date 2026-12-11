@@ -294,9 +294,9 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
       final String statusMessage;
       if (result.isGraded) {
-        statusMessage = 'Submitted — graded ${_formatGrade(result.grade)}.';
+        statusMessage = context.l10n.submittedAndReviewed(_formatGrade(result.grade));
       } else if (result.isReturned) {
-        statusMessage = 'Submission returned by your instructor. Update it.';
+        statusMessage = context.l10n.submissionReturnedByYourInstructorUpdate;
       } else if (result.isDraft) {
         statusMessage = context.l10n.draftSaved;
       } else {
@@ -935,7 +935,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   /// After submitting: read-only state on this page.
   List<Widget> _sentWork(NexusPalette p, TaskSubmission submission) {
     final strip = submission.isGraded
-        ? (text: 'Graded — ${_formatGrade(submission.grade)} / ${_task.points}', tone: NexusTone.mint, icon: Icons.verified_outlined)
+        ? (text: context.l10n.reviewedWithScore('${_formatGrade(submission.grade)} / ${_task.points}'), tone: NexusTone.mint, icon: Icons.verified_outlined)
         : submission.isReturned
             ? (text: context.l10n.returnedByYourInstructor, tone: NexusTone.amber, icon: Icons.undo_rounded)
             : submission.isDraft

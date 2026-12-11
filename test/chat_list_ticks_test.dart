@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nexus/local_storage/app_database.dart';
+import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
 import 'package:nexus/screens/chat_detail_screen.dart';
 import 'package:nexus/screens/chat_screen.dart';
 import 'package:nexus/services/auth_session.dart';
@@ -363,9 +364,9 @@ void main() {
   }
 
   bool isGrey((IconData, String, Color)? tick) =>
-      tick != null && tick.$3 != kChatListReadTickColor;
-  bool isBlue((IconData, String, Color)? tick) =>
-      tick != null && tick.$3 == kChatListReadTickColor;
+      tick != null && tick.$3 != chatListReadTickColor(NexusPalette.light);
+  bool isRed((IconData, String, Color)? tick) =>
+      tick != null && tick.$3 == chatListReadTickColor(NexusPalette.light);
 
   testWidgets('1-4: Sent one grey check, Delivered two grey, Read two blue; '
       'an incoming last message has none', (tester) async {
@@ -396,7 +397,7 @@ void main() {
     final read = tickOf(tester, 'read');
     expect(read?.$1, Icons.done_all_rounded);
     expect(read?.$2, 'Read');
-    expect(isBlue(read), isTrue);
+    expect(isRed(read), isTrue);
 
     expect(tickOf(tester, 'incoming'), isNull,
         reason: 'the last message is the peer\'s');
@@ -427,7 +428,7 @@ void main() {
 
     final read = tickOf(tester, 'read');
     expect(read?.$2, 'Read');
-    expect(isBlue(read), isTrue,
+    expect(isRed(read), isTrue,
         reason: 'was grey Delivered until a chat had been opened');
 
     await shutdown(tester);
@@ -447,7 +448,7 @@ void main() {
     final direct = tickOf(tester, 'direct');
     expect(direct?.$2, 'Delivered');
     expect(isGrey(direct), isTrue);
-    expect(isBlue(tickOf(tester, 'group')), isTrue);
+    expect(isRed(tickOf(tester, 'group')), isTrue);
 
     await shutdown(tester);
   });
@@ -483,7 +484,7 @@ void main() {
     await wait(tester);
     final read = tickOf(tester, 'd1');
     expect(read?.$2, 'Read');
-    expect(isBlue(read), isTrue);
+    expect(isRed(read), isTrue);
     expect(find.byType(CircularProgressIndicator), findsNothing,
         reason: 'no loading flash while updating');
 
@@ -537,7 +538,7 @@ void main() {
     await wait(tester);
 
     expect(tickOf(tester, 'a')?.$2, 'Read');
-    expect(isBlue(tickOf(tester, 'a')), isTrue);
+    expect(isRed(tickOf(tester, 'a')), isTrue);
     expect(tickOf(tester, 'b')?.$2, 'Sent');
 
     await shutdown(tester);

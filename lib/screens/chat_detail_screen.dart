@@ -188,6 +188,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   ChatReplyPreview? _replyingTo;
 
+  /// The sent message whose text is being changed in the composer.
+  ChatMessage? _editing;
+
+  /// What was in the composer before [_editing] took it over.
+  String _draftBeforeEdit = '';
+  bool _savingEdit = false;
+
   /// seq_ids hidden with "Delete for me". The database queries already
   /// exclude them; this set additionally guards LIVE frames (a pushed or
   /// re-delivered copy must not reappear while the screen is open).
@@ -1472,8 +1479,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         continue;
       }
 
+      // Voice notes are fetched as they arrive (as on WhatsApp), even when
+      // their length is already known from the name: play then starts at
+      // once instead of after a download.
       final attachment = message.attachment;
-      if (attachment == null || attachment.duration != null) {
+      if (attachment == null) {
         continue;
       }
 
@@ -1500,6 +1510,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         if (localPath != null && localPath.trim().isNotEmpty) {
           final file = File(localPath);
           if (await file.exists() && await file.length() > 0) {
+            if (attachment.duration != null) continue; // nothing to do
             final bytes = await file.readAsBytes();
             final computed = parseM4aDuration(bytes);
             if (computed != null) {
@@ -1551,7 +1562,25 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
+  /// Downloads in progress, by asset: a second request for the same file
+  /// (tapping play while a voice note preloads) waits for the first one
+  /// instead of downloading it again.
+  final Map<String, Future<_DownloadedAttachmentFile>> _downloads = {};
+
   Future<_DownloadedAttachmentFile> _downloadAttachmentFile(
+    ChatMessage message,
+  ) {
+    final key = message.attachment?.assetId.trim() ?? '';
+    if (key.isEmpty) return _fetchAttachmentFile(message);
+    final running = _downloads[key];
+    if (running != null) return running;
+    final future = _fetchAttachmentFile(message);
+    _downloads[key] = future;
+    future.whenComplete(() => _downloads.remove(key)).ignore();
+    return future;
+  }
+
+  Future<_DownloadedAttachmentFile> _fetchAttachmentFile(
     ChatMessage message,
   ) async {
     final attachment = message.attachment;
@@ -1881,6 +1910,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       case 'MESSAGE_DELETED':
         _onMessageDeleted(frame);
         break;
+      case 'MESSAGE_EDITED':
+        unawaited(_onMessageEdited(frame));
+        break;
       case 'MESSAGE_DELIVERED':
       case 'MESSAGE_READ':
         unawaited(_onReceipt(frame));
@@ -1906,6 +1938,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         if (convId == _chat.id && seq != null) {
           unawaited(_refreshReactions(seq));
           _showSnackBar(context.l10n.reactionFailed);
+        }
+        break;
+      case 'ERROR' when ChatService.isEditErrorFrame(frame):
+        // ChatService already undid the edit, announced the old text and
+        // named its message here.
+        if ((frame['conversation_id'] ?? '').toString() == _chat.id) {
+          _showSnackBar(context.l10n.editFailed);
         }
         break;
       case 'DELETE_FAILED':
@@ -2211,6 +2250,36 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         _replyingTo = null;
       }
     });
+    if (_editing?.seqId == seqId) _endEdit();
+  }
+
+  /// Shows a message's new content; ChatService has stored it already.
+  Future<void> _onMessageEdited(Map<String, dynamic> frame) async {
+    final payload = _service.framePayload(frame);
+    final conversationId =
+        (frame['conversation_id'] ?? payload['conversation_id'] ?? '')
+            .toString();
+    final seqId = parseSeqId(frame['seq_id'] ?? payload['seq_id']);
+    if (conversationId != _chat.id || seqId == null) return;
+
+    final row = await _service.messagesDao.getMessageBySeqId(_chat.id, seqId);
+    if (!mounted || row == null || row.status == 'DELETED') return;
+    final index = _messages.indexWhere((m) => m.seqId == seqId);
+    if (index < 0) return; // not loaded; read from SQLite when it is
+    final current = _messages[index];
+    if ((row.assetId ?? '') != (current.attachment?.assetId ?? '')) {
+      // Another attachment: it needs the usual preparation.
+      unawaited(_loadMessages());
+      return;
+    }
+    setState(() {
+      final updated = List<ChatMessage>.of(_messages);
+      updated[index] = current.copyWith(
+        text: row.text ?? '',
+        isEdited: row.isEdited,
+      );
+      _messages = _prepareMessages(updated);
+    });
   }
 
   /// "Delete for me": hides [message] from THIS account's local history only.
@@ -2247,6 +2316,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _messages = _prepareMessages(_messages);
       if (_replyingTo?.seqId == seqId) _replyingTo = null;
     });
+    if (_editing?.seqId == seqId) _endEdit();
   }
 
   bool _canDeleteForEveryone(ChatMessage message) =>
@@ -2591,6 +2661,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       return;
     }
 
+    if (_editing != null) _endEdit();
     setState(() {
       _replyingTo = ChatReplyPreview.fromMessage(message);
     });
@@ -2600,6 +2671,58 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         _messageFocusNode.requestFocus();
       }
     });
+  }
+
+  void _startEdit(ChatMessage message) {
+    if (!message.canEdit) return;
+    final text = message.text ?? '';
+    if (_editing == null) _draftBeforeEdit = _messageController.text;
+    setState(() {
+      _editing = message;
+      _replyingTo = null;
+    });
+    _messageController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _selectedMessageIds.isEmpty && _editing != null) {
+        _messageFocusNode.requestFocus();
+      }
+    });
+  }
+
+  /// Leaves edit mode, putting back what was being written before it.
+  void _endEdit() {
+    final draft = _draftBeforeEdit;
+    _draftBeforeEdit = '';
+    setState(() => _editing = null);
+    _messageController.value = TextEditingValue(
+      text: draft,
+      selection: TextSelection.collapsed(offset: draft.length),
+    );
+  }
+
+  /// The edit stays open, with its text, until it could be sent.
+  Future<void> _saveEdit(ChatMessage editing) async {
+    final seqId = editing.seqId;
+    if (_savingEdit || seqId == null) return;
+    _savingEdit = true;
+    try {
+      await _service.editMessage(
+        conversationId: _chat.id,
+        seqId: seqId,
+        text: _messageController.text,
+      );
+      if (mounted && _editing?.seqId == seqId) _endEdit();
+    } catch (e) {
+      if (!mounted) return;
+      _showSnackBar(
+        e is ChatServiceException ? e.message : context.l10n.editFailed,
+      );
+    } finally {
+      _savingEdit = false;
+    }
   }
 
   void _cancelReply() {
@@ -2747,6 +2870,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final text = _messageController.text.trim();
 
     if (text.isEmpty) return;
+
+    final editing = _editing;
+    if (editing != null) return _saveEdit(editing);
+
+    // Checked before the field is cleared: the user can still shorten it.
+    if (ChatService.isTextTooLong(text)) {
+      _showSnackBar(context.l10n.messageTooLong);
+      return;
+    }
 
     final reply = _replyingTo;
 
@@ -4020,7 +4152,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       await _sendAssetMessage(
         bytes: bytes,
         reply: reply,
-        fileName: finalPath.split('/').last,
+        // The length travels in the name: the other phone shows it at once.
+        fileName: voiceNoteFileName(DateTime.now(), duration),
         mimeType: 'audio/mp4',
         kind: ChatMessageKind.voice,
         duration: duration,
@@ -5000,7 +5133,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   void _showSnackBar(String message) {
     if (!mounted) return;
-    showNexusSnack(context, message);
+    showNexusSnack(
+      context,
+      message,
+      // Above the message box, so it never hides what is being typed. The
+      // snack bar already clears the system bar that the box's height includes.
+      bottomOffset: max(
+        0.0,
+        _composerHeight - MediaQuery.paddingOf(context).bottom - 8,
+      ),
+    );
   }
 
   bool _canSelectMessage(ChatMessage message) =>
@@ -5230,6 +5372,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                                 controller: _messageController,
                                 focusNode: _messageFocusNode,
                                 replyingTo: _replyingTo,
+                                editing: _editing != null,
+                                editingText: _editing?.text ?? '',
+                                onCancelEdit: _endEdit,
                                 pendingOfflineCount: _pendingOfflineCount,
                                 isRecording: _isRecording,
                                 recordingDuration: _recordingDuration,
@@ -5381,6 +5526,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           value: () => _actOnSelectedMessage(id, _openMessageInfo),
           icon: Icons.info_outline_rounded,
           label: context.l10n.messageInfo,
+        ),
+      if (message.canEdit)
+        NexusMenuItem(
+          value: () => _actOnSelectedMessage(id, _startEdit),
+          icon: Icons.edit_outlined,
+          label: context.l10n.edit,
         ),
       if (canCopy)
         NexusMenuItem(

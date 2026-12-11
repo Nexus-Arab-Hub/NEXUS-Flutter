@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
 import '../models/home_models.dart';
 import '../models/workspace_model.dart';
+import '../navigation/announcement_navigation.dart';
 import '../navigation/task_navigation.dart';
 import '../navigation/workspace_requests.dart';
 import '../services/app_data_events.dart';
@@ -16,7 +18,6 @@ import '../widgets/classroom_theme.dart';
 import '../widgets/workspace_cover_image.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
-import 'announcements_screen.dart';
 import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 import '../l10n/l10n.dart';
@@ -77,6 +78,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   HomeData? _data;
   Object? _error;
+
+  /// Why the latest refresh failed; null after a successful one.
+  Object? _lastRefreshError;
   bool _initialLoading = true;
   DateTime? _loadedAt;
 
@@ -196,6 +200,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             .toList();
         _stripLoading = false;
         _error = null;
+        _lastRefreshError = null;
         _initialLoading = false;
         _loadedAt = _now();
       });
@@ -205,6 +210,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // Keep showing the last good data; only an empty screen shows
         // the error state.
         if (_data == null) _error = e;
+        _lastRefreshError = e;
         _initialLoading = false;
         _stripLoading = false;
       });
@@ -244,36 +250,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) unawaited(_refresh());
   }
 
-  Future<void> _pullToRefresh() => _refresh();
+  /// The user asked for this refresh, so a failure is reported (automatic
+  /// refreshes stay silent and keep the last data on screen).
+  Future<void> _pullToRefresh() async {
+    await _refresh();
+    final error = _lastRefreshError;
+    if (!mounted || error == null) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(_errorText(error))));
+  }
+
+  String _errorText(Object? error) => error is HomeServiceException
+      ? error.message
+      : context.l10n.somethingWentWrongTryAgain;
 
   /// Opens [announcement] in its workspace's announcements, scrolled to it.
-  /// The page needs the viewer's role there (it decides edit / pin /
-  /// delete), so it is asked for first, as when opening a deadline.
   Future<void> _openAnnouncement(Announcement announcement) async {
-    final workspace = announcement.workspace;
-    if (!announcement.canOpen || workspace == null) return;
+    if (!announcement.canOpen) return;
     if (_openingAnnouncementId != null) return; // ignore double taps
     setState(() => _openingAnnouncementId = announcement.id);
-    try {
-      final role = await _workspaceService.getMyRole(announcement.workspaceId);
-      if (!mounted) return;
-      setState(() => _openingAnnouncementId = null);
-      await Navigator.push<void>(
-        context,
-        nexusPushRoute((context) => AnnouncementsScreen(
-              workspaceId: announcement.workspaceId,
-              role: role,
-              workspaceTitle: workspace.title,
-              focusAnnouncementId: announcement.id,
-            )),
-      );
-    } on WorkspaceServiceException catch (e) {
-      if (!mounted) return;
-      setState(() => _openingAnnouncementId = null);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    await openAnnouncement(
+      context,
+      _workspaceService,
+      announcement,
+      onResolved: () => setState(() => _openingAnnouncementId = null),
+    );
     // It may have been edited, pinned or deleted meanwhile.
     if (mounted) unawaited(_refresh());
   }
@@ -372,9 +374,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildErrorState(BuildContext context, Object? error) {
-    final message = error is HomeServiceException
-        ? error.message
-        : context.l10n.somethingWentWrongTryAgain;
+    final message = _errorText(error);
     final p = NexusScope.of(context);
 
     return Center(
@@ -460,7 +460,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     userName.trim().isEmpty
                         ? l10n.helloNoName
                         : l10n.helloName(userName),
-                    maxLines: 1,
+                    // Large system text: wrap before cutting the name.
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: AppTypography.asSerif(TextStyle(
                       fontSize: 26,
@@ -590,7 +591,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             )
           else
             SizedBox(
-              height: 92,
+              // Tile, gap and a label line at the system text size.
+              height: math.max(
+                92,
+                66 + MediaQuery.textScalerOf(context).scale(12) * 1.5,
+              ),
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _stripWorkspaces.length,
@@ -812,8 +817,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(
+                    Flexible(
                       child: Text(
                         l10n.upNext,
                         style: TextStyle(
@@ -824,31 +830,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     ),
                     // Time left: the one number that matters here.
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: .16),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.schedule_rounded,
-                              size: 14, color: onBrand),
-                          const SizedBox(width: 5),
-                          Text(
-                            formatTimeLeft(deadline.dueDate, l10n, now: now),
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: onBrand,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ],
+                    Flexible(
+                      flex: 2,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: .16),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.schedule_rounded,
+                                size: 14, color: onBrand),
+                            const SizedBox(width: 5),
+                            Flexible(child: Text(
+                              formatTimeLeft(deadline.dueDate, l10n, now: now),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: onBrand,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            )),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -879,8 +888,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 if (deadline.canOpen) ...[
                   const SizedBox(height: 16),
                   Container(
-                    height: 44,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    constraints: const BoxConstraints(minHeight: 44),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(10),
@@ -903,7 +915,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   ? const Color(0xFF7A1426)
                                   : p.primary),
                         const SizedBox(width: 8),
-                        Text(
+                        Flexible(child: Text(
                           l10n.openTask,
                           style: TextStyle(
                             fontSize: 14,
@@ -912,7 +924,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 ? const Color(0xFF7A1426)
                                 : p.primary,
                           ),
-                        ),
+                        )),
                       ],
                     ),
                   ),
@@ -961,8 +973,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: Row(
                 children: [
                   Container(
-                    width: 48,
-                    height: 52,
+                    // Minimum, not fixed: grows with the system text size.
+                    constraints:
+                        const BoxConstraints(minWidth: 48, minHeight: 52),
+                    padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
                       color: stamp.bg,
                       borderRadius: BorderRadius.circular(10),
@@ -1011,7 +1025,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             '$timeLeft · '
                                 '${formatTimeOfDay(deadline.dueDate, l10n.localeName)}',
                           ].join(' · '),
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: NexusText.small(p).copyWith(
                             color: isOverdue ? p.danger : null,

@@ -1,5 +1,6 @@
 package com.example.untitled
 
+import android.app.UiModeManager
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.graphics.Bitmap
@@ -31,6 +32,14 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "nexus/theme").setMethodCallHandler { call, result ->
+            if (call.method != "setMode") {
+                result.notImplemented()
+            } else {
+                setLaunchTheme(call.arguments as? String)
+                result.success(null)
+            }
+        }
         otpClipboardChannel = MethodChannel(messenger, "nexus/otp_clipboard").also { channel ->
             channel.setMethodCallHandler { call, result ->
                 if (call.method != "readCode") {
@@ -76,6 +85,18 @@ class MainActivity : FlutterActivity() {
         previewChannel?.setMethodCallHandler(null)
         previewChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    /** Remembered by the system, which draws the launch screen with it. */
+    private fun setLaunchTheme(mode: String?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        getSystemService(UiModeManager::class.java)?.setApplicationNightMode(
+            when (mode) {
+                "light" -> UiModeManager.MODE_NIGHT_NO
+                "dark" -> UiModeManager.MODE_NIGHT_YES
+                else -> UiModeManager.MODE_NIGHT_AUTO // the phone's setting
+            }
+        )
     }
 
     private fun readOtpClipboard(since: Long): String? {

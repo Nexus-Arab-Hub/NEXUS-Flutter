@@ -130,7 +130,7 @@ class AppDatabase {
   }
 
   /// Current schema version. Bump together with [upgradeSchema].
-  static const int schemaVersion = 9;
+  static const int schemaVersion = 10;
 
   static Future<void> configureConnection(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -201,6 +201,16 @@ class AppDatabase {
         type: 'INTEGER NOT NULL DEFAULT 0',
       );
       await _ensureTable(db, Tables.messageReactions);
+    }
+    // v9 → v10: edited flag. Additive only: existing messages read as not
+    // edited.
+    if (oldVersion < 10) {
+      await _addColumns(
+        db,
+        'messages',
+        ['is_edited'],
+        type: 'INTEGER NOT NULL DEFAULT 0',
+      );
     }
   }
 

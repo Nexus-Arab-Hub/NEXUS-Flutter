@@ -407,9 +407,9 @@ class _MemberEditSubmissionScreenState
 
       final String message;
       if (result.isGraded) {
-        message = 'Submitted — graded ${_formatGrade(result.grade)}.';
+        message = context.l10n.submittedAndReviewed(_formatGrade(result.grade));
       } else if (result.isReturned) {
-        message = 'Submission returned by your instructor. Update it.';
+        message = context.l10n.submissionReturnedByYourInstructorUpdate;
       } else {
         message = 'Submission updated.';
       }
@@ -646,7 +646,7 @@ class _MemberEditSubmissionScreenState
           if (submission != null && submission.isGraded) ...[
             const SizedBox(height: 12),
             NexusStatusStrip(
-              text: 'Grade: ${_formatGrade(submission.grade)}',
+              text: context.l10n.scoreValue(_formatGrade(submission.grade)),
               tone: NexusTone.mint,
               icon: Icons.verified_outlined,
             ),

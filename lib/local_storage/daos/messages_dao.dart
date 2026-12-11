@@ -10,6 +10,9 @@ import 'asset_cache_dao.dart';
 import 'message_receipts_dao.dart';
 import 'message_reactions_dao.dart';
 
+/// New content of an edited message. No [assetId] = it has no attachment.
+typedef MessageEdit = ({int seqId, String text, String? assetId});
+
 class MessagesDao {
   const MessagesDao();
 
@@ -318,6 +321,15 @@ class MessagesDao {
         await txn.update(
           'messages',
           {'seq_id': message.seqId, 'updated_at': _now()},
+          where: 'local_id = ?',
+          whereArgs: [targetLocalId],
+        );
+      }
+      // Edited on another of this account's devices.
+      if (message.isEdited) {
+        await txn.update(
+          'messages',
+          {'text': message.text, 'asset_id': message.assetId, 'is_edited': 1},
           where: 'local_id = ?',
           whereArgs: [targetLocalId],
         );
@@ -639,7 +651,7 @@ class MessagesDao {
   /// Atomically applies ONE BATCH_PUSH sync page for [conversationId]:
   ///   1. upserts server messages (own → SEND_ACK-style recovery, others →
   ///      incoming DELIVERED path),
-  ///   2. applies deleted_seq_ids tombstones,
+  ///   2. applies edited_messages, then deleted_seq_ids tombstones,
   ///   3. advances the caller's local last_synced_seq_id (forward-only).
   ///
   /// Everything commits in a SINGLE transaction — the caller must only
@@ -654,6 +666,7 @@ class MessagesDao {
     required List<MessageRow> ownMessages,
     required List<MessageRow> incomingMessages,
     required List<int> deletedSeqIds,
+    List<MessageEdit> edits = const [],
     List<({String userId, int lastReadSeqId})> messagesReads = const [],
     List<({String userId, int lastSyncedSeqId})> messagesDelivered = const [],
     int? newCursorSeqId,
@@ -693,6 +706,11 @@ class MessagesDao {
           conversationId,
           reactionsBySeqId,
         );
+      }
+
+      for (final edit in edits) {
+        final replaced = await _applyEditTx(txn, conversationId, edit);
+        if (replaced != null) deletedAssetIds.add(replaced);
       }
 
       if (deletedSeqIds.isNotEmpty) {
@@ -1030,6 +1048,68 @@ class MessagesDao {
     for (final assetId in assetIds) {
       await assetCacheDao.cleanupOrphanedAsset(assetId);
     }
+  }
+
+  /// Applies an edit made by the message's sender (MESSAGE_EDITED). A
+  /// message not stored here yet needs nothing: it will be downloaded with
+  /// its new content. A deleted one stays deleted.
+  Future<void> applyEdit(String conversationId, MessageEdit edit) async {
+    final db = await AppDatabase.instance.database;
+    final replaced = await db.transaction(
+      (txn) => _applyEditTx(txn, conversationId, edit),
+    );
+    if (replaced != null) {
+      await const AssetCacheDao().cleanupOrphanedAsset(replaced);
+    }
+  }
+
+  /// Returns the attachment the edit removed or replaced, if any (the
+  /// caller cleans it up after COMMIT).
+  Future<String?> _applyEditTx(
+    Transaction txn,
+    String conversationId,
+    MessageEdit edit,
+  ) async {
+    const where =
+        "conversation_id = ? AND seq_id = ? AND status != 'DELETED'";
+    final whereArgs = [conversationId, edit.seqId];
+    final existing = await txn.query(
+      'messages',
+      columns: ['asset_id'],
+      where: where,
+      whereArgs: whereArgs,
+      limit: 1,
+    );
+    if (existing.isEmpty) return null;
+
+    final oldAssetId = (existing.first['asset_id'] as String?)?.trim() ?? '';
+    final assetChanged = oldAssetId != (edit.assetId ?? '');
+    await txn.update(
+      'messages',
+      {
+        'text': edit.text,
+        'asset_id': edit.assetId,
+        'is_edited': 1,
+        // They describe the previous voice note.
+        if (assetChanged) ...{'duration_ms': null, 'voice_waveform': null},
+      },
+      where: where,
+      whereArgs: whereArgs,
+    );
+    return assetChanged && oldAssetId.isNotEmpty ? oldAssetId : null;
+  }
+
+  /// Undoes a text edit the server refused, unless the text has changed
+  /// again since.
+  Future<void> revertEdit(MessageRow original, String failedText) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      'messages',
+      {'text': original.text, 'is_edited': original.isEdited ? 1 : 0},
+      where:
+          "conversation_id = ? AND seq_id = ? AND text = ? AND status != 'DELETED'",
+      whereArgs: [original.conversationId, original.seqId, failedText],
+    );
   }
 
   /// Shared tombstone write used by MESSAGE_DELETED handling and sync page

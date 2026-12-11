@@ -18,6 +18,9 @@ class NewTaskResult {
   /// Files uploaded inside the sheet (materials[] on POST /tasks).
   final List<WorkspaceTaskMaterial> materials;
 
+  /// Publish it to members straight away; false keeps it a staff-only draft.
+  final bool publish;
+
   const NewTaskResult({
     required this.title,
     required this.description,
@@ -25,6 +28,7 @@ class NewTaskResult {
     required this.points,
     required this.visibility,
     this.materials = const [],
+    this.publish = false,
   });
 }
 
@@ -44,11 +48,12 @@ class _PendingUpload {
 
 /// "New Task" modal (matches the provided UI/UX):
 ///   Title / Description / Deadline + Points / Visibility toggle /
-///   Attachments (dashed upload box) / Cancel + Create.
+///   Attachments (dashed upload box) / Save as draft + Publish.
 ///
 /// New files are uploaded to POST /workspaces/{id}/assets/upload (the same
 /// presigned flow as the user photo), then sent as `materials[]` on
-/// POST /api/v1/workspaces/{id}/tasks. The task is created as a DRAFT.
+/// POST /api/v1/workspaces/{id}/tasks. The backend always creates a DRAFT;
+/// "Publish" asks the caller to publish it right after, "Save as draft" not.
 ///
 /// Deadline: must be strictly in the future. The picker now captures BOTH a
 /// date and a time (a date-only pick would be midnight — already "past" today),
@@ -77,6 +82,7 @@ class _NewTaskSheetState extends State<NewTaskSheet> {
   final List<_PendingUpload> _pending = [];
   bool _isPicking = false;
   bool _saving = false;
+  bool _publishing = false;
 
   @override
   void initState() {
@@ -181,7 +187,7 @@ class _NewTaskSheetState extends State<NewTaskSheet> {
     }
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({required bool publish}) async {
     final title = _titleController.text.trim();
     if (title.isEmpty || _saving) return;
 
@@ -196,7 +202,10 @@ class _NewTaskSheetState extends State<NewTaskSheet> {
       return;
     }
 
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _publishing = publish;
+    });
 
     try {
       // Upload picked files first (presigned flow, same as the photo),
@@ -222,6 +231,7 @@ class _NewTaskSheetState extends State<NewTaskSheet> {
           points: _points,
           visibility: _visibility,
           materials: materials,
+          publish: publish,
         ),
       );
     } on WorkspaceServiceException catch (e) {
@@ -356,24 +366,32 @@ class _NewTaskSheetState extends State<NewTaskSheet> {
               ),
             ),
             const SizedBox(height: 22),
+            Text(
+              context.l10n.newTaskPublishHint,
+              style: NexusText.small(NexusScope.of(context)),
+            ),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
                   child: NexusButton(
-                    label: context.l10n.cancel,
+                    label: context.l10n.saveAsDraft,
                     tone: NexusButtonTone.soft,
-                    onPressed: _saving ? null : () => Navigator.pop(context),
+                    loading: _saving && !_publishing,
+                    onPressed: titleEmpty || _saving || deadlinePast
+                        ? null
+                        : () => _submit(publish: false),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: NexusButton(
-                    label: context.l10n.createTask,
-                    leadingIcon: Icons.check_rounded,
-                    loading: _saving,
+                    label: context.l10n.publishTask,
+                    leadingIcon: Icons.send_rounded,
+                    loading: _saving && _publishing,
                     onPressed: titleEmpty || _saving || deadlinePast
                         ? null
-                        : _submit,
+                        : () => _submit(publish: true),
                   ),
                 ),
               ],

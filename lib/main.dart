@@ -35,6 +35,9 @@ Future<void> main() async {
   await _atMost(PushNotificationService.instance.init(), 'push');
   ActiveConversationTracker.instance.init();
   await _atMost(AppLocaleController.load(), 'language');
+  // Before the first frame, or the splash shows the phone's theme and then
+  // flips to the one chosen in Profile.
+  await _atMost(NexusThemeController.instance.restored, 'theme');
   runApp(const MyApp());
 }
 

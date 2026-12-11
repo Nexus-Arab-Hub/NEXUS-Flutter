@@ -160,22 +160,25 @@ class _AuthGateState extends State<AuthGate> {
     // Splash shown while the session is resolved in the background.
     return const Scaffold(
       backgroundColor: Colors.transparent,
-      body: NexusBackdrop(child: _NexusSplash()),
+      // expand: the splash is a Column, only as wide as its widest child.
+      // Without it the background covered just that strip of the screen
+      // and the rest stayed black.
+      body: SizedBox.expand(child: NexusBackdrop(child: _NexusSplash())),
     );
   }
 }
 
 /// Creative splash: the logo in a glass tile with a turning colour ring,
-/// study icons orbiting around it, "NEXUS" rising letter by letter and a
+/// work icons orbiting around it, "NEXUS" rising letter by letter and a
 /// soft loading pill.
 class _NexusSplash extends StatelessWidget {
   const _NexusSplash();
 
   static const List<IconData> _orbitIcons = [
-    Icons.menu_book_rounded,
+    Icons.event_note_rounded,
     Icons.chat_bubble_rounded,
     Icons.lightbulb_rounded,
-    Icons.school_rounded,
+    Icons.groups_rounded,
     Icons.assignment_turned_in_rounded,
     Icons.campaign_rounded,
   ];
@@ -321,6 +324,10 @@ class _NexusSplash extends StatelessWidget {
                                 color: Colors.white,
                                 child: Image.asset(
                                   'assets/images/logo.png',
+                                  // Its size before it has loaded too, so
+                                  // the white tile never pops into place.
+                                  width: 82,
+                                  height: 82,
                                   fit: BoxFit.contain,
                                   errorBuilder: (_, _, _) => Icon(
                                     Icons.hub_rounded,

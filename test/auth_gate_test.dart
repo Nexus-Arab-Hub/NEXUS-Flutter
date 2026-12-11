@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/screens/auth_gate.dart';
 import 'package:nexus/services/auth_service.dart';
 import 'package:nexus/services/auth_session.dart';
+import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 String jwtExpiringAt(DateTime expiry) {
@@ -54,6 +55,48 @@ void main() {
     expect(find.text('READY'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final dark in [false, true]) {
+    testWidgets('splash fills the screen in ${dark ? 'dark' : 'light'} mode',
+        (tester) async {
+      tester.view
+        ..physicalSize = const Size(412, 915)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      NexusThemeController.instance.value = dark;
+      addTearDown(() => NexusThemeController.instance.value = false);
+      FlutterSecureStorage.setMockInitialValues({
+        'access_token': expired,
+        'refresh_token': 'r',
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: AuthGate(
+          authSession: AuthSession(() => Completer<void>().future),
+          appBuilder: (_) => const Text('APP'),
+        ),
+      ));
+      await tester.pump(const Duration(seconds: 2));
+
+      final ground =
+          (dark ? NexusPalette.night : NexusPalette.light).ground;
+      final background = find.descendant(
+        of: find.byType(NexusBackdrop),
+        matching: find.byWidgetPredicate(
+          (w) => w is ColoredBox && w.color == ground,
+        ),
+      );
+      expect(
+        tester.getRect(background.first),
+        const Rect.fromLTWH(0, 0, 412, 915),
+      );
+      // Centred, not stuck to one side.
+      expect(tester.getCenter(find.byType(Image)).dx, closeTo(206, 1));
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 2));
+    });
+  }
 
   group('AuthGate launch routing (F-4)', () {
     testWidgets('no access token goes to login', (tester) async {

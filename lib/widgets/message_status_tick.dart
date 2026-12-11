@@ -37,11 +37,16 @@ MessageTick messageTickFor(
   };
 }
 
-/// WhatsApp-style blue for Read ticks on the Chat List.
+/// Blue for Read ticks on my (maroon) bubbles and over media, where the
+/// app's red would not show.
 const Color kChatListReadTickColor = Color(0xFF53BDEB);
 
+/// Read ticks on the Chat List: the app's red (the rose accent in dark
+/// mode), apart from the grey Sent / Delivered ticks.
+Color chatListReadTickColor(NexusPalette p) => p.isDark ? p.accent : p.primary;
+
 /// The Chat List's tick in front of the last-message preview: grey for
-/// sending / sent / delivered, blue for read.
+/// sending / sent / delivered, red for read.
 class ChatListMessageTick extends StatelessWidget {
   const ChatListMessageTick({
     super.key,
@@ -67,7 +72,7 @@ class ChatListMessageTick extends StatelessWidget {
       key: const ValueKey('chat-list-tick'),
       size: 16,
       semanticLabel: tick.label,
-      color: tick.isRead ? kChatListReadTickColor : p.ink3,
+      color: tick.isRead ? chatListReadTickColor(p) : p.ink3,
     );
   }
 }

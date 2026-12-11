@@ -40,14 +40,14 @@ class ChatColors {
 
   /// The conversation background.
   static Color canvas(NexusPalette p) =>
-      p.isDark ? const Color(0xFF121316) : const Color(0xFFF2F0EC);
+      p.isDark ? const Color(0xFF121316) : const Color(0xFFECEEF2);
 
   /// Header and composer bars.
   static Color bar(NexusPalette p) =>
-      p.isDark ? const Color(0xFF1A1B1F) : const Color(0xFFFCFBFA);
+      p.isDark ? const Color(0xFF1A1B1F) : Colors.white;
 
   static Color barLine(NexusPalette p) =>
-      p.isDark ? const Color(0xFF2A2C31) : const Color(0xFFE6E3DE);
+      p.isDark ? const Color(0xFF2A2C31) : const Color(0xFFCBD0D7);
 
   static Color received(NexusPalette p) =>
       p.isDark ? const Color(0xFF24262B) : Colors.white;
@@ -65,7 +65,7 @@ class ChatColors {
       p.isDark ? const Color(0xFFECEDEF) : const Color(0xFF1B1D21);
 
   static Color muted(NexusPalette p) =>
-      p.isDark ? const Color(0xFFA5A8AF) : const Color(0xFF6E7178);
+      p.isDark ? const Color(0xFFA5A8AF) : const Color(0xFF5F636A);
 
   /// Small strong accents: unread count, links, reply bar, send.
   static Color accent(NexusPalette p) =>

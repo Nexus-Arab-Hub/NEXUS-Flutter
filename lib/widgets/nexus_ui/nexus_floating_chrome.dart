@@ -67,7 +67,7 @@ class NexusFloatingSurface extends StatelessWidget {
       color: p.ground.withValues(alpha: p.isDark ? .77 : .88),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(radius),
-        side: BorderSide(color: borderColor ?? p.inputBorder, width: .7),
+        side: BorderSide(color: borderColor ?? p.glassBorder, width: .7),
       ),
       clipBehavior: Clip.antiAlias,
       child: child,

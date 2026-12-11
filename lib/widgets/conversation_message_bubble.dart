@@ -26,7 +26,7 @@ Color receivedBubbleFill(NexusPalette p) =>
 /// Hairline around other people's bubbles (about 1.6:1 against the fill in
 /// light mode, 1.8:1 against the ground in dark mode).
 Color receivedBubbleBorder(NexusPalette p) =>
-    p.isDark ? const Color(0xFF3A3F48) : const Color(0xFFC9CED6);
+    p.isDark ? const Color(0xFF3A3F48) : const Color(0xFFBCC2CB);
 
 class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
@@ -945,6 +945,10 @@ class ConversationMessageBubble extends StatelessWidget {
       if (text.trim().isNotEmpty) {
         final content = _HighlightedMessageText(
           text: text,
+          // WhatsApp: the time ends the last line when it fits, and stays
+          // in the bubble's corner with or without a reply quote.
+          meta: attachment == null ? footer : null,
+          fill: message.replyTo != null,
           searchQuery: searchQuery,
           isActiveMatch: isActiveSearchMatch,
           style: TextStyle(
@@ -955,31 +959,8 @@ class ConversationMessageBubble extends StatelessWidget {
             fontWeight: FontWeight.w400,
           ),
         );
-        if (attachment == null) {
-          final textAndTime = Wrap(
-            alignment: WrapAlignment.end,
-            crossAxisAlignment: WrapCrossAlignment.end,
-            spacing: 8,
-            runSpacing: 3,
-            children: [content, footer],
-          );
-          // Under a wider quote the text starts on its own reading side:
-          // Arabic on the right, English on the left.
-          children.add(
-            message.replyTo == null
-                ? textAndTime
-                : Align(
-                    alignment:
-                        contentDirection(context, text) == TextDirection.rtl
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    child: textAndTime,
-                  ),
-          );
-          footerPlaced = true;
-        } else {
-          children.add(content);
-        }
+        children.add(content);
+        if (attachment == null) footerPlaced = true;
       }
 
       if (attachment != null) {
@@ -1380,6 +1361,19 @@ class _BubbleFooter extends StatelessWidget {
     final content = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (message.isEdited && !message.isDeleted) ...[
+          Text(
+            context.l10n.editedLabel,
+            key: const ValueKey('edited-label'),
+            style: TextStyle(
+              color: ink,
+              fontSize: 12,
+              fontStyle: FontStyle.italic,
+              height: 1.15,
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
         Text(
           timeLabel,
           style: AppTypography.asMono(
@@ -1618,7 +1612,16 @@ class _HighlightedMessageText extends StatefulWidget {
     required this.searchQuery,
     required this.style,
     this.isActiveMatch = false,
+    this.meta,
+    this.fill = false,
   });
+
+  /// Time and ticks, placed at the end of the last line when there is room.
+  final Widget? meta;
+
+  /// Take the whole width offered (under a wider reply quote), so the time
+  /// stays in the bubble's corner.
+  final bool fill;
 
   @override
   State<_HighlightedMessageText> createState() =>
@@ -1701,10 +1704,18 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   Widget build(BuildContext context) {
     // Each message keeps its own direction: Arabic with English words
     // reads right-to-left even in the English app (and the reverse).
-    return RichText(
-      textDirection: contentDirection(context, widget.text),
-      text: TextSpan(style: widget.style, children: _spans()),
-    );
+    final direction = contentDirection(context, widget.text);
+    final span = TextSpan(style: widget.style, children: _spans());
+    final meta = widget.meta;
+    if (meta != null) {
+      return TextWithMeta(
+        text: span,
+        textDirection: direction,
+        meta: meta,
+        fill: widget.fill,
+      );
+    }
+    return RichText(textDirection: direction, text: span);
   }
 }
 

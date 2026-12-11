@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../services/asset_ids.dart';
 import '../services/auth_service.dart';
 import '../services/avatar_service.dart';
 import '../services/user_avatar_cache.dart';
@@ -202,6 +204,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           await UserAvatarCache.instance.photoForKnownId(userId, assetId);
 
       if (!mounted) return;
+      // The photo was changed or removed while this one loaded: a late
+      // download must not bring the old photo back.
+      if ((_profileImageId ?? '') != assetId) return;
 
       setState(() {
         // An unavailable photo keeps the one already shown; a removed
@@ -220,6 +225,77 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   // ============================================================
   // PICK + UPLOAD + LINK AVATAR
   // ============================================================
+
+  bool get _hasPhoto =>
+      (_profileImageId ?? '').isNotEmpty || _avatarBytes != null;
+
+  /// Tapping the photo: with a photo, a choice between a new one and none;
+  /// without one, straight to the gallery.
+  Future<void> _onAvatarTap() async {
+    if (_isUploadingAvatar || _isLoading || _isSaving || _isDeleting) return;
+    if (!_hasPhoto) return _onChangeAvatar();
+    final l10n = context.l10n;
+    final choice = await showNexusActionSheet<String>(
+      context,
+      title: l10n.changeProfilePhoto,
+      actions: [
+        NexusSheetAction(
+          value: 'new',
+          icon: Icons.photo_library_outlined,
+          label: l10n.chooseNewPhoto,
+          tone: NexusTone.neutral,
+        ),
+        NexusSheetAction(
+          value: 'remove',
+          icon: Icons.delete_outline_rounded,
+          label: l10n.removePhoto,
+          tone: NexusTone.danger,
+          danger: true,
+        ),
+      ],
+    );
+    if (!mounted) return;
+    if (choice == 'new') await _onChangeAvatar();
+    if (choice == 'remove') await _onRemoveAvatar();
+  }
+
+  /// Clears the photo. The backend has no delete call: the profile is
+  /// updated with the nil asset id, which every reader treats as "no
+  /// photo", and the user-service marks the old image deletable.
+  Future<void> _onRemoveAvatar() async {
+    final l10n = context.l10n;
+    final confirmed = await showNexusConfirmDialog(
+      context,
+      title: l10n.removeProfilePhotoQuestion,
+      message: l10n.removeProfilePhotoMessage,
+      confirmLabel: l10n.removePhoto,
+      cancelLabel: l10n.cancel,
+      icon: Icons.delete_outline_rounded,
+      danger: true,
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _isUploadingAvatar = true);
+    try {
+      final me = await _userService.updateCurrentUser(
+        profileImageId: nilAssetId,
+      );
+      // Every screen drops the photo at once; storing that on disk may
+      // finish after the page updates.
+      unawaited(UserAvatarCache.instance.removeUserPhoto(me.id));
+      if (!mounted) return;
+      setState(() {
+        _profileImageId = null;
+        _avatarBytes = null;
+        _isResolvingAvatar = false;
+        _avatarChanged = true;
+      });
+      _showMessage(l10n.profilePhotoRemoved);
+    } catch (_) {
+      if (mounted) _showMessage(l10n.couldNotRemoveThePhoto);
+    } finally {
+      if (mounted) setState(() => _isUploadingAvatar = false);
+    }
+  }
 
   Future<void> _onChangeAvatar() async {
     if (_isUploadingAvatar || _isLoading || _isSaving || _isDeleting) return;
@@ -590,7 +666,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           button: true,
           label: context.l10n.changeProfilePhoto,
           child: GestureDetector(
-            onTap: _onChangeAvatar,
+            onTap: _onAvatarTap,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -633,6 +709,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         Text(
           _isUploadingAvatar
               ? context.l10n.uploadingPhoto2
+              : _hasPhoto
+              ? context.l10n.tapThePhotoToChangeOrRemoveIt
               : context.l10n.tapThePhotoToChangeIt,
           textAlign: TextAlign.center,
           style: NexusText.small(p),

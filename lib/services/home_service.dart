@@ -4,6 +4,7 @@ import '../models/home_models.dart';
 import '../models/task_status.dart';
 import '../models/workspace_model.dart';
 import '../utils/bounded_concurrency.dart';
+import '../utils/user_messages.dart';
 import 'token_storage.dart';
 import 'user_service.dart';
 import 'workspace_service.dart';
@@ -30,7 +31,7 @@ class LocalHomeService implements HomeService {
   @override
   Future<HomeData> fetchHomeData() async {
     return HomeData(
-      userName: 'Student',
+      userName: '',
       avatarUrl: '',
       hasUnreadNotifications: false,
       upcomingDeadlines: const [],
@@ -96,13 +97,17 @@ class ApiHomeService implements HomeService {
         try {
           return await _workspaceService.loadAllWorkspaces();
         } catch (e) {
-          debugPrint('HOME: workspaces fetch fallback: $e');
-          return [];
+          // Never an empty list: Home would tell the user they have no
+          // workspaces and nothing due.
+          debugPrint('HOME: workspaces fetch failed: $e');
+          throw HomeServiceException(userMessageFor(e));
         }
       }
 
       final userNameFuture = loadUserName();
-      final workspacesFuture = loadEnrolledWorkspaces();
+      // ignore(): it may fail while the profile is still being awaited; the
+      // await below still throws that error.
+      final workspacesFuture = loadEnrolledWorkspaces()..ignore();
       final String userName = await userNameFuture;
       final List<WorkspaceModel> workspaces = await workspacesFuture;
 
