@@ -38,13 +38,15 @@ class MessageReceiptsDao {
 
     final db = await AppDatabase.instance.database;
 
-    await db.transaction((txn) => markDeliveredByMemberTx(
-          executor: txn,
-          conversationId: conversationId,
-          upToSeqId: upToSeqId,
-          memberId: memberId,
-          ownSenderId: ownSenderId,
-        ));
+    await db.transaction(
+      (txn) => markDeliveredByMemberTx(
+        executor: txn,
+        conversationId: conversationId,
+        upToSeqId: upToSeqId,
+        memberId: memberId,
+        ownSenderId: ownSenderId,
+      ),
+    );
   }
 
   /// [markDeliveredByMember] inside the caller's transaction (e.g. a whole
@@ -251,7 +253,15 @@ class MessageReceiptsDao {
       'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
       'WHERE conversation_id = ? AND sender_id = ? '
       'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
-      [peerUserId, now, now, conversationId, ownSenderId, lastReadSeqId, 'DELETED'],
+      [
+        peerUserId,
+        now,
+        now,
+        conversationId,
+        ownSenderId,
+        lastReadSeqId,
+        'DELETED',
+      ],
     );
 
     // 2. Update existing receipts where read_at was NULL (and ensure delivered_at is set)
@@ -307,6 +317,41 @@ class MessageReceiptsDao {
         memberId: (
           deliveredUpTo: maxOf(deliveredRows, memberId),
           readUpTo: maxOf(readRows, memberId),
+        ),
+    };
+  }
+
+  /// Who has received and who has read the current user's message [seqId]
+  /// in [conversationId]: { memberId: (deliveredAt, readAt) } in UTC.
+  ///
+  /// Receipts are cursors ("everything up to S"), so a member whose row for
+  /// a LATER message exists has this one too; the time is this message's own
+  /// row when there is one, otherwise the earliest later one (the moment the
+  /// cursor first passed it, as far as this phone knows).
+  Future<Map<String, ({DateTime? deliveredAt, DateTime? readAt})>>
+  getMessageReceipts(String conversationId, int seqId) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.rawQuery(
+      'SELECT user_id, '
+      'MAX(CASE WHEN seq_id = ? THEN delivered_at END) AS own_delivered, '
+      'MIN(delivered_at) AS first_delivered, '
+      'MAX(CASE WHEN seq_id = ? THEN read_at END) AS own_read, '
+      'MIN(read_at) AS first_read '
+      'FROM message_receipts '
+      'WHERE conversation_id = ? AND seq_id >= ? '
+      'GROUP BY user_id',
+      [seqId, seqId, conversationId, seqId],
+    );
+    DateTime? at(Object? own, Object? first) =>
+        DateTime.tryParse(((own ?? first) ?? '').toString())?.toUtc();
+    return {
+      for (final row in rows)
+        row['user_id'] as String: (
+          deliveredAt:
+              at(row['own_delivered'], row['first_delivered']) ??
+              // read implies delivered
+              at(row['own_read'], row['first_read']),
+          readAt: at(row['own_read'], row['first_read']),
         ),
     };
   }

@@ -68,6 +68,9 @@ dependencies:
   open_filex: ^4.7.0
   video_player: ^2.9.2   # in-app player for chat videos
   connectivity_plus: ^7.3.1
+  gal: ^3.0.1
+  image: ^4.13.1
+  share_plus: ^12.0.2
 dev_dependencies:
   flutter_test:
     sdk: flutter

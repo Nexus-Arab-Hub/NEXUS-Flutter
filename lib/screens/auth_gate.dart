@@ -37,6 +37,13 @@ class AuthGate extends StatefulWidget {
   final WidgetBuilder? appBuilder;
   final WidgetBuilder? loginBuilder;
 
+  /// How long the logo may wait for a token refresh. A slow or unreachable
+  /// server used to keep the app on the splash for the whole request
+  /// timeout; after this the app opens and the refresh finishes behind it
+  /// (every request shares that one refresh, and the shell goes back to
+  /// login if it ends the session).
+  static const refreshWaitOnLaunch = Duration(seconds: 3);
+
   @override
   State<AuthGate> createState() => _AuthGateState();
 }
@@ -52,12 +59,24 @@ class _AuthGateState extends State<AuthGate> {
     _resolveSession();
   }
 
+
   Future<void> _resolveSession() async {
+    try {
+      await _resolveSessionOrThrow();
+    } catch (e) {
+      // Unreadable secure storage or similar: never stay on the splash.
+      debugPrint('AUTH_GATE: could not resolve the session: $e');
+      if (mounted) _goToLogin();
+    }
+  }
+
+  Future<void> _resolveSessionOrThrow() async {
     // --------------------------------------------------------
     // 1. No access token at all -> straight to login.
     // --------------------------------------------------------
 
     final accessToken = await _tokenStorage.getAccessToken();
+    if (!mounted) return;
 
     if (accessToken == null || accessToken.isEmpty) {
       _goToLogin();
@@ -79,7 +98,10 @@ class _AuthGateState extends State<AuthGate> {
     // 3. Access token expired -> try to refresh silently.
     // --------------------------------------------------------
 
-    final result = await _authSession.refresh();
+    final result = await _authSession.refresh().timeout(
+      AuthGate.refreshWaitOnLaunch,
+      onTimeout: () => RefreshResult.temporaryFailure,
+    );
     if (!mounted) return;
 
     switch (result) {
@@ -318,8 +340,10 @@ class _NexusSplash extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 28),
-          // NEXUS rising letter by letter
+          // NEXUS rising letter by letter (a Latin name: always left to
+          // right, or Arabic shows it as "SUXEN")
           Row(
+            textDirection: TextDirection.ltr,
             mainAxisSize: MainAxisSize.min,
             children: [
               for (var i = 0; i < 5; i++)

@@ -858,6 +858,13 @@ class ChatService {
     return await _workspace.getUserNamesBatch(userIds);
   }
 
+  /// Message info: per member, when they received and read the current
+  /// user's message [seqId] (from the MESSAGE_DELIVERED / MESSAGE_READ
+  /// receipts already stored on this phone; no server call).
+  Future<Map<String, ({DateTime? deliveredAt, DateTime? readAt})>>
+  getMessageReceipts(String conversationId, int seqId) =>
+      _receiptsDao.getMessageReceipts(conversationId, seqId);
+
   Future<Uint8List?> fetchUserAvatarBytes(String userId) {
     return _workspace.fetchUserAvatarBytes(userId);
   }
@@ -4798,6 +4805,15 @@ class ChatService {
 
     await _membersDao.updateLastReadSeqId(conversationId, currentUserId, seqId);
     await refreshUnreadIndicator();
+  }
+
+  /// The current user's own read cursor in [conversationId] as stored on
+  /// this phone: every message up to it has been seen. 0 when unknown.
+  Future<int> ownReadCursor(String conversationId) async {
+    final currentUserId = await getCurrentUserId() ?? '';
+    if (currentUserId.isEmpty || conversationId.isEmpty) return 0;
+    final row = await _membersDao.getMember(conversationId, currentUserId);
+    return row?.lastReadSeqId ?? 0;
   }
 
   Future<Map<String, int>> getUnreadCounts(List<String> conversationIds) async {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -98,6 +99,29 @@ void main() {
       );
       expect(find.text('APP'), findsOneWidget);
       expect(find.text('LOGIN'), findsNothing);
+    });
+
+    testWidgets('a refresh that never answers opens the app after a few '
+        'seconds instead of hanging on the logo', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'access_token': expired,
+        'refresh_token': 'r',
+      });
+      final hanging = Completer<void>();
+      await tester.pumpWidget(MaterialApp(
+        home: AuthGate(
+          authSession: AuthSession(() => hanging.future),
+          appBuilder: (_) => const Text('APP'),
+          loginBuilder: (_) => const Text('LOGIN'),
+        ),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('APP'), findsNothing, reason: 'still waiting briefly');
+      await tester.pump(AuthGate.refreshWaitOnLaunch);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('APP'), findsOneWidget);
+      hanging.complete();
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('expired token + rejected refresh token goes to login',

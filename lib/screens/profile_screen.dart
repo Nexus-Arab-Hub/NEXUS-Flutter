@@ -322,6 +322,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Row(
       children: [
         NexusFloatingSurface(
+          glass: true,
           child: IconButton(
             style: IconButton.styleFrom(minimumSize: const Size.square(48)),
             tooltip: context.l10n.back,

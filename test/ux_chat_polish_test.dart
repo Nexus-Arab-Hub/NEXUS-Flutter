@@ -138,7 +138,7 @@ void main() {
     expect(find.text(fileName, findRichText: true), findsNothing);
   });
 
-  testWidgets('photo uses inset corners and contains the timestamp', (tester) async {
+  testWidgets('photo fills the bubble to its top edge and contains the timestamp', (tester) async {
     await tester.pumpWidget(_chat(_incoming(
       attachment: const ChatAttachment(
         assetId: 'photo', fileName: 'photo.jpg', mimeType: 'image/jpeg',
@@ -147,13 +147,17 @@ void main() {
     )));
     final clip = find.ancestor(of: find.text('Loading photo…'), matching: find.byType(ClipRRect)).first;
     final outer = find.ancestor(of: clip, matching: find.byWidgetPredicate(
-      (widget) => widget is DecoratedBox && widget.decoration is BoxDecoration &&
-          (widget.decoration as BoxDecoration).borderRadius?.resolve(TextDirection.ltr).topLeft.x == 18,
+      (widget) => widget is DecoratedBox && widget.decoration is ShapeDecoration &&
+          (widget.decoration as ShapeDecoration).shape is ChatBubbleShape,
     )).first;
     final clipWidget = tester.widget<ClipRRect>(clip);
-    final outerDecoration = tester.widget<DecoratedBox>(outer).decoration as BoxDecoration;
-    expect(outerDecoration.borderRadius!.resolve(TextDirection.ltr).topLeft.x -
-        clipWidget.borderRadius.resolve(TextDirection.ltr).topLeft.x, 3);
+    final shape = (tester.widget<DecoratedBox>(outer).decoration as ShapeDecoration)
+        .shape as ChatBubbleShape;
+    // As in WhatsApp: no frame on top, the photo's corners are the bubble's.
+    expect(clipWidget.borderRadius.resolve(TextDirection.ltr).topLeft,
+        shape.radius.topLeft);
+    expect(shape.tail, isTrue);
+    expect(tester.getTopLeft(clip).dy, tester.getTopLeft(outer).dy);
     final date = DateTime.utc(2026, 11, 18, 12).toLocal();
     final label = MaterialLocalizations.of(tester.element(clip)).formatTimeOfDay(
       TimeOfDay.fromDateTime(date),

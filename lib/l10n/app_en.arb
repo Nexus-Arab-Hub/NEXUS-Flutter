@@ -1492,5 +1492,66 @@
     "description": "Profile switch: sender and excerpt in closed-app chat pushes"
   },
   "showMessagePreviewsHelp": "Show the sender and a short message excerpt in push notifications on this device. These may appear on your lock screen.",
-  "messagePreviewsSaveFailed": "Couldn't save this setting. Your previous choice is still on."
+  "messagePreviewsSaveFailed": "Couldn't save this setting. Your previous choice is still on.",
+  "play": "Play",
+  "pause": "Pause",
+  "savedToGallery": "Saved to your gallery",
+  "savedToDownloads": "Saved to Downloads",
+  "allowPhotosToSave": "Allow photo access in Settings to save",
+  "couldNotSaveMedia": "Couldn't save it. Try again.",
+  "saveToPhone": "Save",
+  "openWith": "Open with…",
+  "mediaPosition": "{current} of {total}",
+  "@mediaPosition": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "addText": "Add text",
+  "editText": "Edit text",
+  "typeSomething": "Type something",
+  "undo": "Undo",
+  "cropAndRotate": "Crop and rotate",
+  "draw": "Draw",
+  "cropFree": "Free",
+  "cropSquare": "Square",
+  "rotate": "Rotate",
+  "penSize": "Pen size",
+  "editPhotoHint": "Crop, draw or add text, then send",
+  "couldNotSaveEdits": "Couldn't apply the edits. Try again.",
+  "shareMedia": "Share",
+  "forwardMedia": "Forward",
+  "editAndSendPhoto": "Edit and send",
+  "moreMediaOptions": "More",
+  "messageInfo": "Message info",
+  "messageInfoReadBy": "Read by",
+  "messageInfoDeliveredTo": "Delivered to",
+  "messageInfoRemaining": "Remaining {count}",
+  "@messageInfoRemaining": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messageInfoRead": "Read",
+  "messageInfoDelivered": "Delivered",
+  "messageInfoYesterday": "Yesterday",
+  "messageInfoEveryoneRead": "Everyone has read it",
+  "messageInfoReceiptsOff": "Your read receipts are off, so you can't see who read your messages.",
+  "messageInfoWaiting": "Not yet",
+  "unreadMessagesDivider": "{count, plural, =1{1 unread message} other{{count} unread messages}}",
+  "@unreadMessagesDivider": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "couldNotShareMedia": "Couldn't open sharing. Try again."
 }

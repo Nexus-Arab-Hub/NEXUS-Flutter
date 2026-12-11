@@ -1,11 +1,12 @@
+# The native launch screen is only the app's background colour (light
+# #F2F3F5, night #0F1013): the Flutter splash draws the logo right after,
+# so nothing jumps or shows a differently coloured patch.
+# NOTE: values-v31 / LaunchScreen.storyboard were hand-tuned to match;
+# re-check them if you run `dart run flutter_native_splash:create`.
 flutter_native_splash:
-  color: "#f8fafc"
-  image: assets/images/logo.jpeg
-
- 
+  color: "#F2F3F5"
+  color_dark: "#0F1013"
   android_12:
-    color: "#f8fafc"
-    image: assets/images/logo.jpeg
-    
-
+    color: "#F2F3F5"
+    color_dark: "#0F1013"
   ios: true

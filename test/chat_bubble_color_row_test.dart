@@ -60,9 +60,14 @@ List<List<int>> gradientsIn(WidgetTester tester, Finder of) {
             : w is AnimatedContainer
                 ? w.decoration
                 : null;
-    if (d is BoxDecoration && d.gradient is LinearGradient) {
+    final g = d is BoxDecoration
+        ? d.gradient
+        : d is ShapeDecoration
+            ? d.gradient
+            : null;
+    if (g is LinearGradient) {
       out.add([
-        for (final c in (d.gradient! as LinearGradient).colors)
+        for (final c in g.colors)
           c.withValues(alpha: 1).toARGB32(),
       ]);
     }

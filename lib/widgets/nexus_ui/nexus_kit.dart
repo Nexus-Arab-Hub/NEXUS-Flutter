@@ -730,8 +730,14 @@ class NexusSmallIconButton extends StatelessWidget {
       child: PressScale(
         enabled: enabled,
         pressedScale: .88,
-        child: Material(
-          color: c.bg,
+        // Glass like the iOS controls; danger and ghost stay as they were.
+        child: _maybeGlass(
+          glass: !danger && !ghost,
+          tint: p.isDark
+              ? p.accent.withValues(alpha: .10)
+              : p.primary.withValues(alpha: .05),
+          child: Material(
+          color: danger || ghost ? c.bg : Colors.transparent,
           borderRadius: BorderRadius.circular(13),
           child: InkWell(
             borderRadius: BorderRadius.circular(13),
@@ -754,9 +760,17 @@ class NexusSmallIconButton extends StatelessWidget {
             ),
           ),
         ),
+        ),
       ),
     );
   }
+
+  static Widget _maybeGlass({
+    required bool glass,
+    required Color tint,
+    required Widget child,
+  }) =>
+      glass ? LiquidGlass(radius: 13, tint: tint, child: child) : child;
 }
 
 /// Full-width glass button (`.btn-glass .btn-block`), e.g. "Load more".

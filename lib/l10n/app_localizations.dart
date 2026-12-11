@@ -5443,6 +5443,228 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t save this setting. Your previous choice is still on.'**
   String get messagePreviewsSaveFailed;
+
+  /// No description provided for @play.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get play;
+
+  /// No description provided for @pause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get pause;
+
+  /// No description provided for @savedToGallery.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to your gallery'**
+  String get savedToGallery;
+
+  /// No description provided for @savedToDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to Downloads'**
+  String get savedToDownloads;
+
+  /// No description provided for @allowPhotosToSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow photo access in Settings to save'**
+  String get allowPhotosToSave;
+
+  /// No description provided for @couldNotSaveMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save it. Try again.'**
+  String get couldNotSaveMedia;
+
+  /// No description provided for @saveToPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get saveToPhone;
+
+  /// No description provided for @openWith.
+  ///
+  /// In en, this message translates to:
+  /// **'Open with…'**
+  String get openWith;
+
+  /// No description provided for @mediaPosition.
+  ///
+  /// In en, this message translates to:
+  /// **'{current} of {total}'**
+  String mediaPosition(int current, int total);
+
+  /// No description provided for @addText.
+  ///
+  /// In en, this message translates to:
+  /// **'Add text'**
+  String get addText;
+
+  /// No description provided for @editText.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit text'**
+  String get editText;
+
+  /// No description provided for @typeSomething.
+  ///
+  /// In en, this message translates to:
+  /// **'Type something'**
+  String get typeSomething;
+
+  /// No description provided for @undo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get undo;
+
+  /// No description provided for @cropAndRotate.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop and rotate'**
+  String get cropAndRotate;
+
+  /// No description provided for @draw.
+  ///
+  /// In en, this message translates to:
+  /// **'Draw'**
+  String get draw;
+
+  /// No description provided for @cropFree.
+  ///
+  /// In en, this message translates to:
+  /// **'Free'**
+  String get cropFree;
+
+  /// No description provided for @cropSquare.
+  ///
+  /// In en, this message translates to:
+  /// **'Square'**
+  String get cropSquare;
+
+  /// No description provided for @rotate.
+  ///
+  /// In en, this message translates to:
+  /// **'Rotate'**
+  String get rotate;
+
+  /// No description provided for @penSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Pen size'**
+  String get penSize;
+
+  /// No description provided for @editPhotoHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop, draw or add text, then send'**
+  String get editPhotoHint;
+
+  /// No description provided for @couldNotSaveEdits.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t apply the edits. Try again.'**
+  String get couldNotSaveEdits;
+
+  /// No description provided for @shareMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Share'**
+  String get shareMedia;
+
+  /// No description provided for @forwardMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward'**
+  String get forwardMedia;
+
+  /// No description provided for @editAndSendPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit and send'**
+  String get editAndSendPhoto;
+
+  /// No description provided for @moreMediaOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get moreMediaOptions;
+
+  /// No description provided for @messageInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Message info'**
+  String get messageInfo;
+
+  /// No description provided for @messageInfoReadBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Read by'**
+  String get messageInfoReadBy;
+
+  /// No description provided for @messageInfoDeliveredTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivered to'**
+  String get messageInfoDeliveredTo;
+
+  /// No description provided for @messageInfoRemaining.
+  ///
+  /// In en, this message translates to:
+  /// **'Remaining {count}'**
+  String messageInfoRemaining(int count);
+
+  /// No description provided for @messageInfoRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Read'**
+  String get messageInfoRead;
+
+  /// No description provided for @messageInfoDelivered.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivered'**
+  String get messageInfoDelivered;
+
+  /// No description provided for @messageInfoYesterday.
+  ///
+  /// In en, this message translates to:
+  /// **'Yesterday'**
+  String get messageInfoYesterday;
+
+  /// No description provided for @messageInfoEveryoneRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Everyone has read it'**
+  String get messageInfoEveryoneRead;
+
+  /// No description provided for @messageInfoReceiptsOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Your read receipts are off, so you can\'t see who read your messages.'**
+  String get messageInfoReceiptsOff;
+
+  /// No description provided for @messageInfoWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Not yet'**
+  String get messageInfoWaiting;
+
+  /// No description provided for @unreadMessagesDivider.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 unread message} other{{count} unread messages}}'**
+  String unreadMessagesDivider(int count);
+
+  /// No description provided for @couldNotShareMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t open sharing. Try again.'**
+  String get couldNotShareMedia;
 }
 
 class _AppLocalizationsDelegate

@@ -21,10 +21,12 @@ class SwipeToReply extends StatefulWidget {
     super.key,
     required this.child,
     required this.onReply,
+    this.onInfo,
     this.enabled = true,
     this.threshold = 56,
     this.maxOffset = 76,
     this.semanticLabel = 'Reply',
+    this.infoSemanticLabel = 'Info',
   });
 
   final Widget child;
@@ -32,6 +34,10 @@ class SwipeToReply extends StatefulWidget {
   /// Called once per completed swipe. Null (or [enabled] false) disables
   /// the gesture entirely, leaving the child untouched.
   final VoidCallback? onReply;
+
+  /// Swiping the other way (toward the start side, as on WhatsApp for your
+  /// own messages) opens message info. Null: that direction does nothing.
+  final VoidCallback? onInfo;
   final bool enabled;
 
   /// Drag distance (logical px) a swipe must reach to count as a reply.
@@ -42,6 +48,7 @@ class SwipeToReply extends StatefulWidget {
 
   /// Accessibility action name for users who can't swipe.
   final String semanticLabel;
+  final String infoSemanticLabel;
 
   @override
   State<SwipeToReply> createState() => _SwipeToReplyState();
@@ -54,7 +61,8 @@ class _SwipeToReplyState extends State<SwipeToReply>
     duration: const Duration(milliseconds: 200),
   );
 
-  /// Current slide distance toward the end side, 0..maxOffset.
+  /// Current slide distance toward the end side: positive = reply,
+  /// negative = info (only when [SwipeToReply.onInfo] is set).
   double _offset = 0;
   double _offsetAtReset = 0;
   bool _hapticFired = false;
@@ -65,14 +73,16 @@ class _SwipeToReplyState extends State<SwipeToReply>
   /// PointerCancelEvent first, so such a gesture is never treated as a reply.
   bool _pointerCancelled = false;
 
-  bool get _active => widget.enabled && widget.onReply != null;
+  bool get _active =>
+      widget.enabled && (widget.onReply != null || widget.onInfo != null);
 
   @override
   void initState() {
     super.initState();
     _reset.addListener(() {
       setState(() {
-        _offset = _offsetAtReset * (1 - Curves.easeOutCubic.transform(_reset.value));
+        _offset =
+            _offsetAtReset * (1 - Curves.easeOutCubic.transform(_reset.value));
       });
     });
   }
@@ -89,18 +99,20 @@ class _SwipeToReplyState extends State<SwipeToReply>
 
   void _onDragStart(DragStartDetails details) {
     _reset.stop();
-    _hapticFired = _offset >= widget.threshold;
+    _hapticFired = _offset.abs() >= widget.threshold;
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
-    final next = (_offset + _direction(context) * details.delta.dx)
-        .clamp(0.0, widget.maxOffset);
+    final next = (_offset + _direction(context) * details.delta.dx).clamp(
+      widget.onInfo == null ? 0.0 : -widget.maxOffset,
+      widget.onReply == null ? 0.0 : widget.maxOffset,
+    );
     if (next == _offset) return;
 
-    if (!_hapticFired && next >= widget.threshold) {
+    if (!_hapticFired && next.abs() >= widget.threshold) {
       _hapticFired = true;
       HapticFeedback.mediumImpact();
-    } else if (_hapticFired && next < widget.threshold) {
+    } else if (_hapticFired && next.abs() < widget.threshold) {
       _hapticFired = false;
     }
 
@@ -108,9 +120,11 @@ class _SwipeToReplyState extends State<SwipeToReply>
   }
 
   void _onDragEnd(DragEndDetails details) {
-    final reached = _offset >= widget.threshold && !_pointerCancelled;
+    final reply = _offset >= widget.threshold && !_pointerCancelled;
+    final info = _offset <= -widget.threshold && !_pointerCancelled;
     _springBack();
-    if (reached) widget.onReply?.call();
+    if (reply) widget.onReply?.call();
+    if (info) widget.onInfo?.call();
   }
 
   void _onDragCancel() => _springBack();
@@ -127,76 +141,121 @@ class _SwipeToReplyState extends State<SwipeToReply>
     if (!_active) return widget.child;
 
     final direction = _direction(context);
-    final progress = (_offset / widget.threshold).clamp(0.0, 1.0);
+    final progress = (_offset.abs() / widget.threshold).clamp(0.0, 1.0);
     final reached = progress >= 1;
 
     return Semantics(
       customSemanticsActions: {
-        CustomSemanticsAction(label: widget.semanticLabel): widget.onReply!,
+        if (widget.onReply != null)
+          CustomSemanticsAction(label: widget.semanticLabel): widget.onReply!,
+        if (widget.onInfo != null)
+          CustomSemanticsAction(label: widget.infoSemanticLabel):
+              widget.onInfo!,
       },
       child: Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: (_) => _pointerCancelled = false,
         onPointerCancel: (_) => _pointerCancelled = true,
         child: GestureDetector(
-        // Don't swallow taps/long-presses meant for the child.
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: _onDragStart,
-        onHorizontalDragUpdate: _onDragUpdate,
-        onHorizontalDragEnd: _onDragEnd,
-        onHorizontalDragCancel: _onDragCancel,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            if (_offset > 0)
-              Positioned.directional(
-                textDirection: Directionality.of(context),
-                start: 8,
-                top: 0,
-                bottom: 0,
-                child: Center(
-                  child: Opacity(
-                    opacity: progress,
-                    child: Transform.rotate(
-                      angle: (1 - progress) * -0.6,
+          // Don't swallow taps/long-presses meant for the child.
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragStart: _onDragStart,
+          onHorizontalDragUpdate: _onDragUpdate,
+          onHorizontalDragEnd: _onDragEnd,
+          onHorizontalDragCancel: _onDragCancel,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (_offset > 0)
+                Positioned.directional(
+                  textDirection: Directionality.of(context),
+                  start: 8,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: Opacity(
+                      opacity: progress,
+                      child: Transform.rotate(
+                        angle: (1 - progress) * -0.6,
+                        child: Transform.scale(
+                          scale: 0.5 + 0.5 * progress + (reached ? 0.12 : 0),
+                          child: AnimatedContainer(
+                            key: const ValueKey('swipe-reply-icon'),
+                            duration: const Duration(milliseconds: 180),
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: reached
+                                  ? const LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Color(0xFFA3283D),
+                                        Color(0xFF7A1426),
+                                      ],
+                                    )
+                                  : null,
+                              color: reached
+                                  ? null
+                                  : Colors.white.withValues(alpha: .75),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: .85),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color:
+                                      (reached
+                                              ? const Color(0xFF7A1426)
+                                              : Colors.black)
+                                          .withValues(
+                                            alpha: reached ? .35 : .08,
+                                          ),
+                                  blurRadius: reached ? 16 : 8,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: Icon(
+                              Icons.reply_rounded,
+                              size: 18,
+                              color: reached
+                                  ? Colors.white
+                                  : const Color(0xFF7A1426),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (_offset < 0)
+                Positioned.directional(
+                  textDirection: Directionality.of(context),
+                  end: 8,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: Opacity(
+                      opacity: progress,
                       child: Transform.scale(
                         scale: 0.5 + 0.5 * progress + (reached ? 0.12 : 0),
                         child: AnimatedContainer(
-                          key: const ValueKey('swipe-reply-icon'),
+                          key: const ValueKey('swipe-info-icon'),
                           duration: const Duration(milliseconds: 180),
                           width: 34,
                           height: 34,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            gradient: reached
-                                ? const LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Color(0xFFA3283D),
-                                      Color(0xFF7A1426),
-                                    ],
-                                  )
-                                : null,
                             color: reached
-                                ? null
+                                ? const Color(0xFF7A1426)
                                 : Colors.white.withValues(alpha: .75),
                             border: Border.all(
                               color: Colors.white.withValues(alpha: .85),
                             ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: (reached
-                                        ? const Color(0xFF7A1426)
-                                        : Colors.black)
-                                    .withValues(alpha: reached ? .35 : .08),
-                                blurRadius: reached ? 16 : 8,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
                           ),
                           child: Icon(
-                            Icons.reply_rounded,
+                            Icons.info_outline_rounded,
                             size: 18,
                             color: reached
                                 ? Colors.white
@@ -207,13 +266,12 @@ class _SwipeToReplyState extends State<SwipeToReply>
                     ),
                   ),
                 ),
+              Transform.translate(
+                offset: Offset(direction * _offset, 0),
+                child: widget.child,
               ),
-            Transform.translate(
-              offset: Offset(direction * _offset, 0),
-              child: widget.child,
-            ),
-          ],
-        ),
+            ],
+          ),
         ),
       ),
     );

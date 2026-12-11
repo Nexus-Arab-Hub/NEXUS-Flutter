@@ -39,7 +39,9 @@ import '../widgets/conversation_message_bubble.dart';
 import '../widgets/conversation_search_bar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../widgets/sticker_picker_sheet.dart';
-import 'chat_video_player_screen.dart';
+import 'chat_image_editor.dart';
+import 'chat_media_viewer.dart';
+import 'message_info_screen.dart';
 import 'sticker_creator_screen.dart';
 import 'conversation_management.dart';
 import '../l10n/l10n.dart';
@@ -194,6 +196,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   bool _isRecording = false;
   bool _startingRecording = false;
   Duration _recordingDuration = Duration.zero;
+
+  /// Exact recording time (the on-screen counter only ticks whole seconds).
+  final Stopwatch _recordingClock = Stopwatch();
   String? _recordingPath;
 
   String? _playingVoiceMessageLocalId;
@@ -388,6 +393,57 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// empty chat says it is still checking instead of "No messages yet".
   bool _initialSyncRunning = true;
 
+  /// My read cursor when the chat was opened, before this visit marks
+  /// anything read: messages from others after it are the unread ones.
+  int? _readCursorAtOpen;
+
+  /// The first unread message when the chat opened (the chat opens there,
+  /// under an "N unread messages" divider, as on WhatsApp).
+  String? _unreadAnchorLocalId;
+  int _unreadAtOpen = 0;
+
+  bool _isUnreadAtOpen(ChatMessage m, int cursor) =>
+      !m.isMe &&
+      !m.isDeleted &&
+      m.kind != ChatMessageKind.deleted &&
+      (m.seqId ?? 0) > cursor;
+
+  /// Scrolls to the first message that arrived since the last visit.
+  /// Returns whether the chat is (now) anchored there.
+  Future<bool> _openAtFirstUnread() async {
+    if (_unreadAnchorLocalId != null) return true;
+    final cursor = _readCursorAtOpen;
+    if (cursor == null || _messages.isEmpty || _isSearchActive) return false;
+    // No cursor stored and the chat list showed nothing unread: we don't
+    // know where the user stopped, so keep the usual newest-first opening.
+    if (cursor == 0 && widget.chat.unreadCount == 0) return false;
+    if (!_messages.any((m) => _isUnreadAtOpen(m, cursor))) return false;
+
+    // The first unread may be older than the loaded page.
+    final floor = _windowFloorSeq;
+    if (cursor > 0 && _hasOlder && floor != null && floor > cursor + 1) {
+      await _ensureLoadedDownTo(cursor + 1);
+      if (!mounted) return false;
+    }
+    final index = _messages.indexWhere((m) => _isUnreadAtOpen(m, cursor));
+    if (index < 0) return false;
+    setState(() {
+      _unreadAnchorLocalId = _messages[index].localId;
+      _unreadAtOpen = _messages
+          .skip(index)
+          .where((m) => _isUnreadAtOpen(m, cursor))
+          .length;
+    });
+    // Divider near the top, the new messages below it.
+    await _revealMessage(
+      _messages[index].localId,
+      index,
+      fraction: .7,
+      animate: false,
+    );
+    return true;
+  }
+
   Future<void> _loadMessages() async {
     _slowLocalReadTimer?.cancel();
     setState(() {
@@ -412,6 +468,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
       // Decoded from the stored token; no network.
       _currentUserId = await _service.getCurrentUserId() ?? '';
+
+      // Before anything below marks the chat read.
+      try {
+        _readCursorAtOpen ??= await _service.ownReadCursor(widget.chat.id);
+      } catch (_) {
+        _readCursorAtOpen ??= 0;
+      }
 
       // The other person's photo, from memory when it was shown in the
       // chat list (no placeholder flash), else from the avatar cache. It
@@ -471,6 +534,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         // about to be): see _requestInlineImage.
         _preloadVoiceAttachments(hydratedCached, allowDownload: false);
         _rescheduleRetryTimer();
+        await _openAtFirstUnread();
+        if (!mounted) return;
       }
 
       // My own name and photo, after the messages are already showing.
@@ -527,9 +592,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       // Whether to send read receipts depends on the user's setting.
       await privacyReady;
       if (!mounted) return;
+      // Messages that arrived while away may only come with the sync.
+      final anchored = await _openAtFirstUnread();
+      if (!mounted) return;
       _ackLatestRead();
       _rescheduleRetryTimer();
-      if (following) _scrollToBottomUnlessSearching();
+      if (following && !anchored) _scrollToBottomUnlessSearching();
     } catch (e) {
       if (!mounted) return;
       _slowLocalReadTimer?.cancel();
@@ -2584,6 +2652,32 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     });
   }
 
+  /// WhatsApp's "N unread messages" band above the first unread message.
+  Widget _unreadDividerBar(NexusPalette p, int count) => Padding(
+    key: const ValueKey('chat-unread-divider'),
+    padding: const EdgeInsets.symmetric(vertical: 10),
+    child: Container(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      color: p.glassTop.withValues(alpha: .85),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+          decoration: BoxDecoration(
+            color: p.glassTop,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: p.glassBorder),
+          ),
+          child: Text(
+            context.l10n.unreadMessagesDivider(count),
+            style: NexusText.small(
+              p,
+            ).copyWith(color: p.accent, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ),
+    ),
+  );
+
   double _messageRevealAlignment(double fraction) {
     if (!_scrollController.hasClients) return fraction;
     final viewport = _scrollController.position.viewportDimension;
@@ -2593,8 +2687,19 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     return (_composerHeight + usableHeight * fraction) / viewport;
   }
 
-  Future<void> _revealMessage(String localId, int index) async {
-    if (_ensureMessageVisibleByKey(localId)) return;
+  Future<void> _revealMessage(
+    String localId,
+    int index, {
+    double fraction = .28,
+    bool animate = true,
+  }) async {
+    if (_ensureMessageVisibleByKey(
+      localId,
+      fraction: fraction,
+      animate: animate,
+    )) {
+      return;
+    }
     if (!_scrollController.hasClients) return;
 
     // Translate chronological indexes to the reversed visual order.
@@ -2609,13 +2714,20 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               ? _messageKeys[_messages[_messages.length - 1 - i].localId]
                     ?.currentContext
               : null,
-          alignment: _messageRevealAlignment(.28),
+          alignment: _messageRevealAlignment(fraction),
+          duration: animate
+              ? const Duration(milliseconds: 260)
+              : const Duration(milliseconds: 1),
         ),
       );
     });
   }
 
-  bool _ensureMessageVisibleByKey(String localId) {
+  bool _ensureMessageVisibleByKey(
+    String localId, {
+    double fraction = .28,
+    bool animate = true,
+  }) {
     final key = _messageKeys[localId];
     final context = key?.currentContext;
 
@@ -2623,9 +2735,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
     Scrollable.ensureVisible(
       context,
-      duration: const Duration(milliseconds: 280),
+      duration: animate ? const Duration(milliseconds: 280) : Duration.zero,
       curve: Curves.easeOutCubic,
-      alignment: _messageRevealAlignment(.28),
+      alignment: _messageRevealAlignment(fraction),
     );
 
     return true;
@@ -3001,19 +3113,45 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         return;
       }
       FocusManager.instance.primaryFocus?.unfocus();
-      final confirmed = await confirmConversationAttachment(
-        context,
-        name: picked.name,
-        mimeType: mimeType,
-        size: size,
-        source: source,
-        bytes: picked.bytes,
-      );
-      if (!mounted || !confirmed || _isRecording) return;
+      final editable =
+          source != null &&
+          mimeType.startsWith('image/') &&
+          mimeType != 'image/gif';
+      if (editable) {
+        // Photos get the WhatsApp-style editor (crop, rotate, draw, text);
+        // its send button is the confirmation.
+        final edited = await openChatImageEditor(context, source);
+        if (!mounted || edited == null || _isRecording) return;
+        if (edited.path != source.path) {
+          source = edited;
+          mimeType = 'image/jpeg';
+          final base = picked.name.contains('.')
+              ? picked.name.substring(0, picked.name.lastIndexOf('.'))
+              : picked.name;
+          picked = PlatformFile(
+            name: '$base.jpg',
+            path: edited.path,
+            size: await edited.length(),
+          );
+          if (!mounted) return;
+        }
+      } else {
+        final confirmed = await confirmConversationAttachment(
+          context,
+          name: picked.name,
+          mimeType: mimeType,
+          size: size,
+          source: source,
+          bytes: picked.bytes,
+        );
+        if (!mounted || !confirmed || _isRecording) return;
+      }
+      final sendSize = source == null ? size : await source.length();
+      if (!mounted) return;
 
       reply = _replyingTo;
       if (source == null ||
-          !ChatService.sendsFromFile(mimeType: mimeType, sizeBytes: size)) {
+          !ChatService.sendsFromFile(mimeType: mimeType, sizeBytes: sendSize)) {
         bytes = picked.bytes ?? await source!.readAsBytes();
         if (!mounted) return;
       }
@@ -3418,74 +3556,198 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
-  bool _openingVideo = false;
-
-  /// Opens a video attachment in the in-app player. Uses the same local
-  /// file / asset cache / conversation download flow as [_downloadAttachment]
-  /// (no new API calls), then plays the local copy.
-  Future<void> _playVideo(ChatMessage message) async {
-    if (_openingVideo) return;
-    if (message.isDeleted || message.kind == ChatMessageKind.deleted) return;
-
+  /// Finds a local copy of a photo or video: the file it was sent from, the
+  /// asset cache, or the existing conversation download flow (no new API
+  /// calls). Returns null when it cannot be had.
+  Future<File?> _resolveMediaFile(ChatMessage message) async {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+      return null;
+    }
     final attachment = message.attachment;
-    if (attachment == null) return;
-
+    if (attachment == null) return null;
     final assetId = attachment.assetId.trim();
-    _openingVideo = true;
+
+    Future<File?> usable(String? path) async {
+      if (path == null || path.trim().isEmpty) return null;
+      final f = File(path.trim());
+      return await f.exists() && await f.length() > 0 ? f : null;
+    }
 
     try {
-      String? path;
-
       if (assetId.startsWith('local_file:')) {
-        path = assetId.replaceFirst('local_file:', '').trim();
-      } else if (assetId.isNotEmpty) {
-        final cached = await _service.assetCacheDao.getAssetCache(assetId);
-        final cachedPath = cached?.localPath;
-        if (cachedPath != null &&
-            cachedPath.trim().isNotEmpty &&
-            await File(cachedPath).exists() &&
-            await File(cachedPath).length() > 0) {
-          path = cachedPath;
-        } else {
-          _showSnackBar(currentL10n().loadingVideo);
-          final downloaded = await _downloadAttachmentFile(message);
-          path = downloaded.localPath;
+        return await usable(assetId.replaceFirst('local_file:', ''));
+      }
+      if (assetId.isEmpty) return null;
+
+      final cached = await _service.assetCacheDao.getAssetCache(assetId);
+      final cachedFile = await usable(cached?.localPath);
+      if (cachedFile != null) return cachedFile;
+
+      final downloaded = await _downloadAttachmentFile(message);
+      if (_attachmentLooksImage(attachment) && mounted) {
+        await _rememberImageDimensions(assetId, downloaded.bytes);
+        if (mounted) {
+          setState(() => _keepInlineImage(assetId, downloaded.bytes));
         }
+      } else if (hasVideoMessageAttachment(message)) {
+        unawaited(
+          _decodeLocalPreview(message, downloaded.localPath, isVideo: true),
+        );
       }
-
-      if (path == null || path.isEmpty || !await File(path).exists()) {
-        _showSnackBar(currentL10n().videoIsNotAvailableYet);
-        return;
-      }
-      if (!mounted) return;
-      unawaited(_decodeLocalPreview(message, path, isVideo: true));
-
-      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => ChatVideoPlayerScreen(
-            file: File(path!),
-            title: message.senderName.trim().isNotEmpty && !message.isMe
-                ? message.senderName.trim()
-                : context.l10n.video,
-          ),
-        ),
-      );
-    } catch (e) {
+      return await usable(downloaded.localPath);
+    } catch (_) {
       try {
         if (assetId.isNotEmpty && !assetId.startsWith('local_file:')) {
           await _service.assetCacheDao.markFailed(assetId);
         }
       } catch (_) {}
-      _showSnackBar(
-        e is ChatServiceException
-            ? e.message
-            : currentL10n().couldNotOpenTheVideo,
-      );
-    } finally {
-      _openingVideo = false;
+      return null;
     }
   }
+
+  /// Opens photos and videos inside the chat, WhatsApp style: swipe through
+  /// every photo and video of this conversation, zoom, save to the phone.
+  Future<void> _openMediaViewer(ChatMessage message) async {
+    if (!isViewableChatMedia(message)) return;
+    final items = [
+      for (final m in _messages)
+        if (isViewableChatMedia(m)) m,
+    ];
+    await openChatMediaViewer(
+      context,
+      items: items,
+      initial: message,
+      resolveFile: _resolveMediaFile,
+      previewBytes: _inlineImageFor,
+      actions: ChatMediaActions(
+        onEdit: (m, file) => unawaited(_editAndSendPhoto(m, file)),
+        onForward: (m) => unawaited(_forwardMessages([m])),
+        onDelete: _confirmMediaDeletion,
+      ),
+    );
+  }
+
+  /// WhatsApp's "Info": who received and read one of your messages, from
+  /// the receipts the chat already stores (no new server calls).
+  Future<void> _openMessageInfo(ChatMessage message) async {
+    final seqId = message.seqId;
+    if (!message.isMe || seqId == null || message.isDeleted) return;
+    _messageFocusNode.unfocus();
+    final conversationId = _chat.id;
+    final others = [
+      for (final m in _chat.members)
+        if (m.userId.trim().isNotEmpty && m.userId != _currentUserId) m,
+    ];
+    final assetId = message.attachment?.assetId.trim() ?? '';
+    final themeColors = chatBubbleThemeColors(ChatThemeStore.selected.value);
+    await Navigator.of(context).push(
+      ChatRoute(
+        builder: (_) => MessageInfoScreen(
+          message: message,
+          isGroup: _chat.isGroup,
+          members: others,
+          photos: Map.of(_senderPhotos),
+          readReceiptsEnabled: PrivacySettingsStore.readReceiptsEnabled,
+          loadReceipts: () =>
+              _service.getMessageReceipts(conversationId, seqId),
+          changes: _service.frames
+              .where((f) {
+                final type = '${f['type'] ?? ''}'.toUpperCase();
+                return (type == 'MESSAGE_READ' ||
+                        type == 'MESSAGE_DELIVERED') &&
+                    '${f['conversation_id'] ?? f['conversationId'] ?? ''}' ==
+                        conversationId;
+              })
+              .map((_) {}),
+          preview: ConversationMessageBubble(
+            message: message,
+            isHighlighted: false,
+            searchQuery: '',
+            onRetry: () {},
+            readReceiptsEnabled: PrivacySettingsStore.readReceiptsEnabled,
+            isGroup: _chat.isGroup,
+            inlineImageBytes: _inlineImageFor(message),
+            inlineImageFailed: _inlineImageFailedAt.containsKey(assetId),
+            themeColors: themeColors,
+            voiceWaveform: _cachedVoiceWaveform(message),
+            videoThumbnail: _videoThumbnails[message.localId],
+            currentUserId: _currentUserId,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The viewer's pen: edit a copy of the photo, then send it here as a new
+  /// photo (the original message stays as it was).
+  Future<void> _editAndSendPhoto(ChatMessage message, File file) async {
+    final edited = await openChatImageEditor(context, file);
+    if (edited == null || !mounted) return;
+    final changed = edited.path != file.path;
+    final original = message.attachment?.fileName.trim() ?? '';
+    final base = original.contains('.')
+        ? original.substring(0, original.lastIndexOf('.'))
+        : (original.isEmpty ? 'photo' : original);
+    final mimeType = changed
+        ? 'image/jpeg'
+        : (message.attachment?.mimeType.trim().isNotEmpty ?? false)
+        ? message.attachment!.mimeType.trim()
+        : 'image/jpeg';
+    final fileName = changed
+        ? '$base.jpg'
+        : (original.isEmpty ? 'photo.jpg' : original);
+    try {
+      final size = await edited.length();
+      List<int>? bytes;
+      if (!ChatService.sendsFromFile(mimeType: mimeType, sizeBytes: size)) {
+        bytes = await edited.readAsBytes();
+      }
+      if (!mounted) return;
+      await _sendAssetMessage(
+        bytes: bytes,
+        sourceFile: bytes == null ? edited : null,
+        fileName: fileName,
+        mimeType: mimeType,
+        kind: ChatMessageKind.attachment,
+        localPreviewPath: edited.path,
+        reply: null,
+      );
+    } catch (_) {
+      if (mounted) _showSnackBar(context.l10n.couldNotReadFile);
+    }
+  }
+
+  /// The viewer's bin: same choices as a long-press delete in the chat.
+  void _confirmMediaDeletion(
+    BuildContext viewerContext,
+    ChatMessage message,
+    VoidCallback close,
+  ) {
+    if (message.canDeleteUnsentMessage) {
+      close();
+      unawaited(_deleteUnsentMessage(message));
+      return;
+    }
+    if (message.seqId == null) {
+      _showSnackBar(context.l10n.messageStillSending);
+      return;
+    }
+    showConversationDeleteChoice(
+      viewerContext,
+      onDeleteForMe: () {
+        close();
+        unawaited(_deleteMessageForMe(message));
+      },
+      onDeleteForEveryone: _canDeleteForEveryone(message)
+          ? () {
+              close();
+              unawaited(_deleteMessage(message));
+            }
+          : null,
+    );
+  }
+
+  Future<void> _playVideo(ChatMessage message) => _openMediaViewer(message);
 
   Future<void> _downloadAttachment(ChatMessage message) async {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
@@ -3494,6 +3756,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
     final attachment = message.attachment;
     if (attachment == null) return;
+
+    if (isViewableChatMedia(message)) {
+      await _openMediaViewer(message);
+      return;
+    }
 
     final assetId = attachment.assetId.trim();
 
@@ -3636,6 +3903,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         _isRecording = true;
       });
 
+      _recordingClock
+        ..reset()
+        ..start();
       _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted) return;
         setState(() => _recordingDuration += const Duration(seconds: 1));
@@ -3652,7 +3922,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   _finishVoiceRecording({required bool send}) async {
     if (!_isRecording || _finishingRecording) return null;
     _finishingRecording = true;
-    final duration = _recordingDuration;
+    _recordingClock.stop();
+    final counted = _recordingClock.elapsed;
+    final duration = counted > _recordingDuration
+        ? counted
+        : _recordingDuration;
     try {
       final String? path;
       if (send) {
@@ -3719,7 +3993,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
 
     try {
-      final bytes = await voiceFile.readAsBytes();
+      // Some recorders finish writing the file (its header with the length)
+      // a moment after stop() returns: read it again briefly until it is.
+      var bytes = await voiceFile.readAsBytes();
+      for (var i = 0; i < 6 && parseM4aDuration(bytes) == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        if (!mounted) return;
+        bytes = await voiceFile.readAsBytes();
+      }
 
       if (bytes.isEmpty) {
         _showSnackBar(currentL10n().theVoiceRecordingIsEmptyIf);
@@ -3731,11 +4012,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           encodeVoiceWaveform(await localChatVoiceWaveform(finalPath)) ??
           recording.capture?.finish(minimumSamples: 1);
       if (!mounted) return;
-      final duration =
-          parseM4aDuration(bytes) ??
-          (recording.duration.inSeconds <= 0
-              ? const Duration(seconds: 1)
-              : recording.duration);
+      final duration = voiceNoteDuration(
+        fromFile: parseM4aDuration(bytes),
+        recorded: recording.duration,
+      );
 
       await _sendAssetMessage(
         bytes: bytes,
@@ -4514,8 +4794,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   String _userName(String userId) {
-    final member =
-        _chat.members.where((m) => m.userId == userId).firstOrNull;
+    final member = _chat.members.where((m) => m.userId == userId).firstOrNull;
     if (member != null) {
       final name = _memberName(member).trim();
       if (name.isNotEmpty) return name;
@@ -4587,9 +4866,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   Future<void> _toggleReaction(ChatMessage message, String emoji) async {
     final seq = message.seqId;
     if (seq == null || !message.canReact) return;
-    final current = _messages
-            .where((m) => m.localId == message.localId)
-            .firstOrNull ??
+    final current =
+        _messages.where((m) => m.localId == message.localId).firstOrNull ??
         message;
     final mine = [
       for (final r in current.reactions)
@@ -4634,22 +4912,25 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     if (index < 0) return;
     setState(() {
       final updated = List<ChatMessage>.of(_messages);
-      updated[index] =
-          updated[index].copyWith(reactions: stored[seqId] ?? const []);
+      updated[index] = updated[index].copyWith(
+        reactions: stored[seqId] ?? const [],
+      );
       _messages = updated;
     });
   }
 
   void _openReactions(ChatMessage message) {
     if (_selectedMessageIds.isNotEmpty) return;
-    unawaited(showReactionsSheet(
-      context,
-      reactions: message.reactions,
-      currentUserId: _currentUserId,
-      nameOf: _userName,
-      loadPhoto: _service.fetchUserAvatarBytes,
-      onRemoveMine: (emoji) => unawaited(_toggleReaction(message, emoji)),
-    ));
+    unawaited(
+      showReactionsSheet(
+        context,
+        reactions: message.reactions,
+        currentUserId: _currentUserId,
+        nameOf: _userName,
+        loadPhoto: _service.fetchUserAvatarBytes,
+        onRemoveMine: (emoji) => unawaited(_toggleReaction(message, emoji)),
+      ),
+    );
   }
 
   // ── Forward ─────────────────────────────────────────────────────────────
@@ -4671,6 +4952,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       return;
     }
     _clearMessageSelection();
+    await _forwardMessages(messages);
+  }
+
+  Future<void> _forwardMessages(List<ChatMessage> messages) async {
+    if (messages.isEmpty || !messages.every((m) => m.canForward)) {
+      _showSnackBar(context.l10n.forwardUnavailable);
+      return;
+    }
     final targets = await Navigator.of(context).push<List<ChatConversation>>(
       ChatRoute(
         builder: (_) => ForwardPickerScreen(
@@ -4682,11 +4971,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       ),
     );
     if (targets == null || targets.isEmpty || !mounted) return;
-    final failed = await _service.forwardMessages(
-      messages,
-      [for (final t in targets) t.id],
-      newLocalId: _newLocalUuid,
-    );
+    final failed = await _service.forwardMessages(messages, [
+      for (final t in targets) t.id,
+    ], newLocalId: _newLocalUuid);
     if (!mounted) return;
     if (failed > 0) {
       _showSnackBar(context.l10n.forwardSomeFailed(failed));
@@ -5008,6 +5295,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           // In the desktop pane the list stays beside the chat: no Back.
           if (widget.onClose == null || selecting) ...[
             NexusFloatingSurface(
+              glass: true,
               child: IconButton(
                 style: buttonStyle,
                 tooltip: selecting
@@ -5054,6 +5342,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           if (actions.isNotEmpty) ...[
             const SizedBox(width: 6),
             NexusFloatingSurface(
+              glass: true,
               child: IconButtonTheme(
                 data: IconButtonThemeData(style: buttonStyle),
                 child: Row(mainAxisSize: MainAxisSize.min, children: actions),
@@ -5087,6 +5376,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         message.attachment?.assetId.trim().isNotEmpty ?? false;
 
     final more = <NexusMenuItem<VoidCallback>>[
+      if (message.isMe && message.seqId != null && !message.isDeleted)
+        NexusMenuItem(
+          value: () => _actOnSelectedMessage(id, _openMessageInfo),
+          icon: Icons.info_outline_rounded,
+          label: context.l10n.messageInfo,
+        ),
       if (canCopy)
         NexusMenuItem(
           value: () => _actOnSelectedMessage(id, (current) {
@@ -5259,6 +5554,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   isActiveSearchMatch:
                       _isSearchActive && highlightedLocalId == message.localId,
                   onReply: () => _startReply(message),
+                  onInfo: () => _openMessageInfo(message),
                   onRetry: () => _retryMessage(message),
                   onDeleteUnsent: () => _deleteUnsentMessage(message),
                   onDeleteMessage: _canDeleteForEveryone(message)
@@ -5314,7 +5610,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 );
               }
 
-              if (!showLeadingDay && !showTrailingDay) {
+              final unreadDivider =
+                  _unreadAnchorLocalId == message.localId && _unreadAtOpen > 0;
+              if (!showLeadingDay && !showTrailingDay && !unreadDivider) {
                 return KeyedSubtree(
                   key: ValueKey(message.localId),
                   child: bubble,
@@ -5329,6 +5627,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (showLeadingDay) pill(message.createdAt),
+                  if (unreadDivider) _unreadDividerBar(p, _unreadAtOpen),
                   bubble,
                   if (showTrailingDay) pill(next.createdAt),
                 ],

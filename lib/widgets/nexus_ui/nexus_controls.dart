@@ -173,11 +173,7 @@ class GlassIconButton extends StatelessWidget {
           child: SizedBox(
             width: 48,
             height: 48,
-            child: GlassSurface(
-              // GlassSurface caps radii under 40 at 16; 999 = full circle.
-              radius: 999,
-              padding: EdgeInsets.zero,
-              shadow: false,
+            child: LiquidGlass(
               child: Material(
                 type: MaterialType.transparency,
                 child: InkWell(

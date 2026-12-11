@@ -398,3 +398,144 @@ class NexusListSkeleton extends StatelessWidget {
     );
   }
 }
+
+
+/// iOS-style liquid glass for icon buttons: a frosted bubble with a bright
+/// rim on top, a soft refraction glow at the bottom and a light shadow.
+/// Painted in one pass (no live blur), so it costs nothing while scrolling.
+class LiquidGlass extends StatelessWidget {
+  const LiquidGlass({
+    super.key,
+    required this.child,
+    this.radius,
+    this.tint,
+    this.translucent = false,
+  });
+
+  final Widget child;
+
+  /// Lets more of what is behind show through (over a live blur).
+  final bool translucent;
+
+  /// Corner radius; null = a full circle / capsule.
+  final double? radius;
+
+  /// Optional colour mixed into the glass (e.g. a soft maroon).
+  final Color? tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return CustomPaint(
+      painter: LiquidGlassPainter(
+        dark: p.isDark,
+        radius: radius,
+        tint: tint,
+        translucent: translucent,
+      ),
+      child: child,
+    );
+  }
+}
+
+class LiquidGlassPainter extends CustomPainter {
+  LiquidGlassPainter({
+    required this.dark,
+    this.radius,
+    this.tint,
+    this.translucent = false,
+  });
+
+  final bool dark;
+  final bool translucent;
+  final double? radius;
+  final Color? tint;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final r = radius ?? size.shortestSide / 2;
+    final shape = RRect.fromRectAndRadius(rect, Radius.circular(r));
+
+    // Soft lift under the glass.
+    canvas.drawRRect(
+      shape.shift(const Offset(0, 1.5)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: dark ? .35 : .10)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+
+    // Frosted body: brighter on top, like light falling through glass.
+    canvas.drawRRect(
+      shape,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? [
+                  Colors.white.withValues(alpha: .20),
+                  Colors.white.withValues(alpha: .08),
+                ]
+              : [
+                  Colors.white.withValues(alpha: translucent ? .72 : .96),
+                  Colors.white.withValues(alpha: translucent ? .48 : .70),
+                ],
+        ).createShader(rect),
+    );
+    if (tint != null) canvas.drawRRect(shape, Paint()..color = tint!);
+
+    canvas.save();
+    canvas.clipRRect(shape);
+    // Refraction glow along the bottom edge.
+    final glow = Rect.fromLTWH(0, size.height * .55, size.width, size.height * .45);
+    canvas.drawRect(
+      glow,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(0, 1),
+          radius: .9,
+          colors: [
+            Colors.white.withValues(alpha: dark ? .16 : .55),
+            Colors.white.withValues(alpha: 0),
+          ],
+        ).createShader(glow),
+    );
+    canvas.restore();
+
+    // Specular rim: bright at the top, fading down the sides.
+    canvas.drawRRect(
+      shape.deflate(.6),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: dark ? .55 : 1),
+            Colors.white.withValues(alpha: dark ? .06 : .25),
+            Colors.white.withValues(alpha: dark ? .22 : .80),
+          ],
+          stops: const [0, .55, 1],
+        ).createShader(rect),
+    );
+    // Hairline so the glass holds its shape on a plain background.
+    canvas.drawRRect(
+      shape,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .6
+        ..color = dark
+            ? Colors.white.withValues(alpha: .14)
+            : const Color(0xFF14161B).withValues(alpha: .08),
+    );
+  }
+
+  @override
+  bool shouldRepaint(LiquidGlassPainter old) =>
+      old.dark != dark ||
+      old.radius != radius ||
+      old.tint != tint ||
+      old.translucent != translucent;
+}

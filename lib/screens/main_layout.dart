@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -330,25 +331,17 @@ class ChatTabBar extends StatelessWidget {
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final maxPage = (_items.length - 1).toDouble();
     // Built once per bar build; only the translation below follows swipes.
-    // The indicator is a short bar on the bar's top edge, above the
-    // selected destination; it slides with the page while swiping.
+    // The indicator is a glass pill behind the selected destination (as
+    // the iOS tab bar); it slides with the page while swiping.
     final indicatorBox = FractionallySizedBox(
       widthFactor: 1 / _items.length,
       heightFactor: 1,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: SizedBox(
-          width: 40,
-          height: 3,
-          child: DecoratedBox(
-            key: const ValueKey('shell-tab-indicator'),
-            decoration: BoxDecoration(
-              borderRadius: const BorderRadius.vertical(
-                bottom: Radius.circular(3),
-              ),
-              color: p.isDark ? p.accent : p.primary,
-            ),
-          ),
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: LiquidGlass(
+          key: const ValueKey('shell-tab-indicator'),
+          tint: (p.isDark ? p.accent : p.primary).withValues(alpha: .07),
+          child: const SizedBox.expand(),
         ),
       ),
     );
@@ -361,18 +354,25 @@ class ChatTabBar extends StatelessWidget {
           child: indicatorBox,
         );
     final pageController = controller;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: p.glassTop,
-        border: Border(top: BorderSide(color: p.glassBorder)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Center(
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 600),
-            child: Stack(
+    // A floating glass bar, as on the iPhone. Its blur is the only live
+    // blur in the shell: one small capsule, so scrolling stays smooth.
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 8),
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(32),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: LiquidGlass(
+                  radius: 32,
+                  translucent: true,
+                  child: Stack(
             children: [
               Positioned.fill(
                 child: RepaintBoundary(
@@ -403,8 +403,11 @@ class ChatTabBar extends StatelessWidget {
               ),
             ],
           ),
+                ),
+              ),
+            ),
+          ),
         ),
-      ),
       ),
     );
   }

@@ -86,6 +86,7 @@ DateTime _asDateTime(dynamic value, {DateTime? fallback}) {
 
   return fallback ?? DateTime.now();
 }
+
 /// Parses a server/SQLite timestamp string the same way [_asDateTime] does
 /// for [ChatMessage.createdAt]: UTC values are converted to local time.
 /// Returns null (instead of "now") when the value is missing or
@@ -97,6 +98,7 @@ DateTime? parseServerDateTime(String? value) {
   if (parsed == null) return null;
   return parsed.isUtc ? parsed.toLocal() : parsed;
 }
+
 /// Frontend-only accent color for unread badges / active chat indicators.
 const Color kChatAccentColor = Color(0xFF7D0418);
 
@@ -135,10 +137,24 @@ class ChatData {
 // ---------------------------------------------------------------------------
 
 const Set<String> _kPreviewImageExt = {
-  'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'heif',
+  'jpg',
+  'jpeg',
+  'png',
+  'gif',
+  'webp',
+  'bmp',
+  'heic',
+  'heif',
 };
 const Set<String> _kPreviewAudioExt = {
-  'm4a', 'aac', 'mp3', 'ogg', 'opus', 'wav', 'amr', 'flac',
+  'm4a',
+  'aac',
+  'mp3',
+  'ogg',
+  'opus',
+  'wav',
+  'amr',
+  'flac',
 };
 const Set<String> _kPreviewVideoExt = {'mp4', 'mov', 'mkv', 'webm', '3gp'};
 
@@ -163,7 +179,10 @@ String? chatMediaPreviewLabel(
 }) {
   final name = (raw ?? '').trim();
   final storageName = name.split(RegExp(r'[/\\]')).last;
-  if (RegExp(r'^(IMG[-_]|Screenshot[_-]).*\.(jpe?g|png|webp|gif)$', caseSensitive: false).hasMatch(storageName)) {
+  if (RegExp(
+    r'^(IMG[-_]|Screenshot[_-]).*\.(jpe?g|png|webp|gif)$',
+    caseSensitive: false,
+  ).hasMatch(storageName)) {
     return '📷 Photo';
   }
   if (storageName.toLowerCase().startsWith('sticker_')) return '🏷️ Sticker';
@@ -256,13 +275,15 @@ class ChatConversation {
     final localTimestamp = timestamp.isUtc ? timestamp.toLocal() : timestamp;
     final now = DateTime.now();
 
-    final isToday = now.year == localTimestamp.year &&
+    final isToday =
+        now.year == localTimestamp.year &&
         now.month == localTimestamp.month &&
         now.day == localTimestamp.day;
 
     final yesterday = now.subtract(const Duration(days: 1));
 
-    final isYesterday = yesterday.year == localTimestamp.year &&
+    final isYesterday =
+        yesterday.year == localTimestamp.year &&
         yesterday.month == localTimestamp.month &&
         yesterday.day == localTimestamp.day;
 
@@ -275,14 +296,7 @@ class ChatConversation {
     } else if (isYesterday) {
       return 'Yesterday';
     } else if (now.difference(localTimestamp).inDays < 7) {
-      const weekdays = [
-        'Mon',
-        'Tue',
-        'Wed',
-        'Thu',
-        'Fri',
-        'Sat',
-        'Sun'];
+      const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
       return weekdays[localTimestamp.weekday - 1];
     } else {
@@ -342,14 +356,14 @@ class ChatConversation {
 
     var members = rawMembers is List
         ? rawMembers
-            .whereType<Map>()
-            .map(
-              (e) => ChatMember.fromJson(Map<String, dynamic>.from(e)))
-            .toList()
+              .whereType<Map>()
+              .map((e) => ChatMember.fromJson(Map<String, dynamic>.from(e)))
+              .toList()
         : <ChatMember>[];
 
     if (members.isEmpty) {
-      final rawIds = map['members_ids'] ??
+      final rawIds =
+          map['members_ids'] ??
           map['member_ids'] ??
           map['membersIds'] ??
           map['participant_ids'];
@@ -438,10 +452,7 @@ class ChatConversation {
   }
 }
 
-enum ConversationRole {
-  owner,
-  admin,
-  member }
+enum ConversationRole { owner, admin, member }
 
 /// The backend Postgres enum `conversation_role` only has the lowercase
 /// values 'member' | 'admin' | 'owner' — there is no 'moderator' value on
@@ -624,7 +635,8 @@ class ChatUserSummary {
     final badge = _asString(
       json['account_badge'] ?? json['accountBadge'],
     ).trim();
-    final hasPhotoId = json.containsKey('profile_image_id') ||
+    final hasPhotoId =
+        json.containsKey('profile_image_id') ||
         json.containsKey('profileImageId');
 
     return ChatUserSummary(
@@ -635,19 +647,13 @@ class ChatUserSummary {
       displayName: display,
       roleHint: badge,
       profileImageId: hasPhotoId
-          ? normalizeAssetId(
-              json['profile_image_id'] ?? json['profileImageId'])
+          ? normalizeAssetId(json['profile_image_id'] ?? json['profileImageId'])
           : null,
     );
   }
 }
 
-enum ChatMessageStatus {
-  pending,
-  sent,
-  delivered,
-  read,
-  failed }
+enum ChatMessageStatus { pending, sent, delivered, read, failed }
 
 ChatMessageStatus parseChatMessageStatus(String? raw) {
   final value = (raw ?? '').toUpperCase();
@@ -695,11 +701,7 @@ extension ChatMessageStatusX on ChatMessageStatus {
   }
 }
 
-enum ChatMessageKind {
-  text,
-  attachment,
-  voice,
-  deleted }
+enum ChatMessageKind { text, attachment, voice, deleted }
 
 ChatMessageKind parseChatMessageKind(
   String? raw, {
@@ -733,11 +735,7 @@ ChatMessageKind parseChatMessageKind(
   return ChatMessageKind.text;
 }
 
-enum ChatUploadState {
-  none,
-  uploading,
-  uploaded,
-  failed }
+enum ChatUploadState { none, uploading, uploaded, failed }
 
 ChatUploadState parseChatUploadState(String? raw) {
   switch ((raw ?? '').toUpperCase()) {
@@ -846,7 +844,8 @@ class ChatAttachment {
             json['originalFilename'],
       ),
       mimeType: _asString(json['mime_type'] ?? json['mimeType']),
-      sizeBytes: _asInt(
+      sizeBytes:
+          _asInt(
             json['size_bytes'] ??
                 json['sizeBytes'] ??
                 json['file_size'] ??
@@ -859,8 +858,9 @@ class ChatAttachment {
       uploadState: parseChatUploadState(
         _asString(json['upload_state'] ?? json['uploadState']),
       ),
-      duration:
-          durationSeconds == null ? null : Duration(seconds: durationSeconds),
+      duration: durationSeconds == null
+          ? null
+          : Duration(seconds: durationSeconds),
     );
   }
 
@@ -946,7 +946,8 @@ class ChatReplyPreview {
       senderName: _asString(json['sender_name'] ?? json['senderName']),
       text: json['text'] as String?,
       kind: parseChatMessageKind(_asString(json['kind'] ?? json['type'])),
-      attachmentFileName: json['attachment_file_name'] as String? ??
+      attachmentFileName:
+          json['attachment_file_name'] as String? ??
           json['attachmentFileName'] as String?,
       seqId: _asInt(
         json['seq_id'] ?? json['seqId'] ?? json['replied_to_seq_id'],
@@ -1114,7 +1115,10 @@ class ChatMessage {
     DateTime? now,
     Duration threshold = retryDelayThreshold,
   }) {
-    if (!isMe || isDeleted || kind == ChatMessageKind.deleted || seqId != null) {
+    if (!isMe ||
+        isDeleted ||
+        kind == ChatMessageKind.deleted ||
+        seqId != null) {
       return false;
     }
     if (status != ChatMessageStatus.failed &&
@@ -1183,7 +1187,8 @@ class ChatMessage {
           ? trimmedText
           : attachment?.fileName,
       duration: attachment?.duration,
-      forceVoice: kind == ChatMessageKind.voice || (attachment?.isVoice ?? false),
+      forceVoice:
+          kind == ChatMessageKind.voice || (attachment?.isVoice ?? false),
       hasAttachment: attachment != null,
     );
     if (media != null) return media;
@@ -1284,8 +1289,7 @@ class ChatMessage {
 
     final attachmentId = _asString(map['asset_id'] ?? map['assetId']);
     final senderId = _asString(map['sender_id'] ?? map['senderId']);
-    final repliedTo = _asInt(
-      map['replied_to_seq_id'] ?? map['repliedToSeqId']);
+    final repliedTo = _asInt(map['replied_to_seq_id'] ?? map['repliedToSeqId']);
 
     final attachment = attachmentId.isEmpty
         ? null
@@ -1298,7 +1302,8 @@ class ChatMessage {
           );
 
     final rawCreatedAt = map['created_at'] ?? map['createdAt'];
-    final bool hasAuthoritativeCreatedAt = rawCreatedAt != null &&
+    final bool hasAuthoritativeCreatedAt =
+        rawCreatedAt != null &&
         rawCreatedAt.toString().trim().isNotEmpty &&
         DateTime.tryParse(rawCreatedAt.toString().trim()) != null;
 
@@ -1369,14 +1374,15 @@ class ChatMessage {
 
     final rawKind = _asString(json['kind'] ?? json['type']);
 
-    final isDeleted = json['is_deleted'] as bool? ??
+    final isDeleted =
+        json['is_deleted'] as bool? ??
         json['isDeleted'] as bool? ??
         rawKind.toLowerCase().contains('deleted');
 
     return ChatMessage(
       localId: _asString(json['local_id'] ?? json['localId']),
-      clientLabel: json['client_label'] as String? ??
-          json['clientLabel'] as String?,
+      clientLabel:
+          json['client_label'] as String? ?? json['clientLabel'] as String?,
       conversationId: _asString(
         json['conversation_id'] ?? json['conversationId'],
       ),
@@ -1386,7 +1392,8 @@ class ChatMessage {
         json['sender_username'] ?? json['senderUsername'],
       ),
       senderAvatar: _asString(json['sender_avatar'] ?? json['senderAvatar']),
-      isMe: json['is_me'] as bool? ??
+      isMe:
+          json['is_me'] as bool? ??
           json['isMe'] as bool? ??
           (currentUserId != null && senderId == currentUserId),
       kind: parseChatMessageKind(
@@ -1502,7 +1509,8 @@ class ChatMessage {
       status: parseChatMessageStatus(row.status),
       seqId: row.seqId,
       createdAt: _asDateTime(row.createdAt),
-      lastAttemptAt: parseServerDateTime(row.updatedAt) ?? _asDateTime(row.createdAt),
+      lastAttemptAt:
+          parseServerDateTime(row.updatedAt) ?? _asDateTime(row.createdAt),
       isDeleted: isDeleted,
       isForwarded: !isDeleted && row.isForwarded,
     );
@@ -1542,6 +1550,23 @@ ChatMessageStatus mergeChatMessageStatus(
   ChatMessageStatus incoming,
 ) {
   return incoming._rank > current._rank ? incoming : current;
+}
+
+/// The length shown on a voice note just recorded: the file's own length
+/// when it is plausible, else the time the recorder ran. Never under 1 s
+/// (a "0:00" note looks broken).
+Duration voiceNoteDuration({Duration? fromFile, required Duration recorded}) {
+  const minimum = Duration(seconds: 1);
+  Duration pick;
+  if (fromFile != null &&
+      fromFile >= const Duration(milliseconds: 500) &&
+      // A header written mid-recording can claim far less than was recorded.
+      (recorded < const Duration(seconds: 2) || fromFile >= recorded * .5)) {
+    pick = fromFile;
+  } else {
+    pick = recorded;
+  }
+  return pick < minimum ? minimum : pick;
 }
 
 /// Parses the total playback duration out of an ISO-BMFF / MP4 container
@@ -1592,8 +1617,8 @@ Duration? parseM4aDuration(List<int> bytes) {
 
       while (child + 8 <= moovEnd) {
         final childSize = readU32(child);
-        final childType =
-            String.fromCharCodes(bytes.sublist(child + 4, child + 8),
+        final childType = String.fromCharCodes(
+          bytes.sublist(child + 4, child + 8),
         );
 
         if (childSize < 8 || child + childSize > moovEnd) return null;

@@ -1,0 +1,449 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import '../l10n/l10n.dart';
+import '../models/chat_models.dart';
+import '../widgets/nexus_ui/nexus_ui.dart';
+
+/// When one member received / read the message (UTC), null if not yet.
+typedef MessageReceiptTimes = ({DateTime? deliveredAt, DateTime? readAt});
+
+/// Loads the receipts of the message, keyed by member id.
+typedef MessageReceiptsLoader =
+    Future<Map<String, MessageReceiptTimes>> Function();
+
+/// WhatsApp-style "Message info" for one of your own messages: the message
+/// itself, then who read it and when, who it was delivered to, and (in a
+/// group) who has neither yet. Updates live while open.
+class MessageInfoScreen extends StatefulWidget {
+  const MessageInfoScreen({
+    super.key,
+    required this.message,
+    required this.preview,
+    required this.isGroup,
+    required this.members,
+    required this.loadReceipts,
+    this.photos = const {},
+    this.changes,
+    this.readReceiptsEnabled = true,
+  });
+
+  final ChatMessage message;
+
+  /// The message as it looks in the chat.
+  final Widget preview;
+  final bool isGroup;
+
+  /// The OTHER members of the chat (not the current user).
+  final List<ChatMember> members;
+  final MessageReceiptsLoader loadReceipts;
+  final Map<String, Uint8List> photos;
+
+  /// Fires when a receipt for this chat arrives; the screen reloads.
+  final Stream<void>? changes;
+
+  /// The current user's own privacy choice. Off: like WhatsApp, they don't
+  /// see read receipts of others either.
+  final bool readReceiptsEnabled;
+
+  @override
+  State<MessageInfoScreen> createState() => _MessageInfoScreenState();
+}
+
+class _MessageInfoScreenState extends State<MessageInfoScreen> {
+  Map<String, MessageReceiptTimes>? _receipts;
+  StreamSubscription<void>? _sub;
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _sub = widget.changes?.listen((_) {
+      // Let the receipt be written first; several in a row load once.
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 300), _load);
+    });
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await widget.loadReceipts();
+      if (mounted) setState(() => _receipts = r);
+    } catch (_) {
+      if (mounted) setState(() => _receipts ??= const {});
+    }
+  }
+
+  String _when(BuildContext context, DateTime? utc) {
+    if (utc == null) return context.l10n.messageInfoWaiting;
+    final l10n = context.l10n;
+    final locale = Localizations.localeOf(context).toString();
+    final t = utc.toLocal();
+    final now = DateTime.now();
+    final day = DateTime(t.year, t.month, t.day);
+    final today = DateTime(now.year, now.month, now.day);
+    final time = DateFormat.jm(locale).format(t);
+    if (day == today) return '${l10n.today}, $time';
+    if (day == today.subtract(const Duration(days: 1))) {
+      return '${l10n.messageInfoYesterday}, $time';
+    }
+    final date = t.year == now.year
+        ? DateFormat.MMMd(locale).format(t)
+        : DateFormat.yMMMd(locale).format(t);
+    return '$date, $time';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final l10n = context.l10n;
+    final receipts = _receipts;
+
+    return Scaffold(
+      backgroundColor: p.ground,
+      appBar: AppBar(
+        title: Text(l10n.messageInfo),
+        centerTitle: true,
+        backgroundColor: p.ground,
+      ),
+      body: receipts == null
+          ? const Center(child: CircularProgressIndicator(strokeWidth: 2.5))
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+              children: [
+                // The message, as in the chat.
+                IgnorePointer(child: widget.preview),
+                const SizedBox(height: 20),
+                if (widget.isGroup)
+                  ..._groupSections(context, p, receipts)
+                else
+                  _directSection(context, p, receipts),
+                if (!widget.readReceiptsEnabled) ...[
+                  const SizedBox(height: 12),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      l10n.messageInfoReceiptsOff,
+                      key: const ValueKey('info-receipts-off'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: p.ink3, fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+    );
+  }
+
+  ({DateTime? delivered, DateTime? read}) _of(
+    Map<String, MessageReceiptTimes> receipts,
+    String memberId,
+  ) {
+    final r = receipts[memberId];
+    final read = widget.readReceiptsEnabled ? r?.readAt : null;
+    return (delivered: r?.deliveredAt ?? r?.readAt, read: read);
+  }
+
+  Widget _directSection(
+    BuildContext context,
+    NexusPalette p,
+    Map<String, MessageReceiptTimes> receipts,
+  ) {
+    final l10n = context.l10n;
+    final other = widget.members.isEmpty ? null : widget.members.first;
+    final r = other == null
+        ? (delivered: null, read: null)
+        : _of(receipts, other.userId);
+    return _Card(
+      children: [
+        if (widget.readReceiptsEnabled)
+          _StatusRow(
+            key: const ValueKey('info-read'),
+            ticks: _Ticks.read,
+            label: l10n.messageInfoRead,
+            time: _when(context, r.read),
+          ),
+        _StatusRow(
+          key: const ValueKey('info-delivered'),
+          ticks: _Ticks.delivered,
+          label: l10n.messageInfoDelivered,
+          time: _when(context, r.delivered),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _groupSections(
+    BuildContext context,
+    NexusPalette p,
+    Map<String, MessageReceiptTimes> receipts,
+  ) {
+    final l10n = context.l10n;
+    final read = <(ChatMember, DateTime)>[];
+    final delivered = <(ChatMember, DateTime)>[];
+    final waiting = <ChatMember>[];
+    for (final m in widget.members) {
+      final r = _of(receipts, m.userId);
+      if (r.read != null) {
+        read.add((m, r.read!));
+      } else if (r.delivered != null) {
+        delivered.add((m, r.delivered!));
+      } else {
+        waiting.add(m);
+      }
+    }
+    // Newest first, as on WhatsApp.
+    read.sort((a, b) => b.$2.compareTo(a.$2));
+    delivered.sort((a, b) => b.$2.compareTo(a.$2));
+
+    Widget section({
+      required Key key,
+      required _Ticks ticks,
+      required String title,
+      required List<Widget> rows,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: _Card(
+          key: key,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        color: p.ink2,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (ticks != _Ticks.none) _TickIcon(ticks: ticks),
+                ],
+              ),
+            ),
+            ...rows,
+            const SizedBox(height: 6),
+          ],
+        ),
+      );
+    }
+
+    Widget person(ChatMember m, String? time) => _PersonRow(
+      key: ValueKey('info-member-${m.userId}'),
+      member: m,
+      photo: widget.photos[m.userId],
+      time: time,
+    );
+
+    return [
+      if (widget.readReceiptsEnabled)
+        section(
+          key: const ValueKey('info-read-by'),
+          ticks: _Ticks.read,
+          title: l10n.messageInfoReadBy,
+          rows: read.isEmpty
+              ? [_EmptyRow(text: '—')]
+              : [for (final (m, t) in read) person(m, _when(context, t))],
+        ),
+      if (delivered.isNotEmpty ||
+          (read.isEmpty && waiting.isNotEmpty) ||
+          !widget.readReceiptsEnabled)
+        section(
+          key: const ValueKey('info-delivered-to'),
+          ticks: _Ticks.delivered,
+          title: l10n.messageInfoDeliveredTo,
+          rows: delivered.isEmpty
+              ? [_EmptyRow(text: '—')]
+              : [for (final (m, t) in delivered) person(m, _when(context, t))],
+        ),
+      if (waiting.isNotEmpty)
+        section(
+          key: const ValueKey('info-remaining'),
+          ticks: _Ticks.none,
+          title: l10n.messageInfoRemaining(waiting.length),
+          rows: [for (final m in waiting) person(m, null)],
+        )
+      else if (read.length == widget.members.length &&
+          widget.members.isNotEmpty &&
+          widget.readReceiptsEnabled)
+        Center(
+          child: Text(
+            l10n.messageInfoEveryoneRead,
+            style: TextStyle(color: p.ink3, fontSize: 12.5),
+          ),
+        ),
+    ];
+  }
+}
+
+enum _Ticks { read, delivered, none }
+
+class _TickIcon extends StatelessWidget {
+  const _TickIcon({required this.ticks});
+  final _Ticks ticks;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Icon(
+      Icons.done_all_rounded,
+      size: 18,
+      color: ticks == _Ticks.read ? const Color(0xFF34B7F1) : p.ink3,
+    );
+  }
+}
+
+class _Card extends StatelessWidget {
+  const _Card({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: p.glassTop,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: p.glassBorder),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+  }
+}
+
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({
+    super.key,
+    required this.ticks,
+    required this.label,
+    required this.time,
+  });
+  final _Ticks ticks;
+  final String label;
+  final String time;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Row(
+        children: [
+          _TickIcon(ticks: ticks),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: p.ink,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Text(time, style: TextStyle(color: p.ink3, fontSize: 13)),
+        ],
+      ),
+    );
+  }
+}
+
+class _PersonRow extends StatelessWidget {
+  const _PersonRow({
+    super.key,
+    required this.member,
+    required this.photo,
+    required this.time,
+  });
+  final ChatMember member;
+  final Uint8List? photo;
+  final String? time;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final name = member.displayName.trim().isNotEmpty
+        ? member.displayName.trim()
+        : member.username.trim();
+    final initials = name.isEmpty
+        ? '?'
+        : name
+              .split(RegExp(r'\s+'))
+              .where((w) => w.isNotEmpty)
+              .take(2)
+              .map((w) => w.characters.first.toUpperCase())
+              .join();
+    final bytes = photo;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          NexusPersonAvatar(
+            initials: initials,
+            tone:
+                NexusTone.values[name.hashCode.abs() % NexusTone.values.length],
+            size: 40,
+            image: bytes == null || bytes.isEmpty
+                ? null
+                : Image.memory(bytes, fit: BoxFit.cover),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (time != null) ...[
+                  const SizedBox(height: 2),
+                  Text(time!, style: TextStyle(color: p.ink3, fontSize: 12.5)),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyRow extends StatelessWidget {
+  const _EmptyRow({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Text(text, style: TextStyle(color: p.ink3)),
+    );
+  }
+}

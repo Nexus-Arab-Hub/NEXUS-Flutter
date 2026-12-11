@@ -3187,4 +3187,128 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get messagePreviewsSaveFailed =>
       'Couldn\'t save this setting. Your previous choice is still on.';
+
+  @override
+  String get play => 'Play';
+
+  @override
+  String get pause => 'Pause';
+
+  @override
+  String get savedToGallery => 'Saved to your gallery';
+
+  @override
+  String get savedToDownloads => 'Saved to Downloads';
+
+  @override
+  String get allowPhotosToSave => 'Allow photo access in Settings to save';
+
+  @override
+  String get couldNotSaveMedia => 'Couldn\'t save it. Try again.';
+
+  @override
+  String get saveToPhone => 'Save';
+
+  @override
+  String get openWith => 'Open with…';
+
+  @override
+  String mediaPosition(int current, int total) {
+    return '$current of $total';
+  }
+
+  @override
+  String get addText => 'Add text';
+
+  @override
+  String get editText => 'Edit text';
+
+  @override
+  String get typeSomething => 'Type something';
+
+  @override
+  String get undo => 'Undo';
+
+  @override
+  String get cropAndRotate => 'Crop and rotate';
+
+  @override
+  String get draw => 'Draw';
+
+  @override
+  String get cropFree => 'Free';
+
+  @override
+  String get cropSquare => 'Square';
+
+  @override
+  String get rotate => 'Rotate';
+
+  @override
+  String get penSize => 'Pen size';
+
+  @override
+  String get editPhotoHint => 'Crop, draw or add text, then send';
+
+  @override
+  String get couldNotSaveEdits => 'Couldn\'t apply the edits. Try again.';
+
+  @override
+  String get shareMedia => 'Share';
+
+  @override
+  String get forwardMedia => 'Forward';
+
+  @override
+  String get editAndSendPhoto => 'Edit and send';
+
+  @override
+  String get moreMediaOptions => 'More';
+
+  @override
+  String get messageInfo => 'Message info';
+
+  @override
+  String get messageInfoReadBy => 'Read by';
+
+  @override
+  String get messageInfoDeliveredTo => 'Delivered to';
+
+  @override
+  String messageInfoRemaining(int count) {
+    return 'Remaining $count';
+  }
+
+  @override
+  String get messageInfoRead => 'Read';
+
+  @override
+  String get messageInfoDelivered => 'Delivered';
+
+  @override
+  String get messageInfoYesterday => 'Yesterday';
+
+  @override
+  String get messageInfoEveryoneRead => 'Everyone has read it';
+
+  @override
+  String get messageInfoReceiptsOff =>
+      'Your read receipts are off, so you can\'t see who read your messages.';
+
+  @override
+  String get messageInfoWaiting => 'Not yet';
+
+  @override
+  String unreadMessagesDivider(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unread messages',
+      one: '1 unread message',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get couldNotShareMedia => 'Couldn\'t open sharing. Try again.';
 }

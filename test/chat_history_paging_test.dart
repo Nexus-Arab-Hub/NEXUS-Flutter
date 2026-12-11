@@ -505,4 +505,116 @@ void main() {
       reason: 'the original message itself is built',
     );
   });
+
+  for (final readUpTo in [140, 196, 200]) {
+    testWidgets('opening with my cursor at $readUpTo: '
+        '${readUpTo == 200 ? 'all read, opens at the newest' : 'opens at the first unread under a divider'}', (
+      tester,
+    ) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      for (final name in [
+        'xyz.luan/audioplayers',
+        'xyz.luan/audioplayers.global',
+        'com.llfbandit.record/messages',
+        'dexterous.com/flutter/local_notifications',
+      ]) {
+        messenger.setMockMethodCallHandler(
+          MethodChannel(name),
+          (_) async => null,
+        );
+      }
+      final originalOnError = FlutterError.onError;
+      FlutterError.onError = (details) {
+        if (details.exception is MissingPluginException) return;
+        originalOnError?.call(details);
+      };
+
+      late Database db;
+      late ChatService service;
+      await tester.runAsync(() async {
+        db = await openSeededDb();
+        await db.insert('conversation_members', {
+          'conversation_id': 'c1',
+          'user_id': 'me',
+          'role': 'MEMBER',
+          'joined_at': '2026-10-16T09:00:00Z',
+          'last_read_seq_id': readUpTo,
+        });
+        service = offlineService(
+          MockClient((_) => Completer<http.Response>().future),
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatDetailScreen(
+            chat: ChatConversation(
+              id: 'c1',
+              name: 'Sara',
+              avatarUrl: '',
+              lastMessage: '',
+              timestamp: DateTime(2026, 10, 16),
+              unreadCount: 0,
+              isOnline: false,
+              type: ChatType.direct,
+            ),
+            service: service,
+          ),
+        ),
+      );
+
+      Finder textOf(String text) => find.text(text, findRichText: true);
+      final divider = find.byKey(const ValueKey('chat-unread-divider'));
+      final firstUnread = 'message number ${readUpTo + 1}';
+      for (var i = 0; i < 150; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+        if (readUpTo == 200
+            ? textOf('message number 199').evaluate().isNotEmpty
+            : divider.evaluate().isNotEmpty &&
+                  textOf(firstUnread).evaluate().isNotEmpty) {
+          break;
+        }
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final dividerShown = divider.evaluate().isNotEmpty;
+      final dividerText = dividerShown
+          ? (tester.widget<Text>(
+              find.descendant(of: divider, matching: find.byType(Text)),
+            )).data
+          : null;
+      final firstUnreadOnScreen = textOf(firstUnread).evaluate().isNotEmpty;
+      final newestOnScreen = textOf('message number 199').evaluate().isNotEmpty;
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() async {
+        await service.dispose();
+        await db.close();
+      });
+      await tester.pump(const Duration(minutes: 2));
+      FlutterError.onError = originalOnError;
+
+      if (readUpTo == 200) {
+        expect(dividerShown, isFalse);
+        expect(newestOnScreen, isTrue);
+      } else {
+        // Unread = Sara's (odd) messages after the cursor.
+        final unread = [
+          for (var s = readUpTo + 1; s <= total; s++)
+            if (s.isOdd) s,
+        ].length;
+        expect(dividerShown, isTrue);
+        expect(dividerText, '$unread unread messages');
+        expect(firstUnreadOnScreen, isTrue, reason: firstUnread);
+        if (readUpTo == 140) {
+          // 60 messages later: the newest is not what opens.
+          expect(newestOnScreen, isFalse);
+        }
+      }
+    });
+  }
 }

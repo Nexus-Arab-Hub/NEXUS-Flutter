@@ -26,13 +26,26 @@ Future<void> main() async {
   // The push handler's background isolate refreshes an expired session
   // through this isolate while the app runs (single-use refresh tokens).
   AuthRefreshBridge.serve(AuthSession.instance);
-  await NotificationService.instance.init();
+  // The native splash stays up until runApp: none of this may hold it
+  // there, so each step gets a short limit and goes on if it is slow (it
+  // keeps finishing in the background).
+  await _atMost(NotificationService.instance.init(), 'notifications');
   // FCM: shows notifications while the app is in the background, closed or
   // the phone is locked (the WebSocket only covers the running app).
-  await PushNotificationService.instance.init();
+  await _atMost(PushNotificationService.instance.init(), 'push');
   ActiveConversationTracker.instance.init();
-  await AppLocaleController.load();
+  await _atMost(AppLocaleController.load(), 'language');
   runApp(const MyApp());
+}
+
+Future<void> _atMost(Future<void> step, String name) async {
+  try {
+    await step.timeout(const Duration(seconds: 2));
+  } on TimeoutException {
+    debugPrint('STARTUP: $name is slow, continuing without waiting');
+  } catch (e) {
+    debugPrint('STARTUP: $name failed: $e');
+  }
 }
 
 class MyApp extends StatelessWidget {
@@ -59,6 +72,13 @@ class MyApp extends StatelessWidget {
           darkTheme: NexusMaterialTheme.of(NexusPalette.night),
           themeMode: dark ? ThemeMode.dark : ThemeMode.light,
           home: const AuthGate(),
+          // No hero flights between pages: the app has no shared-element
+          // animations, and the hero pass crashed a Back while the page
+          // below was being rebuilt ("inactive element"), which then left
+          // the navigator locked (red "_debugLocked" screen on the next
+          // navigation).
+          builder: (context, child) =>
+              HeroControllerScope.none(child: child ?? const SizedBox()),
         ),
       ),
     );

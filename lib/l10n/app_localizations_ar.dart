@@ -3251,4 +3251,130 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get messagePreviewsSaveFailed =>
       'تعذّر حفظ هذا الإعداد. ما زال اختيارك السابق مطبّقًا.';
+
+  @override
+  String get play => 'تشغيل';
+
+  @override
+  String get pause => 'إيقاف مؤقت';
+
+  @override
+  String get savedToGallery => 'اتحفظت في الاستوديو';
+
+  @override
+  String get savedToDownloads => 'اتحفظت في التنزيلات';
+
+  @override
+  String get allowPhotosToSave => 'اسمح بالوصول للصور من الإعدادات عشان تحفظ';
+
+  @override
+  String get couldNotSaveMedia => 'معرفناش نحفظها. جرّب تاني.';
+
+  @override
+  String get saveToPhone => 'حفظ';
+
+  @override
+  String get openWith => 'فتح باستخدام…';
+
+  @override
+  String mediaPosition(int current, int total) {
+    return '$current من $total';
+  }
+
+  @override
+  String get addText => 'إضافة نص';
+
+  @override
+  String get editText => 'تعديل النص';
+
+  @override
+  String get typeSomething => 'اكتب حاجة';
+
+  @override
+  String get undo => 'تراجع';
+
+  @override
+  String get cropAndRotate => 'قص وتدوير';
+
+  @override
+  String get draw => 'رسم';
+
+  @override
+  String get cropFree => 'حر';
+
+  @override
+  String get cropSquare => 'مربع';
+
+  @override
+  String get rotate => 'تدوير';
+
+  @override
+  String get penSize => 'حجم القلم';
+
+  @override
+  String get editPhotoHint => 'قص أو ارسم أو أضف نص، وبعدين ابعت';
+
+  @override
+  String get couldNotSaveEdits => 'معرفناش نطبّق التعديلات. جرّب تاني.';
+
+  @override
+  String get shareMedia => 'مشاركة';
+
+  @override
+  String get forwardMedia => 'إعادة توجيه';
+
+  @override
+  String get editAndSendPhoto => 'تعديل وإرسال';
+
+  @override
+  String get moreMediaOptions => 'المزيد';
+
+  @override
+  String get messageInfo => 'معلومات الرسالة';
+
+  @override
+  String get messageInfoReadBy => 'قرأها';
+
+  @override
+  String get messageInfoDeliveredTo => 'وصلت إلى';
+
+  @override
+  String messageInfoRemaining(int count) {
+    return 'المتبقي $count';
+  }
+
+  @override
+  String get messageInfoRead => 'مقروءة';
+
+  @override
+  String get messageInfoDelivered => 'تم التوصيل';
+
+  @override
+  String get messageInfoYesterday => 'امبارح';
+
+  @override
+  String get messageInfoEveryoneRead => 'الكل قرأها';
+
+  @override
+  String get messageInfoReceiptsOff =>
+      'إيصالات القراءة عندك مقفولة، فمش هتقدر تشوف مين قرأ رسايلك.';
+
+  @override
+  String get messageInfoWaiting => 'لسه';
+
+  @override
+  String unreadMessagesDivider(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count رسالة غير مقروءة',
+      few: '$count رسائل غير مقروءة',
+      two: 'رسالتين غير مقروءتين',
+      one: 'رسالة واحدة غير مقروءة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get couldNotShareMedia => 'معرفناش نفتح المشاركة. جرّب تاني.';
 }
