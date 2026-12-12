@@ -4613,7 +4613,9 @@ class ChatService {
       (_) => const <ChatMessage>[],
       onError: (_) => const <ChatMessage>[],
     );
-    run.whenComplete(() {
+    // Attach cleanup to the settled queue. A second unobserved future
+    // from run.whenComplete would rethrow even a handled shutdown error.
+    _syncTail.whenComplete(() {
       if (identical(_activeSyncs[conversationId], run)) {
         _activeSyncs.remove(conversationId);
       }
