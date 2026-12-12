@@ -4,13 +4,16 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// An opt-in side-by-side install for testing against a differently signed app.
+val searchPreview = providers.environmentVariable("NEXUS_SEARCH_PREVIEW").orNull == "true"
+
 // FCM push needs android/app/google-services.json (Firebase console ->
 // Project settings -> Android app "com.example.untitled"). Without it the
 // app still builds and runs, with WebSocket notifications only.
-if (file("google-services.json").exists()) {
+if (!searchPreview && file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 } else {
-    logger.warn("google-services.json is missing: FCM push notifications are disabled.")
+    logger.warn("FCM push notifications are disabled for this build.")
 }
 
 android {
@@ -26,7 +29,8 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.untitled"
+        applicationId = if (searchPreview) "com.example.untitled.search" else "com.example.untitled"
+        manifestPlaceholders["nexusLabel"] = if (searchPreview) "Nexus Search" else "Nexus"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
