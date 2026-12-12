@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../app_database.dart';
 import '../models/conversation_row.dart';
 import 'asset_cache_dao.dart';
+import 'messages_dao.dart';
 
 class ConversationsDao {
   const ConversationsDao();
@@ -87,6 +88,7 @@ class ConversationsDao {
     final assetIds = assetRows.map((row) => row['asset_id'] as String).toSet();
 
     await db.delete('conversations', where: 'id = ?', whereArgs: [id]);
+    MessagesDao.searchRevision.value++;
 
     const assetCacheDao = AssetCacheDao();
     for (final assetId in assetIds) {

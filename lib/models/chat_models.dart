@@ -174,14 +174,18 @@ bool looksLikeFileName(String text) => _kFileNameLike.hasMatch(text.trim());
 String? messageCaption(ChatMessage message) {
   final attachment = message.attachment;
   if (attachment == null) return null;
-  final text = (message.text ?? '').trim();
+  return attachmentCaption(message.text ?? '', attachment.assetId, attachment.fileName);
+}
+
+String? attachmentCaption(String body, String assetId, String fileName) {
+  final text = body.trim();
   if (text.isEmpty) return null;
-  final name = attachment.fileName.trim();
-  if (text == name || text == attachment.assetId.trim()) return null;
+  final name = fileName.trim();
+  if (text == name || text == assetId.trim()) return null;
   if (text == 'Attachment' || text == 'مرفق') return null;
   if (text.startsWith('voice_') || text.startsWith('sticker_')) return null;
   // Name not known yet: a file-name-looking text is the name.
-  final nameKnown = name.isNotEmpty && name != attachment.assetId.trim();
+  final nameKnown = name.isNotEmpty && name != assetId.trim();
   if (!nameKnown && looksLikeFileName(text)) return null;
   if (nameKnown && looksLikeFileName(text) && !text.contains(' ')) {
     return null;
