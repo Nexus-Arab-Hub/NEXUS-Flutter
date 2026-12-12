@@ -109,11 +109,18 @@ void main() {
       // Sorted by due date.
       expect(data.upcomingDeadlines.first.id, 't2');
 
-      // 1 profile + 1 workspace list + (tasks + announcements) per workspace,
-      // plus the user's own submission per delivered deadline (to hide the
-      // ones already submitted) — no per-deadline name or role lookups.
-      expect(requests, hasLength(1 + 1 + 2 * 2 + 2));
-      expect(requests.where((r) => r.contains('/role')), isEmpty);
+      // 1 profile + 1 workspace list + (role + tasks + announcements) per
+      // workspace (the list carries no role), plus the user's own
+      // submission per delivered deadline — no per-deadline name or role
+      // lookups.
+      expect(requests, hasLength(1 + 1 + 3 * 2 + 2));
+      expect(
+        requests.where((r) => r.contains('/role')),
+        unorderedEquals([
+          'GET /api/v1/workspaces/w1/role',
+          'GET /api/v1/workspaces/w2/role',
+        ]),
+      );
       expect(
         requests.where((r) => r.contains('/api/v1/tasks/')),
         unorderedEquals([

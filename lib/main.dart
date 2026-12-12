@@ -11,6 +11,7 @@ import 'services/auth_refresh_bridge.dart';
 import 'services/auth_session.dart';
 import 'services/notification_service.dart';
 import 'services/push_notification_service.dart';
+import 'utils/attachment_picker.dart';
 
 Future<void> main() async {
   // Diagnostics (sync, socket, HTTP status lines) are for debug and profile
@@ -20,6 +21,8 @@ Future<void> main() async {
     debugPrint = (String? message, {int? wrapWidth}) {};
   }
   WidgetsFlutterBinding.ensureInitialized();
+  // "Gallery" opens the phone's photo picker, not the Files screen.
+  useSystemPhotoPicker();
   // Source Serif 4: from the device cache, or
   // downloaded once. Text re-lays out by itself when they arrive.
   unawaited(AppFonts.load());

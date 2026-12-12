@@ -180,6 +180,18 @@ CREATE TABLE message_reactions (
 )
 ''';
 
+  /// Last good answers of a few read-only API requests (workspaces, their
+  /// tasks, announcements, roles, the user's own submissions), so Home and
+  /// the Workspaces tab still show something offline. Per account, like
+  /// the rest of this database; only read when the network fails.
+  static const String apiCache = '''
+CREATE TABLE api_cache (
+  cache_key TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  stored_at INTEGER NOT NULL
+)
+''';
+
   static const List<String> createStatements = [
     users,
     conversations,
@@ -194,5 +206,6 @@ CREATE TABLE message_reactions (
     locallyDeletedMessages,
     indexMessagesPending,
     messageReactions,
+    apiCache,
   ];
 }

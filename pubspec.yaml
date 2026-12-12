@@ -63,6 +63,9 @@ dependencies:
 
   # --- Added for profile avatar upload/download ---
   image_picker: ^1.1.2   # pick an image from gallery/camera
+  # Direct, to turn on Android's photo picker (utils/attachment_picker.dart).
+  image_picker_android: ^0.8.13
+  image_picker_platform_interface: ^2.11.1
   crypto: ^3.0.3         # MD5 checksum for the upload request
   mime: ^1.0.5           # detect mime type from the picked file name
   open_filex: ^4.7.0

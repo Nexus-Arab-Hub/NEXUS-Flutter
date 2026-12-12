@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../core/theme/app_typography.dart';
 
@@ -9,6 +10,7 @@ import '../models/chat_models.dart';
 import '../models/text_match.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/link_preview_service.dart';
 import '../services/sticker_store.dart';
 import 'chat_preview_text.dart';
 import 'chat_theme.dart';
@@ -30,6 +32,13 @@ Color receivedBubbleBorder(NexusPalette p) =>
 
 class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
+
+  /// Several photos sent together, shown as one 2×2 album (as WhatsApp
+  /// does), oldest first; [message] is the newest (its time and ticks).
+  /// Each photo's bytes are in [albumImageBytes], in the same order.
+  final List<ChatMessage>? album;
+  final List<Uint8List?>? albumImageBytes;
+  final ValueChanged<ChatMessage>? onOpenAlbumPhoto;
   final bool isHighlighted;
   final bool selectionMode;
   final bool isSelected;
@@ -116,6 +125,9 @@ class ConversationMessageBubble extends StatelessWidget {
   const ConversationMessageBubble({
     super.key,
     required this.message,
+    this.album,
+    this.albumImageBytes,
+    this.onOpenAlbumPhoto,
     required this.isHighlighted,
     this.selectionMode = false,
     this.isSelected = false,
@@ -176,7 +188,9 @@ class ConversationMessageBubble extends StatelessWidget {
         !_isSticker &&
         attachment != null &&
         (_isImageAttachment(attachment) || hasVideoMessageAttachment(message));
-    final overlayTime = media || _isSticker;
+    // A captioned photo keeps its time under the caption (as in WhatsApp).
+    final caption = media ? messageCaption(message) : null;
+    final overlayTime = (media && caption == null) || _isSticker;
     final radius = _bubbleRadius(context);
     // WhatsApp's tail: on the last bubble of a run, at the bottom corner on
     // the sender's side. Every bubble keeps the tail's room so a run lines up.
@@ -796,6 +810,36 @@ class ConversationMessageBubble extends StatelessWidget {
     );
   }
 
+  /// Under a captioned photo the media's bottom corners stay nearly square.
+  BorderRadius _captionedMediaRadius(BorderRadius r) => r.copyWith(
+    bottomLeft: const Radius.circular(4),
+    bottomRight: const Radius.circular(4),
+  );
+
+  /// The caption under a photo or video, with the time ending its last
+  /// line. It wraps to the photo's width instead of widening the bubble.
+  Widget _captionBlock(BuildContext context, String caption, Widget footer) {
+    return _NoIntrinsicWidth(
+      child: Padding(
+        key: const ValueKey('bubble-caption'),
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 6, 8, 2),
+        child: _HighlightedMessageText(
+          text: caption,
+          meta: footer,
+          fill: false,
+          searchQuery: searchQuery,
+          isActiveMatch: isActiveSearchMatch,
+          style: TextStyle(
+            color: message.isMe ? Colors.white : NexusScope.of(context).ink,
+            fontSize: 15,
+            height: 1.4,
+            fontWeight: FontWeight.w400,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildBubbleContent(
     BuildContext context,
     Widget footer,
@@ -853,6 +897,7 @@ class ConversationMessageBubble extends StatelessWidget {
     }
 
     final attachment = message.attachment;
+    final caption = message.isDeleted ? null : messageCaption(message);
 
     if (_isSticker && attachment != null) {
       children.add(
@@ -907,8 +952,23 @@ class ConversationMessageBubble extends StatelessWidget {
           attachment: attachment,
           onTap: onPlayVideo ?? onDownloadAttachment,
           thumbnail: videoThumbnail,
+          radius: caption == null
+              ? innerRadius
+              : _captionedMediaRadius(innerRadius),
+          footer: caption == null ? footer : null,
+        ),
+      );
+      if (caption != null) {
+        children.add(_captionBlock(context, caption, footer));
+      }
+    } else if (album != null && album!.length > 1) {
+      children.add(
+        _PhotoAlbumGrid(
+          photos: album!,
+          bytes: albumImageBytes ?? const [],
           radius: innerRadius,
           footer: footer,
+          onOpen: selectionMode ? null : onOpenAlbumPhoto,
         ),
       );
     } else if (attachment != null && _isImageAttachment(attachment)) {
@@ -917,11 +977,16 @@ class ConversationMessageBubble extends StatelessWidget {
           attachment: attachment,
           imageBytes: inlineImageBytes,
           loadFailed: inlineImageFailed,
-          radius: innerRadius,
-          footer: footer,
+          radius: caption == null
+              ? innerRadius
+              : _captionedMediaRadius(innerRadius),
+          footer: caption == null ? footer : null,
           onTap: onDownloadAttachment,
         ),
       );
+      if (caption != null) {
+        children.add(_captionBlock(context, caption, footer));
+      }
     } else if (attachment != null && _isDocumentAttachment(attachment)) {
       children.add(
         _DocumentAttachmentCard(
@@ -959,6 +1024,15 @@ class ConversationMessageBubble extends StatelessWidget {
             fontWeight: FontWeight.w400,
           ),
         );
+        // A link's card above the text (as in WhatsApp).
+        final previewUrl = attachment == null ? _firstPreviewUrl(text) : null;
+        if (previewUrl != null) {
+          children.add(_LinkPreviewCard(
+            key: ValueKey('link-preview-$previewUrl'),
+            url: previewUrl,
+            isMe: message.isMe,
+          ));
+        }
         children.add(content);
         if (attachment == null) footerPlaced = true;
       }
@@ -977,6 +1051,12 @@ class ConversationMessageBubble extends StatelessWidget {
       }
     }
 
+    if (caption != null &&
+        attachment != null &&
+        (_isImageAttachment(attachment) ||
+            hasVideoMessageAttachment(message))) {
+      footerPlaced = true;
+    }
     if (!overlayTime && !footerPlaced) {
       children.addAll([
         const SizedBox(height: 3),
@@ -1732,7 +1812,7 @@ class _ImageAttachmentContent extends StatefulWidget {
   final ChatAttachment attachment;
   final Uint8List? imageBytes;
   final BorderRadius radius;
-  final Widget footer;
+  final Widget? footer;
   final bool loadFailed;
   final VoidCallback? onTap;
 
@@ -1740,7 +1820,7 @@ class _ImageAttachmentContent extends StatefulWidget {
     required this.attachment,
     required this.imageBytes,
     required this.radius,
-    required this.footer,
+    this.footer,
     this.loadFailed = false,
     this.onTap,
   });
@@ -1807,14 +1887,15 @@ class _ImageAttachmentContentState extends State<_ImageAttachmentContent> {
                 )
               else
                 placeholder(),
-              PositionedDirectional(
-                bottom: uploading || failed ? 34 : 6,
-                end: 6,
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: widget.footer,
+              if (widget.footer != null)
+                PositionedDirectional(
+                  bottom: uploading || failed ? 34 : 6,
+                  end: 6,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: widget.footer!,
+                  ),
                 ),
-              ),
               if (uploading || failed)
                 Positioned(
                   left: 0,
@@ -2864,14 +2945,14 @@ class _VideoAttachmentCard extends StatelessWidget {
   final ChatAttachment attachment;
   final BorderRadius radius;
   final Uint8List? thumbnail;
-  final Widget footer;
+  final Widget? footer;
   final VoidCallback? onTap;
 
   const _VideoAttachmentCard({
     required this.attachment,
     required this.radius,
     required this.thumbnail,
-    required this.footer,
+    this.footer,
     this.onTap,
   });
 
@@ -2919,7 +3000,8 @@ class _VideoAttachmentCard extends StatelessWidget {
                             errorBuilder: (_, _, _) => const SizedBox.shrink(),
                           ),
                         ),
-                      PositionedDirectional(end: 6, bottom: 6, child: footer),
+                      if (footer != null)
+                        PositionedDirectional(end: 6, bottom: 6, child: footer!),
                       if (thumbnail == null)
                         Positioned(
                           right: -18,
@@ -3176,4 +3258,327 @@ class ChatBubbleShape extends ShapeBorder {
 
   @override
   int get hashCode => Object.hash(radius, tail, tailRight, side);
+}
+
+/// Reports no intrinsic width, so an [IntrinsicWidth] parent sizes to the
+/// other children (the photo) and this one wraps inside that width.
+class _NoIntrinsicWidth extends SingleChildRenderObjectWidget {
+  const _NoIntrinsicWidth({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNoIntrinsicWidth();
+}
+
+class _RenderNoIntrinsicWidth extends RenderProxyBox {
+  @override
+  double computeMinIntrinsicWidth(double height) => 0;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => 0;
+}
+
+/// The first link in [text] worth a card (http/https or www.), if any.
+String? _firstPreviewUrl(String text) {
+  final matches = _findUrlMatches(text);
+  if (matches.isEmpty) return null;
+  final uri = Uri.tryParse(matches.first.launchUrl);
+  return uri != null && isFetchableUri(uri) ? uri.toString() : null;
+}
+
+/// A link's card in a message: the page's picture, title, description and
+/// site. Shows nothing until loaded, and nothing when the page has none.
+class _LinkPreviewCard extends StatefulWidget {
+  const _LinkPreviewCard({super.key, required this.url, required this.isMe});
+  final String url;
+  final bool isMe;
+
+  @override
+  State<_LinkPreviewCard> createState() => _LinkPreviewCardState();
+}
+
+class _LinkPreviewCardState extends State<_LinkPreviewCard> {
+  LinkPreview? _preview;
+  bool _imageFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final service = LinkPreviewService.instance;
+    if (service.isKnown(widget.url)) {
+      _preview = service.known(widget.url);
+    } else {
+      service.preview(widget.url).then((value) {
+        if (mounted && value != null) setState(() => _preview = value);
+      });
+    }
+  }
+
+  Future<void> _open() async {
+    final uri = Uri.tryParse(widget.url);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = _preview;
+    if (preview == null) return const SizedBox.shrink();
+    final p = NexusScope.of(context);
+    final ink = widget.isMe ? Colors.white : p.ink;
+    final soft = widget.isMe ? Colors.white70 : p.ink2;
+    final width = math.min(
+      250.0,
+      MediaQuery.sizeOf(context).width * .74 - 34,
+    );
+    final image = preview.imageUrl;
+    final site = preview.siteName.isNotEmpty ? preview.siteName : preview.host;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: widget.isMe
+            ? Colors.black.withValues(alpha: .16)
+            : (p.isDark
+                  ? Colors.white.withValues(alpha: .06)
+                  : Colors.black.withValues(alpha: .045)),
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('link-preview-card'),
+          onTap: _open,
+          child: SizedBox(
+            width: width,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (image != null && !_imageFailed)
+                  SizedBox(
+                    height: 130,
+                    width: width,
+                    child: Image.network(
+                      image,
+                      fit: BoxFit.cover,
+                      cacheWidth:
+                          (width * MediaQuery.devicePixelRatioOf(context))
+                              .round(),
+                      errorBuilder: (_, _, _) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) setState(() => _imageFailed = true);
+                        });
+                        return const SizedBox.shrink();
+                      },
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        preview.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: ink,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          height: 1.3,
+                        ),
+                      ),
+                      if (preview.description.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          preview.description,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: soft, fontSize: 12.5, height: 1.3),
+                        ),
+                      ],
+                      if (site.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          site,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: soft, fontSize: 11.5),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Whether [message] can join a photo album: a plain, sent photo (no
+/// caption, reply, forward label, reactions; not a sticker or deleted).
+bool isAlbumablePhoto(ChatMessage message) {
+  final a = message.attachment;
+  return a != null &&
+      !message.isDeleted &&
+      message.kind != ChatMessageKind.deleted &&
+      !message.isFailed &&
+      a.uploadState == ChatUploadState.uploaded &&
+      _isImageAttachment(a) &&
+      !_isStickerMessage(message) &&
+      message.replyTo == null &&
+      !message.isForwarded &&
+      message.reactions.isEmpty &&
+      messageCaption(message) == null;
+}
+
+/// The albums in [messages] (oldest first): runs of at least [minPhotos]
+/// photos in a row from one sender, each within a minute of the one
+/// before, on the same day. Each run is a list of indexes into [messages].
+/// [breakBefore] (the first unread message) always starts a new run.
+List<List<int>> photoAlbumRuns(
+  List<ChatMessage> messages, {
+  int minPhotos = 4,
+  String? breakBefore,
+}) {
+  final runs = <List<int>>[];
+  var current = <int>[];
+  void close() {
+    if (current.length >= minPhotos) runs.add(current);
+    current = <int>[];
+  }
+
+  for (var i = 0; i < messages.length; i++) {
+    final m = messages[i];
+    if (!isAlbumablePhoto(m)) {
+      close();
+      continue;
+    }
+    if (current.isNotEmpty) {
+      final prev = messages[current.last];
+      final gap = m.createdAt.difference(prev.createdAt);
+      final sameDay = m.createdAt.year == prev.createdAt.year &&
+          m.createdAt.month == prev.createdAt.month &&
+          m.createdAt.day == prev.createdAt.day;
+      if (prev.senderId != m.senderId ||
+          prev.isMe != m.isMe ||
+          gap.isNegative ||
+          gap > const Duration(minutes: 1) ||
+          !sameDay ||
+          m.localId == breakBefore) {
+        close();
+      }
+    }
+    current.add(i);
+  }
+  close();
+  return runs;
+}
+
+/// The album: the first four photos in a 2×2 grid, the fourth showing
+/// "+N" when there are more (as in WhatsApp). Tap a photo to open it.
+class _PhotoAlbumGrid extends StatelessWidget {
+  const _PhotoAlbumGrid({
+    required this.photos,
+    required this.bytes,
+    required this.radius,
+    required this.footer,
+    required this.onOpen,
+  });
+
+  final List<ChatMessage> photos;
+  final List<Uint8List?> bytes;
+  final BorderRadius radius;
+  final Widget footer;
+  final ValueChanged<ChatMessage>? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final width = math.min(
+      MediaQuery.sizeOf(context).width * .68 - 28,
+      280.0,
+    );
+    const gap = 2.0;
+    final side = (width - gap) / 2;
+    final shown = photos.length > 4 ? 4 : photos.length;
+    final more = photos.length - 4;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+
+    Widget tile(int i) {
+      final data = i < bytes.length ? bytes[i] : null;
+      final image = data != null && data.isNotEmpty
+          ? Image.memory(
+              data,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              cacheWidth: (side * dpr).round(),
+              errorBuilder: (_, _, _) => ColoredBox(color: p.glassMid),
+            )
+          : ColoredBox(
+              color: p.glassMid,
+              child: Icon(Icons.image_outlined, color: p.ink3),
+            );
+      return GestureDetector(
+        key: ValueKey('album-photo-$i'),
+        onTap: onOpen == null ? null : () => onOpen!(photos[i]),
+        child: SizedBox(
+          width: side,
+          height: side,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              image,
+              if (i == 3 && more > 0)
+                ColoredBox(
+                  color: Colors.black.withValues(alpha: .45),
+                  child: Center(
+                    child: Text(
+                      '+$more',
+                      key: const ValueKey('album-more'),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final rows = <Widget>[];
+    for (var i = 0; i < shown; i += 2) {
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: gap));
+      rows.add(Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          tile(i),
+          if (i + 1 < shown) ...[const SizedBox(width: gap), tile(i + 1)],
+        ],
+      ));
+    }
+    return Semantics(
+      label: context.l10n.albumPhotos(photos.length),
+      child: ClipRRect(
+        key: const ValueKey('photo-album'),
+        borderRadius: radius,
+        child: SizedBox(
+          width: width,
+          child: Stack(
+            children: [
+              Column(mainAxisSize: MainAxisSize.min, children: rows),
+              PositionedDirectional(end: 6, bottom: 6, child: footer),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

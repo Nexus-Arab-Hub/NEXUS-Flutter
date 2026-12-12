@@ -1,12 +1,12 @@
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models/announcement_model.dart';
 import '../services/workspace_service.dart';
 import 'nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/attachment_picker.dart';
 
 class CreateAnnouncementResult {
   final String title;
@@ -122,10 +122,10 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
     setState(() => _isPicking = true);
 
     try {
-      final result = await FilePicker.platform.pickFiles(
-        allowMultiple: true,
-        withData: true,
-      );
+      final result = await pickFilesOrMedia(
+      context,
+      allowMultiple: true,
+    );
       if (result == null || !mounted) return;
 
       const maxBytes = 50 * 1024 * 1024;

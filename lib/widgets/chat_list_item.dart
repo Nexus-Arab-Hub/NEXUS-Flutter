@@ -13,6 +13,7 @@ import 'message_status_tick.dart';
 import 'nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
 import '../utils/text_direction.dart';
+import 'typing_indicator.dart';
 
 /// One conversation row on the Chats page (glass card from the design).
 /// Same inputs as before: the conversation, its photo and the tap action.
@@ -89,7 +90,10 @@ class ChatListItem extends StatelessWidget {
                         const SizedBox(height: 4),
                         Row(
                           children: [
-                            if (typingLabel != null)
+                            if (typingLabel != null) ...[
+                              // Moving dots, then who is typing.
+                              TypingDots(color: p.accent, size: 5),
+                              const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
                                   typingLabel!,
@@ -103,7 +107,8 @@ class ChatListItem extends StatelessWidget {
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                              )
+                              ),
+                            ]
                             else ...[
                               // My last message: its tick, as in the chat.
                               if (chat.lastMessageStatus != null &&

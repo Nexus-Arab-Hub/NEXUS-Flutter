@@ -311,19 +311,10 @@ class NexusIconTile extends StatelessWidget {
         color: background,
         borderRadius: BorderRadius.circular(radius),
       ),
-      child: Stack(
-        children: [
-          Positioned(
-            left: radius * .6,
-            right: radius * .6,
-            top: 0,
-            height: 1.2,
-            child: ColoredBox(color: Colors.white.withValues(alpha: .35)),
-          ),
-          Center(
-            child: Icon(icon, size: iconSize, color: foreground),
-          ),
-        ],
+      // Flat tile: the old 1 px white "rim light" along the top edge read
+      // as a stray line, most of all in dark mode.
+      child: Center(
+        child: Icon(icon, size: iconSize, color: foreground),
       ),
     );
   }
@@ -1233,13 +1224,8 @@ class NexusSheetFrame extends StatelessWidget {
                           Colors.white.withValues(alpha: .88),
                         ],
                 ),
-                border: Border(
-                  top: BorderSide(
-                    color: p.isDark
-                        ? Colors.white.withValues(alpha: .12)
-                        : Colors.white,
-                  ),
-                ),
+                // The card hairline, not a white edge.
+                border: Border(top: BorderSide(color: p.glassBorder)),
               ),
               child: SafeArea(
                 top: false,

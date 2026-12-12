@@ -44,6 +44,7 @@ void main() {
     required List<Map<String, dynamic>> tasks,
     Map<String, dynamic> workspace = const {'id': 'w1', 'name': 'Networks'},
     required Future<http.Response> Function(String taskId) mine,
+    String? roleFromServer,
   }) async {
     final requests = <String>[];
     final client = MockClient((request) async {
@@ -54,6 +55,9 @@ void main() {
       }
       if (path.endsWith('/workspaces')) {
         return http.Response(jsonEncode({'workspaces': [workspace]}), 200);
+      }
+      if (path.endsWith('/workspaces/w1/role') && roleFromServer != null) {
+        return http.Response(jsonEncode({'role': roleFromServer}), 200);
       }
       if (path.endsWith('/w1/tasks')) {
         return http.Response(jsonEncode({'tasks': tasks}), 200);
@@ -144,5 +148,28 @@ void main() {
       );
       expect(r.ids, isEmpty, reason: role);
     }
+  });
+
+  // The real workspace list has no role: it comes from /workspaces/{id}/role.
+  test('staff known only from the role endpoint get no deadlines', () async {
+    for (final role in ['ADMIN', 'MODERATOR']) {
+      final r = await load(
+        tasks: [task('t1')],
+        roleFromServer: role,
+        mine: (id) async => fail('staff do not submit ($id)'),
+      );
+      expect(r.ids, isEmpty, reason: role);
+      expect(r.requests, contains('GET /api/v1/workspaces/w1/role'));
+    }
+  });
+
+  test('a member from the role endpoint still gets their deadlines',
+      () async {
+    final r = await load(
+      tasks: [task('t1')],
+      roleFromServer: 'MEMBER',
+      mine: (id) async => http.Response('{"error":"not found"}', 404),
+    );
+    expect(r.ids, ['t1']);
   });
 }

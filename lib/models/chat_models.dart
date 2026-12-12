@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -159,6 +160,34 @@ const Set<String> _kPreviewAudioExt = {
 const Set<String> _kPreviewVideoExt = {'mp4', 'mov', 'mkv', 'webm', '3gp'};
 
 final RegExp _kFileLikeName = RegExp(r'^\S+\.([A-Za-z0-9]{2,5})$');
+
+final RegExp _kFileNameLike = RegExp(
+  r'^[^\s/\\][^\n\r/\\]{0,249}\.[A-Za-z0-9]{1,6}$',
+);
+
+/// Whether [text] reads as a file name ("IMG_20.jpg", "My notes.pdf"):
+/// an attachment message without a caption carries its file name as text.
+bool looksLikeFileName(String text) => _kFileNameLike.hasMatch(text.trim());
+
+/// A photo or video message's caption: its text, unless that text is just
+/// the file name (how a message with no caption is sent) or a placeholder.
+String? messageCaption(ChatMessage message) {
+  final attachment = message.attachment;
+  if (attachment == null) return null;
+  final text = (message.text ?? '').trim();
+  if (text.isEmpty) return null;
+  final name = attachment.fileName.trim();
+  if (text == name || text == attachment.assetId.trim()) return null;
+  if (text == 'Attachment' || text == 'مرفق') return null;
+  if (text.startsWith('voice_') || text.startsWith('sticker_')) return null;
+  // Name not known yet: a file-name-looking text is the name.
+  final nameKnown = name.isNotEmpty && name != attachment.assetId.trim();
+  if (!nameKnown && looksLikeFileName(text)) return null;
+  if (nameKnown && looksLikeFileName(text) && !text.contains(' ')) {
+    return null;
+  }
+  return text;
+}
 
 String _previewDuration(Duration d) {
   final m = d.inMinutes;
@@ -1308,15 +1337,23 @@ class ChatMessage {
     final attachmentId = _asString(map['asset_id'] ?? map['assetId']);
     final senderId = _asString(map['sender_id'] ?? map['senderId']);
     final repliedTo = _asInt(map['replied_to_seq_id'] ?? map['repliedToSeqId']);
+    final text = map['text'] as String?;
+    // A message with no caption carries its file name as text: a voice
+    // note's length and wave travel in that name, so they show the moment
+    // it arrives, before any download (as messages loaded from storage do).
+    final nameFromText = text != null && looksLikeFileName(text)
+        ? text.trim()
+        : null;
 
     final attachment = attachmentId.isEmpty
         ? null
         : ChatAttachment(
             assetId: attachmentId,
-            fileName: attachmentId,
+            fileName: nameFromText ?? attachmentId,
             mimeType: '',
             sizeBytes: 0,
             uploadState: ChatUploadState.uploaded,
+            duration: voiceDurationFromFileName(text),
           );
 
     final rawCreatedAt = map['created_at'] ?? map['createdAt'];
@@ -1352,8 +1389,11 @@ class ChatMessage {
         _asString(map['kind'] ?? map['message_kind']),
         attachment: attachment,
       ),
-      text: map['text'] as String?,
+      text: text,
       attachment: attachment,
+      voiceWaveform: attachment == null
+          ? null
+          : voiceWaveformFromFileName(text),
       replyTo: repliedTo == null
           ? null
           : ChatReplyPreview(
@@ -1500,6 +1540,10 @@ class ChatMessage {
 
     final repliedTo = row.replyToSeqId;
     final isDeleted = row.status.toUpperCase() == 'DELETED';
+    // The sender's waveform travels in the voice note's name: drawn as soon
+    // as the message arrives, before any download.
+    final voiceWaveform = row.voiceWaveform ??
+        (attachment == null ? null : voiceWaveformFromFileName(row.text));
 
     return ChatMessage(
       localId: row.localId,
@@ -1511,12 +1555,12 @@ class ChatMessage {
       isMe: row.senderId == currentUserId,
       kind: isDeleted
           ? ChatMessageKind.deleted
-          : attachment != null && (row.voiceWaveform?.isNotEmpty ?? false)
+          : attachment != null && (voiceWaveform?.isNotEmpty ?? false)
           ? ChatMessageKind.voice
           : parseChatMessageKind(null, attachment: attachment),
       text: row.text,
       attachment: attachment,
-      voiceWaveform: isDeleted ? null : row.voiceWaveform,
+      voiceWaveform: isDeleted ? null : voiceWaveform,
       replyTo: repliedTo == null
           ? null
           : ChatReplyPreview(
@@ -1576,15 +1620,45 @@ ChatMessageStatus mergeChatMessageStatus(
 /// The length shown on a voice note just recorded: the file's own length
 /// when it is plausible, else the time the recorder ran. Never under 1 s
 /// (a "0:00" note looks broken).
-/// The file name a voice note is sent under: its length is in the name
-/// (`voice_<time>_<ms>ms.m4a`). The message's text is this name, and it
-/// reaches the other phone with the message, so the length shows at once
-/// instead of after the recording is downloaded (the backend has no
-/// duration field).
-String voiceNoteFileName(DateTime at, Duration duration) =>
-    'voice_${at.millisecondsSinceEpoch}_${duration.inMilliseconds}ms.m4a';
+/// The file name a voice note is sent under: its length, and the waveform
+/// drawn while recording, are in the name
+/// (`voice_<time>_<ms>ms_w<waveform>.m4a`, the waveform as base64url). The
+/// message's text is this name, and it reaches the other phone with the
+/// message, so the length and the waveform show at once instead of after
+/// the recording is downloaded and decoded (the backend has no duration or
+/// waveform field; it accepts names up to 250 characters, and 24 bars take
+/// 32).
+String voiceNoteFileName(
+  DateTime at,
+  Duration duration, {
+  Uint8List? waveform,
+}) {
+  final bars = waveform == null || waveform.isEmpty || waveform.length > 64
+      ? ''
+      : '_w${base64Url.encode(waveform).replaceAll('=', '')}';
+  return 'voice_${at.millisecondsSinceEpoch}_${duration.inMilliseconds}ms'
+      '$bars.m4a';
+}
 
-final RegExp _voiceNameDuration = RegExp(r'^voice_\d+_(\d+)ms\.m4a$');
+final RegExp _voiceNameDuration = RegExp(
+  r'^voice_\d+_(\d+)ms(?:_w([A-Za-z0-9_-]{2,86}))?\.m4a$',
+);
+
+/// The waveform written into a voice note's file name by
+/// [voiceNoteFileName], or null for any other name.
+Uint8List? voiceWaveformFromFileName(String? name) {
+  final encoded =
+      _voiceNameDuration.firstMatch((name ?? '').trim())?.group(2);
+  if (encoded == null) return null;
+  try {
+    final bytes = base64Url.decode(
+      encoded.padRight((encoded.length + 3) ~/ 4 * 4, '='),
+    );
+    return bytes.isEmpty || bytes.length > 64 ? null : bytes;
+  } on FormatException {
+    return null;
+  }
+}
 
 /// The length written into a voice note's file name by [voiceNoteFileName],
 /// or null for any other name (older notes, other files).
@@ -1711,4 +1785,74 @@ Duration? parseM4aDuration(List<int> bytes) {
   }
 
   return null;
+}
+
+/// A voice note's length and waveform from an asset's `metadata_json`
+/// (the backend stores what the sender's phone measured at record time):
+/// `duration_ms` (or `duration_seconds`) and `waveform` (base64 bytes or
+/// a list of 0..255 numbers). Missing or invalid parts come back null.
+({Duration? duration, Uint8List? waveform}) parseVoiceAssetMetadata(
+  dynamic metadata,
+) {
+  Map<String, dynamic>? map;
+  if (metadata is Map) {
+    map = Map<String, dynamic>.from(metadata);
+  } else if (metadata is String && metadata.trim().isNotEmpty) {
+    try {
+      final decoded = jsonDecode(metadata);
+      if (decoded is Map) map = Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+  }
+  if (map == null) return (duration: null, waveform: null);
+
+  Duration? duration;
+  final ms = num.tryParse('${map['duration_ms'] ?? map['durationMs'] ?? ''}');
+  final seconds = num.tryParse(
+    '${map['duration_seconds'] ?? map['durationSeconds'] ?? ''}',
+  );
+  if (ms != null && ms > 0 && ms <= 3600000) {
+    duration = Duration(milliseconds: ms.round());
+  } else if (seconds != null && seconds > 0 && seconds <= 3600) {
+    duration = Duration(milliseconds: (seconds * 1000).round());
+  }
+
+  Uint8List? waveform;
+  final raw = map['waveform'];
+  try {
+    if (raw is String && raw.isNotEmpty) {
+      waveform = base64Decode(base64.normalize(raw));
+    } else if (raw is List) {
+      waveform = Uint8List.fromList([
+        for (final v in raw) (num.tryParse('$v') ?? 0).clamp(0, 255).round(),
+      ]);
+    }
+  } catch (_) {
+    waveform = null;
+  }
+  // Our bubble draws up to 64 bars; anything else is not a waveform.
+  if (waveform != null && (waveform.length < 8 || waveform.length > 64)) {
+    waveform = null;
+  }
+  return (duration: duration, waveform: waveform);
+}
+
+/// [incoming] (a live push, which knows little) merged over [current]
+/// (what this phone already had): nothing known is lost, such as a voice
+/// note's length or the real file name and type.
+ChatAttachment? mergeIncomingAttachment(
+  ChatAttachment? current,
+  ChatAttachment? incoming,
+) {
+  if (incoming == null) return current;
+  if (current == null) return incoming;
+  bool unknownName(String n) =>
+      n.trim().isEmpty || n.trim() == incoming.assetId.trim();
+  return incoming.copyWith(
+    fileName: unknownName(incoming.fileName) ? current.fileName : null,
+    mimeType: incoming.mimeType.trim().isEmpty ? current.mimeType : null,
+    sizeBytes: incoming.sizeBytes <= 0 ? current.sizeBytes : null,
+    duration: incoming.duration ?? current.duration,
+    pixelWidth: incoming.pixelWidth ?? current.pixelWidth,
+    pixelHeight: incoming.pixelHeight ?? current.pixelHeight,
+  );
 }

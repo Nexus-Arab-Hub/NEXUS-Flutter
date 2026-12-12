@@ -2701,13 +2701,8 @@ class NexusSheetPanel extends StatelessWidget {
                     end: Alignment.bottomCenter,
                     colors: [p.glassTop, p.glassTop],
                   ),
-                  border: Border(
-                    top: BorderSide(
-                      color: p.isDark
-                          ? Colors.white.withValues(alpha: .12)
-                          : Colors.white,
-                    ),
-                  ),
+                  // The card hairline, not a white edge.
+                  border: Border(top: BorderSide(color: p.glassBorder)),
                 ),
                 child: SafeArea(
                   top: false,

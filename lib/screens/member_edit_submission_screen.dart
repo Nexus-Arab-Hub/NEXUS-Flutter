@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 
@@ -11,6 +10,7 @@ import '../utils/user_messages.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
 import '../utils/text_direction.dart';
+import '../utils/attachment_picker.dart';
 
 /// Result returned to the Tasks list when this page pops, so the parent can
 /// keep the task's submission state in sync (mark submitted / refresh status).
@@ -175,9 +175,9 @@ class _MemberEditSubmissionScreenState
   Future<void> _pickAndUpload() async {
     if (_isLocked || _saving) return;
 
-    final result = await FilePicker.platform.pickFiles(
+    final result = await pickFilesOrMedia(
+      context,
       allowMultiple: false,
-      withData: true,
     );
     if (result == null || !mounted) return;
     final file = result.files.single;
@@ -225,9 +225,9 @@ class _MemberEditSubmissionScreenState
   Future<void> _replaceAt(int index) async {
     if (_isLocked || _saving) return;
 
-    final result = await FilePicker.platform.pickFiles(
+    final result = await pickFilesOrMedia(
+      context,
       allowMultiple: false,
-      withData: true,
     );
     if (result == null || !mounted) return;
     final file = result.files.single;

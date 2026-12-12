@@ -2851,7 +2851,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get studentsSection => 'الأعضاء';
 
   @override
-  String get searchMembers => 'ابحث عن عضو';
+  String get searchMembers => 'ابحث بالاسم أو اسم المستخدم';
 
   @override
   String noMembersMatch(String query) {
@@ -3466,4 +3466,129 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get tapThePhotoToChangeOrRemoveIt =>
       'اضغط على الصورة لتغييرها أو حذفها';
+
+  @override
+  String get subTabNotYet => 'لسه';
+
+  @override
+  String get subTabNotYetChip => 'لم يسلّم بعد';
+
+  @override
+  String get subNotYetHint =>
+      'الموعد النهائي لسه ما جاش، والأعضاء دول لسه يقدروا يسلّموا. هيتحسبوا مش مسلّمين بعد الموعد بس.';
+
+  @override
+  String get addMemberSearchLabel => 'الاسم أو اسم المستخدم أو الإيميل';
+
+  @override
+  String get addMemberSearchHint => 'مثلاً: سارة أو ‎@sara أو sara@company.com';
+
+  @override
+  String get addMemberQueryTooShort => 'اكتب حرفين على الأقل.';
+
+  @override
+  String noUserMatches(String query) {
+    return 'مفيش حد بالاسم «$query». اتأكد من الكتابة؛ اللي قافلين إمكانية إيجادهم باسم المستخدم مش بيظهروا.';
+  }
+
+  @override
+  String everyoneFoundIsMember(String query) {
+    return 'كل اللي ظهروا لـ «$query» أعضاء في مساحة العمل دي بالفعل.';
+  }
+
+  @override
+  String candidatesMatch(int count, String query) {
+    return '$count أشخاص مطابقين لـ «$query». اختار مين تضيفه:';
+  }
+
+  @override
+  String get searchingPeople => 'جاري البحث…';
+
+  @override
+  String get addMemberPickHint => 'اضغط على الشخص لاختياره، وبعدين إضافة.';
+
+  @override
+  String keptFirstN(int max) {
+    return 'الحد $max في المرة: اتاخد أول $max بس.';
+  }
+
+  @override
+  String get editThisPhoto => 'تعديل الصورة';
+
+  @override
+  String reviewCountOf(int index, int count) {
+    return '$index من $count';
+  }
+
+  @override
+  String sendNCount(int count) {
+    return 'إرسال $count';
+  }
+
+  @override
+  String get videoCannotBeEdited => 'الفيديو بيتبعت زي ما هو.';
+
+  @override
+  String get addACaption => 'إضافة تعليق…';
+
+  @override
+  String get cropOriginal => 'الأصلي';
+
+  @override
+  String get slideToCancel => 'اسحب للإلغاء';
+
+  @override
+  String get holdToRecord => 'اضغط مطوّلًا للتسجيل، وسيب عشان تبعت';
+
+  @override
+  String get slideUpToLock => 'اسحب لفوق للقفل';
+
+  @override
+  String albumPhotos(int count) {
+    return '$count صور';
+  }
+
+  @override
+  String twoAreTyping(String first, String second) {
+    return '$first و$second بيكتبوا…';
+  }
+
+  @override
+  String manyAreTyping(String first, String second, int others) {
+    return '$first و$second و$others كمان بيكتبوا…';
+  }
+
+  @override
+  String get someoneIsTyping => 'حد بيكتب';
+
+  @override
+  String get noLongerInWorkspace => 'لم تعد عضوًا في مساحة العمل هذه.';
+
+  @override
+  String get someDeadlinesDidNotLoad =>
+      'تعذّر تحميل مهام بعض مساحات العمل، فقد تكون القائمة ناقصة. اسحب لأسفل للمحاولة مرة أخرى.';
+
+  @override
+  String get untitledTask => 'مهمة بدون عنوان';
+
+  @override
+  String get announcementFallback => 'إعلان';
+
+  @override
+  String get couldNotLoadWorkspaces => 'تعذّر تحميل مساحات العمل.';
+
+  @override
+  String get couldNotLoadHome => 'تعذّر تحميل الصفحة الرئيسية.';
+
+  @override
+  String get coverImageTypes => 'اختر صورة بصيغة JPEG أو PNG أو GIF أو WebP.';
+
+  @override
+  String get coverImageTooLarge =>
+      'يجب ألا يزيد حجم صورة الغلاف عن 50 ميجابايت.';
+
+  @override
+  String offlineSavedWhen(String when) {
+    return 'غير متصل · بيانات محفوظة $when';
+  }
 }

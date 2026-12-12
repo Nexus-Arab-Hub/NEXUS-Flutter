@@ -2814,7 +2814,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studentsSection => 'Members';
 
   @override
-  String get searchMembers => 'Search members';
+  String get searchMembers => 'Search by name or username';
 
   @override
   String noMembersMatch(String query) {
@@ -3405,4 +3405,128 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get tapThePhotoToChangeOrRemoveIt =>
       'Tap the photo to change or remove it';
+
+  @override
+  String get subTabNotYet => 'Not yet';
+
+  @override
+  String get subTabNotYetChip => 'Not handed in yet';
+
+  @override
+  String get subNotYetHint =>
+      'The deadline hasn\'t passed: these members can still hand in. They count as missing only after it.';
+
+  @override
+  String get addMemberSearchLabel => 'Name, username or email';
+
+  @override
+  String get addMemberSearchHint => 'e.g. Sara, @sara or sara@company.com';
+
+  @override
+  String get addMemberQueryTooShort => 'Type at least 2 characters.';
+
+  @override
+  String noUserMatches(String query) {
+    return 'No one found for “$query”. Check the spelling; people who turned off being found by username don\'t appear.';
+  }
+
+  @override
+  String everyoneFoundIsMember(String query) {
+    return 'Everyone found for “$query” is already in this workspace.';
+  }
+
+  @override
+  String candidatesMatch(int count, String query) {
+    return '$count people match “$query”. Pick who to add:';
+  }
+
+  @override
+  String get searchingPeople => 'Searching…';
+
+  @override
+  String get addMemberPickHint => 'Tap a person to choose them, then Add.';
+
+  @override
+  String keptFirstN(int max) {
+    return 'Up to $max at a time: the first $max were kept.';
+  }
+
+  @override
+  String get editThisPhoto => 'Edit photo';
+
+  @override
+  String reviewCountOf(int index, int count) {
+    return '$index of $count';
+  }
+
+  @override
+  String sendNCount(int count) {
+    return 'Send $count';
+  }
+
+  @override
+  String get videoCannotBeEdited => 'Videos are sent as they are.';
+
+  @override
+  String get addACaption => 'Add a caption…';
+
+  @override
+  String get cropOriginal => 'Original';
+
+  @override
+  String get slideToCancel => 'Slide to cancel';
+
+  @override
+  String get holdToRecord => 'Hold to record, release to send';
+
+  @override
+  String get slideUpToLock => 'Slide up to lock';
+
+  @override
+  String albumPhotos(int count) {
+    return '$count photos';
+  }
+
+  @override
+  String twoAreTyping(String first, String second) {
+    return '$first and $second are typing…';
+  }
+
+  @override
+  String manyAreTyping(String first, String second, int others) {
+    return '$first, $second and $others more are typing…';
+  }
+
+  @override
+  String get someoneIsTyping => 'Someone is typing';
+
+  @override
+  String get noLongerInWorkspace => 'You’re no longer in this workspace.';
+
+  @override
+  String get someDeadlinesDidNotLoad =>
+      'Some workspaces’ tasks couldn’t load, so this list may be incomplete. Pull down to try again.';
+
+  @override
+  String get untitledTask => 'Untitled task';
+
+  @override
+  String get announcementFallback => 'Announcement';
+
+  @override
+  String get couldNotLoadWorkspaces => 'Could not load workspaces.';
+
+  @override
+  String get couldNotLoadHome => 'Could not load Home.';
+
+  @override
+  String get coverImageTypes => 'Choose a JPEG, PNG, GIF or WebP image.';
+
+  @override
+  String get coverImageTooLarge => 'Cover images must be 50 MB or smaller.';
+
+  @override
+  String offlineSavedWhen(String when) {
+    return 'Offline · showing what was saved $when';
+  }
 }

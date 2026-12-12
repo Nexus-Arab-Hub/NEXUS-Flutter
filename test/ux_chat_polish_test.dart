@@ -260,7 +260,10 @@ void main() {
         'Attach file',
         'Record voice message',
       ]) {
-        final target = find.byTooltip(tooltip);
+        // The mic has no tooltip (it would steal hold-to-record).
+        final target = tooltip == 'Record voice message'
+            ? find.byKey(const ValueKey('composer-mic-hold'))
+            : find.byTooltip(tooltip);
         expect(tester.getSize(target).shortestSide, greaterThanOrEqualTo(48));
         expect(tester.getBottomRight(target).dy, lessThanOrEqualTo(420));
         await tester.tap(target);
@@ -268,7 +271,7 @@ void main() {
       final field = find.byType(TextField);
       await tester.enterText(field, 'رسالة test');
       await tester.pump();
-      expect(find.byTooltip('Record voice message'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('^Record voice message')), findsNothing);
       await tester.tap(find.byTooltip('Send message'));
       expect(actions, ['stickers', 'attach', 'record', 'send']);
       expect(tester.takeException(), isNull);

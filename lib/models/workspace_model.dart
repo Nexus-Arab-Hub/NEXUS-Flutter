@@ -748,6 +748,9 @@ class WorkspaceMember {
   final WorkspaceRole role;
   final String name;
   final String email;
+
+  /// The member's @username (without the @), from the users summaries.
+  final String username;
   final bool isYou;
 
   WorkspaceMember({
@@ -757,8 +760,21 @@ class WorkspaceMember {
     required this.role,
     this.name = '',
     this.email = '',
+    this.username = '',
     this.isYou = false,
   });
+
+  /// Whether [query] finds this member: by name or by username (with or
+  /// without the @). Case and surrounding spaces are ignored; your own
+  /// email matches too.
+  bool matchesSearch(String query) {
+    var q = query.trim().toLowerCase();
+    if (q.startsWith('@')) q = q.substring(1).trim();
+    if (q.isEmpty) return true;
+    return displayName.toLowerCase().contains(q) ||
+        username.toLowerCase().contains(q) ||
+        (isYou && email.toLowerCase().contains(q));
+  }
 
   String get displayName {
     final trimmed = name.trim();
@@ -777,6 +793,7 @@ class WorkspaceMember {
     WorkspaceRole? role,
     String? name,
     String? email,
+    String? username,
     bool? isYou,
   }) {
     return WorkspaceMember(
@@ -786,6 +803,7 @@ class WorkspaceMember {
       role: role ?? this.role,
       name: name ?? this.name,
       email: email ?? this.email,
+      username: username ?? this.username,
       isYou: isYou ?? this.isYou,
     );
   }
@@ -804,6 +822,7 @@ class WorkspaceMember {
               '')
           .toString(),
       email: (json['email'] ?? '').toString(),
+      username: (json['username'] ?? '').toString(),
     );
   }
 }

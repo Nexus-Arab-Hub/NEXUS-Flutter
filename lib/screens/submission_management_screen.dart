@@ -22,7 +22,7 @@ class _GradeSheetResult {
 }
 
 /// Filter tabs for the submissions list (All / Graded / Not Graded).
-enum _SubmissionTab { all, graded, notGraded, notSubmitted }
+enum _SubmissionTab { graded, notGraded, notSubmitted }
 
 /// Submission Management page (ADMIN / MODERATOR only) — fully connected.
 ///
@@ -107,13 +107,22 @@ class _SubmissionManagementScreenState
     return students.where((m) => !done.contains(m.userId.trim())).toList();
   }
 
-  _SubmissionTab _tab = _SubmissionTab.all;
+  /// Opens on the work waiting for a review (there is no "All" tab: three
+  /// tabs with counts fit on a phone, four overlapped).
+  _SubmissionTab _tab = _SubmissionTab.notGraded;
+
+  /// Members who haven't handed in are "Missing" only once the deadline
+  /// has passed; before it they are "Not yet" (they can still hand in).
+  /// A task without a deadline never makes anyone missing.
+  bool get _deadlinePassed {
+    final deadline = widget.task.deadline ??
+        WorkspaceTask.getCachedDeadline(widget.task.id);
+    return deadline != null && DateTime.now().isAfter(deadline);
+  }
 
   /// The submissions shown for the active filter tab.
   List<TaskSubmission> get _filteredSubmissions {
     switch (_tab) {
-      case _SubmissionTab.all:
-        return List<TaskSubmission>.from(_submissions);
       case _SubmissionTab.graded:
         return _submissions.where((s) => s.isGraded).toList();
       case _SubmissionTab.notGraded:
@@ -498,24 +507,23 @@ class _SubmissionManagementScreenState
 
   /// "Not submitted" only when the member list is known.
   List<_SubmissionTab> get _tabOrder => [
-        _SubmissionTab.all,
-        _SubmissionTab.graded,
         _SubmissionTab.notGraded,
+        _SubmissionTab.graded,
         if (_students != null) _SubmissionTab.notSubmitted,
       ];
 
   int _countFor(_SubmissionTab tab) => switch (tab) {
-        _SubmissionTab.all => _submissions.length,
         _SubmissionTab.graded => _gradedCount,
         _SubmissionTab.notGraded => _submissions.length - _gradedCount,
         _SubmissionTab.notSubmitted => _notSubmitted.length,
       };
 
   String _tabLabel(_SubmissionTab tab) => switch (tab) {
-        _SubmissionTab.all => context.l10n.subTabAll,
         _SubmissionTab.graded => context.l10n.subTabGraded,
         _SubmissionTab.notGraded => context.l10n.subTabNotGraded,
-        _SubmissionTab.notSubmitted => context.l10n.subTabNotSubmitted,
+        _SubmissionTab.notSubmitted => _deadlinePassed
+            ? context.l10n.subTabNotSubmitted
+            : context.l10n.subTabNotYet,
       };
 
   @override
@@ -751,6 +759,15 @@ class _SubmissionManagementScreenState
     }
     final p = NexusScope.of(context);
     return [
+      if (!_deadlinePassed)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(
+            context.l10n.subNotYetHint,
+            key: const ValueKey('not-yet-hint'),
+            style: NexusText.small(p),
+          ),
+        ),
       for (final m in missing)
         Padding(
           key: ValueKey('not-submitted-${m.userId}'),
@@ -771,8 +788,10 @@ class _SubmissionManagementScreenState
                   ),
                 ),
                 NexusToneChip(
-                  label: context.l10n.subTabNotSubmitted,
-                  tone: NexusTone.neutral,
+                  label: _deadlinePassed
+                      ? context.l10n.subTabNotSubmitted
+                      : context.l10n.subTabNotYetChip,
+                  tone: _deadlinePassed ? NexusTone.danger : NexusTone.neutral,
                 ),
               ],
             ),
@@ -795,7 +814,6 @@ class _SubmissionManagementScreenState
         heading = context.l10n.subNoUngraded;
         body = context.l10n.subNoUngradedBody;
         break;
-      case _SubmissionTab.all:
       case _SubmissionTab.notSubmitted:
       case null:
         heading = context.l10n.subNoneYet;
@@ -962,6 +980,7 @@ class _SubmissionManagementScreenState
       onTap: _grading ? null : () => _downloadAttachment(attachment),
       child: Container(
         height: 26,
+        constraints: const BoxConstraints(maxWidth: 190),
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: c.bg,
@@ -972,8 +991,9 @@ class _SubmissionManagementScreenState
           children: [
             Icon(icon, size: 13, color: c.fg),
             const SizedBox(width: 5),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 150),
+            // Shrinks to the space left beside the Review button: a fixed
+            // 150 px name overflowed the chip on a phone.
+            Flexible(
               child: Text(
                 attachment.fileName.isEmpty ? context.l10n.file : attachment.fileName,
                 maxLines: 1,

@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'package:open_filex/open_filex.dart';
@@ -12,6 +11,7 @@ import '../services/workspace_service.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
 import '../utils/text_direction.dart';
+import '../utils/attachment_picker.dart';
 
 /// An attachment on the member's submission. API mapping:
 /// `submission.attachments[].file_name`; sent as `{asset_id, file_type,
@@ -1642,9 +1642,9 @@ class _SubmissionSheetState extends State<_SubmissionSheet> {
   bool get _canConfirm => _existing.isNotEmpty || _pending.isNotEmpty;
 
   Future<void> _addFile() async {
-    final result = await FilePicker.platform.pickFiles(
+    final result = await pickFilesOrMedia(
+      context,
       allowMultiple: true,
-      withData: true,
     );
     if (result == null || !mounted) return;
 

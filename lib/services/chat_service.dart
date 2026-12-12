@@ -1124,14 +1124,28 @@ class ChatService {
     }
 
     final textFileName = (message.text ?? '').trim();
-    if ((fileName.isEmpty || fileName == assetId) && textFileName.isNotEmpty) {
+    // The text is a caption, not a name, unless it looks like a file name.
+    if ((fileName.isEmpty || fileName == assetId) &&
+        textFileName.isNotEmpty &&
+        looksLikeFileName(textFileName)) {
       fileName = textFileName;
     }
 
     final missingMetadata =
         fileName.isEmpty || fileName == assetId || mimeType.isEmpty;
+    // A voice note with no length or waveform yet (sent by an app that did
+    // not put them in the name): ask the server once for its metadata.
+    final looksVoice = message.kind == ChatMessageKind.voice ||
+        _metadataLooksAudio(mimeType, fileName);
+    final missingVoice = looksVoice &&
+        (attachment.duration == null || message.voiceWaveform == null) &&
+        _voiceMetadataAsked.add(assetId);
 
-    if (resolveMissingMetadata && missingMetadata && message.seqId != null) {
+    Duration? serverDuration;
+    Uint8List? serverWaveform;
+    if (resolveMissingMetadata &&
+        (missingMetadata || missingVoice) &&
+        message.seqId != null) {
       try {
         final info = await downloadConversationAsset(
           conversationId: message.conversationId,
@@ -1150,9 +1164,14 @@ class ChatService {
         if (info.sizeBytes > 0) {
           sizeBytes = info.sizeBytes;
         }
+        serverDuration = info.duration;
+        serverWaveform = info.waveform;
       } catch (e) {
         debugPrint('HYDRATE CHAT ASSET METADATA ERROR: $e');
       }
+    }
+    if (serverDuration != null || serverWaveform != null) {
+      await _saveVoiceMetadata(message, serverDuration, serverWaveform);
     }
 
     if (fileName.isEmpty) {
@@ -1170,6 +1189,7 @@ class ChatService {
       uploadProgress: attachment.uploadState == ChatUploadState.uploading
           ? attachment.uploadProgress
           : 1,
+      duration: attachment.duration ?? serverDuration,
     );
 
     final kind = message.kind == ChatMessageKind.voice ||
@@ -1180,7 +1200,43 @@ class ChatService {
     return message.copyWith(
       attachment: hydratedAttachment,
       kind: kind,
+      voiceWaveform: message.voiceWaveform ?? serverWaveform,
     );
+  }
+
+  /// Asset ids whose voice metadata was already asked for this session
+  /// (old notes have none: one request each, not one per screen).
+  final Set<String> _voiceMetadataAsked = {};
+
+  /// Keeps a voice note's length and waveform from the server, so the
+  /// next open draws them from storage.
+  Future<void> _saveVoiceMetadata(
+    ChatMessage message,
+    Duration? duration,
+    Uint8List? waveform,
+  ) async {
+    try {
+      if (duration != null && message.attachment?.duration == null) {
+        await _messagesDao.updateMessageDuration(
+          message.localId,
+          duration.inMilliseconds,
+        );
+      }
+      final account = await getCurrentUserId();
+      if (waveform != null &&
+          message.voiceWaveform == null &&
+          account != null &&
+          account.isNotEmpty) {
+        await _messagesDao.saveVoiceWaveform(
+          accountId: account,
+          conversationId: message.conversationId,
+          localId: message.localId,
+          waveform: waveform,
+        );
+      }
+    } catch (e) {
+      debugPrint('CHAT: could not keep voice metadata: ${e.runtimeType}');
+    }
   }
 
   // ============================================================
@@ -1196,6 +1252,8 @@ class ChatService {
     required String fileName,
     required String mimeType,
     required List<int> bytes,
+    Duration? voiceDuration,
+    Uint8List? voiceWaveform,
   }) {
     return _uploadConversationAsset(
       conversationId: conversationId,
@@ -1203,6 +1261,8 @@ class ChatService {
       fileName: fileName,
       mimeType: mimeType,
       sizeBytes: bytes.length,
+      voiceDuration: voiceDuration,
+      voiceWaveform: voiceWaveform,
       put: (uploadUrl, mime) => _workspace.putPresignedBytes(
         uploadUrl: uploadUrl,
         mimeType: mime,
@@ -1220,6 +1280,8 @@ class ChatService {
     required String fileName,
     required String mimeType,
     required File file,
+    Duration? voiceDuration,
+    Uint8List? voiceWaveform,
   }) async {
     final int size;
     try {
@@ -1233,6 +1295,8 @@ class ChatService {
       fileName: fileName,
       mimeType: mimeType,
       sizeBytes: size,
+      voiceDuration: voiceDuration,
+      voiceWaveform: voiceWaveform,
       put: (uploadUrl, mime) => _workspace.putPresignedFile(
         uploadUrl: uploadUrl,
         mimeType: mime,
@@ -1248,6 +1312,8 @@ class ChatService {
     required String mimeType,
     required int sizeBytes,
     required Future<void> Function(String uploadUrl, String mime) put,
+    Duration? voiceDuration,
+    Uint8List? voiceWaveform,
   }) async {
     if (conversationId.trim().isEmpty) {
       throw ChatServiceException('Conversation id is missing.');
@@ -1286,6 +1352,11 @@ class ChatService {
                 'file_name': name,
                 'mime_type': mime,
                 'size_bytes': sizeBytes,
+                ...voiceUploadFields(
+                  mimeType: mime,
+                  duration: voiceDuration,
+                  waveform: voiceWaveform,
+                ),
               }),
             )
             .timeout(const Duration(seconds: 15)),
@@ -1393,6 +1464,16 @@ class ChatService {
           ? Map<String, dynamic>.from(nested)
           : const <String, dynamic>{};
 
+      // A voice note's length and waveform, when the sender's phone sent
+      // them with the upload (assets.metadata).
+      final voice = parseVoiceAssetMetadata(
+        nestedMap['metadata_json'] ??
+            nestedMap['metadataJson'] ??
+            nestedMap['metadata'] ??
+            decoded['metadata_json'] ??
+            decoded['metadata'],
+      );
+
       final url = (decoded['download_url'] ??
               decoded['downloadUrl'] ??
               nestedMap['download_url'] ??
@@ -1430,6 +1511,8 @@ class ChatService {
               decoded['sizeBytes'] ??
               nestedMap['size_bytes'],
         ),
+        duration: voice.duration,
+        waveform: voice.waveform,
       );
 
       await _cacheAssetMetadata(
@@ -5422,4 +5505,24 @@ String _extensionOf(String fileName) {
   if (ext.contains('/') || ext.contains('\\')) return '';
 
   return ext;
+}
+
+/// The extra upload fields for a voice note: its length and waveform,
+/// stored by the backend in `assets.metadata` so receivers can draw the
+/// note before downloading it. Nothing for other files. Servers that do
+/// not know these fields ignore them (the gateway discards unknown keys).
+Map<String, Object> voiceUploadFields({
+  required String mimeType,
+  Duration? duration,
+  Uint8List? waveform,
+}) {
+  if (!mimeType.toLowerCase().startsWith('audio/')) return const {};
+  return {
+    if (duration != null &&
+        duration > Duration.zero &&
+        duration <= const Duration(hours: 1))
+      'duration_ms': duration.inMilliseconds,
+    if (waveform != null && waveform.length >= 8 && waveform.length <= 64)
+      'waveform': base64Encode(waveform),
+  };
 }

@@ -19,6 +19,7 @@ import '../services/app_data_events.dart';
 import '../l10n/l10n.dart';
 import '../models/task_status.dart';
 import '../core/theme/app_typography.dart';
+import '../utils/bounded_concurrency.dart';
 import '../utils/date_formatting.dart';
 import '../utils/text_direction.dart';
 
@@ -47,10 +48,15 @@ class WorkspaceOverviewScreen extends StatefulWidget {
   final WorkspaceModel workspace;
   final EditWorkspaceResult? initialEdit;
 
+  /// Injected in tests; defaults to the real service (owned and disposed
+  /// by this screen only when it created it).
+  final WorkspaceService? service;
+
   const WorkspaceOverviewScreen({
     super.key,
     required this.workspace,
     this.initialEdit,
+    this.service,
   });
 
   @override
@@ -88,7 +94,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   void initState() {
     super.initState();
     _workspace = widget.workspace;
-    _service = WorkspaceService();
+    _service = widget.service ?? WorkspaceService();
     _changes = AppDataEvents.changes.listen((_) => _changedSinceLoad = true);
     _loadCurrentUserId();
     _loadFromApi();
@@ -109,27 +115,75 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   @override
   void dispose() {
     _changes?.cancel();
-    _service.dispose();
+    if (widget.service == null) _service.dispose();
     super.dispose();
   }
 
   void _reloadIfChanged() {
-    if (!mounted || !_changedSinceLoad) return;
+    if (!mounted) return;
+    if (_gone) {
+      // Found gone while another page was on top: close now.
+      _popWith(left: true);
+      return;
+    }
+    if (!_changedSinceLoad) return;
     _loadFromApi();
   }
 
-  Future<void> _loadFromApi() async {
+  /// Single-flight load: at most one runs; asks arriving meanwhile
+  /// (pull-to-refresh, coming back from Tasks or Members) collapse into ONE
+  /// follow-up load, so an older answer can never land after a newer one.
+  Future<void>? _loadInFlight;
+  bool _reloadRequested = false;
+
+  Future<void> _loadFromApi() {
+    final running = _loadInFlight;
+    if (running != null) {
+      _reloadRequested = true;
+      return running;
+    }
+    final run = _runLoad();
+    _loadInFlight = run;
+    return run;
+  }
+
+  Future<void> _runLoad() async {
+    try {
+      await _loadOnce();
+    } finally {
+      _loadInFlight = null;
+      if (_reloadRequested && mounted) {
+        _reloadRequested = false;
+        unawaited(_loadFromApi());
+      }
+    }
+  }
+
+  Future<void> _loadOnce() async {
     _changedSinceLoad = false;
     final editRevision = _editRevision;
+    final id = _workspace.id;
     try {
-      final detailed = await _service.getWorkspace(_workspace.id);
-      final role = await _service.getMyRole(_workspace.id);
-      List<WorkspaceTask> tasks = const [];
-      try {
-        tasks = await _service.listAllTasks(_workspace.id);
-      } catch (_) {
-        // Tasks are optional for the overview header.
-      }
+      // Independent requests start together (they used to run one after
+      // another). ignore(): one may fail while another is awaited; the
+      // await below still throws that error.
+      final detailedFuture = _service.getWorkspace(id)..ignore();
+      final roleFuture = _service.getMyRole(id)..ignore();
+      // Tasks and members are optional for the page: a failure leaves
+      // them empty / unchanged.
+      final tasksFuture = _service
+          .listAllTasks(id)
+          .then<List<WorkspaceTask>>(
+            (t) => t,
+            onError: (_) => const <WorkspaceTask>[],
+          );
+      final membersFuture = _service
+          .listAllMembers(id)
+          .then<List<WorkspaceMember>?>((m) => m, onError: (_) => null);
+
+      final detailed = await detailedFuture;
+      final role = await roleFuture;
+      var tasks = await tasksFuture;
 
       // MEMBER: the tasks list endpoint may omit each task's submission
       // state (my_submission), so hydrate every delivered task with
@@ -142,12 +196,14 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       var memberTotal = detailed.studentsCount;
       var people = _people;
       unawaited(_loadAnnouncements());
-      try {
-        final listed = await _service.listMembers(_workspace.id, pageSize: 100);
-        memberTotal = listed.members.length;
-        people = await _withNames(listed.members);
-      } catch (_) {
-        // Count is optional if members fail to load.
+      final listed = await membersFuture;
+      if (listed != null) {
+        memberTotal = listed.length;
+        try {
+          people = await _withNames(listed);
+        } catch (_) {
+          // Names are optional; the count still updates.
+        }
       }
 
       if (!mounted) return;
@@ -169,10 +225,34 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
       setState(() => _isRefreshing = false);
+      // 403 / 404: removed from the workspace, or it was deleted. The page
+      // would otherwise stay open with buttons that can only fail.
+      if (e.statusCode == 403 || e.statusCode == 404) {
+        _closeAsGone();
+        return;
+      }
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
       setState(() => _isRefreshing = false);
+    }
+  }
+
+  bool _gone = false;
+
+  /// This user can no longer open the workspace: say so, let Home and the
+  /// Workspaces tab drop it, and close the page (once it is on top again,
+  /// if a page was opened over it).
+  void _closeAsGone() {
+    if (_gone) return;
+    _gone = true;
+    AppDataEvents.notify(AppDataChange.workspaces);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(context.l10n.noLongerInWorkspace)));
+    if (ModalRoute.of(context)?.isCurrent ?? true) {
+      _popWith(left: true);
     }
   }
 
@@ -214,7 +294,9 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   Future<List<WorkspaceTask>> _hydrateSubmissionStates(
     List<WorkspaceTask> tasks,
   ) async {
-    final results = await Future.wait(tasks.map((task) async {
+    // A few at a time: a workspace with many tasks used to fire one
+    // request per task in the same instant.
+    final results = await mapWithConcurrency(tasks, (WorkspaceTask task) async {
       if (task.id.isEmpty || !task.isDelivered) return task;
       if (task.submissionStatus.trim().isNotEmpty || task.submitted) {
         return task; // list already told us — skip the extra call
@@ -229,7 +311,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       } catch (_) {
         return task; // best effort — the counter just stays at "to do"
       }
-    }));
+    });
     return results;
   }
 
@@ -296,16 +378,17 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     }
     setState(() => _savingEdit = true);
     final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    final l10n = context.l10n;
     try {
       final cover = result.coverFile;
       if (cover != null && _uploadedCoverId == null) {
         final mime = cover.mimeType ?? WorkspaceService.mimeFor(cover.name, null);
         if (!mime.startsWith('image/') ||
             !WorkspaceService.allowedWorkspaceMimeTypes.contains(mime)) {
-          throw WorkspaceServiceException('Choose a JPEG, PNG, GIF or WebP image.');
+          throw WorkspaceServiceException(l10n.coverImageTypes);
         }
         if (await cover.length() > 50 * 1024 * 1024) {
-          throw WorkspaceServiceException('Cover images must be 50MB or smaller.');
+          throw WorkspaceServiceException(l10n.coverImageTooLarge);
         }
         final uploaded = await _service.uploadWorkspaceAsset(
           workspaceId: _workspace.id,

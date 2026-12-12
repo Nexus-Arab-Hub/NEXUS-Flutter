@@ -329,4 +329,71 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, isNull);
   });
+
+  testWidgets('a caption box when the caller asks for one', (tester) async {
+    final caption = TextEditingController();
+    addTearDown(caption.dispose);
+    await tester.pumpWidget(
+      _app(
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () =>
+                  openChatImageEditor(context, photo, caption: caption),
+              child: const Text('edit'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('edit'));
+    await _waitForPhoto(tester);
+    expect(find.text('Add a caption…'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('caption-field')), 'Hi');
+    expect(caption.text, 'Hi');
+  });
+
+  testWidgets('crop: a side can be dragged (as in WhatsApp)', (tester) async {
+    File? result;
+    await tester.pumpWidget(
+      _app(
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async =>
+                  result = await openChatImageEditor(context, photo),
+              child: const Text('edit'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('edit'));
+    await _waitForPhoto(tester);
+    await tester.tap(find.byKey(const ValueKey('edit-crop')));
+    await tester.pump();
+    expect(find.text('Original'), findsOneWidget);
+    expect(find.text('9:16'), findsOneWidget);
+
+    // The right side's middle, dragged halfway in.
+    final box = tester.getRect(find.byType(AspectRatio).last);
+    await tester.dragFrom(
+      Offset(box.right - 4, box.center.dy),
+      Offset(-box.width / 2, 0),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('edit-crop-done')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('edit-send')));
+    for (var i = 0; i < 200 && result == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    final decoded = img.decodeJpg(result!.readAsBytesSync())!;
+    // 40x30 photo: about half the width, full height.
+    expect(decoded.height, 30);
+    expect(decoded.width, inInclusiveRange(17, 24));
+  });
 }

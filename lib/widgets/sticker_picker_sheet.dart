@@ -9,6 +9,8 @@ import '../screens/sticker_pack_import_screen.dart';
 import '../services/sticker_store.dart';
 import 'nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/attachment_picker.dart' show maxPickedAtOnce;
+import 'package:image_picker/image_picker.dart';
 
 /// Opens the sticker panel. Resolves with the sticker to send (or null).
 Future<StickerItem?> showStickerPicker(BuildContext context) {
@@ -98,17 +100,25 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
 
   Future<void> _import() async {
     try {
-      final picked = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: const ['png', 'webp', 'jpg', 'jpeg', 'gif'],
-        allowMultiple: true,
-        withData: kIsWeb,
+      // From the gallery (the phone's photo picker), up to 30 at once.
+      final images = await ImagePicker().pickMultiImage(
+        limit: maxPickedAtOnce,
       );
-      if (picked == null || picked.files.isEmpty || !mounted) return;
+      if (images.isEmpty || !mounted) return;
+      final files = <PlatformFile>[
+        for (final x in images.take(maxPickedAtOnce))
+          PlatformFile(
+            name: x.name.split(RegExp(r'[/\\]')).last,
+            size: await x.length(),
+            path: kIsWeb ? null : x.path,
+            bytes: kIsWeb ? await x.readAsBytes() : null,
+          ),
+      ];
+      if (!mounted) return;
 
       final id = await Navigator.of(context).push<String>(
         MaterialPageRoute(
-          builder: (_) => StickerPackImportScreen(files: picked.files),
+          builder: (_) => StickerPackImportScreen(files: files),
         ),
       );
       if (id == null || !mounted) return;

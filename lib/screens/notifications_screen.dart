@@ -6,6 +6,7 @@ import '../models/home_models.dart';
 import '../navigation/announcement_navigation.dart';
 import '../navigation/task_navigation.dart';
 import '../services/home_service.dart';
+import '../services/notifications_seen.dart';
 import '../services/workspace_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
@@ -59,6 +60,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         _error = null;
         _loading = false;
       });
+      // Everything shown now counts as seen: the bell's dot clears.
+      unawaited(NotificationsSeen.markSeen(DateTime.now()));
     } catch (e) {
       if (!mounted) return;
       setState(() {

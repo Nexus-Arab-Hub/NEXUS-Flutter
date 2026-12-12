@@ -269,9 +269,9 @@ void main() {
     expect(find.text('Leave'), findsNothing, reason: 'no Leave to press');
   });
 
-  testWidgets('C7: submission stats count students; who has not submitted is '
-      'listed', (tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
+  Future<void> openSubmissions(WidgetTester tester,
+      {DateTime? deadline, Size size = const Size(1080, 2400)}) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     final service = WorkspaceService(client: MockClient((r) async {
@@ -280,7 +280,11 @@ void main() {
         return http.Response(
             jsonEncode({
               'submissions': [
-                {'id': 's1', 'task_id': 't1', 'user_id': 'u1', 'status': 'GRADED', 'grade': 10},
+                {'id': 's1', 'task_id': 't1', 'user_id': 'u1', 'status': 'GRADED', 'grade': 10,
+                  'feedback': 'good job',
+                  'attachments': [
+                    {'id': 'a1', 'asset_id': 'x1', 'file_name': 'Gmail - JAC-ECC2026 final report.pdf', 'file_type': 'application/pdf'},
+                  ]},
               ],
               'has_more': false,
             }),
@@ -312,21 +316,58 @@ void main() {
         points: 10,
         visibility: 'PUBLIC',
         isDelivered: true,
+        deadline: deadline,
       ),
       service: service,
     )));
     await settle(tester, 25);
+  }
+
+  testWidgets('C7: submission stats count students; after the deadline who '
+      'has not submitted is Missing', (tester) async {
+    await openSubmissions(tester,
+        deadline: DateTime.now().subtract(const Duration(days: 1)));
 
     // It said "100%" (1 of 1 submissions graded) with 2 students missing.
     expect(find.text('33%'), findsOneWidget);
     expect(find.text('1 of 3'), findsOneWidget);
     expect(find.text('100%'), findsNothing);
 
-    // Short tab labels so four tabs with counts fit ("Not sub…" was cut off).
+    // Three tabs (no "All"), opening on "To review".
+    expect(find.text('All'), findsNothing);
+    expect(find.text('To review'), findsOneWidget);
     await tester.tap(find.text('Missing'));
     await settle(tester);
     expect(find.text('Mona'), findsOneWidget, reason: 'a name, not "Member"');
     expect(find.text('Mo'), findsOneWidget);
     expect(find.byKey(const ValueKey('not-submitted-u1')), findsNothing);
+    expect(find.byKey(const ValueKey('not-yet-hint')), findsNothing);
   });
+
+  testWidgets('C7: a long attachment name fits beside Review again on a '
+      'narrow phone', (tester) async {
+    // 345 dp wide, as in the reported screenshot (the chip overflowed).
+    await openSubmissions(tester,
+        deadline: DateTime.now().subtract(const Duration(days: 1)),
+        size: const Size(1035, 2400));
+    await tester.tap(find.text('Reviewed').last);
+    await settle(tester);
+    expect(find.text('Review again'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (label, deadline) in [
+    ('before the deadline', DateTime.now().add(const Duration(days: 2))),
+    ('with no deadline', null),
+  ]) {
+    testWidgets('C7: $label nobody is Missing yet', (tester) async {
+      await openSubmissions(tester, deadline: deadline);
+      expect(find.text('Missing'), findsNothing);
+      await tester.tap(find.text('Not yet'));
+      await settle(tester);
+      expect(find.text('Mona'), findsOneWidget);
+      expect(find.text('Not handed in yet'), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('not-yet-hint')), findsOneWidget);
+    });
+  }
 }

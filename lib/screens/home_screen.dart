@@ -11,12 +11,14 @@ import '../navigation/task_navigation.dart';
 import '../navigation/workspace_requests.dart';
 import '../services/app_data_events.dart';
 import '../services/home_service.dart';
+import '../services/notifications_seen.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../utils/date_formatting.dart';
 import '../widgets/classroom_theme.dart';
 import '../widgets/workspace_cover_image.dart';
 import '../widgets/current_user_avatar.dart';
+import '../widgets/offline_badge.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
@@ -113,13 +115,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Member changes do not affect anything Home shows.
-    _changesSub = AppDataEvents.changes
-        .where((c) => c != AppDataChange.members)
-        .listen((_) => _onDataChanged());
+    _changesSub = AppDataEvents.changes.listen((change) {
+      final service = _service;
+      if (service is ApiHomeService) service.forgetCachedState(change);
+      // Member changes do not affect anything Home shows.
+      if (change != AppDataChange.members) _onDataChanged();
+    });
     CurrentUserProfileStore.profile.addListener(_onProfileChanged);
     widget.shownSignal?.addListener(_onShown);
+    NotificationsSeen.seenAt.addListener(_onSeenChanged);
+    unawaited(NotificationsSeen.load(clock: _now).then((_) {}, onError: (_) {}));
+    unawaited(_showSaved());
     unawaited(_refresh());
+  }
+
+  /// Cold start: the last Home saved on this device, at once, instead of a
+  /// skeleton until the network answers. The refresh started next replaces
+  /// it; if that wins the race, this shows nothing.
+  Future<void> _showSaved() async {
+    final service = _service;
+    if (service is! ApiHomeService) return;
+    try {
+      final saved = await service.fetchCachedHomeData();
+      if (!mounted || _data != null) return;
+      await ClassroomColors.prepare(saved.workspaces);
+      if (!mounted || _data != null) return;
+      final name = CurrentUserProfileStore.displayName;
+      setState(() {
+        _data = name == null ? saved : saved.copyWith(userName: name);
+        _stripWorkspaces = saved.workspaces
+            .where((w) => w.status != TaskStatus.archived)
+            .toList();
+        _stripLoading = false;
+        _initialLoading = false;
+        // _loadedAt stays unset: this is not fresh data.
+      });
+    } catch (_) {
+      // Nothing saved yet (first run, or signed out): the skeleton shows.
+    }
   }
 
   @override
@@ -129,6 +162,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _changeDebounce?.cancel();
     CurrentUserProfileStore.profile.removeListener(_onProfileChanged);
     widget.shownSignal?.removeListener(_onShown);
+    NotificationsSeen.seenAt.removeListener(_onSeenChanged);
     if (widget.workspaceService == null) _workspaceService.dispose();
     super.dispose();
   }
@@ -159,6 +193,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  void _onSeenChanged() {
+    if (mounted) setState(() {});
+  }
 
   void _refreshIfStale() {
     final loadedAt = _loadedAt;
@@ -202,7 +240,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _error = null;
         _lastRefreshError = null;
         _initialLoading = false;
-        _loadedAt = _now();
+        // Saved (offline) data is not fresh: showing Home again or
+        // resuming tries the server again.
+        if (fresh.savedAt == null) _loadedAt = _now();
       });
     } catch (e) {
       if (!mounted || generation != _generation) return;
@@ -245,9 +285,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(e.message)));
+      // The task is gone or out of reach: Home's list is wrong, refetch.
+      unawaited(_refresh());
+      return;
     }
-    // The task may have been submitted, graded, edited or deleted.
-    if (mounted) unawaited(_refresh());
+    // A change made there (submitted, edited, deleted) already refreshes
+    // Home through AppDataEvents; others' changes only when stale.
+    if (mounted) _refreshIfStale();
   }
 
   /// The user asked for this refresh, so a failure is reported (automatic
@@ -276,8 +320,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       announcement,
       onResolved: () => setState(() => _openingAnnouncementId = null),
     );
-    // It may have been edited, pinned or deleted meanwhile.
-    if (mounted) unawaited(_refresh());
+    // Changes made there refresh Home through AppDataEvents.
+    if (mounted) _refreshIfStale();
   }
 
   Future<void> _openWorkspace(WorkspaceModel workspace) async {
@@ -287,7 +331,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         (context) => WorkspaceOverviewScreen(workspace: workspace),
       ),
     );
-    if (mounted) unawaited(_refresh());
+    if (mounted) _refreshIfStale();
   }
 
 
@@ -308,9 +352,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           child: Builder(builder: (context) {
             if (isLoading) return _buildLoadingState(context);
             if (hasError) return _buildErrorState(context, _error);
+            // Archived workspaces count: their owner is not a new user.
             final firstRun = data!.upcomingDeadlines.isEmpty &&
                 !_stripLoading &&
-                _stripWorkspaces.isEmpty;
+                data.workspaces.isEmpty;
             return RefreshIndicator(
               color: NexusScope.of(context).primary,
               onRefresh: _pullToRefresh,
@@ -329,8 +374,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           // 1. Who and when: greeting + today's date.
                           _buildHeader(
                             userName: data.userName,
-                            hasUnread: data.hasUnreadNotifications,
+                            hasUnread: data.hasUnreadNotifications ||
+                                NotificationsSeen.hasNew(
+                                  data.announcements,
+                                  NotificationsSeen.seenAt.value,
+                                ),
                           ),
+                          if (data.savedAt != null) ...[
+                            const SizedBox(height: 14),
+                            OfflineBadge(
+                              savedAt: data.savedAt!,
+                              now: _now,
+                              onRetry: () => unawaited(_pullToRefresh()),
+                            ),
+                          ],
                           const SizedBox(height: 24),
 
                           // 2. A new account has nothing to show yet: the
@@ -694,7 +751,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Text(summary, style: NexusText.small(p)),
           ],
           const SizedBox(height: 12),
-          if (deadlines.isEmpty)
+          if (_data?.deadlinesIncomplete ?? false) ...[
+            Semantics(
+              liveRegion: true,
+              child: Row(
+                key: const Key('deadlines-incomplete'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline_rounded, size: 16, color: p.ink3),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.someDeadlinesDidNotLoad,
+                      style: NexusText.small(p),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (deadlines.isEmpty && !(_data?.deadlinesIncomplete ?? false))
             _buildAllClear()
           else if (next != null)
             _buildUpNext(next, now),

@@ -130,7 +130,7 @@ class AppDatabase {
   }
 
   /// Current schema version. Bump together with [upgradeSchema].
-  static const int schemaVersion = 10;
+  static const int schemaVersion = 11;
 
   static Future<void> configureConnection(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -211,6 +211,11 @@ class AppDatabase {
         ['is_edited'],
         type: 'INTEGER NOT NULL DEFAULT 0',
       );
+    }
+    // v10 → v11: api_cache — saved answers for offline Home / Workspaces.
+    // Pure additive table.
+    if (oldVersion < 11) {
+      await _ensureTable(db, Tables.apiCache);
     }
   }
 

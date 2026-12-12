@@ -16,11 +16,26 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 /// shape), rotate, draw with a pen, add text, undo. Returns the file to send
 /// (the original when nothing was changed, a new JPEG otherwise) or null
 /// when the user backs out.
-Future<File?> openChatImageEditor(BuildContext context, File source) {
+///
+/// [doneInsteadOfSend]: the round button is a tick ("Done"), for editing
+/// one photo of several in the review before they are all sent.
+///
+/// [caption]: shows a caption box (as WhatsApp does) bound to it; the
+/// caller reads its text after the editor closes.
+Future<File?> openChatImageEditor(
+  BuildContext context,
+  File source, {
+  bool doneInsteadOfSend = false,
+  TextEditingController? caption,
+}) {
   return Navigator.of(context).push<File?>(
     PageRouteBuilder<File?>(
       transitionDuration: const Duration(milliseconds: 200),
-      pageBuilder: (_, _, _) => ChatImageEditor(source: source),
+      pageBuilder: (_, _, _) => ChatImageEditor(
+        source: source,
+        doneInsteadOfSend: doneInsteadOfSend,
+        caption: caption,
+      ),
       transitionsBuilder: (_, a, _, child) =>
           FadeTransition(opacity: a, child: child),
     ),
@@ -62,8 +77,15 @@ class _Snapshot {
 }
 
 class ChatImageEditor extends StatefulWidget {
-  const ChatImageEditor({super.key, required this.source});
+  const ChatImageEditor({
+    super.key,
+    required this.source,
+    this.doneInsteadOfSend = false,
+    this.caption,
+  });
   final File source;
+  final bool doneInsteadOfSend;
+  final TextEditingController? caption;
 
   @override
   State<ChatImageEditor> createState() => _ChatImageEditorState();
@@ -98,7 +120,9 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
 
   // Crop gesture state.
   double? _aspect; // null = free
-  int _dragHandle = -1; // 0..3 corners, 4 = move
+  // 0..3 corners (TL, TR, BL, BR), 4 = move, 5..8 edges (L, R, T, B).
+  int _dragHandle = -1;
+  bool _cropDragging = false; // the thirds grid shows while dragging
   Rect _cropAtStart = _full;
   Offset _dragStart = Offset.zero;
 
@@ -252,13 +276,41 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
       _toLocal(_crop.bottomRight, box),
     ];
     _dragHandle = -1;
+    var best = 40.0; // generous, finger-sized corners
     for (var i = 0; i < 4; i++) {
-      if ((corners[i] - local).distance < 32) _dragHandle = i;
+      final d = (corners[i] - local).distance;
+      if (d < best) {
+        best = d;
+        _dragHandle = i;
+      }
     }
-    if (_dragHandle == -1 &&
-        Rect.fromPoints(corners[0], corners[3]).contains(local)) {
-      _dragHandle = 4;
+    final r = Rect.fromPoints(corners[0], corners[3]);
+    if (_dragHandle == -1) {
+      // The edges: grab anywhere along a side (as in WhatsApp).
+      const reach = 26.0;
+      final alongX = local.dx > r.left && local.dx < r.right;
+      final alongY = local.dy > r.top && local.dy < r.bottom;
+      final edges = <int, double>{
+        if (alongY) 5: (local.dx - r.left).abs(),
+        if (alongY) 6: (local.dx - r.right).abs(),
+        if (alongX) 7: (local.dy - r.top).abs(),
+        if (alongX) 8: (local.dy - r.bottom).abs(),
+      };
+      var near = reach;
+      edges.forEach((i, d) {
+        if (d < near) {
+          near = d;
+          _dragHandle = i;
+        }
+      });
     }
+    if (_dragHandle == -1 && r.contains(local)) _dragHandle = 4;
+    if (_dragHandle >= 0) setState(() => _cropDragging = true);
+  }
+
+  void _cropEnd() {
+    if (_cropDragging) setState(() => _cropDragging = false);
+    _dragHandle = -1;
   }
 
   void _cropUpdate(Offset local, Size box) {
@@ -276,27 +328,41 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
       next = s.shift(Offset(dx, dy));
     } else {
       var l = s.left, t = s.top, r = s.right, b = s.bottom;
-      final left = _dragHandle == 0 || _dragHandle == 2;
-      final top = _dragHandle == 0 || _dragHandle == 1;
-      if (left) {
-        l = (l + d.dx).clamp(0.0, r - minSide);
-      } else {
-        r = (r + d.dx).clamp(l + minSide, 1.0);
-      }
+      final h = _dragHandle;
+      final moveL = h == 0 || h == 2 || h == 5;
+      final moveR = h == 1 || h == 3 || h == 6;
+      final moveT = h == 0 || h == 1 || h == 7;
+      final moveB = h == 2 || h == 3 || h == 8;
+      if (moveL) l = (l + d.dx).clamp(0.0, r - minSide);
+      if (moveR) r = (r + d.dx).clamp(l + minSide, 1.0);
       if (_aspect != null) {
-        // Height follows width to keep the chosen shape.
+        // Keep the chosen shape: the other side follows.
         final rs = _rotated;
-        final h = (r - l) * rs.width / (_aspect! * rs.height);
-        if (top) {
-          t = b - h;
+        final k = rs.width / (_aspect! * rs.height); // height per width
+        if (moveL || moveR) {
+          final nh = (r - l) * k;
+          if (moveT) {
+            t = b - nh;
+          } else if (moveB) {
+            b = t + nh;
+          } else {
+            final cy = s.center.dy;
+            t = cy - nh / 2;
+            b = cy + nh / 2;
+          }
         } else {
-          b = t + h;
+          if (moveT) t = (t + d.dy).clamp(0.0, b - minSide);
+          if (moveB) b = (b + d.dy).clamp(t + minSide, 1.0);
+          final nw = (b - t) / k;
+          final cx = s.center.dx;
+          l = cx - nw / 2;
+          r = cx + nw / 2;
         }
-        if (t < 0 || b > 1) return;
-      } else if (top) {
-        t = (t + d.dy).clamp(0.0, b - minSide);
+        if (t < -1e-6 || b > 1 + 1e-6 || l < -1e-6 || r > 1 + 1e-6) return;
+        if (r - l < minSide || b - t < minSide) return;
       } else {
-        b = (b + d.dy).clamp(t + minSide, 1.0);
+        if (moveT) t = (t + d.dy).clamp(0.0, b - minSide);
+        if (moveB) b = (b + d.dy).clamp(t + minSide, 1.0);
       }
       next = Rect.fromLTRB(l, t, r, b);
     }
@@ -531,6 +597,7 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
               strokes: _strokes,
               texts: _texts,
               cropOverlay: _tool == _Tool.crop ? _crop : null,
+              cropGrid: _cropDragging,
             ),
           );
           switch (_tool) {
@@ -538,6 +605,8 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
               return GestureDetector(
                 onPanStart: (d) => _cropStart(d.localPosition, box),
                 onPanUpdate: (d) => _cropUpdate(d.localPosition, box),
+                onPanEnd: (_) => _cropEnd(),
+                onPanCancel: _cropEnd,
                 child: painter,
               );
             case _Tool.draw:
@@ -654,9 +723,12 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
               child: Row(
                 children: [
                   chip(l10n.cropFree, null),
+                  chip(l10n.cropOriginal, rs.width / rs.height),
                   chip(l10n.cropSquare, 1),
-                  chip('4:3', rs.width >= rs.height ? 4 / 3 : 3 / 4),
-                  chip('16:9', rs.width >= rs.height ? 16 / 9 : 9 / 16),
+                  chip('3:4', 3 / 4),
+                  chip('4:3', 4 / 3),
+                  chip('9:16', 9 / 16),
+                  chip('16:9', 16 / 9),
                 ],
               ),
             ),
@@ -747,7 +819,9 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
                 ),
               ),
             ),
-          ] else
+          ] else if (widget.caption != null)
+            Expanded(child: EditorCaptionField(controller: widget.caption!))
+          else
             Expanded(
               child: Text(
                 l10n.editPhotoHint,
@@ -758,7 +832,7 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
           FloatingActionButton(
             key: const ValueKey('edit-send'),
             heroTag: null,
-            tooltip: l10n.send,
+            tooltip: widget.doneInsteadOfSend ? l10n.done : l10n.send,
             backgroundColor: NexusPalette.light.primary,
             foregroundColor: Colors.white,
             shape: const CircleBorder(),
@@ -771,7 +845,11 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
                       color: Colors.white,
                     ),
                   )
-                : const Icon(Icons.send_rounded),
+                : Icon(
+                    widget.doneInsteadOfSend
+                        ? Icons.check_rounded
+                        : Icons.send_rounded,
+                  ),
           ),
         ],
       ),
@@ -850,6 +928,7 @@ class _EditPainter extends CustomPainter {
     required this.strokes,
     required this.texts,
     required this.cropOverlay,
+    this.cropGrid = false,
   });
 
   final ui.Image image;
@@ -858,6 +937,7 @@ class _EditPainter extends CustomPainter {
   final List<_Stroke> strokes;
   final List<_TextItem> texts;
   final Rect? cropOverlay;
+  final bool cropGrid;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -956,34 +1036,85 @@ class _EditPainter extends CustomPainter {
         ..fillType = PathFillType.evenOdd
         ..addRect(Offset.zero & size)
         ..addRect(r);
-      canvas.drawPath(shade, Paint()..color = Colors.black54);
+      canvas.drawPath(shade, Paint()..color = Colors.black.withValues(alpha: .62));
       final line = Paint()
         ..color = Colors.white
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5;
       canvas.drawRect(r, line);
-      // Thirds, to help framing.
-      final thin = Paint()
-        ..color = Colors.white38
-        ..strokeWidth = 1;
-      for (var i = 1; i < 3; i++) {
-        final x = r.left + r.width * i / 3, y = r.top + r.height * i / 3;
-        canvas.drawLine(Offset(x, r.top), Offset(x, r.bottom), thin);
-        canvas.drawLine(Offset(r.left, y), Offset(r.right, y), thin);
+      // Thirds, to help framing: shown while dragging, as in WhatsApp.
+      if (cropGrid) {
+        final thin = Paint()
+          ..color = Colors.white54
+          ..strokeWidth = 1;
+        for (var i = 1; i < 3; i++) {
+          final x = r.left + r.width * i / 3, y = r.top + r.height * i / 3;
+          canvas.drawLine(Offset(x, r.top), Offset(x, r.bottom), thin);
+          canvas.drawLine(Offset(r.left, y), Offset(r.right, y), thin);
+        }
       }
       final handle = Paint()
         ..color = Colors.white
-        ..strokeWidth = 4
-        ..strokeCap = StrokeCap.round;
-      const l = 18.0;
+        ..strokeWidth = 4.5
+        ..strokeCap = StrokeCap.square;
+      // Corner brackets, just outside the frame.
+      const l = 22.0, o = 2.0;
       for (final c in [r.topLeft, r.topRight, r.bottomLeft, r.bottomRight]) {
-        final sx = c.dx == r.left ? 1 : -1, sy = c.dy == r.top ? 1 : -1;
-        canvas.drawLine(c, c + Offset(l * sx, 0), handle);
-        canvas.drawLine(c, c + Offset(0, l * sy), handle);
+        final sx = c.dx == r.left ? 1.0 : -1.0, sy = c.dy == r.top ? 1.0 : -1.0;
+        final p = c - Offset(o * sx, o * sy);
+        canvas.drawLine(p, p + Offset(l * sx, 0), handle);
+        canvas.drawLine(p, p + Offset(0, l * sy), handle);
+      }
+      // Short bars at the middle of each side: the sides can be dragged.
+      const m = 11.0;
+      final cx = r.center.dx, cy = r.center.dy;
+      if (r.width > 4 * m) {
+        canvas.drawLine(Offset(cx - m, r.top - o), Offset(cx + m, r.top - o), handle);
+        canvas.drawLine(
+            Offset(cx - m, r.bottom + o), Offset(cx + m, r.bottom + o), handle);
+      }
+      if (r.height > 4 * m) {
+        canvas.drawLine(Offset(r.left - o, cy - m), Offset(r.left - o, cy + m), handle);
+        canvas.drawLine(
+            Offset(r.right + o, cy - m), Offset(r.right + o, cy + m), handle);
       }
     }
   }
 
   @override
   bool shouldRepaint(covariant _EditPainter old) => true;
+}
+
+/// The caption box at the bottom of the photo editor and the review (as in
+/// WhatsApp): dark, rounded, up to a few lines.
+class EditorCaptionField extends StatelessWidget {
+  const EditorCaptionField({super.key, required this.controller});
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      key: const ValueKey('caption-field'),
+      controller: controller,
+      minLines: 1,
+      maxLines: 4,
+      maxLength: 1000,
+      textCapitalization: TextCapitalization.sentences,
+      style: const TextStyle(color: Colors.white, fontSize: 15),
+      cursorColor: Colors.white,
+      decoration: InputDecoration(
+        hintText: context.l10n.addACaption,
+        hintStyle: const TextStyle(color: Colors.white54),
+        counterText: '',
+        isDense: true,
+        filled: true,
+        fillColor: Colors.white.withValues(alpha: .12),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide.none,
+        ),
+      ),
+    );
+  }
 }

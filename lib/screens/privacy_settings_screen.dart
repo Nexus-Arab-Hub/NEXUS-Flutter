@@ -549,13 +549,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   delay: Duration(milliseconds: 700),
                 ),
               ),
-              Positioned(
-                left: 40,
-                right: 40,
-                top: 0,
-                height: 1.5,
-                child: ColoredBox(color: Colors.white.withValues(alpha: .35)),
-              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
                 child: Column(

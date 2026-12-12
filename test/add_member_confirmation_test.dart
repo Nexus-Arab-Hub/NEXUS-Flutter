@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/models/workspace_model.dart';
 import 'package:nexus/screens/members_screen.dart';
 import 'package:nexus/services/workspace_service.dart';
@@ -14,10 +15,12 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late List<String> addedUserIds;
+  late List<String> searchedQueries;
 
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({'access_token': 'token'});
     addedUserIds = [];
+    searchedQueries = [];
   });
 
   WorkspaceService serviceWithMatches(List<Map<String, dynamic>> users) {
@@ -25,6 +28,9 @@ void main() {
       client: MockClient((request) async {
         final path = request.url.path;
         if (path.endsWith('/users/search')) {
+          searchedQueries.add(
+            (jsonDecode(request.body) as Map<String, dynamic>)['query'] as String,
+          );
           return http.Response(jsonEncode({'users': users}), 200);
         }
         if (path.endsWith('/members') && request.method == 'POST') {
@@ -55,7 +61,12 @@ void main() {
     }
   }
 
-  Future<void> pumpDialog(WidgetTester tester, WorkspaceService service) async {
+  Future<void> pumpDialog(
+    WidgetTester tester,
+    WorkspaceService service, {
+    Set<String> existing = const {},
+    List<ChatUserSummary>? known,
+  }) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: Builder(
@@ -63,7 +74,12 @@ void main() {
             onPressed: () => showDialog<void>(
               context: context,
               builder: (_) =>
-                  AddMemberDialog(workspaceId: 'ws1', service: service),
+                  AddMemberDialog(
+                workspaceId: 'ws1',
+                service: service,
+                existingUserIds: existing,
+                knownPeople: known == null ? null : Future.value(known),
+              ),
             ),
             child: const Text('open'),
           ),
@@ -150,9 +166,117 @@ void main() {
       await searchFor(tester, 'nobody@uni.edu');
 
       expect(find.byType(MemberCandidatePicker), findsNothing);
-      expect(find.text('No user found with that email address.'),
+      expect(find.textContaining('No one found for “nobody@uni.edu”'),
           findsOneWidget);
       expect(addedUserIds, isEmpty);
+    });
+  });
+
+  group('Invite by name, username or email', () {
+    testWidgets('a name finds people', (tester) async {
+      await pumpDialog(tester, serviceWithMatches([ali]));
+      await searchFor(tester, 'Ali Has');
+      expect(searchedQueries, ['Ali Has']);
+      expect(find.byType(MemberCandidatePicker), findsOneWidget);
+      expect(find.text('Ali Hassan'), findsOneWidget);
+      expect(find.text('@ali'), findsOneWidget);
+    });
+
+    testWidgets('an @username is searched without the @', (tester) async {
+      await pumpDialog(tester, serviceWithMatches([ali]));
+      await searchFor(tester, '@ali');
+      expect(searchedQueries, ['ali']);
+      expect(find.byType(MemberCandidatePicker), findsOneWidget);
+    });
+
+    testWidgets('one character is not searched', (tester) async {
+      await pumpDialog(tester, serviceWithMatches([ali]));
+      await searchFor(tester, '@a');
+      expect(searchedQueries, isEmpty);
+      expect(find.text('Type at least 2 characters.'), findsOneWidget);
+    });
+
+    testWidgets('people already in the workspace are left out', (tester) async {
+      await pumpDialog(tester, serviceWithMatches([bali, ali]),
+          existing: {'u-bali'});
+      await searchFor(tester, 'ali');
+      expect(find.text('Bali M'), findsNothing);
+      expect(find.text('Ali Hassan'), findsOneWidget);
+    });
+
+    testWidgets('when everyone found is already a member, it says so',
+        (tester) async {
+      await pumpDialog(tester, serviceWithMatches([ali]), existing: {'u-ali'});
+      await searchFor(tester, 'ali');
+      expect(find.byType(MemberCandidatePicker), findsNothing);
+      expect(find.textContaining('already in this workspace'), findsOneWidget);
+      expect(addedUserIds, isEmpty);
+    });
+  });
+
+  group('Live results while typing', () {
+    final mona = ChatUserSummary.fromJson(
+        {'id': 'u-mona', 'username': 'mona', 'display_name': 'Mona Adel'});
+
+    testWidgets('people you know show at once, the server adds the rest '
+        'after a pause', (tester) async {
+      await pumpDialog(tester, serviceWithMatches([ali]), known: [mona]);
+      await tester.enterText(find.byType(TextField), 'mo');
+      await tester.pump();
+      // Instant: no server request yet.
+      expect(find.byKey(const ValueKey('live-candidate-u-mona')), findsOneWidget);
+      expect(searchedQueries, isEmpty);
+      expect(find.byKey(const ValueKey('live-searching')), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(searchedQueries, ['mo']);
+      expect(find.byKey(const ValueKey('live-candidate-u-ali')), findsOneWidget);
+      expect(find.byKey(const ValueKey('live-searching')), findsNothing);
+    });
+
+    testWidgets('typing fast sends one request, for the last text',
+        (tester) async {
+      await pumpDialog(tester, serviceWithMatches([ali]));
+      for (final text in ['a', 'al', 'ali', 'ali h']) {
+        await tester.enterText(find.byType(TextField), text);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(searchedQueries, ['ali h']);
+    });
+
+    testWidgets('tap a result, then Add: added with no second step',
+        (tester) async {
+      await pumpDialog(tester, serviceWithMatches([bali, ali]));
+      await tester.enterText(find.byType(TextField), 'ali');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('live-candidate-u-ali')));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(NexusButton, 'Add').first);
+      await settle(tester);
+      expect(find.byType(MemberCandidatePicker), findsNothing);
+      expect(addedUserIds, ['u-ali']);
+    });
+
+    testWidgets('members of the workspace are not suggested', (tester) async {
+      await pumpDialog(tester, serviceWithMatches([bali, ali]),
+          existing: {'u-bali'}, known: [mona]);
+      await tester.enterText(find.byType(TextField), 'li');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('live-candidate-u-bali')), findsNothing);
+      expect(find.byKey(const ValueKey('live-candidate-u-ali')), findsOneWidget);
+    });
+
+    testWidgets('nothing found says so under the field', (tester) async {
+      await pumpDialog(tester, serviceWithMatches(const []));
+      await tester.enterText(find.byType(TextField), 'zz');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('live-none')), findsOneWidget);
     });
   });
 

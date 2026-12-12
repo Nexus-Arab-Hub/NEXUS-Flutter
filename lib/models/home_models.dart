@@ -1,3 +1,4 @@
+import '../l10n/l10n.dart';
 import '../utils/date_formatting.dart';
 import 'workspace_model.dart';
 
@@ -16,6 +17,14 @@ class HomeData {
   /// reuses it instead of fetching the same list a second time.
   final List<WorkspaceModel> workspaces;
 
+  /// Some workspace's tasks could not be loaded: the deadlines may be
+  /// missing some (Home says so rather than "nothing due").
+  final bool deadlinesIncomplete;
+
+  /// Not null when some of this came from the copy saved for offline use
+  /// (the server could not be reached): when the oldest part was saved.
+  final DateTime? savedAt;
+
   HomeData({
     required this.userName,
     required this.avatarUrl,
@@ -23,15 +32,25 @@ class HomeData {
     required this.upcomingDeadlines,
     required this.announcements,
     this.workspaces = const [],
+    this.deadlinesIncomplete = false,
+    this.savedAt,
   });
 
-  HomeData copyWith({String? userName}) => HomeData(
+  HomeData copyWith({
+    String? userName,
+    bool? hasUnreadNotifications,
+    DateTime? savedAt,
+  }) =>
+      HomeData(
         userName: userName ?? this.userName,
         avatarUrl: avatarUrl,
-        hasUnreadNotifications: hasUnreadNotifications,
+        hasUnreadNotifications:
+            hasUnreadNotifications ?? this.hasUnreadNotifications,
         upcomingDeadlines: upcomingDeadlines,
         announcements: announcements,
         workspaces: workspaces,
+        deadlinesIncomplete: deadlinesIncomplete,
+        savedAt: savedAt ?? this.savedAt,
       );
 
   factory HomeData.fromJson(Map<String, dynamic> json) {
@@ -152,6 +171,10 @@ class Announcement {
   final String body;
   final DateTime postedAt;
 
+  /// False when the server gave no date: [postedAt] is then a placeholder,
+  /// not shown and sorted after every dated announcement.
+  final bool postedAtKnown;
+
   /// The announcement and the workspace it was posted in, kept so tapping
   /// it on Home can open it in that workspace's announcements.
   final String id;
@@ -163,6 +186,7 @@ class Announcement {
     required this.title,
     required this.body,
     required this.postedAt,
+    this.postedAtKnown = true,
     this.id = '',
     this.workspaceId = '',
     this.workspace,
@@ -172,12 +196,12 @@ class Announcement {
   bool get canOpen =>
       id.trim().isNotEmpty && workspaceId.trim().isNotEmpty && workspace != null;
 
-  String get postedAgoLabel => formatTimeAgo(postedAt);
+  String get postedAgoLabel => postedAtKnown ? formatTimeAgo(postedAt) : '';
 
   factory Announcement.fromJson(Map<String, dynamic> json) {
     final category = _asString(json['category']);
     return Announcement(
-      category: category.isEmpty ? 'ANNOUNCEMENT' : category,
+      category: category.isEmpty ? currentL10n().announcementFallback : category,
       title: _asString(json['title']),
       body: _asString(json['body']),
       postedAt: _asDateTime(json['postedAt'] ?? json['posted_at']),

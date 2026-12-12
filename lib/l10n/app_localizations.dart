@@ -4973,7 +4973,7 @@ abstract class AppLocalizations {
   /// No description provided for @searchMembers.
   ///
   /// In en, this message translates to:
-  /// **'Search members'**
+  /// **'Search by name or username'**
   String get searchMembers;
 
   /// No description provided for @noMembersMatch.
@@ -5815,6 +5815,210 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Tap the photo to change or remove it'**
   String get tapThePhotoToChangeOrRemoveIt;
+
+  /// No description provided for @subTabNotYet.
+  ///
+  /// In en, this message translates to:
+  /// **'Not yet'**
+  String get subTabNotYet;
+
+  /// No description provided for @subTabNotYetChip.
+  ///
+  /// In en, this message translates to:
+  /// **'Not handed in yet'**
+  String get subTabNotYetChip;
+
+  /// No description provided for @subNotYetHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The deadline hasn\'t passed: these members can still hand in. They count as missing only after it.'**
+  String get subNotYetHint;
+
+  /// No description provided for @addMemberSearchLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Name, username or email'**
+  String get addMemberSearchLabel;
+
+  /// No description provided for @addMemberSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. Sara, @sara or sara@company.com'**
+  String get addMemberSearchHint;
+
+  /// No description provided for @addMemberQueryTooShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Type at least 2 characters.'**
+  String get addMemberQueryTooShort;
+
+  /// No description provided for @noUserMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No one found for “{query}”. Check the spelling; people who turned off being found by username don\'t appear.'**
+  String noUserMatches(String query);
+
+  /// No description provided for @everyoneFoundIsMember.
+  ///
+  /// In en, this message translates to:
+  /// **'Everyone found for “{query}” is already in this workspace.'**
+  String everyoneFoundIsMember(String query);
+
+  /// No description provided for @candidatesMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} people match “{query}”. Pick who to add:'**
+  String candidatesMatch(int count, String query);
+
+  /// No description provided for @searchingPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'Searching…'**
+  String get searchingPeople;
+
+  /// No description provided for @addMemberPickHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap a person to choose them, then Add.'**
+  String get addMemberPickHint;
+
+  /// No description provided for @keptFirstN.
+  ///
+  /// In en, this message translates to:
+  /// **'Up to {max} at a time: the first {max} were kept.'**
+  String keptFirstN(int max);
+
+  /// No description provided for @editThisPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit photo'**
+  String get editThisPhoto;
+
+  /// No description provided for @reviewCountOf.
+  ///
+  /// In en, this message translates to:
+  /// **'{index} of {count}'**
+  String reviewCountOf(int index, int count);
+
+  /// No description provided for @sendNCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Send {count}'**
+  String sendNCount(int count);
+
+  /// No description provided for @videoCannotBeEdited.
+  ///
+  /// In en, this message translates to:
+  /// **'Videos are sent as they are.'**
+  String get videoCannotBeEdited;
+
+  /// No description provided for @addACaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a caption…'**
+  String get addACaption;
+
+  /// No description provided for @cropOriginal.
+  ///
+  /// In en, this message translates to:
+  /// **'Original'**
+  String get cropOriginal;
+
+  /// No description provided for @slideToCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Slide to cancel'**
+  String get slideToCancel;
+
+  /// No description provided for @holdToRecord.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold to record, release to send'**
+  String get holdToRecord;
+
+  /// No description provided for @slideUpToLock.
+  ///
+  /// In en, this message translates to:
+  /// **'Slide up to lock'**
+  String get slideUpToLock;
+
+  /// No description provided for @albumPhotos.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} photos'**
+  String albumPhotos(int count);
+
+  /// No description provided for @twoAreTyping.
+  ///
+  /// In en, this message translates to:
+  /// **'{first} and {second} are typing…'**
+  String twoAreTyping(String first, String second);
+
+  /// No description provided for @manyAreTyping.
+  ///
+  /// In en, this message translates to:
+  /// **'{first}, {second} and {others} more are typing…'**
+  String manyAreTyping(String first, String second, int others);
+
+  /// No description provided for @someoneIsTyping.
+  ///
+  /// In en, this message translates to:
+  /// **'Someone is typing'**
+  String get someoneIsTyping;
+
+  /// No description provided for @noLongerInWorkspace.
+  ///
+  /// In en, this message translates to:
+  /// **'You’re no longer in this workspace.'**
+  String get noLongerInWorkspace;
+
+  /// No description provided for @someDeadlinesDidNotLoad.
+  ///
+  /// In en, this message translates to:
+  /// **'Some workspaces’ tasks couldn’t load, so this list may be incomplete. Pull down to try again.'**
+  String get someDeadlinesDidNotLoad;
+
+  /// No description provided for @untitledTask.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled task'**
+  String get untitledTask;
+
+  /// No description provided for @announcementFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Announcement'**
+  String get announcementFallback;
+
+  /// No description provided for @couldNotLoadWorkspaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load workspaces.'**
+  String get couldNotLoadWorkspaces;
+
+  /// No description provided for @couldNotLoadHome.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load Home.'**
+  String get couldNotLoadHome;
+
+  /// No description provided for @coverImageTypes.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a JPEG, PNG, GIF or WebP image.'**
+  String get coverImageTypes;
+
+  /// No description provided for @coverImageTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'Cover images must be 50 MB or smaller.'**
+  String get coverImageTooLarge;
+
+  /// No description provided for @offlineSavedWhen.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline · showing what was saved {when}'**
+  String offlineSavedWhen(String when);
 }
 
 class _AppLocalizationsDelegate

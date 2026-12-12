@@ -16,6 +16,7 @@ import '../local_storage/models/workspace_asset_cache_row.dart';
 import '../models/announcement_model.dart';
 import '../models/workspace_model.dart';
 import 'app_data_events.dart';
+import 'offline_api_cache.dart';
 import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'token_storage.dart';
@@ -51,12 +52,18 @@ class WorkspaceAssetDownload {
   final String fileType;
   final int sizeBytes;
 
+  /// A voice note's length and waveform, from the asset's metadata.
+  final Duration? duration;
+  final Uint8List? waveform;
+
   const WorkspaceAssetDownload({
     required this.assetId,
     required this.url,
     this.fileName = '',
     this.fileType = '',
     this.sizeBytes = 0,
+    this.duration,
+    this.waveform,
   });
 }
 
@@ -240,7 +247,10 @@ class WorkspaceService {
     AssetCacheDao? assetCacheDao,
     WorkspaceAssetCacheDao? workspaceAssetCacheDao,
   })  : _client = ChangeNotifyingClient(
-          client ?? AuthenticatedClient(inner: _SharedHttpClient.instance),
+          client ??
+              OfflineFallbackClient(
+                AuthenticatedClient(inner: _SharedHttpClient.instance),
+              ),
         ),
         _usersDao = usersDao ?? const UsersDao(),
         _assetCacheDao = assetCacheDao ?? const AssetCacheDao(),
@@ -303,7 +313,7 @@ class WorkspaceService {
       throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('LIST WORKSPACES ERROR: $e');
-      throw WorkspaceServiceException('Could not load workspaces.');
+      throw WorkspaceServiceException(currentL10n().couldNotLoadWorkspaces);
     }
   }
 
@@ -1010,7 +1020,13 @@ class WorkspaceService {
 
   /// Resolves many user ids to display names in ONE request
   /// (instead of N × GET /users/{id}). Returns { user_id: display_name }.
-  Future<Map<String, String>> getUserNamesBatch(List<String> userIds) async {
+  ///
+  /// Pass [usernames] to also collect { user_id: username } from the same
+  /// response.
+  Future<Map<String, String>> getUserNamesBatch(
+    List<String> userIds, {
+    Map<String, String>? usernames,
+  }) async {
     final result = <String, String>{};
     final ids = userIds
         .map((id) => id.trim())
@@ -1079,6 +1095,7 @@ class WorkspaceService {
           }
 
           final username = (item['username'] ?? '').toString().trim();
+          if (username.isNotEmpty) usernames?[id] = username;
           final displayName = (item['display_name'] ??
                   item['displayName'] ??
                   item['name'] ??
@@ -1131,6 +1148,33 @@ class WorkspaceService {
   // Flat PUT/DELETE /api/v1/members/{id} → 404 page not found. Do not retry.
   // ============================================================
 
+  /// Every member of a workspace. Today's backend ignores paging and
+  /// returns them all at once; should it start paging (has_more), the
+  /// rest are fetched too, so counts never stop at one page.
+  Future<List<WorkspaceMember>> listAllMembers(
+    String workspaceId, {
+    int pageSize = 100,
+    int maxPages = 50,
+  }) async {
+    final all = <WorkspaceMember>[];
+    final seen = <String>{};
+    for (var page = 1; page <= maxPages; page++) {
+      final data =
+          await listMembers(workspaceId, page: page, pageSize: pageSize);
+      var added = 0;
+      for (final m in data.members) {
+        final key = m.userId.isNotEmpty ? m.userId : m.id;
+        if (key.isEmpty || seen.add(key)) {
+          all.add(m);
+          added++;
+        }
+      }
+      // A server that ignores paging answers page 2 with page 1 again.
+      if (!data.hasMore || added == 0) break;
+    }
+    return all;
+  }
+
   Future<MemberListResponse> listMembers(
     String workspaceId, {
     int page = 1,
@@ -1175,6 +1219,19 @@ class WorkspaceService {
   ) async {
     final query = email.trim().toLowerCase();
     if (query.isEmpty || !query.contains('@')) return const [];
+    return findUserCandidates(query);
+  }
+
+  /// People matching [text] by name, username or email (the backend's
+  /// POST /users/search matches all three, case-insensitively, among users
+  /// who allow being found). A leading @ is dropped, so "@sara" finds the
+  /// username "sara". Fewer than 2 characters searches nothing.
+  Future<List<UserSearchCandidate>> findUserCandidates(String text) async {
+    var query = text.trim();
+    if (query.startsWith('@') && !query.substring(1).contains('@')) {
+      query = query.substring(1).trim();
+    }
+    if (query.length < 2) return const [];
 
     try {
       final headers = await _authHeaders();
@@ -1185,7 +1242,7 @@ class WorkspaceService {
             body: jsonEncode({
               'query': query,
               'page': 1,
-              'page_size': 10,
+              'page_size': 20,
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -1215,8 +1272,8 @@ class WorkspaceService {
     } on http.ClientException {
       throw WorkspaceServiceException(currentL10n().errorNetwork);
     } catch (e) {
-      debugPrint('SEARCH USERS BY EMAIL ERROR: $e');
-      throw WorkspaceServiceException('Could not find a user with that email.');
+      debugPrint('SEARCH USERS ERROR: $e');
+      throw WorkspaceServiceException(currentL10n().noUserMatches(query));
     }
   }
 
@@ -3021,9 +3078,7 @@ class WorkspaceService {
     final accessToken = await _tokenStorage.getAccessToken();
 
     if (accessToken == null || accessToken.isEmpty) {
-      throw WorkspaceServiceException(
-        'Authentication token was not found. Please login again.',
-      );
+      throw WorkspaceServiceException(currentL10n().errorSessionExpired);
     }
 
     return {

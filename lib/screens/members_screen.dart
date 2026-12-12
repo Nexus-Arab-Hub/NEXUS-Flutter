@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/chat_models.dart' show ChatUserSummary;
 import '../models/workspace_model.dart';
 import '../navigation/direct_chat_navigation.dart';
 import '../services/chat_service.dart';
+import '../services/people_directory.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
 import '../utils/bounded_concurrency.dart';
@@ -90,11 +94,23 @@ class _MembersScreenState extends State<MembersScreen> {
     final me = _currentUserId ?? await _service.getCurrentUserId();
     _currentUserId = me;
 
-    // At most a few profile requests at once, not one per member at once.
+    // Names and usernames for everyone in ONE request
+    // (POST /users/summaries) instead of one GET /users/{id} per member.
+    final usernames = <String, String>{};
+    final names = await _service.getUserNamesBatch(
+      [for (final m in members) m.userId],
+      usernames: usernames,
+    );
+
+    // Only what the batch could not answer goes one by one (at most a few
+    // at once): a missing name, and my own email (shown on my row only).
     return mapWithConcurrency(members, (WorkspaceMember member) async {
+      final id = member.userId.trim();
+      final isYou = me != null && me == member.userId;
       var name = member.name.trim();
+      if (name.isEmpty) name = names[id] ?? '';
       var email = member.email.trim();
-      if (name.isEmpty || email.isEmpty) {
+      if (name.isEmpty || (isYou && email.isEmpty)) {
         final info = await _service.getUserPublicInfo(member.userId);
         name = name.isEmpty ? (info.name ?? '') : name;
         email = email.isEmpty ? (info.email ?? '') : email;
@@ -102,7 +118,10 @@ class _MembersScreenState extends State<MembersScreen> {
       return member.copyWith(
         name: name,
         email: email,
-        isYou: me != null && me == member.userId,
+        username: member.username.trim().isNotEmpty
+            ? member.username.trim()
+            : usernames[id] ?? '',
+        isYou: isYou,
       );
     });
   }
@@ -192,8 +211,12 @@ class _MembersScreenState extends State<MembersScreen> {
     final created = await showDialog<WorkspaceMember>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.35),
-      builder: (context) =>
-          AddMemberDialog(workspaceId: widget.workspace.id, service: _service),
+      builder: (context) => AddMemberDialog(
+        workspaceId: widget.workspace.id,
+        service: _service,
+        existingUserIds: {for (final m in _members) m.userId.trim()},
+        knownPeople: PeopleDirectory.instance.people(),
+      ),
     );
     if (created == null || !mounted) return;
 
@@ -478,7 +501,8 @@ class _MembersScreenState extends State<MembersScreen> {
 
   Widget _memberRow(WorkspaceMember m, int i) {
     return Padding(
-      key: ValueKey('member-${m.id}'),
+      // A member without an id would share the key with every other one.
+      key: ValueKey('member-${m.id.isNotEmpty ? m.id : m.userId}'),
       padding: const EdgeInsets.only(bottom: NexusSpace.listGap),
       child: _MemberCard(
         member: m,
@@ -525,11 +549,7 @@ class _MembersScreenState extends State<MembersScreen> {
     final visible = _query.isEmpty
         ? _members
         : _members
-              .where(
-                (m) =>
-                    m.displayName.toLowerCase().contains(_query) ||
-                    (m.isYou && m.email.toLowerCase().contains(_query)),
-              )
+              .where((m) => m.matchesSearch(_query))
               .toList();
     int byYou(WorkspaceMember a, WorkspaceMember b) =>
         a.isYou == b.isYou ? 0 : (a.isYou ? -1 : 1);
@@ -700,6 +720,17 @@ class _MemberCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: NexusText.cap(p),
+                        )
+                      // The @username, so people found by it can tell who
+                      // is who.
+                      else if (member.username.trim().isNotEmpty)
+                        Text(
+                          '@${member.username.trim()}',
+                          key: ValueKey('member-username-${member.userId}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textDirection: TextDirection.ltr,
+                          style: NexusText.cap(p),
                         ),
                     ],
                   ),
@@ -819,10 +850,19 @@ class AddMemberDialog extends StatefulWidget {
   final String workspaceId;
   final WorkspaceService service;
 
+  /// People already in the workspace: left out of the results.
+  final Set<String> existingUserIds;
+
+  /// People you already share workspaces with (the chat search's list):
+  /// they show the moment you type, before the server answers.
+  final Future<List<ChatUserSummary>>? knownPeople;
+
   const AddMemberDialog({
     super.key,
     required this.workspaceId,
     required this.service,
+    this.existingUserIds = const {},
+    this.knownPeople,
   });
 
   @override
@@ -835,27 +875,209 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
   bool _isLoading = false;
   String? _errorMessage;
 
-  static final RegExp _emailRegExp = RegExp(
-    r'^[a-zA-Z0-9.!#$%&’*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$',
-  );
+  // ---- Live results while typing (as in the Chats search) ----
+  static const _debounce = Duration(milliseconds: 350);
+  static const _maxResults = 8;
+  List<ChatUserSummary> _known = const [];
+  List<UserSearchCandidate> _results = const [];
+  UserSearchCandidate? _picked;
+  Timer? _timer;
+  int _generation = 0;
+  bool _searching = false;
+
+  /// What was typed, without a leading @ ("@sara" is the username sara).
+  String get _bareQuery {
+    final q = _controller.text.trim();
+    return q.startsWith('@') ? q.substring(1).trim() : q;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.knownPeople?.then((people) {
+      if (!mounted) return;
+      _known = people;
+      if (_bareQuery.isNotEmpty) _showLocal();
+    }).catchError((Object _) {});
+  }
+
+  /// Instant matches among people you already know.
+  void _showLocal() {
+    final q = _bareQuery;
+    final local = q.isEmpty
+        ? const <UserSearchCandidate>[]
+        : [
+            for (final person in PeopleDirectory.filter(_known, q))
+              if (!widget.existingUserIds.contains(person.id))
+                UserSearchCandidate(
+                  id: person.id,
+                  username: person.username,
+                  displayName: person.displayName,
+                ),
+          ];
+    setState(() => _setResults(local));
+  }
+
+  void _setResults(List<UserSearchCandidate> list) {
+    final seen = <String>{};
+    _results = [
+      for (final c in list)
+        if (seen.add(c.id)) c,
+    ].take(_maxResults).toList();
+    // A choice that no longer matches what is typed is dropped.
+    if (_picked != null && !_results.any((c) => c.id == _picked!.id)) {
+      _picked = null;
+    }
+  }
+
+  void _onQueryChanged(String _) {
+    _errorMessage = null;
+    _timer?.cancel();
+    final generation = ++_generation;
+    _showLocal();
+    final q = _bareQuery;
+    if (q.length < 2) {
+      setState(() => _searching = false);
+      return;
+    }
+    setState(() => _searching = true);
+    // Everyone else on the app, once typing pauses.
+    _timer = Timer(_debounce, () async {
+      List<UserSearchCandidate> found;
+      try {
+        found = await widget.service.findUserCandidates(q);
+      } catch (_) {
+        found = const [];
+      }
+      // An older answer arriving after newer typing is ignored.
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _searching = false;
+        _setResults([
+          ..._results,
+          for (final c in found)
+            if (!widget.existingUserIds.contains(c.id)) c,
+        ]);
+      });
+    });
+  }
+
+  Future<void> _addPicked(UserSearchCandidate picked) async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final member = await widget.service.addMember(
+        workspaceId: widget.workspaceId,
+        userId: picked.id,
+        role: _role,
+      );
+      if (!mounted) return;
+      Navigator.pop(context, member);
+    } on WorkspaceServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Could not add member. Please try again.';
+      });
+    }
+  }
 
   @override
   void dispose() {
+    _timer?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
+  /// The people matching what is typed, under the field: tap to choose.
+  Widget _liveResults() {
+    final p = NexusScope.of(context);
+    final q = _bareQuery;
+    if (q.isEmpty) return const SizedBox.shrink();
+    final children = <Widget>[];
+    if (_results.isNotEmpty) {
+      children.add(Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(context.l10n.addMemberPickHint, style: NexusText.cap(p)),
+      ));
+      for (final c in _results) {
+        children.add(Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: NexusPickRow(
+            key: ValueKey('live-candidate-${c.id}'),
+            selected: _picked?.id == c.id,
+            title: c.title,
+            caption: c.subtitle.isEmpty ? null : c.subtitle,
+            leading: NexusPersonAvatar(
+              initials: nexusInitials(c.title),
+              tone: nexusToneFor(c.id),
+            ),
+            onTap: _isLoading
+                ? null
+                : () => setState(
+                      () => _picked = _picked?.id == c.id ? null : c,
+                    ),
+          ),
+        ));
+      }
+    }
+    if (_searching) {
+      children.add(Row(
+        key: const ValueKey('live-searching'),
+        children: [
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2, color: p.primary),
+          ),
+          const SizedBox(width: 8),
+          Text(context.l10n.searchingPeople, style: NexusText.cap(p)),
+        ],
+      ));
+    } else if (_results.isEmpty && q.length >= 2 && _errorMessage == null) {
+      children.add(Text(
+        context.l10n.noUserMatches(q),
+        key: const ValueKey('live-none'),
+        style: NexusText.cap(p),
+      ));
+    }
+    if (children.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      // Scrolls inside the dialog when there are many matches.
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 260),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _submit() async {
     if (_isLoading) return;
+    // A person tapped in the live results is an explicit choice: add them.
+    final picked = _picked;
+    if (picked != null) return _addPicked(picked);
+    _timer?.cancel();
+    _generation++;
 
-    final email = _controller.text.trim();
-    if (email.isEmpty) {
-      setState(() => _errorMessage = 'Email address is required.');
-      return;
-    }
-
-    if (!_emailRegExp.hasMatch(email)) {
-      setState(() => _errorMessage = 'Please enter a valid email address.');
+    // A name, an @username or an email: the search matches all three.
+    final query = _controller.text.trim();
+    final bare = query.startsWith('@') ? query.substring(1).trim() : query;
+    if (bare.length < 2) {
+      setState(() => _errorMessage = context.l10n.addMemberQueryTooShort);
       return;
     }
 
@@ -866,13 +1088,19 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
 
     try {
       // The search is fuzzy, so every match is shown for confirmation.
-      final candidates = await widget.service.findUserCandidatesByEmail(email);
+      final found = await widget.service.findUserCandidates(query);
+      final candidates = [
+        for (final c in found)
+          if (!widget.existingUserIds.contains(c.id)) c,
+      ];
 
       if (candidates.isEmpty) {
         if (!mounted) return;
         setState(() {
           _isLoading = false;
-          _errorMessage = context.l10n.noUserWithEmail;
+          _errorMessage = found.isEmpty
+              ? context.l10n.noUserMatches(query)
+              : context.l10n.everyoneFoundIsMember(query);
         });
         return;
       }
@@ -881,7 +1109,7 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
       final picked = await showDialog<UserSearchCandidate>(
         context: context,
         builder: (context) =>
-            MemberCandidatePicker(email: email, candidates: candidates),
+            MemberCandidatePicker(email: query, candidates: candidates),
       );
 
       if (picked == null) {
@@ -928,24 +1156,20 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
               ),
               const SizedBox(height: 18),
               NexusField(
-                label: context.l10n.email,
+                label: context.l10n.addMemberSearchLabel,
                 error: _errorMessage,
                 child: NexusInput(
                   controller: _controller,
-                  hintText: context.l10n.nameUniversityEdu,
-                  icon: Icons.mail_outline_rounded,
+                  hintText: context.l10n.addMemberSearchHint,
+                  icon: Icons.person_search_rounded,
                   enabled: !_isLoading,
                   error: _errorMessage != null,
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.done,
-                  onChanged: (_) {
-                    if (_errorMessage != null) {
-                      setState(() => _errorMessage = null);
-                    }
-                  },
+                  textInputAction: TextInputAction.search,
+                  onChanged: _onQueryChanged,
                   onSubmitted: (_) => _submit(),
                 ),
               ),
+              _liveResults(),
               const SizedBox(height: 16),
               NexusField(
                 label: context.l10n.role,
@@ -1180,8 +1404,10 @@ class _MemberCandidatePickerState extends State<MemberCandidatePicker> {
               const SizedBox(height: 8),
               Text(
                 multiple
-                    ? '${widget.candidates.length} users match '
-                          '“${widget.email}”. Select the person to add:'
+                    ? context.l10n.candidatesMatch(
+                        widget.candidates.length,
+                        widget.email,
+                      )
                     : context.l10n.confirmAddMemberBody(widget.email),
                 style: NexusText.small(p),
               ),

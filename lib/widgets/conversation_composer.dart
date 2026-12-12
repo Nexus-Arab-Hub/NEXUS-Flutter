@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../models/chat_models.dart';
 import 'nexus_ui/nexus_ui.dart';
@@ -69,6 +70,90 @@ class _ConversationComposerState extends State<ConversationComposer> {
   late final FocusNode _focusNode;
   late final bool _ownsFocusNode;
 
+  // ---- Hold to record (as in WhatsApp) ----
+  // Hold the mic: it records while held. Release sends; slide up locks it
+  // (then the bar with delete / send); slide towards the start cancels.
+  static const lockDistance = 70.0;
+  static const cancelDistance = 110.0;
+  static const _minHeld = Duration(milliseconds: 800);
+  bool _holding = false;
+  Offset _holdOrigin = Offset.zero;
+  Offset _holdDelta = Offset.zero;
+  bool _releasedBeforeStart = false;
+
+  /// How far the finger moved towards the start of the line (left in an
+  /// English layout, right in Arabic), never negative.
+  double get _towardsStart {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return (rtl ? _holdDelta.dx : -_holdDelta.dx).clamp(0.0, double.infinity);
+  }
+
+  double get _upwards => (-_holdDelta.dy).clamp(0.0, double.infinity);
+
+  void _onHoldStart(LongPressStartDetails details) {
+    final start = widget.onStartVoiceRecording;
+    if (start == null || _hasText || widget.editing || widget.isRecording) {
+      return;
+    }
+    setState(() {
+      _holding = true;
+      _holdOrigin = details.globalPosition;
+      _holdDelta = Offset.zero;
+      _releasedBeforeStart = false;
+    });
+    start();
+  }
+
+  // Moves and the release are read by a Listener around the whole composer:
+  // the mic button itself is replaced by the recording bar while held.
+  void _onPointerMove(PointerMoveEvent event) {
+    if (!_holding) return;
+    setState(() => _holdDelta = event.position - _holdOrigin);
+    if (_upwards >= lockDistance) {
+      // Locked: keeps recording hands-free, with delete and send.
+      setState(() => _holding = false);
+      HapticFeedback.selectionClick();
+    } else if (_towardsStart >= cancelDistance) {
+      setState(() => _holding = false);
+      HapticFeedback.mediumImpact();
+      widget.onCancelVoiceRecording?.call();
+    }
+  }
+
+  void _onPointerUp(PointerEvent _) {
+    if (!_holding) return;
+    setState(() => _holding = false);
+    if (!widget.isRecording) {
+      // Released before the microphone started: drop it once it does.
+      _releasedBeforeStart = true;
+      return;
+    }
+    if (widget.recordingDuration < _minHeld) {
+      // Too short to be a message (a quick tap-and-hold): say how it works.
+      widget.onCancelVoiceRecording?.call();
+      _showHoldHint();
+      return;
+    }
+    widget.onSendVoiceRecording?.call();
+  }
+
+  void _onPointerCancel(PointerEvent _) {
+    if (!_holding) return;
+    setState(() => _holding = false);
+    widget.onCancelVoiceRecording?.call();
+  }
+
+  void _showHoldHint() {
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(context.l10n.holdToRecord),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+
   bool get _hasText => widget.controller.text.trim().isNotEmpty;
 
   @override
@@ -89,6 +174,16 @@ class _ConversationComposerState extends State<ConversationComposer> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_handleStateChanged);
       widget.controller.addListener(_handleStateChanged);
+    }
+    if (!oldWidget.isRecording && widget.isRecording && _releasedBeforeStart) {
+      _releasedBeforeStart = false;
+      widget.onCancelVoiceRecording?.call();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showHoldHint();
+      });
+    }
+    if (oldWidget.isRecording && !widget.isRecording && _holding) {
+      _holding = false;
     }
   }
 
@@ -126,6 +221,15 @@ class _ConversationComposerState extends State<ConversationComposer> {
 
   @override
   Widget build(BuildContext context) {
+    return Listener(
+      onPointerMove: _onPointerMove,
+      onPointerUp: _onPointerUp,
+      onPointerCancel: _onPointerCancel,
+      child: _buildBody(context),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
     return SafeArea(
       top: false,
       child: Padding(
@@ -161,7 +265,15 @@ class _ConversationComposerState extends State<ConversationComposer> {
               ),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 180),
-              child: widget.isRecording
+              child: widget.isRecording && _holding
+                  ? _HoldRecordingBar(
+                      key: const ValueKey('recording-hold'),
+                      duration: widget.recordingDuration,
+                      levels: widget.recordingLevels,
+                      slide: _towardsStart / cancelDistance,
+                      lift: _upwards / lockDistance,
+                    )
+                  : widget.isRecording
                   ? _RecordingControlsBar(
                       key: const ValueKey('recording-controls'),
                       duration: widget.recordingDuration,
@@ -249,14 +361,24 @@ class _ConversationComposerState extends State<ConversationComposer> {
           ),
         ),
         const SizedBox(width: 6),
-        SizedBox.square(
+        GestureDetector(
+          key: const ValueKey('composer-mic-hold'),
+          // Hold to record; a tap still starts the hands-free recording.
+          onLongPressStart: _hasText || widget.editing ? null : _onHoldStart,
+          child: Semantics(
+          label: !_hasText && !widget.editing
+              ? '${context.l10n.recordVoiceMessage}. ${context.l10n.holdToRecord}'
+              : null,
+          child: SizedBox.square(
           dimension: 48,
           child: IconButton.filled(
+            // The mic has no tooltip: a tooltip's own long press would
+            // win over hold-to-record. Its name is on the Semantics above.
             tooltip: widget.editing
                 ? context.l10n.saveEdit
                 : _hasText
                 ? context.l10n.sendMessage
-                : context.l10n.recordVoiceMessage,
+                : null,
             style: IconButton.styleFrom(
               minimumSize: const Size.square(48),
               backgroundColor: p.primary,
@@ -269,6 +391,143 @@ class _ConversationComposerState extends State<ConversationComposer> {
                   : _hasText
                   ? Icons.send_rounded
                   : Icons.mic_rounded,
+            ),
+          ),
+        ),
+        ),
+        ),
+      ],
+    );
+  }
+}
+
+/// While the mic is held: the timer and live wave, "‹ Slide to cancel"
+/// following the finger, and a lock above the mic that rises as the finger
+/// slides up (as in WhatsApp).
+class _HoldRecordingBar extends StatelessWidget {
+  const _HoldRecordingBar({
+    super.key,
+    required this.duration,
+    required this.levels,
+    required this.slide,
+    required this.lift,
+  });
+
+  final Duration duration;
+  final ValueListenable<List<double>>? levels;
+
+  /// 0..1 of the way to cancelling / to locking.
+  final double slide;
+  final double lift;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final s = slide.clamp(0.0, 1.0), l = lift.clamp(0.0, 1.0);
+    final minutes = duration.inMinutes.toString().padLeft(2, '0');
+    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        GlassSurface(
+          radius: 26,
+          padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+          blurSigma: 24,
+          child: Row(
+            children: [
+              const _PulseDot(),
+              const SizedBox(width: 8),
+              Text(
+                '$minutes:$seconds',
+                style: TextStyle(
+                  color: p.ink,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Opacity(
+                  opacity: 1 - s * .85,
+                  child: Transform.translate(
+                    offset: Offset((rtl ? 1 : -1) * s * 40, 0),
+                    child: Row(
+                      key: const ValueKey('slide-to-cancel'),
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          rtl
+                              ? Icons.chevron_right_rounded
+                              : Icons.chevron_left_rounded,
+                          color: p.ink3,
+                          size: 20,
+                        ),
+                        Flexible(
+                          child: Text(
+                            context.l10n.slideToCancel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.ink2, fontSize: 14),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              // The held mic, a little larger (as in WhatsApp).
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE5484D),
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFE5484D).withValues(alpha: .35),
+                      blurRadius: 14,
+                      spreadRadius: 2,
+                    ),
+                  ],
+                ),
+                child: const Icon(Icons.mic_rounded, color: Colors.white),
+              ),
+            ],
+          ),
+        ),
+        // The lock, above the mic: rises and closes as the finger goes up.
+        PositionedDirectional(
+          end: 8,
+          bottom: 66 + l * 26,
+          child: Semantics(
+            label: context.l10n.slideUpToLock,
+            child: Container(
+              key: const ValueKey('hold-lock'),
+              width: 40,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(
+                color: p.isDark ? const Color(0xFF23262B) : Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: p.glassBorder),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x22000000), blurRadius: 8),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    l >= .6 ? Icons.lock_rounded : Icons.lock_open_rounded,
+                    size: 20,
+                    color: l >= .6 ? p.primary : p.ink2,
+                  ),
+                  const SizedBox(height: 2),
+                  Icon(Icons.keyboard_arrow_up_rounded, size: 18, color: p.ink3),
+                ],
+              ),
             ),
           ),
         ),

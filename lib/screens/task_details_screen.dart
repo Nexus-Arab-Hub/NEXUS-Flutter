@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 
@@ -12,6 +11,7 @@ import 'submission_management_screen.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
 import '../utils/text_direction.dart';
+import '../utils/attachment_picker.dart';
 
 /// Result returned when a task's details page pops.
 ///
@@ -181,9 +181,9 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   Future<void> _pickFiles() async {
     if (_submitting) return;
 
-    final result = await FilePicker.platform.pickFiles(
+    final result = await pickFilesOrMedia(
+      context,
       allowMultiple: true,
-      withData: true,
     );
     if (result == null || !mounted) return;
 

@@ -11,6 +11,9 @@ import '../widgets/detailed_workspace_card.dart';
 import '../widgets/create_workspace_sheet.dart';
 import '../widgets/edit_workspace_sheet.dart';
 import '../widgets/join_workspace_sheet.dart';
+import '../services/app_data_events.dart';
+import '../services/offline_api_cache.dart';
+import '../widgets/offline_badge.dart';
 import '../services/workspace_service.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
@@ -25,9 +28,20 @@ class WorkspaceScreen extends StatefulWidget {
     super.key,
     this.useParentBackdrop = false,
     this.service,
+    this.clock,
   });
 
   final bool useParentBackdrop;
+
+  /// Clock for staleness checks (tests inject a controllable one).
+  final DateTime Function()? clock;
+
+  /// The list is re-fetched when the app resumes after this long, to pick
+  /// up changes made by others (the backend pushes none).
+  static const Duration staleAfter = Duration(seconds: 30);
+
+  /// Coalesces bursts of local change events into one reload.
+  static const Duration changeDebounce = Duration(milliseconds: 400);
 
   /// Injected in tests; defaults to the real service (owned and disposed
   /// by this screen only when it created it).
@@ -49,7 +63,8 @@ extension on WorkspaceFilter {
       };
 }
 
-class _WorkspaceScreenState extends State<WorkspaceScreen> {
+class _WorkspaceScreenState extends State<WorkspaceScreen>
+    with WidgetsBindingObserver {
   WorkspaceFilter _filter = WorkspaceFilter.active;
 
   /// The filter that shows [workspace] (after joining or creating it).
@@ -74,6 +89,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   void initState() {
     super.initState();
     _service = widget.service ?? WorkspaceService();
+    WidgetsBinding.instance.addObserver(this);
+    // A workspace created, joined, edited, archived, restored, left or
+    // deleted anywhere in the app (e.g. from Home) reaches this tab too.
+    _changesSub = AppDataEvents.changes
+        .where((c) => c == AppDataChange.workspaces)
+        .listen((_) => _onWorkspacesChanged());
     _loadWorkspaces();
     workspaceAddRequests.addListener(_onAddRequest);
     // A request made before this tab was first built (Home's first-run
@@ -94,8 +115,39 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
   }
 
+  StreamSubscription<AppDataChange>? _changesSub;
+  Timer? _changeDebounce;
+  DateTime? _loadedAt;
+
+  /// Not null while the list is the copy saved for offline use: when it
+  /// was saved.
+  DateTime? _savedAt;
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  void _onWorkspacesChanged() {
+    _changeDebounce?.cancel();
+    _changeDebounce = Timer(WorkspaceScreen.changeDebounce, () {
+      if (mounted) unawaited(_loadWorkspaces());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final loadedAt = _loadedAt;
+    if (loadedAt != null &&
+        _now().difference(loadedAt) < WorkspaceScreen.staleAfter) {
+      return;
+    }
+    unawaited(_loadWorkspaces());
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _changesSub?.cancel();
+    _changeDebounce?.cancel();
     workspaceAddRequests.removeListener(_onAddRequest);
     _searchController.dispose();
     _fabExtended.dispose();
@@ -116,15 +168,33 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
 
     try {
-      final data = await _service.loadWorkspaces();
-      await ClassroomColors.prepare(data.workspaces);
+      // Every page: the first page alone hid workspaces past the 20th
+      // (Home already shows them all).
+      final tracked =
+          await OfflineApiCache.track(() => _service.loadAllWorkspaces());
+      final workspaces = tracked.value;
+      await ClassroomColors.prepare(workspaces);
       if (!mounted || generation != _loadGeneration) return;
+      // Member counts already looked up stay until their new ones arrive.
+      final knownCounts = {
+        for (final w in _workspaces)
+          if (w.studentsCount > 0) w.id: w.studentsCount,
+      };
       setState(() {
-        _workspaces = data.workspaces;
+        _workspaces = [
+          for (final w in workspaces)
+            w.studentsCount == 0 && knownCounts.containsKey(w.id)
+                ? w.copyWith(studentsCount: knownCounts[w.id])
+                : w,
+        ];
         _isLoading = false;
+        _errorMessage = null;
+        _savedAt = tracked.savedAt;
+        // Saved (offline) data is not fresh: resuming tries again.
+        _loadedAt = tracked.savedAt == null ? _now() : null;
       });
-      unawaited(_loadCounts(data.workspaces, generation));
-      unawaited(_loadLatest(data.workspaces, generation));
+      unawaited(_loadCounts(workspaces, generation));
+      unawaited(_loadLatest(workspaces, generation));
     } on WorkspaceServiceException catch (e) {
       if (!mounted || generation != _loadGeneration) return;
 
@@ -137,7 +207,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Could not load workspaces.';
+        _errorMessage = context.l10n.couldNotLoadWorkspaces;
       });
     }
   }
@@ -148,11 +218,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       while (mounted && generation == _loadGeneration && pending.moveNext()) {
         final workspace = pending.current;
         try {
-          final result = await _service.listMembers(workspace.id, pageSize: 100);
+          final members = await _service.listAllMembers(workspace.id);
           if (!mounted || generation != _loadGeneration) return;
           setState(() {
             _workspaces = [for (final w in _workspaces)
-              if (w.id == workspace.id) w.copyWith(studentsCount: result.members.length) else w];
+              if (w.id == workspace.id) w.copyWith(studentsCount: members.length) else w];
           });
         } catch (_) { /* Counts are optional; retain the loaded cards. */ }
       }
@@ -595,6 +665,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
+            if (_savedAt != null && _errorMessage == null)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(side, 12, side, 0),
+                sliver: SliverToBoxAdapter(
+                  child: OfflineBadge(
+                    savedAt: _savedAt!,
+                    now: _now,
+                    onRetry: () => unawaited(_loadWorkspaces()),
+                  ),
+                ),
+              ),
             if (_errorMessage != null)
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(side, 12, side, 0),

@@ -23,6 +23,7 @@ import '../navigation/direct_chat_navigation.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
 import '../utils/text_direction.dart';
+import '../widgets/typing_indicator.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, this.service, this.useParentBackdrop = false});
@@ -603,20 +604,19 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// "typing…" for a direct chat, who is typing for a group, else null.
   String? _typingLabelFor(ChatConversation chat, List<String> userIds) {
-    if (userIds.isEmpty) return null;
-    if (!chat.isGroup) return context.l10n.typingIndicator;
-    if (userIds.length > 1) return context.l10n.peopleAreTyping(userIds.length);
-    final member = chat.members
-        .where((m) => m.userId == userIds.single)
-        .firstOrNull;
-    final name = member == null
-        ? ''
-        : (member.displayName.trim().isNotEmpty
-              ? member.displayName.trim()
-              : member.username.trim());
-    return name.isEmpty
-        ? context.l10n.typingIndicator
-        : context.l10n.userIsTyping(name);
+    String nameOf(String id) {
+      final member = chat.members.where((m) => m.userId == id).firstOrNull;
+      if (member == null) return '';
+      return member.displayName.trim().isNotEmpty
+          ? member.displayName.trim()
+          : member.username.trim();
+    }
+
+    return typingText(
+      context,
+      isGroup: chat.isGroup,
+      names: [for (final id in userIds) nameOf(id)],
+    );
   }
 
   Future<void> _openChatDetails(ChatConversation chat) async {

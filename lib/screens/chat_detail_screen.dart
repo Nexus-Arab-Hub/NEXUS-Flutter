@@ -49,6 +49,9 @@ import 'package:image_picker/image_picker.dart';
 import '../widgets/chat_reactions.dart';
 import 'forward_picker_screen.dart';
 import '../utils/text_direction.dart';
+import '../utils/attachment_picker.dart' show maxPickedAtOnce;
+import 'chat_photo_review_screen.dart';
+import '../widgets/typing_indicator.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final ChatConversation chat;
@@ -1115,7 +1118,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     if ((attachment.fileName.trim().isEmpty ||
             attachment.fileName.trim() == assetId) &&
         textFallback.isNotEmpty &&
-        !textFallback.contains('\n')) {
+        looksLikeFileName(textFallback)) {
       attachment = attachment.copyWith(fileName: textFallback);
     }
 
@@ -2135,7 +2138,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         kind: incoming.kind == ChatMessageKind.text
             ? current.kind
             : incoming.kind,
-        attachment: incoming.attachment ?? current.attachment,
+        // The echo of my own voice note must not reset its length to 0.
+        attachment: mergeIncomingAttachment(
+          current.attachment,
+          incoming.attachment,
+        ),
+        voiceWaveform: current.voiceWaveform ?? incoming.voiceWaveform,
       );
 
       setState(() {
@@ -3226,13 +3234,20 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     List<int>? bytes;
     ChatReplyPreview? reply;
     late String mimeType;
+    List<PlatformFile> many = const [];
+    var caption = '';
     try {
       // Camera, Gallery or Document first (the paperclip used to open the
       // system file picker straight away, with no camera or gallery).
       final choice = await _chooseAttachmentSource();
       if (!mounted || choice == null) return;
-      picked = await _pickAttachment(choice);
-      if (!mounted || picked == null) return;
+      final pickedList = await _pickAttachment(choice);
+      if (!mounted || pickedList.isEmpty) return;
+      if (pickedList.length > 1) {
+        many = pickedList;
+        return; // sent below, after the finally
+      }
+      picked = pickedList.first;
       mimeType = _mimeForChatFile(picked);
       final path = kIsWeb ? null : picked.path;
       source = path == null || path.isEmpty ? null : File(path);
@@ -3252,7 +3267,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       if (editable) {
         // Photos get the WhatsApp-style editor (crop, rotate, draw, text);
         // its send button is the confirmation.
-        final edited = await openChatImageEditor(context, source);
+        final captionBox = TextEditingController();
+        final File? edited;
+        try {
+          edited = await openChatImageEditor(
+            context,
+            source,
+            caption: captionBox,
+          );
+          caption = captionBox.text.trim();
+        } finally {
+          captionBox.dispose();
+        }
         if (!mounted || edited == null || _isRecording) return;
         if (edited.path != source.path) {
           source = edited;
@@ -3293,6 +3319,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       return;
     } finally {
       _pickingAttachment = false;
+      if (many.isNotEmpty && mounted) unawaited(_sendManyAttachments(many));
     }
 
     await _sendAssetMessage(
@@ -3305,6 +3332,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           : ChatMessageKind.attachment,
       localPreviewPath: source?.path,
       reply: reply,
+      caption: caption,
     );
   }
 
@@ -3339,38 +3367,100 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     );
   }
 
-  /// The chosen file as a [PlatformFile] (path + name + size), so every
-  /// source goes through the same confirm-and-send flow below.
-  Future<PlatformFile?> _pickAttachment(AttachmentSource source) async {
+  /// The chosen files as [PlatformFile]s (path + name + size), so every
+  /// source goes through the same confirm-and-send flow. The gallery takes
+  /// up to [maxPickedAtOnce] photos and videos at once.
+  Future<List<PlatformFile>> _pickAttachment(AttachmentSource source) async {
     switch (source) {
       case AttachmentSource.document:
         final result = await FilePicker.platform.pickFiles(withData: kIsWeb);
-        if (result == null || result.files.isEmpty) return null;
-        return result.files.first;
+        if (result == null || result.files.isEmpty) return const [];
+        return [result.files.first];
       case AttachmentSource.camera:
       case AttachmentSource.gallery:
         final picker = ImagePicker();
-        final XFile? file;
+        final List<XFile> files;
         try {
-          file = source == AttachmentSource.camera
-              ? await picker.pickImage(
-                  source: ImageSource.camera,
-                  imageQuality: 85,
-                )
-              : await picker.pickMedia(imageQuality: 85);
+          if (source == AttachmentSource.camera) {
+            final shot = await picker.pickImage(
+              source: ImageSource.camera,
+              imageQuality: 85,
+            );
+            files = shot == null ? const [] : [shot];
+          } else {
+            files = await picker.pickMultipleMedia(
+              imageQuality: 85,
+              limit: maxPickedAtOnce,
+            );
+          }
         } catch (e) {
           debugPrint('CHAT: picker failed: ${e.runtimeType}');
           if (mounted && source == AttachmentSource.camera) {
             _showSnackBar(context.l10n.couldNotOpenCamera);
           }
-          return null;
+          return const [];
         }
-        if (file == null) return null;
-        return PlatformFile(
-          path: file.path,
-          name: file.name,
-          size: await file.length(),
+        if (files.length > maxPickedAtOnce && mounted) {
+          _showSnackBar(context.l10n.keptFirstN(maxPickedAtOnce));
+        }
+        return [
+          for (final file in files.take(maxPickedAtOnce))
+            PlatformFile(
+              path: file.path,
+              name: file.name,
+              size: await file.length(),
+            ),
+        ];
+    }
+  }
+
+  /// Several photos / videos from the gallery: the review screen, then each
+  /// is sent in the order shown (the reply, if any, goes with the first).
+  Future<void> _sendManyAttachments(List<PlatformFile> files) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    // Review first (as WhatsApp does): swipe through them, edit any photo
+    // with the same editor as a single photo, drop some, then send all.
+    final reviewed = await openChatPhotoReview(context, files);
+    if (reviewed == null || reviewed.isEmpty || !mounted || _isRecording) {
+      return;
+    }
+    final captions = [for (final r in reviewed) r.caption];
+    files = [for (final r in reviewed) r.file];
+    final reply = _replyingTo;
+    var first = true;
+    for (var i = 0; i < files.length; i++) {
+      final file = files[i];
+      if (!mounted) return;
+      try {
+        final mimeType = _mimeForChatFile(file);
+        final path = kIsWeb ? null : file.path;
+        final source = path == null || path.isEmpty ? null : File(path);
+        final size = source == null
+            ? file.bytes?.length ?? 0
+            : await source.length();
+        if (size <= 0) continue;
+        List<int>? bytes;
+        if (source == null ||
+            !ChatService.sendsFromFile(mimeType: mimeType, sizeBytes: size)) {
+          bytes = file.bytes ?? await source!.readAsBytes();
+        }
+        if (!mounted) return;
+        await _sendAssetMessage(
+          bytes: bytes,
+          sourceFile: bytes == null ? source : null,
+          fileName: file.name,
+          mimeType: mimeType,
+          kind: ChatMessageKind.attachment,
+          localPreviewPath: source?.path,
+          reply: first ? reply : null,
+          caption: captions[i],
         );
+        first = false;
+      } catch (error) {
+        debugPrint('CHAT: Could not send one of the picked files: '
+            '${error.runtimeType}');
+        if (mounted) _showSnackBar(context.l10n.couldNotReadFile);
+      }
     }
   }
 
@@ -3420,6 +3510,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     Duration? duration,
     Uint8List? voiceWaveform,
     String? localPreviewPath,
+    String caption = '',
   }) async {
     assert((bytes == null) != (sourceFile == null));
     final localId = _newLocalUuid();
@@ -3478,7 +3569,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
 
     final localMarker = 'local_file:${persistentFile.path}';
-    final textContent = fileName.trim().isNotEmpty
+    // A photo's caption is the message text (the backend treats an asset
+    // message's text as its caption); with none, the file name as before.
+    final textContent = caption.trim().isNotEmpty
+        ? caption.trim()
+        : fileName.trim().isNotEmpty
         ? fileName.trim()
         : currentL10n().attachment;
 
@@ -3564,6 +3659,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               fileName: fileName,
               mimeType: mime,
               bytes: bytes,
+              voiceDuration: duration,
+              voiceWaveform: voiceWaveform,
             )
           : await _service.uploadConversationAssetFile(
               conversationId: _chat.id,
@@ -3571,6 +3668,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               fileName: fileName,
               mimeType: mime,
               file: persistentFile,
+              voiceDuration: duration,
+              voiceWaveform: voiceWaveform,
             );
 
       final uploadedAttachment = uploaded.copyWith(
@@ -4153,7 +4252,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         bytes: bytes,
         reply: reply,
         // The length travels in the name: the other phone shows it at once.
-        fileName: voiceNoteFileName(DateTime.now(), duration),
+        fileName: voiceNoteFileName(
+          DateTime.now(),
+          duration,
+          waveform: waveform,
+        ),
         mimeType: 'audio/mp4',
         kind: ChatMessageKind.voice,
         duration: duration,
@@ -4565,6 +4668,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 fileName: fileName,
                 mimeType: mime,
                 bytes: bytes,
+                voiceDuration: message.attachment?.duration,
+                voiceWaveform: message.voiceWaveform,
               )
             : await _service.uploadConversationAssetFile(
                 conversationId: _chat.id,
@@ -4572,6 +4677,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 fileName: fileName,
                 mimeType: mime,
                 file: file,
+                voiceDuration: message.attachment?.duration,
+                voiceWaveform: message.voiceWaveform,
               );
 
         final imageDimensions = mime.startsWith('image/') && bytes != null
@@ -4917,14 +5024,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   /// "typing…" in a direct chat; who is typing in a group.
-  String? _typingLabel(List<String> userIds) {
-    if (userIds.isEmpty) return null;
-    if (!_chat.isGroup) return context.l10n.typingIndicator;
-    if (userIds.length == 1) {
-      return context.l10n.userIsTyping(_userName(userIds.single));
-    }
-    return context.l10n.peopleAreTyping(userIds.length);
-  }
+  String? _typingLabel(List<String> userIds) => typingText(
+    context,
+    isGroup: _chat.isGroup,
+    names: [for (final id in userIds) _userName(id)],
+  );
+
+  /// Who is typing here, for the bubble at the bottom of the chat.
+  List<Typer> _typers(List<String> userIds) => [
+    for (final id in userIds)
+      if (id != _currentUserId)
+        Typer(id: id, name: _userName(id), photo: _senderPhotos[id]),
+  ];
 
   String _userName(String userId) {
     final member = _chat.members.where((m) => m.userId == userId).firstOrNull;
@@ -5645,10 +5756,51 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           builder: (context, themeIndex, _) {
             final themeColors = chatBubbleThemeColors(themeIndex);
             // [index] is the position in [_messages] (oldest first).
+            // Photos sent together show as one album (not while selecting:
+            // then each can be picked on its own).
+            final albumHead = <int, List<int>>{};
+            final inAlbum = <int>{};
+            if (_selectedMessageIds.isEmpty) {
+              for (final run in photoAlbumRuns(
+                _messages,
+                breakBefore: _unreadAnchorLocalId,
+              )) {
+                albumHead[run.last] = run;
+                inAlbum.addAll(run);
+              }
+            }
+
             Widget messageAt(BuildContext context, int index) {
               final message = _messages[index];
+              final albumRun = albumHead[index];
+              if (albumRun == null && inAlbum.contains(index)) {
+                // Drawn inside the album (its newest photo's row); keeps its
+                // key so jumping to it still finds the album's place.
+                return KeyedSubtree(
+                  key: ValueKey(message.localId),
+                  child: Container(
+                    key: _messageKeys.putIfAbsent(
+                      message.localId,
+                      () => GlobalKey(),
+                    ),
+                  ),
+                );
+              }
+              final albumMessages = albumRun == null
+                  ? null
+                  : [for (final i in albumRun) _messages[i]];
+              if (albumMessages != null) {
+                // Only the four on show are fetched; the rest open in the
+                // viewer.
+                for (final m in albumMessages.take(4)) {
+                  final id = m.attachment?.assetId.trim() ?? '';
+                  if (id.isNotEmpty) _requestInlineImage(m, id);
+                }
+              }
 
-              final previous = index > 0 ? _messages[index - 1] : null;
+              // An album stands where its first photo is.
+              final first = albumRun?.first ?? index;
+              final previous = first > 0 ? _messages[first - 1] : null;
               final next = index + 1 < _messages.length
                   ? _messages[index + 1]
                   : null;
@@ -5685,7 +5837,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               // adds or removes a pill on a row already on screen. The
               // very first pill shows only once the start of the chat is
               // loaded.
-              final showLeadingDay = index == 0 && !_hasOlder;
+              final showLeadingDay = first == 0 && !_hasOlder;
               final showTrailingDay =
                   next != null && !_sameDay(message.createdAt, next.createdAt);
 
@@ -5693,6 +5845,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 key: key,
                 child: ConversationMessageBubble(
                   message: message,
+                  album: albumMessages,
+                  albumImageBytes: albumMessages == null
+                      ? null
+                      : [for (final m in albumMessages) _inlineImageFor(m)],
+                  onOpenAlbumPhoto: _downloadAttachment,
                   selectionMode: _selectedMessageIds.isNotEmpty,
                   isSelected: _selectedMessageIds.contains(message.localId),
                   onSelect: () => _toggleMessageSelection(message),
@@ -5789,8 +5946,37 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               controller: _scrollController,
               reverse: true,
               slivers: [
+                // Under the newest message (the list is upside down): the
+                // typing bubble, as in WhatsApp.
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(14, 0, 14, _composerHeight + 6),
+                  sliver: SliverToBoxAdapter(
+                    child: ValueListenableBuilder<Map<String, List<String>>>(
+                      valueListenable: _service.typingTracker.typing,
+                      builder: (context, typing, _) {
+                        final typers = _isSearchActive
+                            ? const <Typer>[]
+                            : _typers(typing[_chat.id] ?? const []);
+                        return AnimatedSize(
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.bottomCenter,
+                          child: typers.isEmpty
+                              ? const SizedBox(width: double.infinity)
+                              : Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: ChatTypingBubble(
+                                    typers: typers,
+                                    isGroup: _chat.isGroup,
+                                  ),
+                                ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, i) =>

@@ -26,6 +26,10 @@ class Backend {
   final String? joinError;
   final posts = <String>[];
 
+  /// Joined or created here: the list includes them from then on, like
+  /// the real server (the tab reloads after either).
+  final added = <Map<String, Object?>>[];
+
   late final WorkspaceService service = WorkspaceService(
     client: MockClient((request) async {
       final path = request.url.path;
@@ -38,6 +42,7 @@ class Backend {
             'workspaces': [
               for (var i = 1; i <= count; i++)
                 {'id': 'w$i', 'name': 'Course $i', 'is_archived': false},
+              ...added,
             ],
           }),
           200,
@@ -47,6 +52,7 @@ class Backend {
         if (joinError != null) {
           return http.Response(jsonEncode({'error': joinError}), 400);
         }
+        added.insert(0, {'id': 'wj', 'name': 'Joined Course'});
         return http.Response(
           jsonEncode({
             'workspace': {'id': 'wj', 'name': 'Joined Course'},
@@ -56,6 +62,7 @@ class Backend {
       }
       if (request.method == 'POST' && path == '/api/v1/workspaces') {
         final name = (jsonDecode(request.body) as Map)['name'];
+        added.insert(0, {'id': 'wc', 'name': name});
         return http.Response(
           jsonEncode({
             'workspace': {'id': 'wc', 'name': name},
