@@ -65,7 +65,7 @@ class ChatListItem extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
               child: Row(
                 children: [
-                  _ChatAvatar(chat: chat, photo: photo, name: name),
+                  ChatListAvatar(chat: chat, photo: photo, name: name),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -108,8 +108,7 @@ class ChatListItem extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                            ]
-                            else ...[
+                            ] else ...[
                               // My last message: its tick, as in the chat.
                               if (chat.lastMessageStatus != null &&
                                   chat.lastMessage.trim().isNotEmpty) ...[
@@ -223,12 +222,17 @@ class ChatListItem extends StatelessWidget {
   }
 }
 
-class _ChatAvatar extends StatelessWidget {
+class ChatListAvatar extends StatelessWidget {
   final ChatConversation chat;
   final Uint8List? photo;
   final String name;
 
-  const _ChatAvatar({required this.chat, required this.name, this.photo});
+  const ChatListAvatar({
+    super.key,
+    required this.chat,
+    required this.name,
+    this.photo,
+  });
 
   @override
   Widget build(BuildContext context) {

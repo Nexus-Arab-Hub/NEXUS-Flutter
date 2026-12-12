@@ -509,6 +509,18 @@ class AppLocalizationsAr extends AppLocalizations {
   String get searchTypeToSearch => 'اكتب للبحث في الرسائل';
 
   @override
+  String get searchMessages => 'الرسائل';
+
+  @override
+  String get searchLocalEmpty => 'لا توجد نتائج في الرسائل المُنزّلة';
+
+  @override
+  String get searchUnavailable => 'لم تعد الرسالة متاحة';
+
+  @override
+  String get searchUnknownSender => 'مرسل غير معروف';
+
+  @override
   String get searchNoMatches => 'لا توجد رسائل مطابقة';
 
   @override

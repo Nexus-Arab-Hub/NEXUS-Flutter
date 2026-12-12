@@ -18,6 +18,8 @@ import 'package:record/record.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
+import '../local_storage/daos/message_search.dart';
+import '../services/message_search_controller.dart';
 import '../navigation/chat_route.dart';
 import '../navigation/direct_chat_navigation.dart';
 import '../models/voice_waveform.dart';
@@ -55,6 +57,8 @@ import '../widgets/typing_indicator.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final ChatConversation chat;
+  final SearchTarget? searchTarget;
+  final int searchRequest;
 
   /// Chat service to use; defaults to [ChatService.shared] (tests pass one).
   final ChatService? service;
@@ -64,6 +68,8 @@ class ChatDetailScreen extends StatefulWidget {
     required this.chat,
     this.service,
     this.onClose,
+    this.searchTarget,
+    this.searchRequest = 0,
   });
 
   /// Set when the conversation is shown beside the Chats list (desktop):
@@ -178,13 +184,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   bool _isSearchActive = false;
 
-  /// Results and the current result (tracked by message id).
-  final ChatSearchState _search = ChatSearchState();
-
-  /// Typing updates the field at once; the search itself runs after this
-  /// pause, so fast typing never recomputes or scrolls per keystroke.
-  static const Duration _searchDebounceDelay = Duration(milliseconds: 200);
-  Timer? _searchDebounce;
+  late final MessageSearchController _search;
+  SearchTarget? _externalHit;
+  String? _revealedId;
+  bool _hasNewer = false;
+  bool _pagingWindow = false;
+  bool _revealing = false;
+  int _windowVersion = 0;
+  bool _searchWindow = false;
 
   /// Bumped per search navigation; an older scroll-to-match stops early.
   int _searchRevealSeq = 0;
@@ -240,6 +247,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   @override
   void didUpdateWidget(covariant ChatDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final target = widget.searchTarget;
+    if (target != null &&
+        (target != oldWidget.searchTarget ||
+            widget.searchRequest != oldWidget.searchRequest)) {
+      if (_isSearchActive) _closeSearch();
+      unawaited(_revealHit(target, external: true));
+    }
     if (oldWidget.chat.id != widget.chat.id) _selectedMessageIds.clear();
   }
 
@@ -253,6 +267,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     unawaited(StickerStore.instance.warmUp());
 
     _chat = widget.chat;
+    _search = MessageSearchController(
+      _service,
+      chat: _chat.id,
+      account: widget.searchTarget?.hit.account,
+    )..addListener(_resultsChanged);
     _messageController.addListener(_onComposerTextChanged);
     ActiveConversationTracker.instance.pushConversation(_chat.id);
     unawaited(NotificationService.instance.cancelNotification(_chat.id));
@@ -281,7 +300,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       }
     });
 
-    _loadMessages();
+    final target = widget.searchTarget;
+    if (target == null) {
+      _loadMessages();
+    } else {
+      _frameSubscription = _service.frames.listen(_onFrame);
+      unawaited(_revealHit(target, external: true));
+    }
   }
 
   void _onPrivacyChanged() {
@@ -352,7 +377,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _recordingLevels.dispose();
     _recordingTimer?.cancel();
     _replyJumpHighlightTimer?.cancel();
-    _searchDebounce?.cancel();
+    _search.dispose();
     _playerCompleteSubscription?.cancel();
     _playerPositionSubscription?.cancel();
     _voicePositionNotifier.dispose();
@@ -421,6 +446,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// Scrolls to the first message that arrived since the last visit.
   /// Returns whether the chat is (now) anchored there.
   Future<bool> _openAtFirstUnread() async {
+    if (_searchWindow || _revealing) return true;
     if (_unreadAnchorLocalId != null) return true;
     final cursor = _readCursorAtOpen;
     if (cursor == null || _messages.isEmpty || _isSearchActive) return false;
@@ -455,6 +481,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   Future<void> _loadMessages() async {
+    if (_searchWindow || _revealing) {
+      _search.refresh();
+      return;
+    }
+    final version = _windowVersion;
     _slowLocalReadTimer?.cancel();
     setState(() {
       _isLoading = _messages.isEmpty;
@@ -503,11 +534,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       // reload (reconnect, retry) with messages already showing, the window
       // the user is reading stays as it is and the sync below refreshes it.
       var initialCached = const <ChatMessage>[];
+      if (version != _windowVersion || !mounted) return;
       if (_messages.isEmpty) {
         final page = await _service.loadCachedMessagesPage(
           widget.chat.id,
           limit: pageSize,
         );
+        if (version != _windowVersion || !mounted) return;
         initialCached = page.messages;
         if (_windowFloorSeq == null && page.floorSeqId != null) {
           _windowFloorSeq = page.floorSeqId;
@@ -526,6 +559,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             );
       if (!mounted) return;
 
+      if (version != _windowVersion) return;
       // The local read is done: what the phone has is on screen now, and
       // nothing below blocks it (an empty result shows the truthful empty
       // state while the sync checks the server).
@@ -555,9 +589,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       // conversation/header refresh no longer delays the sync (each of its
       // calls can take up to 15 s on a poor network), and frames arriving
       // meanwhile are shown at once instead of after it.
-      await _frameSubscription?.cancel();
-      if (!mounted) return;
-      _frameSubscription = _service.frames.listen(_onFrame);
+      if (version != _windowVersion || !mounted) return;
+      _frameSubscription ??= _service.frames.listen(_onFrame);
       unawaited(_refreshConversationInfo());
 
       // The sync returns the whole cached history; only the loaded window
@@ -565,6 +598,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       // and only it pays for attachment preparation.
       final syncedMessages = await _service.fetchConversationMessages(_chat);
       if (!mounted) return;
+      if (version != _windowVersion) return;
       final window = _windowOf(syncedMessages);
       final hydratedMessages = await _hydrateMessageAttachments(
         window.messages,
@@ -573,6 +607,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
       if (!mounted) return;
 
+      if (version != _windowVersion) return;
       // Cached messages were on screen while syncing: if the user scrolled
       // up meanwhile, the synced list must not pull them back down.
       final hadCachedList = _messages.isNotEmpty;
@@ -609,7 +644,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _rescheduleRetryTimer();
       if (following && !anchored) _scrollToBottomUnlessSearching();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || version != _windowVersion) return;
       _slowLocalReadTimer?.cancel();
 
       setState(() {
@@ -661,7 +696,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   void _preserveReadingPosition(List<ChatMessage> next) {
-    if (_isNearBottom ||
+    if ((_isNearBottom && !_hasNewer) ||
         _messages.isEmpty ||
         next.isEmpty ||
         next.last.localId == _messages.last.localId) {
@@ -786,16 +821,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   /// Loads the next older page (all remaining history down to [fromSeqId]
-  /// when given, or everything with [all]) from SQLite and puts it above
+  /// when given) from SQLite and puts it above
   /// the loaded messages. One load at a time; concurrent callers share it.
-  Future<void> _loadOlderPage({int? fromSeqId, bool all = false}) {
-    return _olderInFlight ??= _fetchOlderPage(fromSeqId: fromSeqId, all: all)
+  Future<void> _loadOlderPage({int? fromSeqId}) {
+    if (_searchWindow && fromSeqId == null) return _extendWindow(false);
+    return _olderInFlight ??= _fetchOlderPage(fromSeqId: fromSeqId)
         .whenComplete(() {
           _olderInFlight = null;
         });
   }
 
-  Future<void> _fetchOlderPage({int? fromSeqId, required bool all}) async {
+  Future<void> _fetchOlderPage({int? fromSeqId}) async {
+    final version = _windowVersion;
     final floor = _windowFloorSeq;
     if (!_hasOlder || floor == null || !mounted) return;
     setState(() => _loadingOlder = true);
@@ -809,9 +846,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       for (var i = 0; i < 5 && hasOlder && added.isEmpty; i++) {
         final page = await _service.loadCachedMessagesPage(
           _chat.id,
-          limit: all || fromSeqId != null ? null : pageSize,
+          limit: fromSeqId != null ? null : pageSize,
           beforeSeqId: before,
-          fromSeqId: all ? null : fromSeqId,
+          fromSeqId: fromSeqId,
         );
         hasOlder = page.hasOlder;
         added.addAll(page.messages);
@@ -831,6 +868,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       if (!mounted) return;
 
       setState(() {
+        if (version != _windowVersion) return;
         // Merged with the list as it is now: live messages may have
         // arrived while the page loaded.
         _messages = _prepareMessages(_mergeOlder(hydrated, _messages));
@@ -847,16 +885,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       debugPrint('CHAT_DIAG: loading older messages failed: $e');
     } finally {
       if (mounted) setState(() => _loadingOlder = false);
-    }
-  }
-
-  /// Loads every older message still in SQLite (in-chat search covers the
-  /// whole history, as before paging).
-  Future<void> _ensureFullHistoryLoaded() async {
-    for (var i = 0; i < 20 && _hasOlder && mounted; i++) {
-      final floorBefore = _windowFloorSeq;
-      await _loadOlderPage(all: true);
-      if (_windowFloorSeq == floorBefore && _olderInFlight == null) break;
     }
   }
 
@@ -1380,7 +1408,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       return;
     }
     // Runs after this build: the load's first step is an await.
-    unawaited(_preloadInlineImages([message], allowDownload: true));
+    unawaited(
+      _preloadInlineImages([
+        message,
+      ], allowDownload: !_searchWindow && !_isSearchActive),
+    );
   }
 
   void _requestLocalMediaPreview(ChatMessage message) {
@@ -2154,6 +2186,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
       _preloadInlineImages([updated], allowDownload: true);
       _preloadVoiceAttachments([updated], allowDownload: true);
+    } else if (_hasNewer || _revealing) {
+      return;
     } else if (incoming.seqId != null &&
         _windowFloorSeq != null &&
         incoming.seqId! < _windowFloorSeq!) {
@@ -2460,6 +2494,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   void _ackLatestRead() {
+    if (_searchWindow || _revealing) return;
     // Hidden messages were still received: the read cursor must cover them,
     // or the sender would never see them as read.
     final maxSeq = ChatService.highestReceivedSeqId(
@@ -2477,10 +2512,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
-  /// Cached: recomputed only when the query or the message list changes.
-  List<ChatMessage> get _matchedMessages => _search.matchesFor(_messages);
-
-  String? get _currentHighlightedLocalId => _search.activeLocalIdFor(_messages);
+  String? get _currentHighlightedLocalId =>
+      _isSearchActive ? _search.selected?.localId : _externalHit?.hit.localId;
 
   int get _pendingOfflineCount {
     final now = DateTime.now();
@@ -2518,6 +2551,43 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// must not each download their photo: see [_requestInlineImage].
   int _autoScrolls = 0;
   final Map<String, String> _deferredInlineImages = {};
+
+  void _scrollAfterSend() {
+    if (_hasNewer) {
+      // The optimistic send is already on screen. Reconnect it to the
+      // latest local page without dropping it while its INSERT is pending.
+      final version = ++_windowVersion;
+      _searchRevealSeq++;
+      _revealing = false;
+      _externalHit = null;
+      _hasNewer = false;
+      _searchWindow = false;
+      _messages = _messages.where((m) => m.seqId == null).toList();
+      _windowFloorSeq = null;
+      _hasOlder = false;
+      unawaited(_restoreTail(version));
+    }
+    _scrollToBottom();
+  }
+
+  Future<void> _restoreTail(int version) async {
+    try {
+      final page = await _service.loadCachedMessagesPage(
+        _chat.id,
+        limit: pageSize,
+      );
+      if (!mounted || version != _windowVersion) return;
+      setState(() {
+        _messages = _prepareMessages(_mergeOlder(page.messages, _messages));
+        _windowFloorSeq = page.floorSeqId;
+        _hasOlder = page.hasOlder;
+      });
+    } catch (_) {
+      if (mounted && version == _windowVersion) {
+        _showSnackBar(context.l10n.couldNotLoadMessages);
+      }
+    }
+  }
 
   void _scrollToBottom() {
     if (_scrollController.hasClients &&
@@ -2562,8 +2632,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// pull the user away from a search result they are looking at. The user's
   /// own sends still scroll down.
   void _scrollToBottomUnlessSearching() {
-    if (_selectedMessageIds.isNotEmpty ||
-        (_isSearchActive && _search.hasQuery)) {
+    if (_searchWindow ||
+        _revealing ||
+        _selectedMessageIds.isNotEmpty ||
+        (_isSearchActive && _search.query.isNotEmpty)) {
       return;
     }
     _scrollToBottom();
@@ -2571,8 +2643,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   void _openSearch() {
     setState(() => _isSearchActive = true);
-    // Search covers the whole history: start loading it now.
-    unawaited(_ensureFullHistoryLoaded());
+    _externalHit = null;
+    _revealing = false;
+    _searchRevealSeq++;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -2582,57 +2655,159 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   void _closeSearch() {
-    _searchDebounce?.cancel();
-    _searchRevealSeq++; // stop any scroll still heading to a result
-    setState(() {
-      _isSearchActive = false;
-      _search.clear();
-      _searchController.clear();
-    });
-
+    _isSearchActive = false;
+    _searchController.clear();
+    _search.change('');
     _messageFocusNode.unfocus();
     _searchFocusNode.unfocus();
   }
 
-  void _onSearchChanged(String value) {
-    _searchDebounce?.cancel();
+  void _onSearchChanged(String value) => _search.change(value);
 
-    if (value.trim().isEmpty) {
-      // Clearing is instant: drop results and any pending navigation.
-      _searchRevealSeq++;
-      if (_search.hasQuery) setState(_search.clear);
-      return;
+  void _resultsChanged() {
+    if (!mounted) return;
+    if (_search.accountReset) {
+      _externalHit = null;
+      _revealedId = null;
+      _searchController.clear();
     }
-
-    _searchDebounce = Timer(_searchDebounceDelay, () => _runSearch(value));
+    if (_search.query.isEmpty && _searchController.text.trim().isNotEmpty) {
+      _searchController.clear();
+    }
+    final hit = _search.selected;
+    setState(() {});
+    if (hit == null) {
+      _searchRevealSeq++;
+      _revealing = false;
+      _revealedId = null;
+    } else if (hit.localId != _revealedId && !_search.loading) {
+      unawaited(_revealHit((hit: hit, query: _search.query)));
+    }
   }
 
-  /// Applies [value] once typing pauses: selects the newest match and
-  /// scrolls to it.
-  Future<void> _runSearch(String value) async {
-    if (!mounted || !_isSearchActive) return;
-    if (value.trim() == _search.query) return; // nothing changed
+  void _moveSearchResult(int delta) {
+    final next = stepSearchMatchIndex(
+      _search.index,
+      delta,
+      _search.hits.length,
+    );
+    if (next == null) return;
+    _search.index = next;
+    _resultsChanged();
+  }
 
-    if (_hasOlder) {
-      await _ensureFullHistoryLoaded();
-      // Typing went on (or search closed) while history loaded.
-      if (!mounted ||
-          !_isSearchActive ||
-          _searchController.text.trim() != value.trim()) {
+  Future<void> _revealHit(SearchTarget target, {bool external = false}) async {
+    final request = ++_searchRevealSeq;
+    bool current() => mounted && request == _searchRevealSeq;
+    _revealing = true;
+    _revealedId = target.hit.localId;
+    try {
+      final search = await _service.localSearch();
+      final hit = await search.resolve(target);
+      if (!current()) return;
+      if (hit == null || hit.conversationId != _chat.id) {
+        _unavailable(external);
         return;
       }
+      _currentUserId = search.account;
+      _search.bindAccount(search.account);
+      _frameSubscription ??= _service.frames.listen(_onFrame);
+      final loaded = _messages.any(
+        (m) =>
+            m.localId == hit.localId &&
+            m.seqId == hit.seqId &&
+            m.matchesQuery(target.query),
+      );
+      if (!loaded) {
+        final page = await _service.searchWindow(
+          _chat.id,
+          hit.localId,
+          account: search.account,
+          before: pageSize ~/ 2,
+          after: pageSize ~/ 2,
+        );
+        if (!current()) return;
+        if (page == null ||
+            !page.messages.any(
+              (m) => m.localId == hit.localId && m.matchesQuery(target.query),
+            ) ||
+            await search.resolve(target) == null) {
+          if (current()) _unavailable(external);
+          return;
+        }
+        if (!current()) return;
+        _windowVersion++;
+        _searchWindow = true;
+        _slowLocalReadTimer?.cancel();
+        _messages = _prepareMessages(page.messages);
+        _windowFloorSeq = _messages.firstOrNull?.seqId;
+        _hasOlder = page.older;
+        _hasNewer = page.newer;
+        _showJumpToLatest = _hasNewer;
+        _initialSyncRunning = false;
+        _isLoading = false;
+        _errorMessage = null;
+      }
+      setState(() => _externalHit = external ? target : null);
+      _ensureCurrentSearchMatchVisible();
+    } catch (_) {
+      if (!mounted || !current()) return;
+      _revealedId = null;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = context.l10n.couldNotLoadMessages;
+      });
+      _showSnackBar(context.l10n.couldNotLoadMessages);
+    } finally {
+      if (current()) _revealing = false;
     }
-
-    setState(() => _search.setQuery(value, _messages));
-    _ensureCurrentSearchMatchVisible();
   }
 
-  /// -1 = older match (up arrow), +1 = newer match (down arrow). No wrap.
-  void _moveSearchResult(int delta) {
-    if (!_search.step(delta, _messages)) return;
+  void _unavailable(bool external) {
+    _revealedId = null;
+    _showSnackBar(context.l10n.searchUnavailable);
+    if (external) {
+      setState(() {
+        _externalHit = null;
+        _isLoading = false;
+        _errorMessage = context.l10n.searchUnavailable;
+      });
+    } else {
+      _search.refresh();
+    }
+  }
 
-    setState(() {});
-    _ensureCurrentSearchMatchVisible();
+  Future<void> _extendWindow(bool newer) async {
+    if (_pagingWindow || _revealing || _messages.isEmpty) return;
+    final version = _windowVersion;
+    _pagingWindow = true;
+    try {
+      final edge = newer ? _messages.last : _messages.first;
+      final page = await _service.searchWindow(
+        _chat.id,
+        edge.localId,
+        account: _currentUserId,
+        before: newer ? 0 : pageSize,
+        after: newer ? pageSize : 0,
+      );
+      if (!mounted || version != _windowVersion || page == null) return;
+      final more = page.messages
+          .where((m) => m.localId != edge.localId)
+          .toList();
+      setState(() {
+        _messages = _prepareMessages(_mergeOlder(more, _messages));
+        _windowFloorSeq = _messages.firstOrNull?.seqId;
+        if (newer) {
+          _hasNewer = page.newer;
+        } else {
+          _hasOlder = page.older;
+        }
+      });
+    } catch (_) {
+      if (mounted) _showSnackBar(context.l10n.couldNotLoadMessages);
+    } finally {
+      _pagingWindow = false;
+    }
   }
 
   void _ensureCurrentSearchMatchVisible() {
@@ -2914,7 +3089,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     });
     _rescheduleRetryTimer();
 
-    _scrollToBottom();
+    _scrollAfterSend();
 
     debugPrint(
       '[CHAT_DIAG] Preparing SEND_MESSAGE: local_id=${newMessage.localId}, conv_id=${_chat.id}',
@@ -3457,8 +3632,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         );
         first = false;
       } catch (error) {
-        debugPrint('CHAT: Could not send one of the picked files: '
-            '${error.runtimeType}');
+        debugPrint(
+          'CHAT: Could not send one of the picked files: '
+          '${error.runtimeType}',
+        );
         if (mounted) _showSnackBar(context.l10n.couldNotReadFile);
       }
     }
@@ -3644,7 +3821,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     });
     _rescheduleRetryTimer();
 
-    _scrollToBottom();
+    _scrollAfterSend();
     if (resolvedKind == ChatMessageKind.voice) {
       unawaited(
         _decodeLocalPreview(pending, persistentFile.path, isVideo: false),
@@ -4472,7 +4649,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final position = _scrollController.position;
     final distance = position.pixels - position.minScrollExtent;
     final nearBottom = distance < 160;
-    final showJump = distance > 320;
+    final showJump = _hasNewer || distance > 320;
+    if (_hasNewer && nearBottom) unawaited(_extendWindow(true));
 
     // Near the top of what is loaded: fetch the next older page before the
     // user reaches it.
@@ -4532,6 +4710,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   void _jumpToLatest() {
+    if (_searchWindow) {
+      if (_isSearchActive) _closeSearch();
+      _revealing = false;
+      _windowVersion++;
+      _searchRevealSeq++;
+      _searchWindow = false;
+      _externalHit = null;
+      _hasNewer = false;
+      _hasOlder = false;
+      _windowFloorSeq = null;
+      _messages = [];
+      _readCursorAtOpen = 0;
+      _showJumpToLatest = false;
+      unawaited(_loadMessages());
+      return;
+    }
     _awayFromBottomAt = null;
     _scrollToBottom();
   }
@@ -5366,8 +5560,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   @override
   Widget build(BuildContext context) {
-    final matches = _matchedMessages;
-    final activeIndex = _search.activeIndexFor(_messages);
+    final matches = _search.hits;
+    final activeIndex = _search.index;
     final safeMatchIndex = activeIndex < 0 ? 0 : activeIndex;
 
     final selecting = _selectedMessageIds.isNotEmpty;
@@ -5441,11 +5635,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                                         onClose: _closeSearch,
                                         // Disabled at either end: no wrap-around.
                                         onPrevious:
-                                            _search.canStepOlder(_messages)
+                                            canStepToOlderMatch(
+                                              activeIndex,
+                                              matches.length,
+                                            )
                                             ? () => _moveSearchResult(-1)
                                             : null,
-                                        onNext: _search.canStepNewer(_messages)
+                                        onNext:
+                                            canStepToNewerMatch(
+                                              activeIndex,
+                                              matches.length,
+                                            )
                                             ? () => _moveSearchResult(1)
+                                            : null,
+                                        loading: _search.loading,
+                                        onRetry: _search.failed
+                                            ? _search.retry
                                             : null,
                                         matchCount: matches.length,
                                         currentMatchIndex: safeMatchIndex,
@@ -5723,7 +5928,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           child: NexusErrorCard(
             title: context.l10n.couldNotLoadMessages,
             message: _errorMessage!,
-            onRetry: _loadMessages,
+            onRetry: widget.searchTarget == null
+                ? _loadMessages
+                : () => _revealHit(widget.searchTarget!, external: true),
           ),
         ),
       );
@@ -5760,7 +5967,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             // then each can be picked on its own).
             final albumHead = <int, List<int>>{};
             final inAlbum = <int>{};
-            if (_selectedMessageIds.isEmpty) {
+            if (_selectedMessageIds.isEmpty && highlightedLocalId == null) {
               for (final run in photoAlbumRuns(
                 _messages,
                 breakBefore: _unreadAnchorLocalId,
@@ -5858,9 +6065,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       isReplyJumpHighlighted,
                   // The applied (debounced) query, so highlights always
                   // agree with the result count.
-                  searchQuery: _isSearchActive ? _search.query : '',
-                  isActiveSearchMatch:
-                      _isSearchActive && highlightedLocalId == message.localId,
+                  searchQuery: _isSearchActive
+                      ? _search.query
+                      : _externalHit?.query ?? '',
+                  isActiveSearchMatch: highlightedLocalId == message.localId,
                   onReply: () => _startReply(message),
                   onInfo: () => _openMessageInfo(message),
                   onRetry: () => _retryMessage(message),

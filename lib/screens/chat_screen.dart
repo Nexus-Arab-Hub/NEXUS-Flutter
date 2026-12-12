@@ -7,6 +7,9 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import '../navigation/chat_route.dart';
 
 import '../models/chat_models.dart';
+import '../local_storage/daos/message_search.dart';
+import '../services/message_search_controller.dart';
+import '../widgets/message_search_row.dart';
 import '../services/chat_service.dart';
 import '../services/people_directory.dart';
 import '../services/user_avatar_cache.dart';
@@ -107,23 +110,61 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _offline = false;
   String _searchText = '';
 
-  /// Classmates for the "People" part of search (H7): someone you have
-  /// never messaged can be found from Chats and messaged in one tap.
-  List<ChatUserSummary> _people = PeopleDirectory.instance.cached;
-  bool _peopleRequested = false;
+  late final MessageSearchController _results;
+  SearchTarget? _paneTarget;
+  int _paneRequest = 0;
+  int _opening = 0;
 
-  void _ensurePeople() {
-    if (_peopleRequested) return;
-    _peopleRequested = true;
-    PeopleDirectory.instance.people().then((people) {
-      if (mounted) setState(() => _people = people);
-    });
+  void _resultsChanged() {
+    if (!mounted) return;
+    if (_results.accountReset) {
+      _opening++;
+      _searchController.clear();
+      _searchText = '';
+      _paneTarget = null;
+      _openChat = null;
+    }
+    setState(() {});
+  }
+
+  void _changeSearch(String value) {
+    _opening++;
+    _searchText = value.trim();
+    _results.change(value);
+  }
+
+  Future<void> _openHit(MessageHit hit) async {
+    final request = ++_opening;
+    final target = (hit: hit, query: _results.query);
+    try {
+      final search = await _service.localSearch();
+      final fresh = await search.resolve(target);
+      if (!mounted || request != _opening) return;
+      final chat = _liveConversations
+          ?.where((c) => c.id == hit.conversationId)
+          .firstOrNull;
+      if (fresh == null || chat == null) {
+        _results.refresh();
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.l10n.searchUnavailable)));
+        return;
+      }
+      _searchFocus.unfocus();
+      await _openChatDetails(chat, target: target);
+    } catch (_) {
+      if (mounted && request == _opening) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.l10n.couldNotLoadMessages)),
+        );
+      }
+    }
   }
 
   List<ChatUserSummary> _peopleMatches(List<ChatConversation> shown) {
     final q = _searchText.trim();
     if (q.isEmpty) return const [];
-    return PeopleDirectory.filter(_people, q)
+    return PeopleDirectory.filter(PeopleDirectory.instance.cached, q)
         // Someone whose chat is already listed above is not repeated.
         .where(
           (u) => ChatService.findDirectConversationWith(shown, u.id) == null,
@@ -146,6 +187,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _results = MessageSearchController(_service)..addListener(_resultsChanged);
     _chatDataFuture = _loadChats();
     // The read-receipt setting decides whether a read last message shows
     // blue (read) or grey (delivered). Until it is loaded it counts as off,
@@ -162,6 +204,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     _frameSubscription?.cancel();
     _avatarChangeSubscription?.cancel();
+    _results.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
     _fabExtended.dispose();
@@ -584,6 +627,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// happened there (messages, reads, deletions). The server is asked again
   /// only when the last refresh is old.
   Future<void> _refreshAfterReturn() async {
+    _results.refresh();
     try {
       final local = await _service.getCachedConversations();
       if (!mounted) return;
@@ -619,12 +663,20 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Future<void> _openChatDetails(ChatConversation chat) async {
-    _markConversationReadInList(chat.id);
+  Future<void> _openChatDetails(
+    ChatConversation chat, {
+    SearchTarget? target,
+  }) async {
+    _opening++;
+    if (target == null) _markConversationReadInList(chat.id);
 
     // Desktop: the conversation opens beside the list, which stays put.
     if (_wide) {
-      setState(() => _openChat = chat);
+      setState(() {
+        _openChat = chat;
+        _paneTarget = target;
+        _paneRequest++;
+      });
       return;
     }
 
@@ -632,7 +684,11 @@ class _ChatScreenState extends State<ChatScreen> {
       context,
       // Same service as the list, so both always show the same state.
       ChatRoute(
-        builder: (context) => ChatDetailScreen(chat: chat, service: _service),
+        builder: (context) => ChatDetailScreen(
+          chat: chat,
+          service: _service,
+          searchTarget: target,
+        ),
       ),
     );
 
@@ -677,9 +733,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_searchText.isNotEmpty) {
       result = result
           .where(
-            (c) =>
-                c.name.toLowerCase().contains(_searchText.toLowerCase()) ||
-                c.lastMessage.toLowerCase().contains(_searchText.toLowerCase()),
+            (c) => c.name.toLowerCase().contains(_searchText.toLowerCase()),
           )
           .toList();
     }
@@ -740,6 +794,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       : ChatDetailScreen(
                           key: ValueKey('pane-${open.id}'),
                           chat: open,
+                          searchTarget: _paneTarget,
+                          searchRequest: _paneRequest,
                           service: _service,
                           onClose: () {
                             setState(() => _openChat = null);
@@ -817,6 +873,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   _liveConversations ?? snapshot.data?.conversations ?? [];
               final filtered = List<ChatConversation>.from(_applyFilters(all))
                 ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+              final searching = _searchText.isNotEmpty;
+              final chats = {
+                if (searching)
+                  for (final c in all) c.id: c,
+              };
+              final hits = _results.hits
+                  .where((h) => chats.containsKey(h.conversationId))
+                  .toList();
               final unreadTotal = all.fold<int>(
                 0,
                 (sum, c) => sum + c.unreadCount,
@@ -875,7 +939,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                       : context.l10n.somethingWentWrong,
                                   onRetry: _retryLoad,
                                 )
-                              else if (filtered.isEmpty && people.isEmpty)
+                              else if (searching && filtered.isNotEmpty)
+                                NexusSectionHeader(title: context.l10n.tabChats)
+                              else if (!searching &&
+                                  filtered.isEmpty &&
+                                  people.isEmpty)
                                 _emptyState(p, hasAny: all.isNotEmpty),
                             ],
                           ),
@@ -895,7 +963,8 @@ class _ChatScreenState extends State<ChatScreen> {
                             },
                             itemBuilder: (context, index) {
                               final chat = filtered[index];
-                              if (_requestedPhotoChats.add(chat.id)) {
+                              if (!searching &&
+                                  _requestedPhotoChats.add(chat.id)) {
                                 WidgetsBinding.instance.addPostFrameCallback((
                                   _,
                                 ) {
@@ -948,6 +1017,62 @@ class _ChatScreenState extends State<ChatScreen> {
                             child: _peopleResults(p, people),
                           ),
                         ),
+                      if (searching && !loading && !failed) ...[
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
+                            child: NexusSectionHeader(
+                              title: context.l10n.searchMessages,
+                            ),
+                          ),
+                        ),
+                        SliverList.builder(
+                          itemCount: hits.length,
+                          itemBuilder: (context, i) {
+                            final hit = hits[i];
+                            final chat = chats[hit.conversationId]!;
+                            return MessageSearchRow(
+                              key: ValueKey('hit-${hit.localId}'),
+                              hit: hit,
+                              chat: chat,
+                              photo: directChatPhoto(chat, _photos),
+                              onTap: () => _openHit(hit),
+                            );
+                          },
+                        ),
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: _results.loading
+                                ? const LinearProgressIndicator()
+                                : _results.failed
+                                ? Column(
+                                    children: [
+                                      Text(
+                                        context.l10n.couldNotLoadMessages,
+                                        style: NexusText.small(p),
+                                      ),
+                                      TextButton(
+                                        onPressed: _results.retry,
+                                        child: Text(context.l10n.retry),
+                                      ),
+                                    ],
+                                  )
+                                : _results.hasMore
+                                ? TextButton(
+                                    onPressed: _results.more,
+                                    child: Text(context.l10n.loadMore),
+                                  )
+                                : hits.isEmpty
+                                ? Text(
+                                    context.l10n.searchLocalEmpty,
+                                    style: NexusText.small(p),
+                                    textAlign: TextAlign.center,
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                      ],
                       SliverToBoxAdapter(
                         // Room for the "New chat" button over the last row.
                         child: SizedBox(
@@ -1048,24 +1173,22 @@ class _ChatScreenState extends State<ChatScreen> {
                   controller: _searchController,
                   builder: (_, typingDirection) => TextField(
                     textDirection: typingDirection,
-                  controller: _searchController,
-                  focusNode: _searchFocus,
-                  textInputAction: TextInputAction.search,
-                  onChanged: (value) {
-                    setState(() => _searchText = value);
-                    if (value.trim().isNotEmpty) _ensurePeople();
-                  },
-                  cursorColor: p.focusBorder,
-                  style: TextStyle(fontSize: 15, color: p.ink),
-                  decoration: InputDecoration(
-                    hintText: context.l10n.searchConversations,
-                    hintStyle: TextStyle(fontSize: 15, color: p.ink3),
-                    border: InputBorder.none,
-                    isDense: true,
-                    // Fills the 48 px box, so a tap anywhere in it counts.
-                    contentPadding: const EdgeInsets.symmetric(vertical: 13),
+                    controller: _searchController,
+                    focusNode: _searchFocus,
+                    textInputAction: TextInputAction.search,
+                    onChanged: _changeSearch,
+                    cursorColor: p.focusBorder,
+                    style: TextStyle(fontSize: 15, color: p.ink),
+                    decoration: InputDecoration(
+                      hintText: context.l10n.searchConversations,
+                      hintStyle: TextStyle(fontSize: 15, color: p.ink3),
+                      border: InputBorder.none,
+                      isDense: true,
+                      // Fills the 48 px box, so a tap anywhere in it counts.
+                      contentPadding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
                   ),
-                )),
+                ),
               ),
               if (_searchText.isNotEmpty)
                 IconButton(
@@ -1073,7 +1196,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() {
                     _searchController.clear();
-                    _searchText = '';
+                    _changeSearch('');
                   }),
                   icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
                 ),
@@ -1131,7 +1254,12 @@ class _ChatScreenState extends State<ChatScreen> {
                       key: ValueKey('chat-search-person-${people[i].id}'),
                       onTap: () => _messagePerson(people[i]),
                       child: Padding(
-                        padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 14, 10),
+                        padding: const EdgeInsetsDirectional.fromSTEB(
+                          12,
+                          10,
+                          14,
+                          10,
+                        ),
                         child: Row(
                           children: [
                             NexusPersonAvatar(
@@ -1214,7 +1342,11 @@ class _ChatScreenState extends State<ChatScreen> {
               color: p.ink3,
             ),
             const SizedBox(height: 10),
-            ContentText(title, textAlign: TextAlign.center, style: NexusText.title(p)),
+            ContentText(
+              title,
+              textAlign: TextAlign.center,
+              style: NexusText.title(p),
+            ),
             if (body.isNotEmpty) ...[
               const SizedBox(height: 6),
               ContentText(
@@ -1232,7 +1364,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 onPressed: () => setState(() {
                   _selectedFilter = 0;
                   _searchController.clear();
-                  _searchText = '';
+                  _changeSearch('');
                 }),
               )
             else
