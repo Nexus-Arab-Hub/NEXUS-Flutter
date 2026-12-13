@@ -80,6 +80,11 @@ CREATE TABLE asset_cache (
 )
 ''';
 
+  static const String indexSearchTime =
+      'CREATE INDEX IF NOT EXISTS idx_messages_search_time ON messages(created_at, local_id)';
+  static const String indexSearchChatTime =
+      'CREATE INDEX IF NOT EXISTS idx_messages_search_chat_time ON messages(conversation_id, created_at, local_id)';
+
   static const String indexMessagesConvSeq = '''
 CREATE INDEX idx_messages_conv_seq ON messages(conversation_id, seq_id)
 ''';
@@ -199,6 +204,8 @@ CREATE TABLE api_cache (
     messages,
     assetCache,
     indexMessagesConvSeq,
+    indexSearchTime,
+    indexSearchChatTime,
     workspaceAssetCache,
     indexWorkspaceAssetsExpiry,
     messageReceipts,

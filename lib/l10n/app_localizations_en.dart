@@ -471,6 +471,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchTypeToSearch => 'Type to search messages';
 
   @override
+  String get searchMessages => 'Messages';
+
+  @override
+  String get searchLocalEmpty => 'No matches in downloaded messages';
+
+  @override
+  String get searchUnavailable => 'Message no longer available';
+
+  @override
+  String get searchUnknownSender => 'Unknown sender';
+
+  @override
   String get searchNoMatches => 'No matching messages';
 
   @override

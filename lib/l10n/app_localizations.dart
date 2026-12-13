@@ -722,6 +722,30 @@ abstract class AppLocalizations {
   /// **'Type to search messages'**
   String get searchTypeToSearch;
 
+  /// No description provided for @searchMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages'**
+  String get searchMessages;
+
+  /// No description provided for @searchLocalEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No matches in downloaded messages'**
+  String get searchLocalEmpty;
+
+  /// No description provided for @searchUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Message no longer available'**
+  String get searchUnavailable;
+
+  /// No description provided for @searchUnknownSender.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown sender'**
+  String get searchUnknownSender;
+
   /// No description provided for @searchNoMatches.
   ///
   /// In en, this message translates to:

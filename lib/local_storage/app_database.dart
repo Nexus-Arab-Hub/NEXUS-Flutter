@@ -130,7 +130,7 @@ class AppDatabase {
   }
 
   /// Current schema version. Bump together with [upgradeSchema].
-  static const int schemaVersion = 11;
+  static const int schemaVersion = 12;
 
   static Future<void> configureConnection(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -216,6 +216,10 @@ class AppDatabase {
     // Pure additive table.
     if (oldVersion < 11) {
       await _ensureTable(db, Tables.apiCache);
+    }
+    if (oldVersion < 12) {
+      await db.execute(Tables.indexSearchTime);
+      await db.execute(Tables.indexSearchChatTime);
     }
   }
 

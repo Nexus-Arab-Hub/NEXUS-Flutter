@@ -13,6 +13,7 @@ import '../local_storage/daos/conversation_members_dao.dart';
 import '../local_storage/daos/conversations_dao.dart';
 import '../local_storage/daos/message_receipts_dao.dart';
 import '../local_storage/daos/messages_dao.dart';
+import '../local_storage/daos/message_search.dart';
 import '../local_storage/daos/users_dao.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/conversation_member_row.dart';
@@ -4487,6 +4488,47 @@ class ChatService {
       fromSeqId: fromSeqId,
       includeUnsequenced: beforeSeqId == null,
     );
+    return _hydratePage(conversationId, currentUserId, page);
+  }
+
+  Future<MessageSearch> localSearch() async {
+    await _ensureDeletedUnsentIdsLoaded();
+    final account = await getCurrentUserId();
+    if (account == null || account.isEmpty) throw StateError('Signed out');
+    return MessageSearch(account, isUnsentMessageDeleted);
+  }
+
+  Future<({List<ChatMessage> messages, bool older, bool newer})?> searchWindow(
+    String conversationId,
+    String localId, {
+    required int before,
+    required int after,
+    required String account,
+  }) async {
+    final search = await localSearch();
+    if (search.account != account) return null;
+    final window = await search.window(
+      conversationId,
+      localId,
+      before: before,
+      after: after,
+    );
+    if (window == null) return null;
+    final page = await _hydratePage(
+      conversationId,
+      account,
+      (rows: window.rows, hasOlder: window.older),
+    );
+    if (await getCurrentUserId() != account) return null;
+    return (messages: page.messages, older: window.older, newer: window.newer);
+  }
+
+  Future<({List<ChatMessage> messages, bool hasOlder, int? floorSeqId})>
+      _hydratePage(
+    String conversationId,
+    String currentUserId,
+    ({List<MessageRow> rows, bool hasOlder}) page,
+  ) async {
     final hiddenSeqIds = await _messagesDao.getLocallyDeletedSeqIds(
       conversationId,
     );
@@ -4613,7 +4655,9 @@ class ChatService {
       (_) => const <ChatMessage>[],
       onError: (_) => const <ChatMessage>[],
     );
-    run.whenComplete(() {
+    // Attach cleanup to the settled queue. A second unobserved future
+    // from run.whenComplete would rethrow even a handled shutdown error.
+    _syncTail.whenComplete(() {
       if (identical(_activeSyncs[conversationId], run)) {
         _activeSyncs.remove(conversationId);
       }

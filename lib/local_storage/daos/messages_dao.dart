@@ -1,6 +1,7 @@
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:sqflite/sqflite.dart';
 
 import '../../models/chat_models.dart';
@@ -15,6 +16,9 @@ typedef MessageEdit = ({int seqId, String text, String? assetId});
 
 class MessagesDao {
   const MessagesDao();
+
+  // Signal committed changes to active local searches.
+  static final searchRevision = ValueNotifier<int>(0);
 
   String _now() => DateTime.now().toUtc().toIso8601String();
 
@@ -37,7 +41,7 @@ class MessagesDao {
     if (conversationId.trim().isEmpty || seqId <= 0) return false;
 
     final db = await AppDatabase.instance.database;
-    return db.transaction((txn) async {
+    final hidden = await db.transaction((txn) async {
       final rows = await txn.query(
         'messages',
         columns: ['local_id'],
@@ -58,6 +62,8 @@ class MessagesDao {
       );
       return true;
     });
+    if (hidden) searchRevision.value++;
+    return hidden;
   }
 
   /// seq_ids of [conversationId] hidden with "Delete for me".
@@ -112,6 +118,7 @@ class MessagesDao {
       map,
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    searchRevision.value++;
   }
 
   Future<MessageRow?> getMessageByLocalId(String localId) async {
@@ -184,6 +191,7 @@ class MessagesDao {
       where: 'local_id = ? AND seq_id IS NULL AND status = ?',
       whereArgs: [localId, 'DELETED'],
     );
+    searchRevision.value++;
   }
 
   /// Backfills seq_id for an own-message row only if it currently has
@@ -215,6 +223,7 @@ class MessagesDao {
       where: 'local_id = ? AND seq_id IS NULL AND status = ?',
       whereArgs: [localId, 'DELETED'],
     );
+    searchRevision.value++;
   }
 
   /// Persists an own message returned by server sync (SYNC_CONVERSATION
@@ -245,6 +254,7 @@ class MessagesDao {
         revivableDeletedSeqIds: revivableDeletedSeqIds,
       );
     });
+    searchRevision.value++;
   }
 
   Future<void> _upsertOwnSyncedTx(
@@ -430,6 +440,7 @@ class MessagesDao {
       where: 'local_id = ?',
       whereArgs: [localId],
     );
+    searchRevision.value++;
   }
 
   /// Applies the canonical read watermark to all own outgoing messages
@@ -561,6 +572,7 @@ class MessagesDao {
         hasAuthoritativeCreatedAt: hasAuthoritativeCreatedAt,
       );
     });
+    searchRevision.value++;
   }
 
   Future<void> _upsertIncomingTx(
@@ -788,6 +800,7 @@ class MessagesDao {
         await assetCacheDao.cleanupOrphanedAsset(assetId);
       }
     }
+    searchRevision.value++;
   }
 
   /// Server-acknowledged messages first, ordered by seq_id ascending, then
@@ -1048,6 +1061,7 @@ class MessagesDao {
     for (final assetId in assetIds) {
       await assetCacheDao.cleanupOrphanedAsset(assetId);
     }
+    searchRevision.value++;
   }
 
   /// Applies an edit made by the message's sender (MESSAGE_EDITED). A
@@ -1061,6 +1075,7 @@ class MessagesDao {
     if (replaced != null) {
       await const AssetCacheDao().cleanupOrphanedAsset(replaced);
     }
+    searchRevision.value++;
   }
 
   /// Returns the attachment the edit removed or replaced, if any (the
@@ -1110,6 +1125,7 @@ class MessagesDao {
           "conversation_id = ? AND seq_id = ? AND text = ? AND status != 'DELETED'",
       whereArgs: [original.conversationId, original.seqId, failedText],
     );
+    searchRevision.value++;
   }
 
   /// Shared tombstone write used by MESSAGE_DELETED handling and sync page
@@ -1195,6 +1211,7 @@ class MessagesDao {
       originalMessage.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    searchRevision.value++;
   }
 
   /// Hard-deletes a local row by local_id.
@@ -1220,6 +1237,7 @@ class MessagesDao {
       const assetCacheDao = AssetCacheDao();
       await assetCacheDao.cleanupOrphanedAsset(assetId);
     }
+    searchRevision.value++;
   }
 
   /// Count of messages from other members, per conversation, with

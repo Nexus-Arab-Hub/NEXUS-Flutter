@@ -282,6 +282,10 @@
     }
   },
   "searchTypeToSearch": "Type to search messages",
+  "searchMessages": "Messages",
+  "searchLocalEmpty": "No matches in downloaded messages",
+  "searchUnavailable": "Message no longer available",
+  "searchUnknownSender": "Unknown sender",
   "searchNoMatches": "No matching messages",
   "commentsCount": "{count, plural, =0{No comments} =1{1 comment} other{{count} comments}}",
   "@commentsCount": {

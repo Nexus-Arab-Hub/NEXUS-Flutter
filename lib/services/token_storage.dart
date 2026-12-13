@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:jwt_decoder/jwt_decoder.dart';
 
@@ -14,6 +16,9 @@ class TokenStorage {
   /// instead of reading secure storage again.
   static int get tokensVersion => _tokensVersion;
   static int _tokensVersion = 0;
+
+  static final _accountChanges = StreamController<String?>.broadcast();
+  static Stream<String?> get accountChanges => _accountChanges.stream;
 
   Future<void> saveTokens({
     required String accessToken,
@@ -33,6 +38,13 @@ class TokenStorage {
         key: _accessTokenKey,
         value: accessToken,
       );
+      String? subject;
+      try {
+        subject = JwtDecoder.decode(accessToken)['sub'] as String?;
+      } catch (_) {
+        // An unreadable token cannot establish the current account.
+      }
+      _accountChanges.add(subject);
     } finally {
       // Again after the write, so nothing verified mid-write is trusted.
       _tokensVersion++;
@@ -68,6 +80,7 @@ class TokenStorage {
   }
 
   Future<void> clearTokens() async {
+    _accountChanges.add(null);
     _tokensVersion++;
     try {
       await _storage.delete(

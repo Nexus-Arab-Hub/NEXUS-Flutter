@@ -11,6 +11,8 @@ class ConversationSearchBar extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback? onPrevious;
   final VoidCallback? onNext;
+  final bool loading;
+  final VoidCallback? onRetry;
   final int matchCount;
   final int currentMatchIndex;
 
@@ -22,6 +24,8 @@ class ConversationSearchBar extends StatelessWidget {
     required this.onClose,
     required this.onPrevious,
     required this.onNext,
+    this.loading = false,
+    this.onRetry,
     required this.matchCount,
     required this.currentMatchIndex,
   });
@@ -31,9 +35,11 @@ class ConversationSearchBar extends StatelessWidget {
     final hasMatches = matchCount > 0;
     final helperText = controller.text.trim().isEmpty
         ? context.l10n.searchTypeToSearch
+        : loading
+        ? context.l10n.loading
         : hasMatches
-            ? context.l10n.searchMatchPosition(currentMatchIndex + 1, matchCount)
-            : context.l10n.searchNoMatches;
+        ? context.l10n.searchMatchPosition(currentMatchIndex + 1, matchCount)
+        : context.l10n.searchLocalEmpty;
 
     final p = NexusScope.of(context);
 
@@ -57,8 +63,9 @@ class ConversationSearchBar extends StatelessWidget {
                     child: Icon(
                       icon,
                       size: 20,
-                      color:
-                          onTap == null ? p.ink3.withValues(alpha: .5) : p.ink,
+                      color: onTap == null
+                          ? p.ink3.withValues(alpha: .5)
+                          : p.ink,
                     ),
                   ),
                 ),
@@ -99,27 +106,28 @@ class ConversationSearchBar extends StatelessWidget {
                           controller: controller,
                           builder: (_, typingDirection) => TextField(
                             textDirection: typingDirection,
-                          controller: controller,
-                          focusNode: focusNode,
-                          onChanged: onChanged,
-                          cursorColor: p.focusBorder,
-                          style: TextStyle(
-                            color: p.ink,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w500,
-                          ),
-                          decoration: InputDecoration(
-                            hintText: context.l10n.searchInThisConversation,
-                            hintStyle: TextStyle(
-                              color: p.ink3,
+                            controller: controller,
+                            focusNode: focusNode,
+                            onChanged: onChanged,
+                            cursorColor: p.focusBorder,
+                            style: TextStyle(
+                              color: p.ink,
                               fontSize: 15,
                               fontWeight: FontWeight.w500,
                             ),
-                            border: InputBorder.none,
-                            isDense: true,
-                            contentPadding: EdgeInsets.zero,
+                            decoration: InputDecoration(
+                              hintText: context.l10n.searchInThisConversation,
+                              hintStyle: TextStyle(
+                                color: p.ink3,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              border: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.zero,
+                            ),
                           ),
-                        )),
+                        ),
                       ),
                     ],
                   ),
@@ -133,18 +141,29 @@ class ConversationSearchBar extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    helperText,
-                    style: NexusText.small(p).copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+                  child: onRetry != null
+                      ? TextButton(
+                          onPressed: onRetry,
+                          child: Text(context.l10n.retry),
+                        )
+                      : Text(
+                          helperText,
+                          style: NexusText.small(
+                            p,
+                          ).copyWith(fontWeight: FontWeight.w700),
+                        ),
                 ),
-                arrow(Icons.keyboard_arrow_up_rounded, context.l10n.previousMatch,
-                    hasMatches ? onPrevious : null),
+                arrow(
+                  Icons.keyboard_arrow_up_rounded,
+                  context.l10n.previousMatch,
+                  hasMatches ? onPrevious : null,
+                ),
                 const SizedBox(width: 8),
-                arrow(Icons.keyboard_arrow_down_rounded, context.l10n.nextMatch,
-                    hasMatches ? onNext : null),
+                arrow(
+                  Icons.keyboard_arrow_down_rounded,
+                  context.l10n.nextMatch,
+                  hasMatches ? onNext : null,
+                ),
               ],
             ),
           ),
