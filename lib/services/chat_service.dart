@@ -1553,11 +1553,13 @@ class ChatService {
     required String url,
     required File target,
     int expectedBytes = 0,
+    void Function(int received, int total)? onProgress,
   }) {
     return _workspace.downloadPresignedToFile(
       presignedUrl: url,
       target: target,
       expectedBytes: expectedBytes,
+      onProgress: onProgress,
     );
   }
 
@@ -5551,22 +5553,46 @@ String _extensionOf(String fileName) {
   return ext;
 }
 
-/// The extra upload fields for a voice note: its length and waveform,
-/// stored by the backend in `assets.metadata` so receivers can draw the
-/// note before downloading it. Nothing for other files. Servers that do
-/// not know these fields ignore them (the gateway discards unknown keys).
+/// The fewest waveform bars the assets service accepts.
+const minUploadWaveformBars = 16;
+
+/// The extra upload field for a voice note: `metadata.audio` with its
+/// length and waveform, stored by the backend in `assets.metadata` so
+/// receivers can draw the note before downloading it. Nothing for other
+/// files, or when neither value is usable.
+///
+/// The backend rejects the whole upload (400) for a waveform under 16 or
+/// over 128 bytes, so a short note's few bars are stretched to 16.
 Map<String, Object> voiceUploadFields({
   required String mimeType,
   Duration? duration,
   Uint8List? waveform,
 }) {
   if (!mimeType.toLowerCase().startsWith('audio/')) return const {};
-  return {
+  final bars = _uploadWaveform(waveform);
+  final audio = <String, Object>{
     if (duration != null &&
         duration > Duration.zero &&
         duration <= const Duration(hours: 1))
       'duration_ms': duration.inMilliseconds,
-    if (waveform != null && waveform.length >= 8 && waveform.length <= 64)
-      'waveform': base64Encode(waveform),
+    if (bars != null) 'waveform': base64Encode(bars),
   };
+  if (audio.isEmpty) return const {};
+  return {
+    'metadata': {
+      'audio': {...audio, 'is_voice_note': true},
+    },
+  };
+}
+
+/// [waveform] at 16 to 64 bars, or null when there is nothing to send.
+Uint8List? _uploadWaveform(Uint8List? waveform) {
+  if (waveform == null || waveform.isEmpty || waveform.length > 64) {
+    return null;
+  }
+  if (waveform.length >= minUploadWaveformBars) return waveform;
+  return Uint8List.fromList([
+    for (var i = 0; i < minUploadWaveformBars; i++)
+      waveform[i * waveform.length ~/ minUploadWaveformBars],
+  ]);
 }

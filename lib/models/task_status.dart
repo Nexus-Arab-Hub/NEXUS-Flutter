@@ -89,3 +89,54 @@ class DeadlineCounts {
     return DeadlineCounts(overdue: overdue, dueSoon: dueSoon, later: later);
   }
 }
+
+/// Sections of a member's task list, as in Google Classroom's to-do.
+enum TaskGroup { overdue, next7Days, later, noDueDate, done }
+
+TaskGroup memberTaskGroup(WorkspaceTask task, {DateTime? now}) {
+  switch (taskStage(task, manager: false, now: now)) {
+    case TaskStage.submitted:
+    case TaskStage.graded:
+    case TaskStage.returned:
+      return TaskGroup.done;
+    case TaskStage.overdue:
+      return TaskGroup.overdue;
+    case TaskStage.dueSoon:
+      return TaskGroup.next7Days;
+    default:
+      return task.deadline == null ? TaskGroup.noDueDate : TaskGroup.later;
+  }
+}
+
+/// [tasks] in [TaskGroup] order, empty sections left out. Open work is
+/// soonest deadline first; overdue and done are latest deadline first (the
+/// one just missed or just handed in on top); no-due keeps list order.
+List<(TaskGroup, List<WorkspaceTask>)> groupMemberTasks(
+  Iterable<WorkspaceTask> tasks, {
+  DateTime? now,
+}) {
+  final at = now ?? DateTime.now();
+  final byGroup = <TaskGroup, List<WorkspaceTask>>{};
+  for (final t in tasks) {
+    byGroup.putIfAbsent(memberTaskGroup(t, now: at), () => []).add(t);
+  }
+  int soonest(WorkspaceTask a, WorkspaceTask b) {
+    final da = a.deadline, db = b.deadline;
+    if (da == null || db == null) return (da == null ? 1 : 0) - (db == null ? 1 : 0);
+    return da.compareTo(db);
+  }
+
+  return [
+    for (final g in TaskGroup.values)
+      if (byGroup[g] case final list?)
+        (
+          g,
+          switch (g) {
+            TaskGroup.next7Days || TaskGroup.later => list..sort(soonest),
+            TaskGroup.overdue || TaskGroup.done =>
+              list..sort((a, b) => soonest(b, a)),
+            TaskGroup.noDueDate => list,
+          },
+        ),
+  ];
+}

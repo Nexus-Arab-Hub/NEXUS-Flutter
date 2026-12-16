@@ -18,6 +18,7 @@ import 'package:record/record.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../models/chat_models.dart';
+import '../models/download_progress.dart';
 import '../local_storage/daos/message_search.dart';
 import '../services/message_search_controller.dart';
 import '../navigation/chat_route.dart';
@@ -31,6 +32,7 @@ import '../services/notification_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
 import '../services/workspace_service.dart';
+import '../services/media_auto_download.dart';
 import '../utils/bounded_concurrency.dart';
 import '../widgets/chat_theme.dart';
 import '../widgets/chat_search_navigation.dart';
@@ -262,6 +264,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
+    MediaAutoDownload.settings.addListener(_autoDownloadRulesChanged);
+    MediaAutoDownload.network.addListener(_autoDownloadRulesChanged);
     unawaited(ChatThemeStore.ensureLoaded());
     // Lets a sticker's long-press menu say "Add" or "Remove" right away.
     unawaited(StickerStore.instance.warmUp());
@@ -285,13 +289,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     );
 
     _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((_) {
+      final finished = _playingVoiceMessageLocalId;
       _voicePositionNotifier.value = Duration.zero;
-      if (mounted) {
-        setState(() {
-          _playingVoiceMessageLocalId = null;
-          _isVoicePlaying = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _playingVoiceMessageLocalId = null;
+        _isVoicePlaying = false;
+      });
+      // A voice note right after it plays next (WhatsApp does the same).
+      final next = finished == null
+          ? null
+          : nextVoiceNoteAfter(_messages, finished);
+      if (next != null) unawaited(_toggleVoicePlayback(next));
     });
 
     _playerPositionSubscription = _audioPlayer.onPositionChanged.listen((pos) {
@@ -357,6 +366,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    MediaAutoDownload.settings.removeListener(_autoDownloadRulesChanged);
+    MediaAutoDownload.network.removeListener(_autoDownloadRulesChanged);
+    _downloadProgress.dispose();
     _retryEligibilityTimer?.cancel();
     _retryEligibilityTimer = null;
     PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
@@ -1295,6 +1307,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   Future<void> _preloadInlineImages(
     List<ChatMessage> messages, {
     required bool allowDownload,
+    bool waitForTap = false,
   }) async {
     for (final message in messages) {
       if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
@@ -1334,6 +1347,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           }
         }
 
+        if (waitForTap && message.seqId != null) {
+          // Not on this connection (Media auto-download): the photo
+          // shows its size and downloads when tapped.
+          if (mounted) setState(() => _inlineImageOnTap.add(assetId));
+          continue;
+        }
         if (!allowDownload || message.seqId == null) {
           _inlineImageFailedAt[assetId] = DateTime.now();
           continue;
@@ -1396,6 +1415,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final attachment = message.attachment;
     if (attachment == null || !_attachmentLooksImage(attachment)) return;
     if (_inlineImageLoading.contains(assetId)) return;
+    if (_inlineImageOnTap.contains(assetId)) return; // waits for a tap
     if (_autoScrolls > 0) {
       // Built while the list glides to the newest message: decided when
       // the glide ends, so rows only passed on the way aren't downloaded.
@@ -1408,10 +1428,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       return;
     }
     // Runs after this build: the load's first step is an await.
+    final auto = _mayAutoDownload(message);
     unawaited(
-      _preloadInlineImages([
-        message,
-      ], allowDownload: !_searchWindow && !_isSearchActive),
+      _preloadInlineImages(
+        [message],
+        allowDownload: auto && !_searchWindow && !_isSearchActive,
+        waitForTap: !auto,
+      ),
     );
   }
 
@@ -1497,6 +1520,96 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
+  /// Photos (by asset) that wait for a tap instead of downloading on this
+  /// connection; see Profile > Media auto-download.
+  final Set<String> _inlineImageOnTap = {};
+
+  /// Videos and documents already looked at for auto-download, by asset,
+  /// so a row built again doesn't start a second check.
+  final Set<String> _autoDownloadChecked = {};
+
+  /// The Media auto-download group [message] falls in, or null when it
+  /// always downloads (voice notes and stickers, as on WhatsApp).
+  AutoDownloadMedia? _autoDownloadKind(ChatMessage message) {
+    final attachment = message.attachment;
+    if (attachment == null || message.kind == ChatMessageKind.voice) {
+      return null;
+    }
+    if (_attachmentLooksImage(attachment)) {
+      return attachment.fileName.toLowerCase().startsWith('sticker_')
+          ? null
+          : AutoDownloadMedia.photos;
+    }
+    if (hasVideoMessageAttachment(message)) return AutoDownloadMedia.videos;
+    if (_attachmentLooksAudio(attachment)) return AutoDownloadMedia.audio;
+    return AutoDownloadMedia.documents;
+  }
+
+  bool _mayAutoDownload(ChatMessage message) {
+    final kind = _autoDownloadKind(message);
+    return kind == null || MediaAutoDownload.allows(kind);
+  }
+
+  /// Settings or the connection changed: rows decide again, so photos
+  /// waiting for a tap load once Wi-Fi is back.
+  void _autoDownloadRulesChanged() {
+    if (!mounted) return;
+    setState(() {
+      _inlineImageOnTap.clear();
+      _autoDownloadChecked.clear();
+    });
+  }
+
+  /// Called while a row is built: fetches its video or document in the
+  /// background when Media auto-download allows it on this connection, so
+  /// a tap opens it at once. The video shows the download ring meanwhile.
+  void _requestAutoDownload(ChatMessage message) {
+    if (message.isDeleted || message.kind == ChatMessageKind.deleted) return;
+    if (message.seqId == null) return;
+    final kind = _autoDownloadKind(message);
+    if (kind != AutoDownloadMedia.videos &&
+        kind != AutoDownloadMedia.documents) {
+      return;
+    }
+    final assetId = message.attachment?.assetId.trim() ?? '';
+    if (assetId.isEmpty || assetId.startsWith('local_file:')) return;
+    // Rows only passed while gliding or searching aren't fetched.
+    if (_autoScrolls > 0 || _searchWindow || _isSearchActive) return;
+    if (!MediaAutoDownload.allows(kind!)) return;
+    if (_downloads.containsKey(assetId)) return;
+    if (!_autoDownloadChecked.add(assetId)) return;
+    unawaited(_autoDownload(message, assetId, kind));
+  }
+
+  Future<void> _autoDownload(
+    ChatMessage message,
+    String assetId,
+    AutoDownloadMedia kind,
+  ) async {
+    try {
+      final cached = await _service.assetCacheDao.getAssetCache(assetId);
+      // One that failed before waits for a tap instead of retrying forever.
+      if (cached?.downloadState == 'FAILED') return;
+      final path = cached?.localPath?.trim() ?? '';
+      if (path.isNotEmpty) {
+        final file = File(path);
+        if (await file.exists() && await file.length() > 0) return;
+      }
+      if (!mounted || !MediaAutoDownload.allows(kind)) return;
+      final downloaded = await _downloadAttachmentFile(message);
+      if (mounted && kind == AutoDownloadMedia.videos) {
+        unawaited(
+          _decodeLocalPreview(message, downloaded.localPath, isVideo: true),
+        );
+      }
+    } catch (e) {
+      debugPrint('CHAT_DIAG: auto-download failed: $e');
+      try {
+        await _service.assetCacheDao.markFailed(assetId);
+      } catch (_) {}
+    }
+  }
+
   List<double>? _cachedVoiceWaveform(ChatMessage message) =>
       decodeVoiceWaveform(message.voiceWaveform) ??
       ChatMediaMemory.waveform(
@@ -1579,7 +1692,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           }
         }
 
-        if (!allowDownload || message.seqId == null) {
+        if (!allowDownload ||
+            message.seqId == null ||
+            !_mayAutoDownload(message)) {
           continue;
         }
 
@@ -1601,6 +1716,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// (tapping play while a voice note preloads) waits for the first one
   /// instead of downloading it again.
   final Map<String, Future<_DownloadedAttachmentFile>> _downloads = {};
+
+  /// How far each streamed download (videos, large files) has got, for
+  /// the video's bubble and the full-screen viewer.
+  final ChatDownloadProgress _downloadProgress = ChatDownloadProgress();
 
   Future<_DownloadedAttachmentFile> _downloadAttachmentFile(
     ChatMessage message,
@@ -1829,9 +1948,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         url: url,
         target: file,
         expectedBytes: expectedBytes,
+        onProgress: (received, total) {
+          if (mounted) _downloadProgress.update(assetId, received, total);
+        },
       );
     } on WorkspaceServiceException catch (e) {
       throw ChatServiceException(e.message);
+    } finally {
+      if (mounted) _downloadProgress.finish(assetId);
     }
     return _registerCachedAssetFile(
       assetId: assetId,
@@ -2184,7 +2308,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         _messages = _prepareMessages(updatedMessages);
       });
 
-      _preloadInlineImages([updated], allowDownload: true);
+      _preloadInlineImages(
+        [updated],
+        allowDownload: _mayAutoDownload(updated),
+        waitForTap: !_mayAutoDownload(updated),
+      );
       _preloadVoiceAttachments([updated], allowDownload: true);
     } else if (_hasNewer || _revealing) {
       return;
@@ -2206,7 +2334,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       if (following) _scrollToBottomUnlessSearching();
       _resolveSenderName(incoming);
       _loadSenderPhotos([incoming]);
-      _preloadInlineImages([incoming], allowDownload: true);
+      _preloadInlineImages(
+        [incoming],
+        allowDownload: _mayAutoDownload(incoming),
+        waitForTap: !_mayAutoDownload(incoming),
+      );
       _preloadVoiceAttachments([incoming], allowDownload: true);
     }
 
@@ -4025,6 +4157,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       context,
       items: items,
       initial: message,
+      downloadProgress: _downloadProgress,
       resolveFile: _resolveMediaFile,
       previewBytes: _inlineImageFor,
       actions: ChatMediaActions(
@@ -4076,6 +4209,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             isGroup: _chat.isGroup,
             inlineImageBytes: _inlineImageFor(message),
             inlineImageFailed: _inlineImageFailedAt.containsKey(assetId),
+            inlineImageWaitsForTap: _inlineImageOnTap.contains(assetId),
             themeColors: themeColors,
             voiceWaveform: _cachedVoiceWaveform(message),
             videoThumbnail: _videoThumbnails[message.localId],
@@ -4164,6 +4298,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
     final attachment = message.attachment;
     if (attachment == null) return;
+
+    // A photo waiting for a tap (Media auto-download) downloads in place,
+    // as on WhatsApp; the next tap opens it.
+    final waitingId = attachment.assetId.trim();
+    if (_inlineImageOnTap.contains(waitingId)) {
+      setState(() => _inlineImageOnTap.remove(waitingId));
+      await _preloadInlineImages([message], allowDownload: true);
+      return;
+    }
 
     if (isViewableChatMedia(message)) {
       await _openMediaViewer(message);
@@ -5299,6 +5442,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _reactFromSelection(message, emoji);
   }
 
+  void _reactWithHeart(ChatMessage message) {
+    unawaited(HapticFeedback.lightImpact());
+    unawaited(_toggleReaction(message, kDoubleTapReaction));
+  }
+
   /// One reaction per person, like WhatsApp: the same emoji again removes
   /// it, another emoji replaces it.
   Future<void> _toggleReaction(ChatMessage message, String emoji) async {
@@ -6028,6 +6176,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
               final inlineImageBytes = _inlineImageFor(message);
               _requestLocalMediaPreview(message);
+              _requestAutoDownload(message);
               if (assetId.isNotEmpty &&
                   !message.isDeleted &&
                   message.kind != ChatMessageKind.deleted) {
@@ -6056,6 +6205,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   albumImageBytes: albumMessages == null
                       ? null
                       : [for (final m in albumMessages) _inlineImageFor(m)],
+                  albumWaitsForTap: albumMessages == null
+                      ? null
+                      : [
+                          for (final m in albumMessages)
+                            _inlineImageOnTap.contains(
+                              m.attachment?.assetId.trim() ?? '',
+                            ),
+                        ],
                   onOpenAlbumPhoto: _downloadAttachment,
                   selectionMode: _selectedMessageIds.isNotEmpty,
                   isSelected: _selectedMessageIds.contains(message.localId),
@@ -6069,6 +6226,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       ? _search.query
                       : _externalHit?.query ?? '',
                   isActiveSearchMatch: highlightedLocalId == message.localId,
+                  // Double tap: ❤️ (again to remove), on text only, so a
+                  // tap on media or a voice note is never held back.
+                  onDoubleTap:
+                      _selectedMessageIds.isEmpty &&
+                          message.canReact &&
+                          message.attachment == null
+                      ? () => _reactWithHeart(message)
+                      : null,
                   onReply: () => _startReply(message),
                   onInfo: () => _openMessageInfo(message),
                   onRetry: () => _retryMessage(message),
@@ -6106,9 +6271,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   groupedWithNext: groupedWithNext,
                   inlineImageBytes: inlineImageBytes,
                   inlineImageFailed: _inlineImageFailedAt.containsKey(assetId),
+                  inlineImageWaitsForTap: _inlineImageOnTap.contains(assetId),
                   themeColors: themeColors,
                   voiceWaveform: _cachedVoiceWaveform(message),
                   videoThumbnail: _videoThumbnails[message.localId],
+                  downloadProgress: _downloadProgress,
                   voiceSpeed: _voiceSpeed,
                   onVoiceSpeed: _playingVoiceMessageLocalId == message.localId
                       ? _cycleVoiceSpeed

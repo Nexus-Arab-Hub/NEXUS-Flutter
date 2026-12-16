@@ -3603,4 +3603,65 @@ class AppLocalizationsAr extends AppLocalizations {
   String offlineSavedWhen(String when) {
     return 'غير متصل · بيانات محفوظة $when';
   }
+
+  @override
+  String get mediaAutoDownload => 'التنزيل التلقائي للوسائط';
+
+  @override
+  String get mediaAutoDownloadSubtitle => 'الصور والصوت والفيديو والملفات';
+
+  @override
+  String get whenUsingMobileData => 'عند استخدام بيانات الجوال';
+
+  @override
+  String get whenOnWifi => 'عند الاتصال بشبكة Wi-Fi';
+
+  @override
+  String get autoDownloadPhotos => 'الصور';
+
+  @override
+  String get autoDownloadAudio => 'الصوت';
+
+  @override
+  String get autoDownloadVideos => 'الفيديو';
+
+  @override
+  String get autoDownloadDocuments => 'المستندات';
+
+  @override
+  String get voiceMessagesAlwaysDownload =>
+      'الرسائل الصوتية تُنزَّل دائمًا لتعمل فورًا. أي وسائط أخرى تنتظر الضغط عليها.';
+
+  @override
+  String tapToDownloadSize(String size) {
+    return 'اضغط للتنزيل · $size';
+  }
+
+  @override
+  String get tapToDownload => 'اضغط للتنزيل';
+
+  @override
+  String tomorrowAt(String time) {
+    return 'غدًا · $time';
+  }
+
+  @override
+  String yesterdayAt(String time) {
+    return 'أمس · $time';
+  }
+
+  @override
+  String get taskGroupOverdue => 'متأخرة';
+
+  @override
+  String get taskGroupNext7Days => 'خلال 7 أيام';
+
+  @override
+  String get taskGroupLater => 'لاحقًا';
+
+  @override
+  String get taskGroupNoDueDate => 'بدون موعد تسليم';
+
+  @override
+  String get taskGroupDone => 'تم التسليم';
 }

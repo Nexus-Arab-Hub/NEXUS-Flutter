@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import '../core/theme/app_typography.dart';
 
 import '../models/chat_models.dart';
+import '../models/download_progress.dart';
 import '../models/text_match.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -38,6 +39,9 @@ class ConversationMessageBubble extends StatelessWidget {
   /// Each photo's bytes are in [albumImageBytes], in the same order.
   final List<ChatMessage>? album;
   final List<Uint8List?>? albumImageBytes;
+
+  /// Per album photo: waiting for a tap (Media auto-download).
+  final List<bool>? albumWaitsForTap;
   final ValueChanged<ChatMessage>? onOpenAlbumPhoto;
   final bool isHighlighted;
   final bool selectionMode;
@@ -49,8 +53,7 @@ class ConversationMessageBubble extends StatelessWidget {
   /// colour than the other results' so it stands out.
   final bool isActiveSearchMatch;
 
-  /// Legacy double-tap hook. Reply no longer uses it (swipe-to-reply via
-  /// [onReply] replaced it); kept optional for existing callers.
+  /// Double tap on the bubble (the chat reacts with ❤️ on text messages).
   final VoidCallback? onDoubleTap;
 
   /// Starts a reply to this message — triggered by swiping the bubble.
@@ -104,8 +107,16 @@ class ConversationMessageBubble extends StatelessWidget {
   /// through the documented conversation download flow/cache.
   final Uint8List? inlineImageBytes;
   final bool inlineImageFailed;
+
+  /// Not downloaded on this connection (Media auto-download): the photo
+  /// shows its size and downloads when tapped.
+  final bool inlineImageWaitsForTap;
   final List<double>? voiceWaveform;
   final Uint8List? videoThumbnail;
+
+  /// The chat's running downloads: a video shows how much has arrived
+  /// ("3.1 / 12.4 MB" and a ring) while it downloads.
+  final ChatDownloadProgress? downloadProgress;
 
   /// Chat theme gradient for MY bubbles (light → deep). Null = maroon.
   final List<Color>? themeColors;
@@ -127,6 +138,7 @@ class ConversationMessageBubble extends StatelessWidget {
     required this.message,
     this.album,
     this.albumImageBytes,
+    this.albumWaitsForTap,
     this.onOpenAlbumPhoto,
     required this.isHighlighted,
     this.selectionMode = false,
@@ -162,8 +174,10 @@ class ConversationMessageBubble extends StatelessWidget {
     this.groupedWithNext = false,
     this.inlineImageBytes,
     this.inlineImageFailed = false,
+    this.inlineImageWaitsForTap = false,
     this.voiceWaveform,
     this.videoThumbnail,
+    this.downloadProgress,
     this.themeColors,
     this.voiceSpeed = 1.0,
     this.onVoiceSpeed,
@@ -952,6 +966,7 @@ class ConversationMessageBubble extends StatelessWidget {
           attachment: attachment,
           onTap: onPlayVideo ?? onDownloadAttachment,
           thumbnail: videoThumbnail,
+          downloadProgress: downloadProgress,
           radius: caption == null
               ? innerRadius
               : _captionedMediaRadius(innerRadius),
@@ -966,6 +981,7 @@ class ConversationMessageBubble extends StatelessWidget {
         _PhotoAlbumGrid(
           photos: album!,
           bytes: albumImageBytes ?? const [],
+          waitsForTap: albumWaitsForTap ?? const [],
           radius: innerRadius,
           footer: footer,
           onOpen: selectionMode ? null : onOpenAlbumPhoto,
@@ -977,6 +993,7 @@ class ConversationMessageBubble extends StatelessWidget {
           attachment: attachment,
           imageBytes: inlineImageBytes,
           loadFailed: inlineImageFailed,
+          waitsForTap: inlineImageWaitsForTap,
           radius: caption == null
               ? innerRadius
               : _captionedMediaRadius(innerRadius),
@@ -1027,11 +1044,13 @@ class ConversationMessageBubble extends StatelessWidget {
         // A link's card above the text (as in WhatsApp).
         final previewUrl = attachment == null ? _firstPreviewUrl(text) : null;
         if (previewUrl != null) {
-          children.add(_LinkPreviewCard(
-            key: ValueKey('link-preview-$previewUrl'),
-            url: previewUrl,
-            isMe: message.isMe,
-          ));
+          children.add(
+            _LinkPreviewCard(
+              key: ValueKey('link-preview-$previewUrl'),
+              url: previewUrl,
+              isMe: message.isMe,
+            ),
+          );
         }
         children.add(content);
         if (attachment == null) footerPlaced = true;
@@ -1814,6 +1833,7 @@ class _ImageAttachmentContent extends StatefulWidget {
   final BorderRadius radius;
   final Widget? footer;
   final bool loadFailed;
+  final bool waitsForTap;
   final VoidCallback? onTap;
 
   const _ImageAttachmentContent({
@@ -1822,6 +1842,7 @@ class _ImageAttachmentContent extends StatefulWidget {
     required this.radius,
     this.footer,
     this.loadFailed = false,
+    this.waitsForTap = false,
     this.onTap,
   });
 
@@ -1845,26 +1866,34 @@ class _ImageAttachmentContentState extends State<_ImageAttachmentContent> {
     final viewport = MediaQuery.sizeOf(context).width;
     // Bubble padding and the group-avatar gutter are accounted for by its parent.
     final frame = chatPhotoFrameSize(viewport * .68 - 28, _width, _height);
-    Widget placeholder({bool corrupt = false}) => ColoredBox(
-      color: NexusScope.of(context).glassMid,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(failed ? Icons.broken_image_outlined : Icons.image_outlined),
-            const SizedBox(height: 8),
-            Text(
-              (failed || corrupt)
-                  ? context.l10n.photoUnavailableTapToRetry
-                  : uploading
-                  ? context.l10n.preparingPhoto
-                  : context.l10n.loadingPhoto,
-              textAlign: TextAlign.center,
+    Widget placeholder({bool corrupt = false}) =>
+        !corrupt && !failed && !uploading && widget.waitsForTap
+        ? _TapToDownload(
+            key: const ValueKey('photo-tap-to-download'),
+            sizeBytes: attachment.sizeBytes,
+          )
+        : ColoredBox(
+            color: NexusScope.of(context).glassMid,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    failed ? Icons.broken_image_outlined : Icons.image_outlined,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    (failed || corrupt)
+                        ? context.l10n.photoUnavailableTapToRetry
+                        : uploading
+                        ? context.l10n.preparingPhoto
+                        : context.l10n.loadingPhoto,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
-      ),
-    );
+          );
     return InkWell(
       onTap: onTap,
       child: ClipRRect(
@@ -2947,6 +2976,7 @@ class _VideoAttachmentCard extends StatelessWidget {
   final Uint8List? thumbnail;
   final Widget? footer;
   final VoidCallback? onTap;
+  final ChatDownloadProgress? downloadProgress;
 
   const _VideoAttachmentCard({
     required this.attachment,
@@ -2954,19 +2984,32 @@ class _VideoAttachmentCard extends StatelessWidget {
     required this.thumbnail,
     this.footer,
     this.onTap,
+    this.downloadProgress,
   });
 
   @override
   Widget build(BuildContext context) {
+    final progress = downloadProgress;
+    if (progress == null) return _build(context, null);
+    return ListenableBuilder(
+      listenable: progress,
+      builder: (context, _) => _build(context, progress.of(attachment.assetId)),
+    );
+  }
+
+  Widget _build(BuildContext context, DownloadProgress? downloading) {
     final isUploading = attachment.uploadState == ChatUploadState.uploading;
     final isFailed = attachment.uploadState == ChatUploadState.failed;
+    final isDownloading = downloading != null && !isUploading;
     final duration = attachment.duration;
     final size = attachment.readableSize;
-    final meta = [
-      if (duration != null && duration > Duration.zero)
-        '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
-      if (size.isNotEmpty) size,
-    ].join(' · ');
+    final meta = isDownloading
+        ? downloading.label
+        : [
+            if (duration != null && duration > Duration.zero)
+              '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
+            if (size.isNotEmpty) size,
+          ].join(' · ');
 
     return InkWell(
       onTap: isUploading ? null : onTap,
@@ -3001,7 +3044,11 @@ class _VideoAttachmentCard extends StatelessWidget {
                           ),
                         ),
                       if (footer != null)
-                        PositionedDirectional(end: 6, bottom: 6, child: footer!),
+                        PositionedDirectional(
+                          end: 6,
+                          bottom: 6,
+                          child: footer!,
+                        ),
                       if (thumbnail == null)
                         Positioned(
                           right: -18,
@@ -3029,7 +3076,33 @@ class _VideoAttachmentCard extends StatelessWidget {
                               width: 1.5,
                             ),
                           ),
-                          child: isUploading
+                          child: isDownloading
+                              ? Stack(
+                                  key: const ValueKey('video-download-ring'),
+                                  alignment: Alignment.center,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: SizedBox.expand(
+                                        child: CircularProgressIndicator(
+                                          // Null (spinning) until the size
+                                          // is known.
+                                          value: downloading.fraction,
+                                          strokeWidth: 3,
+                                          color: Colors.white,
+                                          backgroundColor: Colors.white
+                                              .withValues(alpha: .25),
+                                        ),
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.arrow_downward_rounded,
+                                      color: Colors.white,
+                                      size: 24,
+                                    ),
+                                  ],
+                                )
+                              : isUploading
                               ? const Padding(
                                   padding: EdgeInsets.all(15),
                                   child: CircularProgressIndicator(
@@ -3061,6 +3134,7 @@ class _VideoAttachmentCard extends StatelessWidget {
                             ),
                             child: Text(
                               meta.isEmpty ? context.l10n.video : meta,
+                              key: const ValueKey('video-meta-chip'),
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 12,
@@ -3329,10 +3403,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
     final p = NexusScope.of(context);
     final ink = widget.isMe ? Colors.white : p.ink;
     final soft = widget.isMe ? Colors.white70 : p.ink2;
-    final width = math.min(
-      250.0,
-      MediaQuery.sizeOf(context).width * .74 - 34,
-    );
+    final width = math.min(250.0, MediaQuery.sizeOf(context).width * .74 - 34);
     final image = preview.imageUrl;
     final site = preview.siteName.isNotEmpty ? preview.siteName : preview.host;
     return Padding(
@@ -3394,7 +3465,11 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
                           preview.description,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: soft, fontSize: 12.5, height: 1.3),
+                          style: TextStyle(
+                            color: soft,
+                            fontSize: 12.5,
+                            height: 1.3,
+                          ),
                         ),
                       ],
                       if (site.isNotEmpty) ...[
@@ -3460,7 +3535,8 @@ List<List<int>> photoAlbumRuns(
     if (current.isNotEmpty) {
       final prev = messages[current.last];
       final gap = m.createdAt.difference(prev.createdAt);
-      final sameDay = m.createdAt.year == prev.createdAt.year &&
+      final sameDay =
+          m.createdAt.year == prev.createdAt.year &&
           m.createdAt.month == prev.createdAt.month &&
           m.createdAt.day == prev.createdAt.day;
       if (prev.senderId != m.senderId ||
@@ -3484,6 +3560,7 @@ class _PhotoAlbumGrid extends StatelessWidget {
   const _PhotoAlbumGrid({
     required this.photos,
     required this.bytes,
+    this.waitsForTap = const [],
     required this.radius,
     required this.footer,
     required this.onOpen,
@@ -3491,6 +3568,7 @@ class _PhotoAlbumGrid extends StatelessWidget {
 
   final List<ChatMessage> photos;
   final List<Uint8List?> bytes;
+  final List<bool> waitsForTap;
   final BorderRadius radius;
   final Widget footer;
   final ValueChanged<ChatMessage>? onOpen;
@@ -3498,10 +3576,7 @@ class _PhotoAlbumGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final width = math.min(
-      MediaQuery.sizeOf(context).width * .68 - 28,
-      280.0,
-    );
+    final width = math.min(MediaQuery.sizeOf(context).width * .68 - 28, 280.0);
     const gap = 2.0;
     final side = (width - gap) / 2;
     final shown = photos.length > 4 ? 4 : photos.length;
@@ -3520,7 +3595,13 @@ class _PhotoAlbumGrid extends StatelessWidget {
             )
           : ColoredBox(
               color: p.glassMid,
-              child: Icon(Icons.image_outlined, color: p.ink3),
+              child: i < waitsForTap.length && waitsForTap[i]
+                  ? Center(
+                      child: _DownloadBadge(
+                        key: ValueKey('album-tap-to-download-$i'),
+                      ),
+                    )
+                  : Icon(Icons.image_outlined, color: p.ink3),
             );
       return GestureDetector(
         key: ValueKey('album-photo-$i'),
@@ -3556,13 +3637,15 @@ class _PhotoAlbumGrid extends StatelessWidget {
     final rows = <Widget>[];
     for (var i = 0; i < shown; i += 2) {
       if (rows.isNotEmpty) rows.add(const SizedBox(height: gap));
-      rows.add(Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          tile(i),
-          if (i + 1 < shown) ...[const SizedBox(width: gap), tile(i + 1)],
-        ],
-      ));
+      rows.add(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            tile(i),
+            if (i + 1 < shown) ...[const SizedBox(width: gap), tile(i + 1)],
+          ],
+        ),
+      );
     }
     return Semantics(
       label: context.l10n.albumPhotos(photos.length),
@@ -3577,6 +3660,57 @@ class _PhotoAlbumGrid extends StatelessWidget {
               PositionedDirectional(end: 6, bottom: 6, child: footer),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A dark round badge with a download arrow, as on WhatsApp's media that
+/// waits for a tap.
+class _DownloadBadge extends StatelessWidget {
+  const _DownloadBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: .45),
+        shape: BoxShape.circle,
+      ),
+      child: const Icon(Icons.download_rounded, color: Colors.white, size: 24),
+    );
+  }
+}
+
+/// A photo that isn't downloaded on this connection: the badge and how
+/// big it is ("Tap to download · 1.2 MB").
+class _TapToDownload extends StatelessWidget {
+  const _TapToDownload({super.key, required this.sizeBytes});
+
+  final int sizeBytes;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    return ColoredBox(
+      color: p.glassMid,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _DownloadBadge(),
+            const SizedBox(height: 8),
+            Text(
+              sizeBytes > 0
+                  ? context.l10n.tapToDownloadSize(readableBytes(sizeBytes))
+                  : context.l10n.tapToDownload,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: p.ink2, fontSize: 13),
+            ),
+          ],
         ),
       ),
     );

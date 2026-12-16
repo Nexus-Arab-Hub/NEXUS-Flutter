@@ -2372,23 +2372,30 @@ class WorkspaceService {
     required String presignedUrl,
     required File target,
     int expectedBytes = 0,
+    void Function(int received, int total)? onProgress,
   }) async {
     final uri = _asStorageUri(presignedUrl);
     final timeout = transferTimeoutFor(expectedBytes);
     final partial = File('${target.path}.part');
     var written = 0;
 
-    Future<void> save(Stream<List<int>> data, int status) async {
+    // [length] is the response's Content-Length (-1 when not sent).
+    Future<void> save(Stream<List<int>> data, int status, int? length) async {
       if (status < 200 || status >= 300) {
         debugPrint('STORAGE: download failed (HTTP $status)');
         throw WorkspaceServiceException(currentL10n().errorDownloadFailed,
             statusCode: status);
       }
+      final total = expectedBytes > 0
+          ? expectedBytes
+          : (length != null && length > 0 ? length : 0);
+      onProgress?.call(0, total);
       final sink = partial.openWrite();
       try {
         await for (final chunk in data) {
           sink.add(chunk);
           written += chunk.length;
+          onProgress?.call(written, total);
         }
         await sink.flush();
       } finally {
@@ -2412,7 +2419,7 @@ class WorkspaceService {
           request.headers.set(HttpHeaders.hostHeader, signedHost);
           request.headers.set(HttpHeaders.acceptHeader, '*/*');
           final response = await request.close();
-          await save(response, response.statusCode);
+          await save(response, response.statusCode, response.contentLength);
         } on SocketException {
           throw WorkspaceServiceException(
             'Could not reach the file server (${ApiConfig.storageBridgeHost}:${uri.port}).',
@@ -2437,7 +2444,11 @@ class WorkspaceService {
             abortTrigger: abort.future,
           );
           final response = await _client.send(request);
-          await save(response.stream, response.statusCode);
+          await save(
+            response.stream,
+            response.statusCode,
+            response.contentLength,
+          );
         } on http.RequestAbortedException {
           throw WorkspaceServiceException(
             'The download took too long and was stopped.',

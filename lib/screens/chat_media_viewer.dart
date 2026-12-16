@@ -10,6 +10,7 @@ import 'package:video_player/video_player.dart';
 
 import '../l10n/l10n.dart';
 import '../models/chat_models.dart';
+import '../models/download_progress.dart';
 import '../services/media_saver.dart';
 import '../widgets/conversation_message_bubble.dart';
 
@@ -50,6 +51,7 @@ Future<void> openChatMediaViewer(
   required ChatMediaFileResolver resolveFile,
   Uint8List? Function(ChatMessage message)? previewBytes,
   ChatMediaActions actions = const ChatMediaActions(),
+  ChatDownloadProgress? downloadProgress,
 }) {
   final index = items.indexWhere((m) => m.localId == initial.localId);
   return Navigator.of(context).push(
@@ -64,6 +66,7 @@ Future<void> openChatMediaViewer(
         resolveFile: resolveFile,
         previewBytes: previewBytes,
         actions: actions,
+        downloadProgress: downloadProgress,
       ),
       transitionsBuilder: (_, animation, _, child) => FadeTransition(
         opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
@@ -81,6 +84,7 @@ class ChatMediaViewer extends StatefulWidget {
     required this.resolveFile,
     this.previewBytes,
     this.actions = const ChatMediaActions(),
+    this.downloadProgress,
   });
 
   final List<ChatMessage> items;
@@ -88,6 +92,10 @@ class ChatMediaViewer extends StatefulWidget {
   final ChatMediaFileResolver resolveFile;
   final Uint8List? Function(ChatMessage message)? previewBytes;
   final ChatMediaActions actions;
+
+  /// The chat's running downloads: a video still downloading shows how
+  /// much has arrived instead of a bare spinner.
+  final ChatDownloadProgress? downloadProgress;
 
   @override
   State<ChatMediaViewer> createState() => _ChatMediaViewerState();
@@ -321,9 +329,20 @@ class _ChatMediaViewerState extends State<ChatMediaViewer> {
                         final file = snap.data;
                         if (video) {
                           if (file == null) {
-                            return _Waiting(
-                              failed:
-                                  snap.connectionState == ConnectionState.done,
+                            final failed =
+                                snap.connectionState == ConnectionState.done;
+                            final progress = widget.downloadProgress;
+                            if (failed || progress == null) {
+                              return _Waiting(failed: failed);
+                            }
+                            return ListenableBuilder(
+                              listenable: progress,
+                              builder: (context, _) => _Waiting(
+                                failed: false,
+                                progress: progress.of(
+                                  item.attachment?.assetId ?? '',
+                                ),
+                              ),
                             );
                           }
                           return _VideoPage(
@@ -515,8 +534,11 @@ class _ChatMediaViewerState extends State<ChatMediaViewer> {
 }
 
 class _Waiting extends StatelessWidget {
-  const _Waiting({required this.failed});
+  const _Waiting({required this.failed, this.progress});
   final bool failed;
+
+  /// How much of a downloading video has arrived, shown under the ring.
+  final DownloadProgress? progress;
 
   @override
   Widget build(BuildContext context) {
@@ -537,12 +559,33 @@ class _Waiting extends StatelessWidget {
                 ),
               ],
             )
-          : const SizedBox.square(
-              dimension: 32,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.5,
-                color: Colors.white,
-              ),
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox.square(
+                  dimension: 32,
+                  child: CircularProgressIndicator(
+                    value: progress?.fraction,
+                    strokeWidth: 2.5,
+                    color: Colors.white,
+                    backgroundColor: progress?.fraction == null
+                        ? null
+                        : Colors.white24,
+                  ),
+                ),
+                if (progress != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    progress!.label,
+                    key: const ValueKey('viewer-download-label'),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 13,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ],
             ),
     );
   }

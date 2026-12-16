@@ -3541,4 +3541,65 @@ class AppLocalizationsEn extends AppLocalizations {
   String offlineSavedWhen(String when) {
     return 'Offline · showing what was saved $when';
   }
+
+  @override
+  String get mediaAutoDownload => 'Media auto-download';
+
+  @override
+  String get mediaAutoDownloadSubtitle => 'Photos, audio, videos and files';
+
+  @override
+  String get whenUsingMobileData => 'When using mobile data';
+
+  @override
+  String get whenOnWifi => 'When connected on Wi-Fi';
+
+  @override
+  String get autoDownloadPhotos => 'Photos';
+
+  @override
+  String get autoDownloadAudio => 'Audio';
+
+  @override
+  String get autoDownloadVideos => 'Videos';
+
+  @override
+  String get autoDownloadDocuments => 'Documents';
+
+  @override
+  String get voiceMessagesAlwaysDownload =>
+      'Voice messages are always downloaded so they play right away. Anything else waits for a tap.';
+
+  @override
+  String tapToDownloadSize(String size) {
+    return 'Tap to download · $size';
+  }
+
+  @override
+  String get tapToDownload => 'Tap to download';
+
+  @override
+  String tomorrowAt(String time) {
+    return 'Tomorrow · $time';
+  }
+
+  @override
+  String yesterdayAt(String time) {
+    return 'Yesterday · $time';
+  }
+
+  @override
+  String get taskGroupOverdue => 'Overdue';
+
+  @override
+  String get taskGroupNext7Days => 'Next 7 days';
+
+  @override
+  String get taskGroupLater => 'Later';
+
+  @override
+  String get taskGroupNoDueDate => 'No due date';
+
+  @override
+  String get taskGroupDone => 'Done';
 }

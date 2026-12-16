@@ -12,6 +12,7 @@ import 'services/auth_session.dart';
 import 'services/notification_service.dart';
 import 'services/push_notification_service.dart';
 import 'utils/attachment_picker.dart';
+import 'services/media_auto_download.dart';
 
 Future<void> main() async {
   // Diagnostics (sync, socket, HTTP status lines) are for debug and profile
@@ -37,6 +38,8 @@ Future<void> main() async {
   // the phone is locked (the WebSocket only covers the running app).
   await _atMost(PushNotificationService.instance.init(), 'push');
   ActiveConversationTracker.instance.init();
+  // Chat media auto-download choices and the current connection.
+  unawaited(MediaAutoDownload.start());
   await _atMost(AppLocaleController.load(), 'language');
   // Before the first frame, or the splash shows the phone's theme and then
   // flips to the one chosen in Profile.

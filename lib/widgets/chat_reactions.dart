@@ -12,6 +12,9 @@ import '../utils/text_direction.dart';
 /// The quick reactions offered first, like WhatsApp.
 const List<String> kQuickReactions = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
+/// What a double tap on a text message reacts with.
+const String kDoubleTapReaction = '❤️';
+
 /// Shown behind "+".
 const List<String> kMoreReactions = [
   '👍', '👎', '❤️', '🔥', '😂', '🤣', '😊', '😍', '🥰', '😘',

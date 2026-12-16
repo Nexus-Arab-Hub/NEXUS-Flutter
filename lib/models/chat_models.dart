@@ -1808,6 +1808,10 @@ Duration? parseM4aDuration(List<int> bytes) {
     } catch (_) {}
   }
   if (map == null) return (duration: null, waveform: null);
+  // The assets service keeps them under `audio` (`{source, audio: {...}}`);
+  // older assets had them at the top level.
+  final audio = map['audio'];
+  if (audio is Map) map = Map<String, dynamic>.from(audio);
 
   Duration? duration;
   final ms = num.tryParse('${map['duration_ms'] ?? map['durationMs'] ?? ''}');
@@ -1859,4 +1863,24 @@ ChatAttachment? mergeIncomingAttachment(
     pixelWidth: incoming.pixelWidth ?? current.pixelWidth,
     pixelHeight: incoming.pixelHeight ?? current.pixelHeight,
   );
+}
+
+/// The voice note to play once [finishedLocalId] ends: the very next
+/// message, when it is a voice note too. As on WhatsApp, a run of voice
+/// notes plays one after another and stops at anything else. [messages]
+/// are in chat order, oldest first.
+ChatMessage? nextVoiceNoteAfter(
+  List<ChatMessage> messages,
+  String finishedLocalId,
+) {
+  final index = messages.indexWhere((m) => m.localId == finishedLocalId);
+  if (index < 0 || index + 1 >= messages.length) return null;
+  final next = messages[index + 1];
+  if (next.isDeleted ||
+      next.kind == ChatMessageKind.deleted ||
+      !next.isVoiceMessage ||
+      next.attachment == null) {
+    return null;
+  }
+  return next;
 }

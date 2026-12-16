@@ -156,3 +156,41 @@ String formatTimeLeft(DateTime dueDate, AppLocalizations l10n, {DateTime? now}) 
 /// "NOV" / "نوفمبر" for the deadline date tile.
 String formatMonthShort(DateTime date, String locale) =>
     _format((l) => DateFormat.MMM(l), locale, date).toUpperCase();
+
+/// How a deadline reads next to "now", in calendar days.
+enum DueDay { earlier, yesterday, today, tomorrow, thisWeek, later }
+
+DueDay dueDay(DateTime deadline, {DateTime? now}) {
+  final at = now ?? DateTime.now();
+  final local = deadline.toLocal();
+  final days = DateTime(local.year, local.month, local.day)
+      .difference(DateTime(at.year, at.month, at.day))
+      .inDays;
+  if (days < -1) return DueDay.earlier;
+  if (days == -1) return DueDay.yesterday;
+  if (days == 0) return DueDay.today;
+  if (days == 1) return DueDay.tomorrow;
+  if (days < 7) return DueDay.thisWeek;
+  return DueDay.later;
+}
+
+/// Deadlines as Google Classroom words them: "Today · 11:59 PM",
+/// "Tomorrow · 9:00 AM", "Fri · 11:59 PM" within the week,
+/// "Yesterday · 11:59 PM", else the full date ("Sun, Nov 23 · 11:58 PM").
+String formatRelativeDeadline(
+  DateTime deadline,
+  AppLocalizations l10n, {
+  DateTime? now,
+}) {
+  final local = deadline.toLocal();
+  final locale = l10n.localeName;
+  final time = formatTimeOfDay(local, locale);
+  return switch (dueDay(local, now: now)) {
+    DueDay.today => l10n.todayAt(time),
+    DueDay.tomorrow => l10n.tomorrowAt(time),
+    DueDay.yesterday => l10n.yesterdayAt(time),
+    DueDay.thisWeek =>
+      '${_format((l) => DateFormat.E(l), locale, local)} · $time',
+    _ => formatDeadlineDate(local, locale, now: now),
+  };
+}

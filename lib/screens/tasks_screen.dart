@@ -940,27 +940,62 @@ class _TasksScreenState extends State<TasksScreen> {
       return [RiseIn(child: _emptyState(_tab))];
     }
 
-    return [
-      for (var i = 0; i < tasks.length; i++)
-        Padding(
-          key: ValueKey('task-${tasks[i].id}'),
-          padding: const EdgeInsets.only(bottom: NexusSpace.listGap),
-          child: RiseIn(
-            delay: Duration(milliseconds: (150 + i * 70).clamp(0, 600)),
-            offsetY: 14,
-            child: _TaskCard(
-              task: tasks[i],
-              isStaff: _isStaff,
-              commentCount: _commentsFor(tasks[i]),
-              onOpen: () => _openTask(tasks[i]),
-              onComment: () => _openComments(tasks[i]),
-              onAction: (action) => _handleAction(action, tasks[i]),
-            ),
-          ),
+    Widget card(WorkspaceTask task, int i) => Padding(
+      key: ValueKey('task-${task.id}'),
+      padding: const EdgeInsets.only(bottom: NexusSpace.listGap),
+      child: RiseIn(
+        delay: Duration(milliseconds: (150 + i * 70).clamp(0, 600)),
+        offsetY: 14,
+        child: _TaskCard(
+          task: task,
+          isStaff: _isStaff,
+          commentCount: _commentsFor(task),
+          onOpen: () => _openTask(task),
+          onComment: () => _openComments(task),
+          onAction: (action) => _handleAction(action, task),
         ),
+      ),
+    );
+
+    // Members get Classroom's to-do sections (Overdue, Next 7 days, Later,
+    // No due date, Done). The "Submit" tab is all Done, so it stays one
+    // list; staff keep theirs, ordered as the server sends it.
+    final grouped = !_isStaff && _tab != _TasksTab.delivered;
+    if (!grouped) {
+      return [
+        for (var i = 0; i < tasks.length; i++) card(tasks[i], i),
+        const SizedBox(height: 4),
+        _loadMoreButton(),
+      ];
+    }
+
+    var i = 0;
+    final groups = groupMemberTasks(tasks);
+    return [
+      for (final (group, list) in groups) ...[
+        _TaskGroupHeader(
+          key: ValueKey('task-group-${group.name}'),
+          label: _groupLabel(group),
+          count: list.length,
+          danger: group == TaskGroup.overdue,
+          first: identical(group, groups.first.$1),
+        ),
+        for (final task in list) card(task, i++),
+      ],
       const SizedBox(height: 4),
       _loadMoreButton(),
     ];
+  }
+
+  String _groupLabel(TaskGroup group) {
+    final l10n = context.l10n;
+    return switch (group) {
+      TaskGroup.overdue => l10n.taskGroupOverdue,
+      TaskGroup.next7Days => l10n.taskGroupNext7Days,
+      TaskGroup.later => l10n.taskGroupLater,
+      TaskGroup.noDueDate => l10n.taskGroupNoDueDate,
+      TaskGroup.done => l10n.taskGroupDone,
+    };
   }
 
   Widget _loadMoreButton() {
@@ -1011,6 +1046,53 @@ class _TasksScreenState extends State<TasksScreen> {
               onPressed: _openNewTask,
             )
           : null,
+    );
+  }
+}
+
+/// A section title over a member's tasks: "OVERDUE  2", "NEXT 7 DAYS  3".
+class _TaskGroupHeader extends StatelessWidget {
+  const _TaskGroupHeader({
+    super.key,
+    required this.label,
+    required this.count,
+    this.danger = false,
+    this.first = false,
+  });
+
+  final String label;
+  final int count;
+  final bool danger;
+  final bool first;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final style = NexusText.over(p);
+    final color = danger ? (p.isDark ? p.dangerInk : p.danger) : style.color;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(
+        start: 4,
+        top: first ? 4 : 14,
+        bottom: 10,
+      ),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              label.toUpperCase(),
+              style: style.copyWith(color: color),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '$count',
+            style: style.copyWith(color: color, fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1161,21 +1243,30 @@ class _TaskCard extends StatelessWidget {
       _stageChip(context),
     ];
 
-    // Deadline chip, with the time: "Today · 11:58 PM" or
-    // "Sun, Nov 23 · 11:58 PM" (it used to be "Nov 23" with no time).
+    // Deadline chip in Classroom's words: "Today · 11:59 PM",
+    // "Tomorrow · 9:00 AM", "Fri · 11:59 PM", else the full date.
     final deadline = task.deadline;
     if (deadline != null) {
       final local = deadline.toLocal();
+      final day = dueDay(local);
+      final open = isStaff ? _isDelivered : !_memberHasSubmitted;
       chips.add(NexusToneChip(
-        label: _isDueToday
-            ? l10n.todayAt(formatTimeOfDay(local, l10n.localeName))
-            : formatDeadlineDate(local, l10n.localeName),
-        tone: _isDueToday
-            ? NexusTone.amber
-            : (_isDelivered && !_deadlinePassed
-                ? NexusTone.blue
-                : NexusTone.neutral),
-        icon: Icons.schedule_rounded,
+        key: const ValueKey('task-deadline-chip'),
+        label: formatRelativeDeadline(local, l10n),
+        // Red once missed, amber today or tomorrow, blue while open,
+        // grey once it no longer needs anyone.
+        tone: _memberMissed
+            ? NexusTone.danger
+            : open &&
+                    !_deadlinePassed &&
+                    (day == DueDay.today || day == DueDay.tomorrow)
+                ? NexusTone.amber
+                : (open && !_deadlinePassed
+                    ? NexusTone.blue
+                    : NexusTone.neutral),
+        icon: _memberMissed
+            ? Icons.event_busy_outlined
+            : Icons.schedule_rounded,
       ));
     }
     return chips;

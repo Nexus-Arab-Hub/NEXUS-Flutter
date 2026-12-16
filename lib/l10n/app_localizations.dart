@@ -6043,6 +6043,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Offline · showing what was saved {when}'**
   String offlineSavedWhen(String when);
+
+  /// No description provided for @mediaAutoDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Media auto-download'**
+  String get mediaAutoDownload;
+
+  /// No description provided for @mediaAutoDownloadSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Photos, audio, videos and files'**
+  String get mediaAutoDownloadSubtitle;
+
+  /// No description provided for @whenUsingMobileData.
+  ///
+  /// In en, this message translates to:
+  /// **'When using mobile data'**
+  String get whenUsingMobileData;
+
+  /// No description provided for @whenOnWifi.
+  ///
+  /// In en, this message translates to:
+  /// **'When connected on Wi-Fi'**
+  String get whenOnWifi;
+
+  /// No description provided for @autoDownloadPhotos.
+  ///
+  /// In en, this message translates to:
+  /// **'Photos'**
+  String get autoDownloadPhotos;
+
+  /// No description provided for @autoDownloadAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio'**
+  String get autoDownloadAudio;
+
+  /// No description provided for @autoDownloadVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'Videos'**
+  String get autoDownloadVideos;
+
+  /// No description provided for @autoDownloadDocuments.
+  ///
+  /// In en, this message translates to:
+  /// **'Documents'**
+  String get autoDownloadDocuments;
+
+  /// No description provided for @voiceMessagesAlwaysDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice messages are always downloaded so they play right away. Anything else waits for a tap.'**
+  String get voiceMessagesAlwaysDownload;
+
+  /// No description provided for @tapToDownloadSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to download · {size}'**
+  String tapToDownloadSize(String size);
+
+  /// No description provided for @tapToDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to download'**
+  String get tapToDownload;
+
+  /// No description provided for @tomorrowAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Tomorrow · {time}'**
+  String tomorrowAt(String time);
+
+  /// No description provided for @yesterdayAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Yesterday · {time}'**
+  String yesterdayAt(String time);
+
+  /// No description provided for @taskGroupOverdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get taskGroupOverdue;
+
+  /// No description provided for @taskGroupNext7Days.
+  ///
+  /// In en, this message translates to:
+  /// **'Next 7 days'**
+  String get taskGroupNext7Days;
+
+  /// No description provided for @taskGroupLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Later'**
+  String get taskGroupLater;
+
+  /// No description provided for @taskGroupNoDueDate.
+  ///
+  /// In en, this message translates to:
+  /// **'No due date'**
+  String get taskGroupNoDueDate;
+
+  /// No description provided for @taskGroupDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get taskGroupDone;
 }
 
 class _AppLocalizationsDelegate

@@ -57,6 +57,16 @@ class TextWithMeta extends MultiChildRenderObjectWidget {
 
 class TextWithMetaParentData extends ContainerBoxParentData<RenderBox> {}
 
+/// Whether two boxes of a paragraph sit on the same line: they share more
+/// than half of the shorter one's height. Lines of a paragraph do not
+/// overlap, while words of one line in different fonts do.
+@visibleForTesting
+bool sameTextLine(TextBox a, TextBox b) {
+  final overlap = math.min(a.bottom, b.bottom) - math.max(a.top, b.top);
+  final shorter = math.min(a.bottom - a.top, b.bottom - b.top);
+  return overlap > shorter / 2;
+}
+
 class RenderTextWithMeta extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, TextWithMetaParentData>,
@@ -158,19 +168,21 @@ class RenderTextWithMeta extends RenderBox
         : text.getBoxesForSelection(
             TextSelection(baseOffset: 0, extentOffset: length),
           );
+    // Boxes are on the same line when they overlap vertically. Their tops
+    // alone are not enough: Arabic and Latin words of one line come from
+    // different fonts and start a few pixels apart, which made a mixed
+    // line look like two and put the time over its last word.
     var singleLine = true;
-    var lastTop = double.negativeInfinity;
+    TextBox? lowest;
     for (final b in boxes) {
-      if (boxes.isNotEmpty && (b.top - boxes.first.top).abs() > 1) {
-        singleLine = false;
-      }
-      lastTop = math.max(lastTop, b.top);
+      if (!sameTextLine(b, boxes.first)) singleLine = false;
+      if (lowest == null || b.bottom > lowest.bottom) lowest = b;
     }
     // The last line's extent, measured from the side where the time sits
     // ("far" = how far the line reaches towards the time).
     var lastFar = 0.0;
     for (final b in boxes) {
-      if ((b.top - lastTop).abs() > 1) continue;
+      if (!sameTextLine(b, lowest!)) continue;
       lastFar = math.max(lastFar, appRtl ? textW - b.left : b.right);
     }
 

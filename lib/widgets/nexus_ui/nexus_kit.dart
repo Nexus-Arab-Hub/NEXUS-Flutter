@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import 'nexus_backdrop.dart';
@@ -12,7 +14,6 @@ import 'nexus_widgets.dart';
 import '../../l10n/l10n.dart';
 import '../../core/theme/app_typography.dart';
 import '../../utils/text_direction.dart';
-import 'text_with_meta.dart';
 
 // =============================================================================
 // Shared pieces for the workspace pages (tasks, submissions, announcements,
@@ -2179,9 +2180,13 @@ class NexusMenuButton<T> extends StatelessWidget {
     this.enabled = true,
     this.icon = Icons.more_vert_rounded,
     this.iconColor,
+    this.compact = false,
   });
 
   final Color? iconColor;
+
+  /// A smaller 36 px button for tight rows (a comment's header).
+  final bool compact;
   final List<NexusMenuItem<T>> items;
   final ValueChanged<T> onSelected;
   final String tooltip;
@@ -2205,7 +2210,15 @@ class NexusMenuButton<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: p.glassBorder),
       ),
-      icon: Icon(icon, size: 20, color: iconColor ?? p.ink2),
+      icon: Icon(icon, size: compact ? 18 : 20, color: iconColor ?? p.ink2),
+      style: compact
+          ? IconButton.styleFrom(
+              minimumSize: const Size(36, 36),
+              fixedSize: const Size(36, 36),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            )
+          : null,
       itemBuilder: (context) => [
         for (final item in items)
           PopupMenuItem<T>(
@@ -2284,9 +2297,8 @@ class NexusCommentBubble extends StatelessWidget {
   /// The comment text, or an inline editor while editing.
   final Widget child;
 
-  /// The comment as plain text. When set it is shown instead of [child],
-  /// with the time at the end of its last line (as in chat); the header
-  /// then shows only the name.
+  /// The comment as plain text. When set it is shown instead of [child].
+  /// The time is always in the header, across from the name.
   final String? text;
   final String? role;
   final bool roleSolid;
@@ -2304,138 +2316,174 @@ class NexusCommentBubble extends StatelessWidget {
         : (p.isDark
               ? Colors.white.withValues(alpha: .08)
               : Colors.white.withValues(alpha: .75));
+    final hasActions = onEdit != null || onDelete != null;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         avatar ?? NexusPersonAvatar(initials: initials, tone: tone),
         const SizedBox(width: 10),
         Expanded(
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 260),
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            decoration: BoxDecoration(
-              color: bubble,
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(6),
-                topRight: Radius.circular(20),
-                bottomLeft: Radius.circular(20),
-                bottomRight: Radius.circular(20),
-              ),
-              border: Border.all(
-                color: highlighted
-                    ? p.focusBorder
-                    : (p.isDark
-                          ? Colors.white.withValues(alpha: .12)
-                          : Colors.white.withValues(alpha: .9)),
-                width: highlighted ? 1.5 : 1,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: ContentText(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: NexusText.strong(p),
-                      ),
-                    ),
-                    if (role != null && role!.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      NexusToneChip(
-                        label: role!,
-                        tone: roleSolid ? NexusTone.solid : NexusTone.neutral,
-                        small: true,
-                      ),
-                    ],
-                    if (text == null) ...[
-                      const Spacer(),
-                      const SizedBox(width: 6),
-                      Text(time, style: NexusText.cap(p)),
-                    ],
-                  ],
+          child: GestureDetector(
+            // Long press opens the same choices as ⋮, as a sheet.
+            onLongPress: hasActions ? () => _showActionSheet(context) : null,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 260),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              decoration: BoxDecoration(
+                color: bubble,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(6),
+                  topRight: Radius.circular(20),
+                  bottomLeft: Radius.circular(20),
+                  bottomRight: Radius.circular(20),
                 ),
-                const SizedBox(height: 6),
-                if (text case final text?)
-                  TextWithMeta(
-                    text: TextSpan(
-                      text: text,
-                      style: NexusText.body(p).copyWith(fontSize: 13),
-                    ),
-                    textDirection: contentDirection(context, text),
-                    meta: Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(time, style: NexusText.cap(p)),
-                    ),
-                    // The bubble is full width: the time keeps its corner.
-                    fill: true,
-                  )
-                else
-                  DefaultTextStyle.merge(
-                    style: NexusText.body(p).copyWith(fontSize: 13),
-                    child: child,
-                  ),
-                if (onEdit != null || onDelete != null) ...[
-                  const SizedBox(height: 2),
+                border: Border.all(
+                  color: highlighted
+                      ? p.focusBorder
+                      : (p.isDark
+                            ? Colors.white.withValues(alpha: .12)
+                            : Colors.white.withValues(alpha: .9)),
+                  width: highlighted ? 1.5 : 1,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Name (and role) take the room; the time sits in the
+                  // header's end corner on the name's baseline, then the ⋮
+                  // menu for one's own comment.
                   Row(
                     children: [
-                      if (onEdit != null)
-                        _LinkButton(
-                          label: context.l10n.edit,
-                          color: p.accent,
-                          onTap: onEdit!,
+                      Expanded(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Flexible(
+                                    child: ContentText(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: NexusText.strong(p),
+                                    ),
+                                  ),
+                                  if (role != null && role!.isNotEmpty) ...[
+                                    const SizedBox(width: 6),
+                                    NexusToneChip(
+                                      label: role!,
+                                      tone: roleSolid
+                                          ? NexusTone.solid
+                                          : NexusTone.neutral,
+                                      small: true,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              time,
+                              key: const ValueKey('comment-time'),
+                              maxLines: 1,
+                              style: NexusText.cap(p),
+                            ),
+                          ],
                         ),
-                      if (onEdit != null && onDelete != null)
-                        const SizedBox(width: 14),
-                      if (onDelete != null)
-                        _LinkButton(
-                          label: context.l10n.delete,
-                          color: p.isDark ? p.dangerInk : p.danger,
-                          onTap: onDelete!,
+                      ),
+                      if (hasActions) ...[
+                        const SizedBox(width: 2),
+                        // Pulled toward the corner: the icon lines up with
+                        // the card's padding, the touch area spills past it.
+                        Transform.translate(
+                          offset: Offset(
+                            Directionality.of(context) == TextDirection.rtl
+                                ? -10
+                                : 10,
+                            0,
+                          ),
+                          child: SizedBox(
+                            width: 36,
+                            height: 22,
+                            child: OverflowBox(
+                              maxWidth: 36,
+                              maxHeight: 36,
+                              child: NexusMenuButton<VoidCallback>(
+                                key: const ValueKey('comment-menu'),
+                                compact: true,
+                                tooltip: context.l10n.moreActions,
+                                items: _menuItems(context),
+                                onSelected: (action) => action(),
+                              ),
+                            ),
+                          ),
                         ),
+                      ],
                     ],
                   ),
+                  const SizedBox(height: 6),
+                  if (text case final text?)
+                    ContentText(
+                      text,
+                      style: NexusText.body(p).copyWith(fontSize: 13),
+                    )
+                  else
+                    DefaultTextStyle.merge(
+                      style: NexusText.body(p).copyWith(fontSize: 13),
+                      child: child,
+                    ),
                 ],
-              ],
+              ),
             ),
           ),
         ),
       ],
     );
   }
-}
 
-class _LinkButton extends StatelessWidget {
-  const _LinkButton({
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: color,
-          ),
-        ),
+  List<NexusMenuItem<VoidCallback>> _menuItems(BuildContext context) => [
+    if (onEdit case final edit?)
+      NexusMenuItem(
+        value: edit,
+        icon: Icons.edit_outlined,
+        label: context.l10n.edit,
       ),
+    if (onDelete case final delete?)
+      NexusMenuItem(
+        value: delete,
+        icon: Icons.delete_outline_rounded,
+        label: context.l10n.delete,
+        danger: true,
+      ),
+  ];
+
+  Future<void> _showActionSheet(BuildContext context) async {
+    unawaited(HapticFeedback.selectionClick());
+    final action = await showNexusActionSheet<VoidCallback>(
+      context,
+      title: name,
+      subtitle: text,
+      actions: [
+        if (onEdit case final edit?)
+          NexusSheetAction(
+            value: edit,
+            icon: Icons.edit_outlined,
+            label: context.l10n.edit,
+            tone: NexusTone.neutral,
+          ),
+        if (onDelete case final delete?)
+          NexusSheetAction(
+            value: delete,
+            icon: Icons.delete_outline_rounded,
+            label: context.l10n.delete,
+            tone: NexusTone.neutral,
+            danger: true,
+          ),
+      ],
     );
+    action?.call();
   }
 }
 

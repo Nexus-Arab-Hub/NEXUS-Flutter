@@ -9,6 +9,7 @@ import '../widgets/chat_theme.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'edit_profile_screen.dart';
 import 'login_screen.dart';
+import 'media_auto_download_screen.dart';
 import 'privacy_settings_screen.dart';
 import '../utils/user_messages.dart';
 import '../l10n/l10n.dart';
@@ -603,6 +604,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(height: 10),
           const MessagePreviewsRow(),
         ],
+        const SizedBox(height: 10),
+        NexusActionRow(
+          icon: Icons.download_for_offline_outlined,
+          title: context.l10n.mediaAutoDownload,
+          subtitle: context.l10n.mediaAutoDownloadSubtitle,
+          onTap: () => Navigator.push(
+            context,
+            nexusPushRoute((context) => const MediaAutoDownloadScreen()),
+          ),
+        ),
         const SizedBox(height: 10),
         NexusActionRow(
           icon: Icons.shield_outlined,

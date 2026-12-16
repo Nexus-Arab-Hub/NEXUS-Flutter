@@ -45,8 +45,24 @@ void main() {
         duration: const Duration(milliseconds: 7300),
         waveform: wave,
       );
-      expect(fields['duration_ms'], 7300);
-      expect(base64Decode(fields['waveform']! as String), wave);
+      final audio = (fields['metadata']! as Map)['audio'] as Map;
+      expect(audio['duration_ms'], 7300);
+      expect(base64Decode(audio['waveform'] as String), wave);
+      expect(audio['is_voice_note'], isTrue);
+      expect(fields.keys, ['metadata'], reason: 'nothing at the top level');
+    });
+
+    test("a short note's few bars are stretched to the 16 the server needs",
+        () {
+      final few = Uint8List.fromList([10, 200, 50, 90, 30]);
+      final fields = voiceUploadFields(mimeType: 'audio/mp4', waveform: few);
+      final audio = (fields['metadata']! as Map)['audio'] as Map;
+      final sent = base64Decode(audio['waveform'] as String);
+      expect(sent.length, minUploadWaveformBars);
+      expect(sent.first, 10);
+      expect(sent.last, 30);
+      expect(sent.toSet(), few.toSet(), reason: 'only the measured levels');
+      expect(audio.containsKey('duration_ms'), isFalse);
     });
 
     test('other files and bad values send nothing', () {
@@ -62,7 +78,7 @@ void main() {
         voiceUploadFields(
           mimeType: 'audio/mp4',
           duration: Duration.zero,
-          waveform: Uint8List(3),
+          waveform: Uint8List(200),
         ),
         isEmpty,
       );
@@ -85,6 +101,30 @@ void main() {
       }));
       expect(parsed.duration, const Duration(milliseconds: 7300));
       expect(parsed.waveform, wave);
+    });
+
+    test('reads the assets service shape: {source, audio: {...}}', () {
+      for (final input in [
+        // GetResponse.asset.metadata (protojson: int64 as a string).
+        {
+          'source': 'METADATA_SOURCE_CLIENT',
+          'audio': {
+            'duration_ms': '7300',
+            'duration_seconds': 7.3,
+            'waveform': base64Encode(wave),
+            'is_voice_note': true,
+          },
+        },
+        // The deprecated metadata_json string of the same.
+        jsonEncode({
+          'source': 'client',
+          'audio': {'duration_ms': 7300, 'waveform': base64Encode(wave)},
+        }),
+      ]) {
+        final parsed = parseVoiceAssetMetadata(input);
+        expect(parsed.duration, const Duration(milliseconds: 7300));
+        expect(parsed.waveform, wave);
+      }
     });
 
     test('falls back to duration_seconds and a list waveform', () {
@@ -168,8 +208,11 @@ void main() {
         voiceWaveform: wave,
       );
 
-      expect(body!['duration_ms'], 4200);
-      expect(body!['waveform'], base64Encode(wave));
+      final audio = (body!['metadata'] as Map)['audio'] as Map;
+      expect(audio['duration_ms'], 4200);
+      expect(audio['waveform'], base64Encode(wave));
+      expect(audio['is_voice_note'], isTrue);
+      expect(body!.containsKey('duration_ms'), isFalse);
       expect(body!['mime_type'], 'audio/mp4');
     });
 
@@ -183,10 +226,16 @@ void main() {
                 'original_filename': 'voice_1.m4a',
                 'mime_type': 'audio/mp4',
                 'size_bytes': '100',
-                'metadata_json': jsonEncode({
-                  'duration_ms': 4200,
-                  'waveform': base64Encode(wave),
-                }),
+                // As the assets service returns it now.
+                'metadata': {
+                  'source': 'METADATA_SOURCE_CLIENT',
+                  'audio': {
+                    'duration_ms': '4200',
+                    'duration_seconds': 4.2,
+                    'waveform': base64Encode(wave),
+                    'is_voice_note': true,
+                  },
+                },
               },
               'download_url': storageUrl,
             }),
