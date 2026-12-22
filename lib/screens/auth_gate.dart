@@ -183,13 +183,14 @@ class _NexusSplash extends StatelessWidget {
     Icons.campaign_rounded,
   ];
 
+  // Brand tones only (round 7): burgundy shades with one gold accent.
   static const List<Color> _orbitColors = [
-    Color(0xFFE0466A),
-    Color(0xFF5B8DEF),
-    Color(0xFFF2A93B),
     Color(0xFF7A1426),
-    Color(0xFF2F9E6B),
-    Color(0xFFFF7A59),
+    Color(0xFFA5465A),
+    Color(0xFF5E0E1C),
+    Color(0xFFC8962E),
+    Color(0xFF8E2A3C),
+    Color(0xFF7A1426),
   ];
 
   @override
@@ -250,9 +251,9 @@ class _NexusSplash extends StatelessWidget {
                                 boxShadow: [
                                   BoxShadow(
                                     color: _orbitColors[i]
-                                        .withValues(alpha: .35),
-                                    blurRadius: 14,
-                                    offset: const Offset(0, 6),
+                                        .withValues(alpha: .22),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
                                   ),
                                 ],
                               ),
@@ -290,14 +291,13 @@ class _NexusSplash extends StatelessWidget {
                               angle: t * 2 * math.pi,
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(44),
+                                  borderRadius: BorderRadius.circular(NexusRadius.full),
                                   gradient: const SweepGradient(
                                     colors: [
-                                      Color(0xFFE0466A),
-                                      Color(0xFFF2A93B),
-                                      Color(0xFF5B8DEF),
                                       Color(0xFF7A1426),
-                                      Color(0xFFE0466A),
+                                      Color(0xFFC8962E),
+                                      Color(0xFFA5465A),
+                                      Color(0xFF7A1426),
                                     ],
                                   ),
                                 ),
@@ -311,7 +311,7 @@ class _NexusSplash extends StatelessWidget {
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
                             color: p.ground,
-                            borderRadius: BorderRadius.circular(40),
+                            borderRadius: BorderRadius.circular(NexusRadius.full),
                           ),
                           child: GlassSurface(
                             radius: 34,
@@ -319,7 +319,7 @@ class _NexusSplash extends StatelessWidget {
                             sheen: true,
                             sheenForce: true,
                             child: ClipRRect(
-                              borderRadius: BorderRadius.circular(22),
+                              borderRadius: BorderRadius.circular(NexusRadius.lg),
                               child: ColoredBox(
                                 color: Colors.white,
                                 child: Image.asset(
@@ -364,7 +364,7 @@ class _NexusSplash extends StatelessWidget {
                       color: p.isDark ? p.softInk : p.primary,
                       style: AppTypography.asSerif(TextStyle(
                         fontSize: 40,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w700,
                         letterSpacing: 2,
                         height: 1,
                       )),

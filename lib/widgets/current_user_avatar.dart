@@ -94,16 +94,41 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
   @override
   Widget build(BuildContext context) {
     final bytes = CurrentUserAvatarStore.photo.value;
-    final size = widget.radius * 2;
+    // In headers (it opens Profile) it matches the bell beside it: the same
+    // 48 dp circle and hairline (B4: it used to be a smaller borderless disc).
+    final size = widget.openProfile && widget.radius * 2 < 48
+        ? 48.0
+        : widget.radius * 2;
+    final ring = widget.openProfile
+        ? NexusScope.of(context).glassBorder
+        : null;
 
     // One accessible "Profile" button with its own bounds; the initials
     // text inside is not read out (it merged into the page's root node).
+    // The tap is on the Semantics node too: excludeSemantics drops the
+    // InkWell's own action, so it was read as plain text (N13). The hit
+    // area is at least 48 dp; the photo keeps its size.
+    final target = size < 48 ? 48.0 : size;
     return Semantics(
       container: true,
       button: widget.openProfile,
       label: context.l10n.profile,
+      onTap: widget.openProfile ? _openProfile : null,
       excludeSemantics: true,
-      child: ClipOval(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.openProfile ? _openProfile : null,
+        child: SizedBox.square(
+          dimension: target,
+          child: Center(
+            child: Container(
+              foregroundDecoration: ring == null
+                  ? null
+                  : BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: ring),
+                    ),
+              child: ClipOval(
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -121,6 +146,10 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
           ),
         ),
       ),
+      ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -145,8 +174,8 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
               initials,
               maxLines: 1,
               style: TextStyle(
-                fontSize: widget.radius * .62,
-                fontWeight: FontWeight.w800,
+                fontSize: size * .31,
+                fontWeight: FontWeight.w700,
                 color: c.fg,
               ),
             ),
@@ -155,12 +184,12 @@ class _CurrentUserAvatarState extends State<CurrentUserAvatar> {
       }
     }
     return ColoredBox(
-      color: const Color(0xFFD8E4EB),
+      color: NexusScope.of(context).soft,
       child: Center(
         child: Icon(
           Icons.person_rounded,
-          size: widget.radius + 2,
-          color: const Color(0xFF556066),
+          size: size / 2 + 2,
+          color: NexusScope.of(context).softInk,
         ),
       ),
     );

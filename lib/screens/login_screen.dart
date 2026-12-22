@@ -102,7 +102,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   padding: const EdgeInsets.all(7),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(NexusRadius.md),
                     border: Border.all(color: p.glassBorder),
                   ),
                   child: Image.asset(
@@ -215,7 +215,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     style: NexusText.small(p)),
                 InkWell(
                   onTap: _openRestore,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(NexusRadius.sm),
                   child: Padding(
                     // 48 px tall target (it was ~30 px).
                     padding:

@@ -148,7 +148,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                         context.l10n.createWorkspace,
                         style: AppTypography.asSerif(TextStyle(
                           fontSize: 22,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w700,
                           letterSpacing: -0.44,
                           color: p.ink,
                         )),
@@ -203,7 +203,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                       color: p.isDark
                           ? Colors.white.withValues(alpha: .04)
                           : Colors.white.withValues(alpha: .5),
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(NexusRadius.lg),
                     ),
                     alignment: Alignment.center,
                     child: _coverFile == null
@@ -238,7 +238,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                             ],
                           )
                         : ClipRRect(
-                            borderRadius: BorderRadius.circular(18),
+                            borderRadius: BorderRadius.circular(NexusRadius.lg),
                             child: Image.file(
                               File(_coverFile!.path),
                               width: double.infinity,

@@ -24,7 +24,6 @@ import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 import '../l10n/l10n.dart';
 import '../models/task_status.dart';
-import '../core/theme/app_typography.dart';
 import '../utils/text_direction.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -500,7 +499,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // relative times below it (C4).
       String today;
       try {
-        today = DateFormat.MMMMEEEEd(l10n.localeName).format(_now());
+        today = latinDigits(
+          DateFormat.MMMMEEEEd(l10n.localeName).format(_now()),
+        );
       } catch (_) {
         today = formatShortDate(_now(), l10n.localeName);
       }
@@ -520,16 +521,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     // Large system text: wrap before cutting the name.
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTypography.asSerif(TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
-                      height: 1.2,
-                      color: p.ink,
-                    )),
+                    style: NexusText.headline(p),
                   ),
                   const SizedBox(height: 2),
-                  Text(today, style: NexusText.small(p)),
+                  Text(today, style: NexusText.labelM(p)),
                 ],
               ),
             ),
@@ -544,11 +539,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               nexusPushRoute((context) => const NotificationsScreen()),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           const NexusAvatarRing(
-            size: 46,
-            ringWidth: 2.5,
-            child: CurrentUserAvatar(radius: 20),
+            size: 48,
+            ringWidth: 2,
+            child: CurrentUserAvatar(radius: 21),
           ),
         ],
       );
@@ -567,22 +562,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(Icons.layers_outlined, size: 28, color: p.accent),
-            const SizedBox(height: 12),
-            Semantics(
-              header: true,
-              child: Text(
-                l10n.getStartedTitle,
-                style: AppTypography.asSerif(TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  height: 1.25,
-                  color: p.ink,
-                )),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: NexusIconTile(
+                icon: Icons.layers_outlined,
+                background: p.soft,
+                foreground: p.softInk,
+                size: 52,
+                radius: 16,
+                iconSize: 26,
               ),
             ),
+            const SizedBox(height: 16),
+            Semantics(
+              header: true,
+              child: Text(l10n.getStartedTitle, style: NexusText.titleL(p)),
+            ),
             const SizedBox(height: 8),
-            Text(l10n.getStartedBody, style: NexusText.body(p)),
+            Text(l10n.getStartedBody, style: NexusText.bodyL(p).copyWith(
+              color: p.ink2,
+            )),
             if (onAdd != null) ...[
               const SizedBox(height: 20),
               NexusButton(
@@ -633,8 +632,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       width: 56,
                       height: 56,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        color: p.ink3.withValues(alpha: .1),
+                        borderRadius: BorderRadius.circular(NexusRadius.lg),
+                        color: p.inputFill,
                       ),
                     ),
                   ],
@@ -648,10 +647,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             )
           else
             SizedBox(
-              // Tile, gap and a label line at the system text size.
+              // Tile, gap and two label lines at the system text size
+              // (B2: one line cut names like "graduation…").
               height: math.max(
-                92,
-                66 + MediaQuery.textScalerOf(context).scale(12) * 1.5,
+                110,
+                66 + MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2,
               ),
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
@@ -663,15 +663,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     button: true,
                     label: w.title,
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(NexusRadius.lg),
                       onTap: () => _openWorkspace(w),
                       child: SizedBox(
-                        width: 72,
+                        // Wider with large system text, so a word like
+                        // "graduation" isn't split across lines.
+                        width: 84 *
+                            MediaQuery.textScalerOf(context)
+                                .scale(1)
+                                .clamp(1.0, 1.75),
                         child: ExcludeSemantics(
                           child: Column(
                             children: [
                               ClipRRect(
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(NexusRadius.lg),
                                 child: SizedBox.square(
                                   dimension: 56,
                                   child: WorkspaceCoverImage(
@@ -686,12 +691,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               const SizedBox(height: 6),
                               ContentText(
                                 w.title,
-                                maxLines: 1,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
+                                style: NexusText.labelS(p).copyWith(
                                   color: p.ink2,
                                 ),
                               ),
@@ -748,7 +751,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           NexusSectionHeader(title: l10n.upcomingDeadlines),
           if (summary.isNotEmpty) ...[
             const SizedBox(height: 2),
-            Text(summary, style: NexusText.small(p)),
+            Text(summary, style: NexusText.labelM(p)),
           ],
           const SizedBox(height: 12),
           if (_data?.deadlinesIncomplete ?? false) ...[
@@ -779,19 +782,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 18),
             _groupLabel(l10n.stageOverdue, danger: true),
             const SizedBox(height: 8),
-            for (final d in shownOverdue) ...[
-              _deadlineItem(d, now),
-              const SizedBox(height: 8),
-            ],
+            NexusListGroup(
+              children: [for (final d in shownOverdue) _deadlineItem(d, now)],
+            ),
           ],
           if (shownLater.isNotEmpty) ...[
-            SizedBox(height: shownOverdue.isNotEmpty ? 10 : 18),
+            const SizedBox(height: 18),
             _groupLabel(l10n.comingUp),
             const SizedBox(height: 8),
-            for (final d in shownLater) ...[
-              _deadlineItem(d, now),
-              const SizedBox(height: 8),
-            ],
+            NexusListGroup(
+              children: [for (final d in shownLater) _deadlineItem(d, now)],
+            ),
           ],
           if (rest.length > _deadlinesPreview)
             Align(
@@ -822,10 +823,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         header: true,
         child: Text(
           text,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: danger ? p.danger : p.ink3,
+          style: NexusText.titleS(p).copyWith(
+            color: danger ? p.danger : p.ink,
           ),
         ),
       );
@@ -848,16 +847,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 color: p.successSoft,
                 shape: BoxShape.circle,
               ),
-              child: Icon(Icons.check_rounded, color: p.success, size: 22),
+              child: Icon(Icons.check_rounded, color: p.successInk, size: 22),
             ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(l10n.allCaughtUp, style: NexusText.strong(p)),
+                  Text(l10n.allCaughtUp, style: NexusText.titleS(p)),
                   const SizedBox(height: 2),
-                  Text(l10n.homeAllClearBody, style: NexusText.small(p)),
+                  Text(l10n.homeAllClearBody, style: NexusText.bodyM(p)),
                 ],
               ),
             ),
@@ -878,10 +877,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // formatDeadlineDate already ends with the time ("Sat, Dec 5 · 5:33 PM").
       final due = formatDeadlineDate(local, l10n.localeName, now: now);
       const onBrand = Colors.white;
-      final onBrandSoft = Colors.white.withValues(alpha: .78);
+      final onBrandSoft = p.heroInk2;
+      // The one bold surface on Home (round 7 hero): deep burgundy, the
+      // largest radius, no gradient or glow.
       return Material(
-        color: p.primary,
-        borderRadius: BorderRadius.circular(16),
+        color: p.hero,
+        borderRadius: BorderRadius.circular(NexusRadius.xl),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           key: ValueKey('deadline-${deadline.workspaceId}-${deadline.id}'),
@@ -889,7 +890,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ? () => _openDeadline(deadline)
               : null,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -899,8 +900,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     Flexible(
                       child: Text(
                         l10n.upNext,
-                        style: TextStyle(
-                          fontSize: 13,
+                        style: NexusText.labelM(p).copyWith(
                           fontWeight: FontWeight.w600,
                           color: onBrandSoft,
                         ),
@@ -911,12 +911,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       flex: 2,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
+                          horizontal: 12,
+                          vertical: 5,
                         ),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: .16),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius:
+                              BorderRadius.circular(NexusRadius.full),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -926,11 +927,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             const SizedBox(width: 5),
                             Flexible(child: Text(
                               formatTimeLeft(deadline.dueDate, l10n, now: now),
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
+                              style: NexusText.labelM(p).copyWith(
+                                fontWeight: FontWeight.w600,
                                 color: onBrand,
-                                fontFeatures: [FontFeature.tabularFigures()],
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             )),
                           ],
@@ -944,12 +946,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   deadline.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTypography.asSerif(const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    height: 1.25,
-                    color: onBrand,
-                  )),
+                  style: NexusText.titleL(p).copyWith(color: onBrand),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -960,19 +957,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ].join(' · '),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13.5, color: onBrandSoft),
+                  style: NexusText.bodyM(p).copyWith(color: onBrandSoft),
                 ),
                 if (deadline.canOpen) ...[
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
                   Container(
-                    constraints: const BoxConstraints(minHeight: 44),
+                    constraints: const BoxConstraints(minHeight: 48),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
+                      horizontal: 20,
                       vertical: 8,
                     ),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(NexusRadius.full),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -982,24 +979,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             dimension: 16,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: p.primary,
+                              color: Color(0xFF7A1426),
                             ),
                           )
                         else
                           Icon(Icons.arrow_forward_rounded,
                               size: 18,
-                              color: p.isDark
-                                  ? const Color(0xFF7A1426)
-                                  : p.primary),
+                              color: const Color(0xFF7A1426)),
                         const SizedBox(width: 8),
                         Flexible(child: Text(
                           l10n.openTask,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: p.isDark
-                                ? const Color(0xFF7A1426)
-                                : p.primary,
+                          style: NexusText.labelL(p).copyWith(
+                            color: const Color(0xFF7A1426),
                           ),
                         )),
                       ],
@@ -1014,9 +1005,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
-  /// A deadline row: a date stamp coloured only by urgency (red overdue,
-  /// amber within 48 h, neutral otherwise), the title, its workspace and
-  /// the time left. Colour no longer depends on list position (V2).
+  /// A deadline row inside a grouped list: a date stamp coloured only by
+  /// urgency (red overdue, amber within 48 h, neutral otherwise), the
+  /// title, its workspace and the time left. Colour no longer depends on
+  /// list position (V2).
   Widget _deadlineItem(DeadlineItem deadline, DateTime now) {
     final isOverdue = deadline.dueDate.isBefore(now);
     final isUrgent = !isOverdue && deadline.isUrgent;
@@ -1024,116 +1016,75 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Builder(builder: (context) {
       final p = NexusScope.of(context);
       final l10n = context.l10n;
-      final ({Color bg, Color fg}) stamp = isOverdue
-          ? (bg: p.dangerSoft, fg: p.danger)
-          : isUrgent
-              ? nexusToneColors(NexusTone.amber, p)
-              : (
-                  bg: p.isDark
-                      ? const Color(0xFF23262C)
-                      : const Color(0xFFEEF0F3),
-                  fg: p.ink2,
-                );
       final timeLeft = formatTimeLeft(deadline.dueDate, l10n, now: now);
-      return GlassSurface(
-        padding: EdgeInsets.zero,
-        shadow: false,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            key: ValueKey('deadline-${deadline.workspaceId}-${deadline.id}'),
-            onTap: deadline.canOpen && !isOpening
-                ? () => _openDeadline(deadline)
-                : null,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  Container(
-                    // Minimum, not fixed: grows with the system text size.
-                    constraints:
-                        const BoxConstraints(minWidth: 48, minHeight: 52),
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: stamp.bg,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          deadline.dayLabel,
-                          style: TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w700,
-                            height: 1,
-                            color: stamp.fg,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          formatMonthShort(deadline.dueDate, l10n.localeName),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: stamp.fg,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ContentText(
-                          deadline.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: NexusText.strong(p),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          [
-                            if (deadline.workspaceName.isNotEmpty)
-                              deadline.workspaceName,
-                            // e.g. "Overdue · 11:58 PM", "3 days left · 9:00 AM"
-                            '$timeLeft · '
-                                '${formatTimeOfDay(deadline.dueDate, l10n.localeName)}',
-                          ].join(' · '),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: NexusText.small(p).copyWith(
-                            color: isOverdue ? p.danger : null,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox.square(
-                    dimension: 24,
-                    child: isOpening
-                        ? Padding(
-                            padding: const EdgeInsets.all(3),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: p.primary,
-                            ),
-                          )
-                        : deadline.canOpen
-                            ? Icon(
-                                Icons.chevron_right_rounded,
-                                size: 22,
-                                color: p.ink3,
-                                semanticLabel: l10n.openTask,
-                              )
-                            : null,
-                  ),
-                ],
+      return InkWell(
+        key: ValueKey('deadline-${deadline.workspaceId}-${deadline.id}'),
+        onTap: deadline.canOpen && !isOpening
+            ? () => _openDeadline(deadline)
+            : null,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 12, 8, 12),
+          child: Row(
+            children: [
+              NexusDateStamp(
+                date: deadline.dueDate,
+                now: now,
+                tone: isOverdue
+                    ? NexusTone.danger
+                    : isUrgent
+                        ? NexusTone.amber
+                        : NexusTone.neutral,
               ),
-            ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ContentText(
+                      deadline.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: NexusText.titleS(p),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      [
+                        if (deadline.workspaceName.isNotEmpty)
+                          deadline.workspaceName,
+                        // e.g. "Overdue · 11:58 PM", "3 days left · 9:00 AM"
+                        '$timeLeft · '
+                            '${formatTimeOfDay(deadline.dueDate, l10n.localeName)}',
+                      ].join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: NexusText.labelM(p).copyWith(
+                        color: isOverdue ? p.danger : p.ink3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              SizedBox.square(
+                dimension: 24,
+                child: isOpening
+                    ? Padding(
+                        padding: const EdgeInsets.all(3),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: p.primary,
+                        ),
+                      )
+                    : deadline.canOpen
+                        ? Icon(
+                            Icons.chevron_right_rounded,
+                            size: 22,
+                            color: p.ink3,
+                            semanticLabel: l10n.openTask,
+                          )
+                        : null,
+              ),
+            ],
           ),
         ),
       );
@@ -1200,17 +1151,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     announcement.category,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
+                    style: NexusText.labelM(p).copyWith(
                       fontWeight: FontWeight.w600,
-                      color: p.accent,
+                      color: p.isDark ? p.accent : p.primary,
                     ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Text(
                   formatActivityTime(announcement.postedAt, context.l10n),
-                  style: NexusText.cap(p),
+                  style: NexusText.labelS(p),
                 ),
                 if (canOpen) ...[
                   const SizedBox(width: 6),
@@ -1242,14 +1192,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               announcement.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: NexusText.strong(p),
+              style: NexusText.titleS(p),
             ),
             const SizedBox(height: 4),
             ContentText(
               announcement.body,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: NexusText.body(p),
+              style: NexusText.bodyM(p),
             ),
           ],
         ),

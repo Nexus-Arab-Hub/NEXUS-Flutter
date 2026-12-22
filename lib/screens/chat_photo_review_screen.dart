@@ -281,7 +281,7 @@ class _ChatPhotoReviewScreenState extends State<ChatPhotoReviewScreen> {
                     duration: const Duration(milliseconds: 160),
                     width: 52,
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(NexusRadius.sm),
                       border: Border.all(
                         color: i == _index
                             ? NexusPalette.light.primary
@@ -290,7 +290,7 @@ class _ChatPhotoReviewScreenState extends State<ChatPhotoReviewScreen> {
                       ),
                     ),
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(NexusRadius.sm),
                       child: _preview(_files[i], thumb: true),
                     ),
                   ),

@@ -281,6 +281,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other: '$count points',
       one: '1 point',
+      zero: 'No points',
     );
     return '$_temp0';
   }
@@ -3602,4 +3603,136 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get taskGroupDone => 'Done';
+
+  @override
+  String submittedWhen(String time) {
+    return 'Submitted $time';
+  }
+
+  @override
+  String downloadNamed(String name) {
+    return 'Download $name';
+  }
+
+  @override
+  String newFileSize(String size) {
+    return 'New · $size';
+  }
+
+  @override
+  String get readReceiptsBody =>
+      'Let others see when you\'ve read their messages.';
+
+  @override
+  String get chatThemeMaroon => 'Maroon';
+
+  @override
+  String get chatThemeBerry => 'Berry';
+
+  @override
+  String get chatThemeOcean => 'Ocean';
+
+  @override
+  String get chatThemeSunset => 'Sunset';
+
+  @override
+  String get chatThemeMint => 'Mint';
+
+  @override
+  String get chatThemeGrape => 'Grape';
+
+  @override
+  String get chatThemeLagoon => 'Lagoon';
+
+  @override
+  String get chatThemeHoney => 'Honey';
+
+  @override
+  String get chatThemeSlate => 'Slate';
+
+  @override
+  String get chatThemeMagenta => 'Magenta';
+
+  @override
+  String chatBubbleColorIs(String name) {
+    return 'Chat bubble color, $name';
+  }
+
+  @override
+  String chatThemeOption(String name) {
+    return '$name theme';
+  }
+
+  @override
+  String captionColorNumber(int number) {
+    return 'Caption color $number';
+  }
+
+  @override
+  String verificationDigitLabel(int index, int count) {
+    return 'Verification code digit $index of $count';
+  }
+
+  @override
+  String get notShared => 'Not shared';
+
+  @override
+  String noWorkspacesFoundFor(String query) {
+    return 'No workspaces found for \"$query\"';
+  }
+
+  @override
+  String get messageInstructor => 'Message the instructor';
+
+  @override
+  String get lockedNextStep =>
+      'Need more time? Ask the instructor; they can reopen it or allow a late submission.';
+
+  @override
+  String get instructor => 'Instructor';
+
+  @override
+  String dueOnPassed(String date) {
+    return 'Due $date (passed)';
+  }
+
+  @override
+  String taskPublishedWhen(String date) {
+    return 'Task published $date';
+  }
+
+  @override
+  String get seeWhoHasntSubmitted => 'See who hasn’t submitted';
+
+  @override
+  String get youCanResubmitBeforeDeadline =>
+      'You can resubmit or update your work before the deadline.';
+
+  @override
+  String get uploadingEllipsis => 'Uploading…';
+
+  @override
+  String submissionsCount(int count) {
+    return 'Submissions ($count)';
+  }
+
+  @override
+  String couldNotReadNamed(String name) {
+    return 'Could not read $name.';
+  }
+
+  @override
+  String get roleOwner => 'Owner';
+
+  @override
+  String get starterHi => '👋 Hi!';
+
+  @override
+  String get starterNotes => 'Can you share the notes?';
+
+  @override
+  String get starterDeadline => 'When is the deadline?';
+
+  @override
+  String get starterDone => 'Done ✓';
 }

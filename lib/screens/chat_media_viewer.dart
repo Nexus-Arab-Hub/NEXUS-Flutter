@@ -9,10 +9,12 @@ import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../l10n/l10n.dart';
+import '../utils/date_formatting.dart';
 import '../models/chat_models.dart';
 import '../models/download_progress.dart';
 import '../services/media_saver.dart';
 import '../widgets/conversation_message_bubble.dart';
+import '../widgets/nexus_ui/nexus_tokens.dart';
 
 /// Gets the local file for a media message (cache first, then the same
 /// download the chat already uses). Null when it cannot be had.
@@ -277,10 +279,10 @@ class _ChatMediaViewerState extends State<ChatMediaViewer> {
     final who = m.isMe
         ? l10n.you
         : (m.senderName.trim().isEmpty ? l10n.conversation : m.senderName);
-    final when = DateFormat(
+    final when = latinDigits(DateFormat(
       'dd/MM/yyyy, h:mm a',
       Localizations.localeOf(context).toString(),
-    ).format(m.createdAt.toLocal());
+    ).format(m.createdAt.toLocal()));
     final video = hasVideoMessageAttachment(m);
     final canEdit = !video && widget.actions.onEdit != null;
     final canForward = m.canForward && widget.actions.onForward != null;
@@ -416,7 +418,7 @@ class _ChatMediaViewerState extends State<ChatMediaViewer> {
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   color: Color(0xD9FFFFFF),
-                                  fontSize: 12.5,
+                                  fontSize: 13,
                                 ),
                               ),
                             ],
@@ -824,7 +826,7 @@ class _VideoPageState extends State<_VideoPage> {
                           _fmt(v.position),
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 12.5,
+                            fontSize: 13,
                           ),
                         ),
                         Expanded(
@@ -845,7 +847,7 @@ class _VideoPageState extends State<_VideoPage> {
                           _fmt(v.duration),
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 12.5,
+                            fontSize: 13,
                           ),
                         ),
                       ],
@@ -899,7 +901,7 @@ class _GlassCircle extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: 52,
     height: 52,
-    decoration: _glass(BorderRadius.circular(26)),
+    decoration: _glass(BorderRadius.circular(NexusRadius.xl)),
     child: _GlassIcon(tooltip: tooltip, icon: icon, onPressed: onPressed),
   );
 }
@@ -912,7 +914,7 @@ class _GlassGroup extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     height: 52,
     padding: EdgeInsets.symmetric(horizontal: children.length > 1 ? 8 : 0),
-    decoration: _glass(BorderRadius.circular(26)),
+    decoration: _glass(BorderRadius.circular(NexusRadius.xl)),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -970,10 +972,10 @@ class _TimeAndTicks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final time = DateFormat(
+    final time = latinDigits(DateFormat(
       'h:mm a',
       Localizations.localeOf(context).toString(),
-    ).format(message.createdAt.toLocal());
+    ).format(message.createdAt.toLocal()));
     const shadow = [Shadow(color: Color(0x99000000), blurRadius: 6)];
     IconData? tick;
     var tickColor = Colors.white;

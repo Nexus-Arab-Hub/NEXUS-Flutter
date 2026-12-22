@@ -166,6 +166,13 @@ ClassroomTheme classroomThemeFor(WorkspaceModel workspace) {
   );
 }
 
+/// The workspace's muted identity tint (round 7). Uses the same saved,
+/// collision-avoiding assignment as [classroomThemeFor], so two classes
+/// still never share a colour while there are free ones.
+NexusWorkspaceTint workspaceTintFor(WorkspaceModel workspace) =>
+    nexusWorkspaceTints[
+        ClassroomColors.indexFor(workspace) % nexusWorkspaceTints.length];
+
 /// Gradient + animated doodles + the glass shine. Fills its parent; put
 /// content on top with a Stack.
 class ClassroomArt extends StatelessWidget {
@@ -335,7 +342,7 @@ class _DoodlePainter extends CustomPainter {
           style: TextStyle(
             fontFamily: AppTypography.sansFamily,
             fontSize: fontSize,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w700,
             color: Colors.white.withValues(alpha: .3),
           ),
         ),
@@ -568,54 +575,16 @@ class ClassroomTile extends StatelessWidget {
     );
   }
 
+  // Round 7: a flat monogram on the workspace's muted tint (no gradient,
+  // doodles or coloured glow), so a list of classes stays calm.
   Widget _build(BuildContext context) {
-    final theme = classroomThemeFor(workspace);
-    final content = SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ClassroomArt(
-            theme: theme,
-            dense: true,
-            showIcon: false,
-            shineDelay: shineDelay,
-          ),
-          Center(
-            child: Text(
-              nexusInitials(workspace.title),
-              style: TextStyle(
-                fontSize: size * .28,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-                shadows: const [
-                  Shadow(color: Color(0x33000000), blurRadius: 6),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+    final tile = NexusWorkspaceTile(
+      name: workspace.title,
+      tintKey: workspace.id,
+      tint: workspaceTintFor(workspace),
+      size: size,
+      radius: circle ? size / 2 : radius,
     );
-    return Container(
-      decoration: BoxDecoration(
-        shape: circle ? BoxShape.circle : BoxShape.rectangle,
-        borderRadius: circle ? null : BorderRadius.circular(radius),
-        boxShadow: [
-          BoxShadow(
-            color: theme.main.withValues(alpha: .32),
-            blurRadius: 14,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: circle
-          ? ClipOval(child: content)
-          : ClipRRect(
-              borderRadius: BorderRadius.circular(radius),
-              child: content,
-            ),
-    );
+    return circle ? ClipOval(child: tile) : tile;
   }
 }

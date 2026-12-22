@@ -787,7 +787,7 @@ class _GroupNameField extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     InputBorder border(Color c, double w) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(NexusRadius.md),
       borderSide: BorderSide(color: c, width: w),
     );
     return TypingDirection(
@@ -854,7 +854,7 @@ class _SelectedStrip extends StatelessWidget {
                     label: context.l10n.removeFromSelection(m.displayName),
                     excludeSemantics: true,
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(NexusRadius.md),
                       onTap: () => onRemove(m),
                       child: SizedBox(
                         width: 60,
@@ -981,7 +981,7 @@ class _PeopleCard extends StatelessWidget {
       padding: EdgeInsets.zero,
       shadow: false,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         child: Column(
           children: [
             for (var i = 0; i < children.length; i++) ...[

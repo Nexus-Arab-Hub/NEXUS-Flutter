@@ -158,7 +158,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       key: _focusKey,
       duration: const Duration(milliseconds: 300),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(NexusRadius.xl),
         boxShadow: [
           if (_focusHighlighted)
             BoxShadow(
@@ -761,7 +761,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       if (recent.isEmpty)
         NexusEmptyCard(
           icon: Icons.campaign_outlined,
-          tone: NexusTone.blue,
+          tone: NexusTone.maroon,
           title: context.l10n.noAnnouncementsYet,
           text: context.l10n.updatesFromYourInstructorsWillAppear,
         )
@@ -972,11 +972,11 @@ class AnnouncementCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ContentText(announcement.title, style: NexusText.title(p)),
+                ContentText(announcement.title, style: NexusText.titleM(p)),
                 const SizedBox(height: 6),
                 ContentText(
                   announcement.content,
-                  style: NexusText.body(p).copyWith(fontSize: 13),
+                  style: NexusText.bodyM(p),
                 ),
                 if (announcement.materials.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -985,25 +985,40 @@ class AnnouncementCard extends StatelessWidget {
                 const SizedBox(height: 10),
                 InkWell(
                   onTap: onComments,
-                  borderRadius: BorderRadius.circular(10),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                  borderRadius: BorderRadius.circular(NexusRadius.md),
+                  child: ConstrainedBox(
+                    // One 48 dp target for the whole row.
+                    constraints:
+                        const BoxConstraints(minHeight: NexusSize.target),
                     child: Row(
                       children: [
                         Icon(
                           Icons.chat_bubble_outline_rounded,
-                          size: 16,
+                          size: 18,
                           color: p.ink3,
                         ),
                         const SizedBox(width: 6),
-                        Text(countText, style: NexusText.cap(p)),
+                        // Both labels shrink with an ellipsis on a narrow
+                        // phone instead of overflowing the row.
+                        Flexible(
+                          child: Text(
+                            countText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: NexusText.labelM(p),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
                         const Spacer(),
-                        Text(
-                          context.l10n.addComment,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: p.accent,
+                        Flexible(
+                          child: Text(
+                            context.l10n.addComment,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: NexusText.labelM(p).copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: p.isDark ? p.accent : p.primary,
+                            ),
                           ),
                         ),
                       ],
@@ -1273,11 +1288,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
   String _commentTime(AnnouncementComment comment) {
     final date = comment.createdAt;
     if (date == null) return '';
-    final local = date.toLocal();
-    final diff = DateTime.now().difference(local);
-    if (diff.inMinutes < 1) return context.l10n.timeJustNow;
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    // In the app's language (was English-only "5m ago").
     return _formatClock(date);
   }
 

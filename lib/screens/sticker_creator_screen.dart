@@ -312,7 +312,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                               children: [
                                 for (var i = 0; i < _captionColors.length; i++)
                                   IconButton(
-                                    tooltip: 'Caption color ${i + 1}',
+                                    tooltip: context.l10n.captionColorNumber(i + 1),
                                     isSelected: i == _colorIndex,
                                     onPressed: _saving
                                         ? null
@@ -441,11 +441,11 @@ class _StickerFrame extends StatelessWidget {
         return DecoratedBox(
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(48),
+            borderRadius: BorderRadius.circular(NexusRadius.full),
             border: border,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(48),
+            borderRadius: BorderRadius.circular(NexusRadius.full),
             child: child,
           ),
         );
@@ -477,7 +477,7 @@ class _OutlinedCaption extends StatelessWidget {
   Widget build(BuildContext context) {
     final base = TextStyle(
       fontSize: size,
-      fontWeight: FontWeight.w900,
+      fontWeight: FontWeight.w700,
       height: 1.05,
     );
     return Stack(

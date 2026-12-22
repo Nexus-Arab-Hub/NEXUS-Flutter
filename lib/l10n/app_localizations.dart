@@ -437,7 +437,7 @@ abstract class AppLocalizations {
   /// No description provided for @pointsCount.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{1 point} other{{count} points}}'**
+  /// **'{count, plural, =0{No points} =1{1 point} other{{count} points}}'**
   String pointsCount(int count);
 
   /// No description provided for @privacySubtitle.
@@ -6151,6 +6151,216 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Done'**
   String get taskGroupDone;
+
+  /// No description provided for @submittedWhen.
+  ///
+  /// In en, this message translates to:
+  /// **'Submitted {time}'**
+  String submittedWhen(String time);
+
+  /// No description provided for @downloadNamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Download {name}'**
+  String downloadNamed(String name);
+
+  /// No description provided for @newFileSize.
+  ///
+  /// In en, this message translates to:
+  /// **'New · {size}'**
+  String newFileSize(String size);
+
+  /// No description provided for @readReceiptsBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Let others see when you\'ve read their messages.'**
+  String get readReceiptsBody;
+
+  /// No description provided for @chatThemeMaroon.
+  ///
+  /// In en, this message translates to:
+  /// **'Maroon'**
+  String get chatThemeMaroon;
+
+  /// No description provided for @chatThemeBerry.
+  ///
+  /// In en, this message translates to:
+  /// **'Berry'**
+  String get chatThemeBerry;
+
+  /// No description provided for @chatThemeOcean.
+  ///
+  /// In en, this message translates to:
+  /// **'Ocean'**
+  String get chatThemeOcean;
+
+  /// No description provided for @chatThemeSunset.
+  ///
+  /// In en, this message translates to:
+  /// **'Sunset'**
+  String get chatThemeSunset;
+
+  /// No description provided for @chatThemeMint.
+  ///
+  /// In en, this message translates to:
+  /// **'Mint'**
+  String get chatThemeMint;
+
+  /// No description provided for @chatThemeGrape.
+  ///
+  /// In en, this message translates to:
+  /// **'Grape'**
+  String get chatThemeGrape;
+
+  /// No description provided for @chatThemeLagoon.
+  ///
+  /// In en, this message translates to:
+  /// **'Lagoon'**
+  String get chatThemeLagoon;
+
+  /// No description provided for @chatThemeHoney.
+  ///
+  /// In en, this message translates to:
+  /// **'Honey'**
+  String get chatThemeHoney;
+
+  /// No description provided for @chatThemeSlate.
+  ///
+  /// In en, this message translates to:
+  /// **'Slate'**
+  String get chatThemeSlate;
+
+  /// No description provided for @chatThemeMagenta.
+  ///
+  /// In en, this message translates to:
+  /// **'Magenta'**
+  String get chatThemeMagenta;
+
+  /// No description provided for @chatBubbleColorIs.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat bubble color, {name}'**
+  String chatBubbleColorIs(String name);
+
+  /// No description provided for @chatThemeOption.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} theme'**
+  String chatThemeOption(String name);
+
+  /// No description provided for @captionColorNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Caption color {number}'**
+  String captionColorNumber(int number);
+
+  /// No description provided for @verificationDigitLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification code digit {index} of {count}'**
+  String verificationDigitLabel(int index, int count);
+
+  /// No description provided for @notShared.
+  ///
+  /// In en, this message translates to:
+  /// **'Not shared'**
+  String get notShared;
+
+  /// No description provided for @noWorkspacesFoundFor.
+  ///
+  /// In en, this message translates to:
+  /// **'No workspaces found for \"{query}\"'**
+  String noWorkspacesFoundFor(String query);
+
+  /// No description provided for @messageInstructor.
+  ///
+  /// In en, this message translates to:
+  /// **'Message the instructor'**
+  String get messageInstructor;
+
+  /// No description provided for @lockedNextStep.
+  ///
+  /// In en, this message translates to:
+  /// **'Need more time? Ask the instructor; they can reopen it or allow a late submission.'**
+  String get lockedNextStep;
+
+  /// No description provided for @instructor.
+  ///
+  /// In en, this message translates to:
+  /// **'Instructor'**
+  String get instructor;
+
+  /// No description provided for @dueOnPassed.
+  ///
+  /// In en, this message translates to:
+  /// **'Due {date} (passed)'**
+  String dueOnPassed(String date);
+
+  /// No description provided for @taskPublishedWhen.
+  ///
+  /// In en, this message translates to:
+  /// **'Task published {date}'**
+  String taskPublishedWhen(String date);
+
+  /// No description provided for @seeWhoHasntSubmitted.
+  ///
+  /// In en, this message translates to:
+  /// **'See who hasn’t submitted'**
+  String get seeWhoHasntSubmitted;
+
+  /// No description provided for @youCanResubmitBeforeDeadline.
+  ///
+  /// In en, this message translates to:
+  /// **'You can resubmit or update your work before the deadline.'**
+  String get youCanResubmitBeforeDeadline;
+
+  /// No description provided for @uploadingEllipsis.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploading…'**
+  String get uploadingEllipsis;
+
+  /// No description provided for @submissionsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Submissions ({count})'**
+  String submissionsCount(int count);
+
+  /// No description provided for @couldNotReadNamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read {name}.'**
+  String couldNotReadNamed(String name);
+
+  /// No description provided for @roleOwner.
+  ///
+  /// In en, this message translates to:
+  /// **'Owner'**
+  String get roleOwner;
+
+  /// No description provided for @starterHi.
+  ///
+  /// In en, this message translates to:
+  /// **'👋 Hi!'**
+  String get starterHi;
+
+  /// No description provided for @starterNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'Can you share the notes?'**
+  String get starterNotes;
+
+  /// No description provided for @starterDeadline.
+  ///
+  /// In en, this message translates to:
+  /// **'When is the deadline?'**
+  String get starterDeadline;
+
+  /// No description provided for @starterDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done ✓'**
+  String get starterDone;
 }
 
 class _AppLocalizationsDelegate

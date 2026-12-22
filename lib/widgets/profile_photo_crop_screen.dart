@@ -145,8 +145,8 @@ class _ProfilePhotoCropScreenState extends State<ProfilePhotoCropScreen> {
                         context.l10n.cropProfilePhoto,
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),

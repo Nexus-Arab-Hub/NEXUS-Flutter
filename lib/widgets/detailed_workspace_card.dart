@@ -7,7 +7,6 @@ import 'classroom_theme.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'workspace_cover_image.dart';
 import '../l10n/l10n.dart';
-import '../core/theme/app_typography.dart';
 import '../utils/date_formatting.dart';
 import '../utils/text_direction.dart';
 
@@ -26,21 +25,19 @@ class DetailedWorkspaceCard extends StatelessWidget {
   final String? latestTitle;
   final DateTime? latestTime;
 
-  /// Height of a class card's banner; the grid sizes cards from it.
-  static const double classCardBannerHeight = 76;
-
   /// Height of a class card at the default text size (the grid uses
-  /// [classCardHeightFor] as the item extent). Compact, so two or three fit
+  /// [classCardHeightFor] as the item extent). Compact, so four or five fit
   /// on a phone screen.
-  static const double classCardHeight = 150;
+  static const double classCardHeight = 120;
 
-  /// [classCardHeight] grown with the phone's text size, so the two body
+  /// [classCardHeight] grown with the phone's text size, so the three
   /// lines are never cut off when the user picks larger text.
   static double classCardHeightFor(TextScaler scaler) {
-    final about = scaler.scale(14) * 1.3;
+    final title = math.max(28.0, scaler.scale(15) * 1.47);
+    final about = scaler.scale(14) * 1.5;
     final meta = math.max(16.0, scaler.scale(13) * 1.4);
-    // Banner, body padding, gap between the lines, and breathing room.
-    final height = classCardBannerHeight + 16 + 4 + about + meta + 17.6;
+    // Padding, gaps between the lines, and breathing room.
+    final height = 32 + title + 2 + about + 4 + meta + 10;
     return math.max(classCardHeight, height);
   }
 
@@ -54,15 +51,13 @@ class DetailedWorkspaceCard extends StatelessWidget {
     this.latestTime,
   });
 
-  /// Class-card layout for the Workspaces grid: a short cover banner in the
-  /// class colour with the name on it, then one line about the class
-  /// (description, or department and instructor) and one meta line
-  /// (members, latest announcement). The whole card opens the workspace.
+  /// Class-card layout for the Workspaces list (round 7): the workspace's
+  /// cover or monogram on its muted tint, the name with its role, one line
+  /// about the class (description, or department and instructor) and one
+  /// meta line (members, latest announcement). The whole card opens it.
   Widget _buildClassCard(BuildContext context) {
-    const classCardBannerHeight = DetailedWorkspaceCard.classCardBannerHeight;
     final p = NexusScope.of(context);
     final l10n = context.l10n;
-    final classTheme = classroomThemeFor(workspace);
     final archived = workspace.status == TaskStatus.archived;
     final subline = [
       workspace.department.trim(),
@@ -85,126 +80,79 @@ class DetailedWorkspaceCard extends StatelessWidget {
       label: l10n.openWorkspaceNamed(workspace.title),
       child: GlassSurface(
         padding: EdgeInsets.zero,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              key: ValueKey('workspace-card-${workspace.id}'),
-              onTap: onTap,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: ValueKey('workspace-card-${workspace.id}'),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 8, 16),
+              child: Row(
                 children: [
-                  // Banner.
-                  SizedBox(
-                    height: classCardBannerHeight,
-                    child: Stack(
-                      fit: StackFit.expand,
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(NexusRadius.lg),
+                    child: SizedBox.square(
+                      dimension: 52,
+                      child: WorkspaceCoverImage(
+                        workspace: workspace,
+                        fallback: ClassroomTile(
+                          workspace: workspace,
+                          size: 52,
+                          radius: 16,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        ColoredBox(color: classTheme.deep),
-                        ClassroomArt(
-                          theme: classTheme,
-                          showIcon: false,
-                          shine: false,
-                        ),
-                        if (workspace.imageUrl.trim().isNotEmpty)
-                          Opacity(
-                            opacity: .5,
-                            child: WorkspaceCoverImage(
-                              workspace: workspace,
-                              fallback: const SizedBox.shrink(),
-                            ),
-                          ),
-                        // Scrim so white text reads on any cover.
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [Color(0x00000000), Color(0x66000000)],
-                            ),
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            16,
-                            10,
-                            16,
-                            10,
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Expanded(
-                                child: ContentText(
-                                  workspace.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTypography.asSerif(
-                                    const TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w700,
-                                      height: 1.2,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: ContentText(
+                                workspace.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: NexusText.titleS(p),
                               ),
-                              if (workspace.myRole.isStaff) ...[
-                                const SizedBox(width: 6),
-                                _bannerChip(l10n.teachingRole),
-                              ],
-                              if (archived) ...[
-                                const SizedBox(width: 6),
-                                _bannerChip(l10n.archived),
-                              ],
+                            ),
+                            if (workspace.myRole.isStaff) ...[
+                              const SizedBox(width: 8),
+                              NexusToneChip(
+                                label: l10n.teachingRole,
+                                tone: NexusTone.maroon,
+                                small: true,
+                              ),
                             ],
-                          ),
+                            if (archived) ...[
+                              const SizedBox(width: 6),
+                              NexusToneChip(
+                                label: l10n.archived,
+                                tone: NexusTone.neutral,
+                                small: true,
+                              ),
+                            ],
+                          ],
                         ),
+                        if (about.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            about,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: NexusText.bodyM(p),
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        _metaLine(p, members, latestMeta),
                       ],
                     ),
                   ),
-                  // Body: one line about the class, one meta line.
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        16,
-                        8,
-                        10,
-                        8,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (about.isNotEmpty) ...[
-                                  Text(
-                                    about,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: NexusText.body(
-                                      p,
-                                    ).copyWith(color: p.ink, height: 1.3),
-                                  ),
-                                  const SizedBox(height: 4),
-                                ],
-                                _metaLine(p, members, latestMeta),
-                              ],
-                            ),
-                          ),
-                          Icon(
-                            Directionality.of(context) == TextDirection.rtl
-                                ? Icons.chevron_left_rounded
-                                : Icons.chevron_right_rounded,
-                            color: p.ink3,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  // Mirrors itself in right-to-left (matchTextDirection).
+                  Icon(Icons.chevron_right_rounded, color: p.ink3),
                 ],
               ),
             ),
@@ -216,7 +164,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
 
   /// "5 members · 📣 Latest: Next lab quiz · Nov 22" on one line.
   Widget _metaLine(NexusPalette p, String members, String latestMeta) {
-    final style = NexusText.small(p);
+    final style = NexusText.labelM(p);
     return Row(
       children: [
         if (members.isNotEmpty) ...[
@@ -239,26 +187,6 @@ class DetailedWorkspaceCard extends StatelessWidget {
           ),
         ],
       ],
-    );
-  }
-
-  Widget _bannerChip(String label) {
-    return Container(
-      height: 24,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: .28),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: Colors.white,
-        ),
-      ),
     );
   }
 
@@ -285,14 +213,13 @@ class DetailedWorkspaceCard extends StatelessWidget {
         child: GlassSurface(
           backdropEnabled: false,
           shadow: false,
-          radius: 24,
           padding: EdgeInsets.zero,
           interactive: true,
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
               onTap: onTap,
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(NexusRadius.lg),
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Row(
@@ -307,12 +234,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
                             workspace.title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              height: 1.25,
-                              color: p.ink,
-                            ),
+                            style: NexusText.titleS(p),
                           ),
                           if (subtitle.isNotEmpty) ...[
                             const SizedBox(height: 3),
@@ -320,7 +242,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
                               subtitle,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: NexusText.cap(p),
+                              style: NexusText.labelM(p),
                             ),
                           ],
                           if (!compact) ...[
@@ -335,7 +257,7 @@ class DetailedWorkspaceCard extends StatelessWidget {
                                 if (archived)
                                   NexusChip(
                                     label: context.l10n.archived,
-                                    accent: const Color(0xFF4F6D8F),
+                                    accent: NexusScope.of(context).ink2,
                                   ),
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -373,8 +295,8 @@ class DetailedWorkspaceCard extends StatelessWidget {
   /// Initials on the accent colour; the workspace's own cover image is used
   /// instead when it has one.
   Widget _buildTile() {
-    final size = compact ? 52.0 : 60.0;
-    final radius = compact ? 18.0 : 20.0;
+    final size = compact ? 48.0 : 52.0;
+    const radius = 16.0;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: SizedBox.square(
@@ -393,132 +315,88 @@ class DetailedWorkspaceCard extends StatelessWidget {
 }
 
 class WorkspaceAccent {
-  final Color badge;
-  final Color iconColor;
   final IconData icon;
 
-  const WorkspaceAccent({
-    required this.badge,
-    required this.iconColor,
-    required this.icon,
-  });
+  const WorkspaceAccent({required this.icon});
 }
 
-// Palette derived from the app's actual design tokens matching NEXUS theme
+// Subject icon per workspace (the colours now come from workspaceTintFor).
 const _accentPalette = [
   // Architecture / Design / Studio
   WorkspaceAccent(
-    badge: Color(0xFFDAE3EE),
-    iconColor: Color(0xFF2C3E50),
     icon: Icons.architecture_rounded,
   ),
   // Chemistry / Laboratory
   WorkspaceAccent(
-    badge: Color(0xFFD8E4EB),
-    iconColor: Color(0xFF3E6472),
     icon: Icons.science_rounded,
   ),
   // Brand Maroon / Literature / Humanities
   WorkspaceAccent(
-    badge: Color(0xFFFFDAD6),
-    iconColor: Color(0xFF7D0418),
     icon: Icons.menu_book_rounded,
   ),
   // Biology / Medicine / Life Sciences
   WorkspaceAccent(
-    badge: Color(0xFFE4EEDC),
-    iconColor: Color(0xFF2E6B34),
     icon: Icons.biotech_rounded,
   ),
   // Mathematics / Statistics
   WorkspaceAccent(
-    badge: Color(0xFFE8DFF3),
-    iconColor: Color(0xFF5B4570),
     icon: Icons.calculate_rounded,
   ),
   // Business / Finance / Economics
   WorkspaceAccent(
-    badge: Color(0xFFFFE6D5),
-    iconColor: Color(0xFF9E4E10),
     icon: Icons.trending_up_rounded,
   ),
   // Languages / Linguistics
   WorkspaceAccent(
-    badge: Color(0xFFEDE8E3),
-    iconColor: Color(0xFF584140),
     icon: Icons.translate_rounded,
   ),
   // History / Law / Social Sciences
   WorkspaceAccent(
-    badge: Color(0xFFE3E2E5),
-    iconColor: Color(0xFF343D46),
     icon: Icons.account_balance_rounded,
   ),
   // Computer Science / AI / Programming
   WorkspaceAccent(
-    badge: Color(0xFFD8E4EB),
-    iconColor: Color(0xFF1E4C7A),
     icon: Icons.code_rounded,
   ),
   // Engineering / Robotics / Electronics
   WorkspaceAccent(
-    badge: Color(0xFFE2EAF4),
-    iconColor: Color(0xFF2B5B84),
     icon: Icons.precision_manufacturing_rounded,
   ),
   // Cybersecurity / Networks
   WorkspaceAccent(
-    badge: Color(0xFFE1ECE6),
-    iconColor: Color(0xFF1C6348),
     icon: Icons.security_rounded,
   ),
 ];
 
 const _computerScienceAccent = WorkspaceAccent(
-  badge: Color(0xFFD8E4EB),
-  iconColor: Color(0xFF1E4C7A),
   icon: Icons.code_rounded,
 );
 
 const _cybersecurityAccent = WorkspaceAccent(
-  badge: Color(0xFFE1ECE6),
-  iconColor: Color(0xFF1C6348),
   icon: Icons.security_rounded,
 );
 
 const _physicsAccent = WorkspaceAccent(
-  badge: Color(0xFFFFDAD6),
-  iconColor: Color(0xFF7D0418),
   icon: Icons.bolt_rounded,
 );
 
 const _artAccent = WorkspaceAccent(
-  badge: Color(0xFFE8DFF3),
-  iconColor: Color(0xFF5B4570),
   icon: Icons.palette_rounded,
 );
 
 const _musicAccent = WorkspaceAccent(
-  badge: Color(0xFFDAE3EE),
-  iconColor: Color(0xFF2C3E50),
   icon: Icons.music_note_rounded,
 );
 
 const _engineeringAccent = WorkspaceAccent(
-  badge: Color(0xFFE2EAF4),
-  iconColor: Color(0xFF2B5B84),
   icon: Icons.precision_manufacturing_rounded,
 );
 
 const _aiAccent = WorkspaceAccent(
-  badge: Color(0xFFDCEAF7),
-  iconColor: Color(0xFF194A7A),
   icon: Icons.psychology_rounded,
 );
 
 const _dataScienceAccent = WorkspaceAccent(
-  badge: Color(0xFFE4EFF2),
-  iconColor: Color(0xFF2E6375),
   icon: Icons.analytics_rounded,
 );
 

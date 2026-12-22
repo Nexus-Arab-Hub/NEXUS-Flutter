@@ -278,7 +278,9 @@ void main() {
     },
   );
 
-  testWidgets('bottom tab press uses rounded NEXUS ink', (tester) async {
+  testWidgets('bottom tab press uses the burgundy ink over the whole tab', (
+    tester,
+  ) async {
     final taps = <int>[];
     await tester.pumpWidget(_tabBar(page: 0, onTap: taps.add));
     final tab = find.descendant(
@@ -286,11 +288,14 @@ void main() {
       matching: find.byType(InkWell),
     );
     final ink = tester.widget<InkWell>(tab);
-    expect(ink.customBorder, isA<RoundedRectangleBorder>());
+    // Docked bar (round 7): the ripple fills the tab, the target users hit.
+    expect(ink.customBorder, isNull);
     expect(
       ink.overlayColor?.resolve({WidgetState.pressed}),
-      NexusPalette.light.accent.withValues(alpha: .16),
+      NexusPalette.light.primary.withValues(alpha: .10),
     );
+    expect(tester.getSize(_tab('Workspaces')).height,
+        greaterThanOrEqualTo(NexusSize.navBar));
     await tester.tap(tab);
     expect(taps, [1]);
   });

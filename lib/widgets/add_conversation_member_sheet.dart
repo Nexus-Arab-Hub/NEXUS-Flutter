@@ -269,7 +269,7 @@ class _AddConversationMemberSheetState
                 const SizedBox(height: 6),
                 if (_phase == _Phase.loading)
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(NexusRadius.xs),
                     child: LinearProgressIndicator(
                       minHeight: 2,
                       color: p.primary,
@@ -304,7 +304,7 @@ class _AddConversationMemberSheetState
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         color: p.inputFocusFill,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         border: Border.all(color: p.focusBorder, width: 2),
       ),
       child: Row(
@@ -523,9 +523,9 @@ class _AddConversationMemberSheetState
               opacity: existing ? .55 : 1,
               child: Material(
                 color: picked ? p.soft : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(NexusRadius.md),
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(NexusRadius.md),
                   onTap: enabled ? () => _toggle(user) : null,
                   child: Padding(
                     padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 10, 8),

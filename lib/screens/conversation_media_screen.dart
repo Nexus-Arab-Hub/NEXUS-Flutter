@@ -837,11 +837,11 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     return PressScale(
       pressedScale: .95,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         child: Material(
           color: item.isSticker
               ? NexusScope.of(context).glassTop
-              : const Color(0xFFE7DFE3),
+              : NexusScope.of(context).inputFill,
           child: InkWell(
             onTap: () => _openMediaItem(item),
             child: Stack(
@@ -884,7 +884,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                       ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.5),
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(NexusRadius.full),
                       ),
                       child: Text(
                         item.attachment.readableDuration,
@@ -905,18 +905,14 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   }
 
   Widget _buildMediaFallback(ConversationMediaItem item) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFFF7A59), Color(0xFFF2A93B), Color(0xFF5B8DEF)],
-        ),
-      ),
+    // A calm placeholder tile in the brand's soft tone, not a rainbow (A1).
+    final p = NexusScope.of(context);
+    return ColoredBox(
+      color: p.soft,
       child: Center(
         child: Icon(
           item.isVideo ? Icons.videocam_rounded : Icons.image_rounded,
-          color: Colors.white,
+          color: p.softInk,
           size: 30,
         ),
       ),
@@ -995,7 +991,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(NexusRadius.lg),
           onTap: open,
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -1006,7 +1002,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                   height: 42,
                   decoration: BoxDecoration(
                     color: iconColor,
-                    borderRadius: BorderRadius.circular(13),
+                    borderRadius: BorderRadius.circular(NexusRadius.md),
                   ),
                   alignment: Alignment.center,
                   child: extLabel.length <= 4
@@ -1015,7 +1011,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 12,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                           ),
                         )
                       : Icon(icon, color: Colors.white, size: 20),
@@ -1068,58 +1064,23 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     );
   }
 
+  /// Icon, ink and tile for a document row: the shared file tones, so the
+  /// tiles follow dark mode (A1: they were fixed light hex values).
   (IconData, Color, Color) _getDocStyle(DocCategory category) {
-    switch (category) {
-      case DocCategory.pdf:
-        return (
-          Icons.picture_as_pdf_rounded,
-          const Color(0xFFE0466A),
-          const Color(0xFFFBE1E7),
-        );
-      case DocCategory.word:
-        return (
-          Icons.description_rounded,
-          const Color(0xFF5B8DEF),
-          const Color(0xFFDCE6F2),
-        );
-      case DocCategory.excel:
-        return (
-          Icons.table_chart_rounded,
-          const Color(0xFF2F9E6B),
-          const Color(0xFFE3F1EA),
-        );
-      case DocCategory.powerpoint:
-        return (
-          Icons.slideshow_rounded,
-          const Color(0xFFFF7A59),
-          const Color(0xFFFFE4DA),
-        );
-      case DocCategory.audio:
-        return (
-          Icons.audiotrack_rounded,
-          const Color(0xFF7A1426),
-          const Color(0xFFF6DCDF),
-        );
-      case DocCategory.archive:
-        return (
-          Icons.folder_zip_rounded,
-          const Color(0xFFF2A93B),
-          const Color(0xFFFCEFD6),
-        );
-      case DocCategory.code:
-        return (
-          Icons.code_rounded,
-          const Color(0xFF4F6D8F),
-          const Color(0xFFDDE4EC),
-        );
-      case DocCategory.other:
-        return (
-          Icons.insert_drive_file_rounded,
-          const Color(0xFF4F6D8F),
-          const Color(0xFFDDE4EC),
-        );
-    }
+    final (IconData icon, NexusTone tone) = switch (category) {
+      DocCategory.pdf => (Icons.picture_as_pdf_rounded, NexusTone.pink),
+      DocCategory.word => (Icons.description_rounded, NexusTone.slate),
+      DocCategory.excel => (Icons.table_chart_rounded, NexusTone.mint),
+      DocCategory.powerpoint => (Icons.slideshow_rounded, NexusTone.coral),
+      DocCategory.audio => (Icons.audiotrack_rounded, NexusTone.maroon),
+      DocCategory.archive => (Icons.folder_zip_rounded, NexusTone.amber),
+      DocCategory.code => (Icons.code_rounded, NexusTone.slate),
+      DocCategory.other => (Icons.insert_drive_file_rounded, NexusTone.neutral),
+    };
+    final c = nexusToneColors(tone, NexusScope.of(context));
+    return (icon, c.fg, c.bg);
   }
+
 
   // ==========================================
   // LINKS TAB (URLs extracted from messages)
@@ -1263,7 +1224,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
       children: [
         NexusEmptyCard(
           icon: icon,
-          tone: NexusTone.blue,
+          tone: NexusTone.maroon,
           title: title,
           text: subtitle,
         ),
@@ -1515,7 +1476,7 @@ class _FullScreenMediaViewerState extends State<_FullScreenMediaViewer> {
               sender,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 15.5,
+                fontSize: 16,
                 fontWeight: FontWeight.w700,
               ),
             ),

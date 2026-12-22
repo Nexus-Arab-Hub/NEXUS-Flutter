@@ -702,7 +702,7 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
                     style: TextStyle(
                       color: on ? Colors.black : Colors.white,
                       fontWeight: FontWeight.w600,
-                      fontSize: 13.5,
+                      fontSize: 14,
                     ),
                   ),
                 ),
@@ -1111,7 +1111,7 @@ class EditorCaptionField extends StatelessWidget {
         fillColor: Colors.white.withValues(alpha: .12),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(NexusRadius.lg),
           borderSide: BorderSide.none,
         ),
       ),

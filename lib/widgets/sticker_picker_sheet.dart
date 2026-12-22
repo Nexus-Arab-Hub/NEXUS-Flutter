@@ -255,7 +255,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                   height: 4,
                   decoration: BoxDecoration(
                     color: p.ink3.withValues(alpha: .4),
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: BorderRadius.circular(NexusRadius.full),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -338,7 +338,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                           context.l10n.create,
                           style: TextStyle(
                             color: p.primary,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
@@ -426,7 +426,7 @@ class _TabChip extends StatelessWidget {
             height: 52,
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(NexusRadius.lg),
               color: selected
                   ? p.primary.withValues(alpha: p.isDark ? .35 : .14)
                   : Colors.transparent,
@@ -456,7 +456,7 @@ class _CreateTile extends StatelessWidget {
       child: Container(
         margin: const EdgeInsets.all(4),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(NexusRadius.lg),
           border: Border.all(
             color: p.primary.withValues(alpha: .5),
             width: 1.5,
@@ -473,7 +473,7 @@ class _CreateTile extends StatelessWidget {
               style: TextStyle(
                 color: p.primary,
                 fontSize: 12,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ],

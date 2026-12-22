@@ -182,7 +182,7 @@
       }
     }
   },
-  "pointsCount": "{count, plural, =1{1 point} other{{count} points}}",
+  "pointsCount": "{count, plural, =0{No points} =1{1 point} other{{count} points}}",
   "@pointsCount": {
     "placeholders": {
       "count": {
@@ -1653,5 +1653,64 @@
   "taskGroupNext7Days": "Next 7 days",
   "taskGroupLater": "Later",
   "taskGroupNoDueDate": "No due date",
-  "taskGroupDone": "Done"
+  "taskGroupDone": "Done",
+  "submittedWhen": "Submitted {time}",
+  "@submittedWhen": {
+    "placeholders": {
+      "time": {"type": "String"}
+    }
+  },
+  "downloadNamed": "Download {name}",
+  "@downloadNamed": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "newFileSize": "New · {size}",
+  "@newFileSize": {
+    "placeholders": {
+      "size": {"type": "String"}
+    }
+  },
+  "readReceiptsBody": "Let others see when you've read their messages.",
+  "chatThemeMaroon": "Maroon",
+  "chatThemeBerry": "Berry",
+  "chatThemeOcean": "Ocean",
+  "chatThemeSunset": "Sunset",
+  "chatThemeMint": "Mint",
+  "chatThemeGrape": "Grape",
+  "chatThemeLagoon": "Lagoon",
+  "chatThemeHoney": "Honey",
+  "chatThemeSlate": "Slate",
+  "chatThemeMagenta": "Magenta",
+  "chatBubbleColorIs": "Chat bubble color, {name}",
+  "@chatBubbleColorIs": {"placeholders": {"name": {"type": "String"}}},
+  "chatThemeOption": "{name} theme",
+  "@chatThemeOption": {"placeholders": {"name": {"type": "String"}}},
+  "captionColorNumber": "Caption color {number}",
+  "@captionColorNumber": {"placeholders": {"number": {"type": "int"}}},
+  "verificationDigitLabel": "Verification code digit {index} of {count}",
+  "@verificationDigitLabel": {"placeholders": {"index": {"type": "int"}, "count": {"type": "int"}}},
+  "notShared": "Not shared",
+  "noWorkspacesFoundFor": "No workspaces found for \"{query}\"",
+  "@noWorkspacesFoundFor": {"placeholders": {"query": {"type": "String"}}},
+  "messageInstructor": "Message the instructor",
+  "lockedNextStep": "Need more time? Ask the instructor; they can reopen it or allow a late submission.",
+  "instructor": "Instructor",
+  "dueOnPassed": "Due {date} (passed)",
+  "@dueOnPassed": {"placeholders": {"date": {"type": "String"}}},
+  "taskPublishedWhen": "Task published {date}",
+  "@taskPublishedWhen": {"placeholders": {"date": {"type": "String"}}},
+  "seeWhoHasntSubmitted": "See who hasn’t submitted",
+  "youCanResubmitBeforeDeadline": "You can resubmit or update your work before the deadline.",
+  "uploadingEllipsis": "Uploading…",
+  "submissionsCount": "Submissions ({count})",
+  "@submissionsCount": {"placeholders": {"count": {"type": "int"}}},
+  "couldNotReadNamed": "Could not read {name}.",
+  "@couldNotReadNamed": {"placeholders": {"name": {"type": "String"}}},
+  "roleOwner": "Owner",
+  "starterHi": "👋 Hi!",
+  "starterNotes": "Can you share the notes?",
+  "starterDeadline": "When is the deadline?",
+  "starterDone": "Done ✓"
 }

@@ -2600,7 +2600,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String sayHiTo(String name) {
-    return 'قل مرحبًا لـ$name';
+    return 'قل مرحبًا إلى $name';
   }
 
   @override
@@ -3664,4 +3664,135 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get taskGroupDone => 'تم التسليم';
+
+  @override
+  String submittedWhen(String time) {
+    return 'تم التسليم $time';
+  }
+
+  @override
+  String downloadNamed(String name) {
+    return 'تنزيل $name';
+  }
+
+  @override
+  String newFileSize(String size) {
+    return 'جديد · $size';
+  }
+
+  @override
+  String get readReceiptsBody => 'اسمح للآخرين بمعرفة أنك قرأت رسائلهم.';
+
+  @override
+  String get chatThemeMaroon => 'عنابي';
+
+  @override
+  String get chatThemeBerry => 'توتي';
+
+  @override
+  String get chatThemeOcean => 'محيطي';
+
+  @override
+  String get chatThemeSunset => 'غروب';
+
+  @override
+  String get chatThemeMint => 'نعناعي';
+
+  @override
+  String get chatThemeGrape => 'عنبي';
+
+  @override
+  String get chatThemeLagoon => 'بحيري';
+
+  @override
+  String get chatThemeHoney => 'عسلي';
+
+  @override
+  String get chatThemeSlate => 'رمادي';
+
+  @override
+  String get chatThemeMagenta => 'أرجواني';
+
+  @override
+  String chatBubbleColorIs(String name) {
+    return 'لون فقاعات المحادثة، $name';
+  }
+
+  @override
+  String chatThemeOption(String name) {
+    return 'سمة $name';
+  }
+
+  @override
+  String captionColorNumber(int number) {
+    return 'لون التعليق $number';
+  }
+
+  @override
+  String verificationDigitLabel(int index, int count) {
+    return 'رقم رمز التحقق $index من $count';
+  }
+
+  @override
+  String get notShared => 'غير مُشارَك';
+
+  @override
+  String noWorkspacesFoundFor(String query) {
+    return 'لا توجد مساحات عمل تطابق \"$query\"';
+  }
+
+  @override
+  String get messageInstructor => 'راسل المدرّس';
+
+  @override
+  String get lockedNextStep =>
+      'تحتاج إلى وقت إضافي؟ اسأل المدرّس، فيمكنه إعادة فتح المهمة أو السماح بتسليم متأخر.';
+
+  @override
+  String get instructor => 'المدرّس';
+
+  @override
+  String dueOnPassed(String date) {
+    return 'الموعد $date (انتهى)';
+  }
+
+  @override
+  String taskPublishedWhen(String date) {
+    return 'نُشرت المهمة $date';
+  }
+
+  @override
+  String get seeWhoHasntSubmitted => 'اعرض من لم يسلّم بعد';
+
+  @override
+  String get youCanResubmitBeforeDeadline =>
+      'يمكنك إعادة التسليم أو تحديث عملك قبل الموعد النهائي.';
+
+  @override
+  String get uploadingEllipsis => 'جارٍ الرفع…';
+
+  @override
+  String submissionsCount(int count) {
+    return 'التسليمات ($count)';
+  }
+
+  @override
+  String couldNotReadNamed(String name) {
+    return 'تعذّرت قراءة $name.';
+  }
+
+  @override
+  String get roleOwner => 'المالك';
+
+  @override
+  String get starterHi => '👋 مرحبًا!';
+
+  @override
+  String get starterNotes => 'ممكن ترسل الملاحظات؟';
+
+  @override
+  String get starterDeadline => 'متى الموعد النهائي؟';
+
+  @override
+  String get starterDone => 'تم ✓';
 }

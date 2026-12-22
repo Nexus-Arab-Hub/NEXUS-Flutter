@@ -1,37 +1,63 @@
 import 'package:flutter/foundation.dart';
 
-import 'app_fonts_stub.dart' if (dart.library.io) 'app_fonts_io.dart'
+import 'app_fonts_stub.dart'
+    if (dart.library.io) 'app_fonts_io.dart'
     as platform;
 
-/// One font file of a family: its weight, SHA-256 and byte length (from the
-/// Google Fonts catalogue; files live at `fonts.gstatic.com/s/a/<hash>.ttf`).
+/// One font file of a family: its weight, SHA-256 and byte length. Files
+/// come from [source] when given, else from the Google Fonts catalogue
+/// address `fonts.gstatic.com/s/a/<hash>.ttf`.
 @immutable
 class AppFontFile {
-  const AppFontFile(this.weight, this.sha256, this.length);
+  const AppFontFile(this.weight, this.sha256, this.length, {this.source});
 
   final int weight;
   final String sha256;
   final int length;
 
-  String get url => 'https://fonts.gstatic.com/s/a/$sha256.ttf';
+  /// Direct address, for families the hash address does not serve.
+  final String? source;
+
+  String get url => source ?? 'https://fonts.gstatic.com/s/a/$sha256.ttf';
 }
 
-/// Registers Source Serif 4 under its plain name with every weight the UI
-/// uses, so
-/// any text — even one that only sets `fontWeight` — renders in the right
-/// face at its real weight (no synthetic bold).
+const String _plex = 'https://fonts.gstatic.com/s/ibmplexsansarabic/v15';
+
+/// Registers IBM Plex Sans Arabic (round 7: one family for Arabic and
+/// Latin) under its plain name with every weight the UI uses, so any text,
+/// even one that only sets `fontWeight`, renders in the right face at its
+/// real weight (no synthetic bold).
 ///
 /// Files are downloaded once, checked against their SHA-256 and kept on the
 /// device; later launches load them from disk, offline. Until they are
 /// ready, text shows in the platform font and re-lays out automatically.
 abstract final class AppFonts {
   static const Map<String, List<AppFontFile>> families = {
-    'Source Serif 4': [
-      AppFontFile(400, '444d1df62a9693f8ff54dcb9fca4da2d4da7ccbce5c39c91644d0d983cf4cd0d', 194440),
-      AppFontFile(500, '0bf8089ceff9125fe74e101b322c936bd3c66ed336f8f02cddcd978759153db8', 194692),
-      AppFontFile(600, '532158a64c3ff8cf4c71ea05ac5bdd9d3a067287061634f513aab275af942db1', 194776),
-      AppFontFile(700, 'bb37bf8029423d8045d0f4d39730f68297ef7167d9510f0eca7d7c6c111bc40b', 194736),
-      AppFontFile(800, '0b91ff909f063d670aab6ac7d72c695d4c33ac7a95c7ed654795d2818d6b69d7', 194772),
+    'IBM Plex Sans Arabic': [
+      AppFontFile(
+        400,
+        '93ac94c4b3174176d410381b86c19891086a091c3c8da940ca65d85aa6a4f8a4',
+        226560,
+        source: '$_plex/Qw3CZRtWPQCuHme67tEYUIx3Kh0PHR9N6bs61vSbfdlA.ttf',
+      ),
+      AppFontFile(
+        500,
+        'b60e43e9a2f454f3ef705bb29bb751a9eb915de14898dc0513a2d80d0d3e54f0',
+        231796,
+        source: '$_plex/Qw3NZRtWPQCuHme67tEYUIx3Kh0PHR9N6YPO_9CTVsVJKxTs.ttf',
+      ),
+      AppFontFile(
+        600,
+        'a45026a12d679d08bc1c28ca454aeb6aede0548e34addcc8a1141a6ef74dcbe4',
+        234232,
+        source: '$_plex/Qw3NZRtWPQCuHme67tEYUIx3Kh0PHR9N6YPi-NCTVsVJKxTs.ttf',
+      ),
+      AppFontFile(
+        700,
+        '44f73c1db689f2aac357cae39ef439d0705bd700b7d02e8d3f0079cda5a95e5f',
+        236256,
+        source: '$_plex/Qw3NZRtWPQCuHme67tEYUIx3Kh0PHR9N6YOG-dCTVsVJKxTs.ttf',
+      ),
     ],
   };
 

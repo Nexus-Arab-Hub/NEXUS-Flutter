@@ -34,7 +34,7 @@ class OfflineBadge extends StatelessWidget {
         padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 4, 6),
         decoration: BoxDecoration(
           color: p.ink3.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(NexusRadius.md),
         ),
         child: Row(
           children: [
@@ -49,8 +49,7 @@ class OfflineBadge extends StatelessWidget {
               key: const Key('offline-retry'),
               onPressed: onRetry,
               style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                minimumSize: const Size(48, 36),
+                minimumSize: const Size(48, 48),
               ),
               child: Text(l10n.retry),
             ),

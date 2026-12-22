@@ -24,7 +24,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // "Gallery" opens the phone's photo picker, not the Files screen.
   useSystemPhotoPicker();
-  // Source Serif 4: from the device cache, or
+  // IBM Plex Sans Arabic: from the device cache, or
   // downloaded once. Text re-lays out by itself when they arrive.
   unawaited(AppFonts.load());
   // The push handler's background isolate refreshes an expired session

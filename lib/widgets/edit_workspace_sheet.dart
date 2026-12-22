@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/workspace_model.dart';
 import 'nexus_ui/nexus_ui.dart';
+import 'classroom_theme.dart';
 import 'workspace_cover_image.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
@@ -111,7 +112,7 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
                     context.l10n.editWorkspace,
                     style: AppTypography.asSerif(TextStyle(
                       fontSize: 22,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w700,
                       letterSpacing: -0.44,
                       color: p.ink,
                     )),
@@ -147,7 +148,7 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
               child: GestureDetector(
                 onTap: _pickCover,
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(NexusRadius.lg),
                   child: SizedBox(
                     height: 112,
                     width: double.infinity,
@@ -170,20 +171,20 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
                                       horizontal: 10, vertical: 5),
                                   decoration: BoxDecoration(
                                     color: Colors.white.withValues(alpha: .8),
-                                    borderRadius: BorderRadius.circular(999),
+                                    borderRadius: BorderRadius.circular(NexusRadius.full),
                                   ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(Icons.image_outlined,
-                                          size: 14, color: Color(0xFF1B1D22)),
+                                          size: 14, color: Color(0xFF1E1416)),
                                       SizedBox(width: 6),
                                       Text(
                                         context.l10n.tapToChangeTheCover,
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w700,
-                                          color: Color(0xFF1B1D22),
+                                          color: Color(0xFF1E1416),
                                         ),
                                       ),
                                     ],
@@ -223,15 +224,9 @@ class _EditWorkspaceSheetState extends State<EditWorkspaceSheet> {
   }
 
   Widget _coverPreview() {
-    final accent = nexusAccentFor(widget.workspace.id);
-    final fallback = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color.lerp(accent, Colors.white, .12)!, accent],
-        ),
-      ),
+    // No cover yet: the workspace's muted tint, as on its overview.
+    final fallback = ColoredBox(
+      color: workspaceTintFor(widget.workspace).fill(NexusScope.of(context)),
     );
     final file = _coverFile;
     if (file != null) {

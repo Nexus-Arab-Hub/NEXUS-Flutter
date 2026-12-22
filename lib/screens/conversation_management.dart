@@ -835,7 +835,7 @@ class _ConversationManagementScreenState
                 nexusInitials(name),
                 style: AppTypography.asSerif(TextStyle(
                   fontSize: 28,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   color: colors.fg,
                 )),
               ),
@@ -866,7 +866,7 @@ class _ConversationManagementScreenState
           textAlign: TextAlign.center,
           style: AppTypography.asSerif(TextStyle(
             fontSize: 22,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w700,
             letterSpacing: -.44,
             color: p.ink,
           )),
@@ -991,21 +991,21 @@ class _DirectContactInfoSection extends StatelessWidget {
         icon: Icons.info_outline_rounded,
         tone: NexusTone.maroon,
         label: context.l10n.bio,
-        value: shown(bio, 'No bio yet.'),
+        value: shown(bio, context.l10n.noBioYet),
         maxLines: 3,
       ),
       _DirectInfoRow(
         icon: Icons.mail_outline_rounded,
         tone: NexusTone.blue,
         label: context.l10n.email,
-        value: shown(email, 'Not shared'),
+        value: shown(email, context.l10n.notShared),
       ),
       if (showPhone)
         _DirectInfoRow(
           icon: Icons.phone_outlined,
           tone: NexusTone.mint,
           label: context.l10n.phone,
-          value: shown(phoneNumber, 'Not shared'),
+          value: shown(phoneNumber, context.l10n.notShared),
         ),
     ];
     return GlassSurface(
@@ -1098,7 +1098,7 @@ class _QuickAction extends StatelessWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(NexusRadius.lg),
             onTap: busy ? null : onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
@@ -1319,7 +1319,7 @@ class _MediaLinksDocsSection extends StatelessWidget {
     final fallback = Center(child: Icon(icon, color: p.accent));
     return Material(
       color: Color.alphaBlend(p.glassTop, p.ground),
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(NexusRadius.md),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => onTap(preview.tab),
@@ -1462,7 +1462,7 @@ class _MembersSectionState extends State<_MembersSection> {
           padding: EdgeInsets.zero,
           shadow: false,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(NexusRadius.lg),
             child: Column(
               children: [
                 for (var i = 0; i < rows.length; i++) ...[
@@ -1618,7 +1618,7 @@ class _DangerZoneSection extends StatelessWidget {
         color: p.isDark
             ? const Color(0x33E5484D)
             : const Color(0xFFFBE1E7).withValues(alpha: .75),
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         border: Border.all(color: const Color(0xFFB3261E).withValues(alpha: .25)),
       ),
       child: Column(
@@ -1632,7 +1632,7 @@ class _DangerZoneSection extends StatelessWidget {
                 context.l10n.dangerZone,
                 style: TextStyle(
                   fontSize: 17,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   color: danger,
                 ),
               ),

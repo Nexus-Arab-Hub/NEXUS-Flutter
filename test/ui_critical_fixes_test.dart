@@ -98,13 +98,13 @@ void main() {
       });
     }
 
-    test('height is 150 at default size and larger at 2x', () {
+    test('height is 120 at default size and larger at 2x', () {
       expect(
-          DetailedWorkspaceCard.classCardHeightFor(TextScaler.noScaling), 150);
+          DetailedWorkspaceCard.classCardHeightFor(TextScaler.noScaling), 120);
       expect(
           DetailedWorkspaceCard.classCardHeightFor(
               const TextScaler.linear(2)),
-          greaterThan(180));
+          greaterThan(150));
     });
   });
 

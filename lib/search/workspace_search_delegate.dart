@@ -69,7 +69,7 @@ class WorkspaceSearchDelegate extends SearchDelegate {
   @override
   Widget? buildLeading(BuildContext context) {
     return IconButton(
-      icon: const Icon(Icons.arrow_back),
+      icon: const Icon(Icons.chevron_left_rounded, size: 26),
       onPressed: () {
         onSearch(query);
         close(context, null);
@@ -105,7 +105,7 @@ class WorkspaceSearchDelegate extends SearchDelegate {
         stateKey = 'empty-$query';
         child = Center(
           key: ValueKey(stateKey),
-          child: Text('No workspaces found for "$query"'),
+          child: Text(context.l10n.noWorkspacesFoundFor(query)),
         );
       } else {
         stateKey = 'results-$query';

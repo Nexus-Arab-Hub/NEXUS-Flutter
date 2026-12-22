@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_typography.dart';
 import 'nexus_theme_controller.dart';
 
-/// Colour tokens of the Nexus "soft maroon glass" design.
+/// Colour tokens of the Nexus "Crest 2.0" design (docs/ux-redesign).
 ///
-/// [light] matches the reference design on #EEF0F5, [night] is the
-/// "Midnight maroon" dark mode. [lerp] lets the UI cross-fade smoothly
+/// [light] is white cards on a warm rose-tinted ground, [night] the
+/// burgundy-tinted charcoal dark mode. [lerp] lets the UI cross-fade smoothly
 /// between the two when the user switches theme.
 @immutable
 class NexusPalette {
@@ -40,6 +40,16 @@ class NexusPalette {
     required this.softInk,
     required this.slate,
     required this.blobs,
+    required this.warningSoft,
+    required this.warningInk,
+    required this.infoSoft,
+    required this.infoInk,
+    required this.successInk,
+    required this.gold,
+    required this.goldSoft,
+    required this.goldInk,
+    required this.hero,
+    required this.heroInk2,
   });
 
   final bool isDark;
@@ -92,15 +102,39 @@ class NexusPalette {
   /// Ambient background blobs (colour already includes its opacity).
   final List<Color> blobs;
 
-  /// "Crest" light: solid white surfaces on a cool grey ground, maroon
-  /// reserved for brand and primary actions (docs/ux-redesign).
+  /// Due soon (amber) and informational / open (blue) containers + ink.
+  final Color warningSoft;
+  final Color warningInk;
+  final Color infoSoft;
+  final Color infoInk;
+
+  /// Ink on [successSoft].
+  final Color successInk;
+
+  /// Academic gold, the subtle second accent: achievements only ("Reviewed").
+  /// [gold] is text/icon colour, [goldSoft]/[goldInk] the chip pair. The
+  /// decorative mark colour is [NexusPalette.goldMark].
+  final Color gold;
+  final Color goldSoft;
+  final Color goldInk;
+
+  /// The burgundy hero card ("Up next") and secondary text on it.
+  final Color hero;
+  final Color heroInk2;
+
+  /// Gold for tiny decorative marks (a star), never for text.
+  static const Color goldMark = Color(0xFFC8962E);
+
+  /// "Crest 2.0" light (docs/ux-redesign, round 7): warm rose-tinted
+  /// neutrals, white cards, burgundy #7A1426 as the one strong colour.
+  /// Every text pair is checked against WCAG 2.2 AA in
+  /// test/design_tokens_test.dart.
   static const NexusPalette light = NexusPalette(
     isDark: false,
-    // A step darker than white cards so they read as separate surfaces.
-    ground: Color(0xFFECEEF2),
-    ink: Color(0xFF14161B),
-    ink2: Color(0xFF3C424D),
-    ink3: Color(0xFF5B6270),
+    ground: Color(0xFFF8F3F3),
+    ink: Color(0xFF1E1416),
+    ink2: Color(0xFF4D3F42),
+    ink3: Color(0xFF6B5B5E),
     primary: Color(0xFF7A1426),
     // Solid fills: the old "tinted glass" gradient stops collapse to one
     // colour so every gradient that still reads them renders flat.
@@ -110,68 +144,91 @@ class NexusPalette {
     glassTop: Color(0xFFFFFFFF),
     glassMid: Color(0xFFFFFFFF),
     glassBottom: Color(0xFFFFFFFF),
-    glassBorder: Color(0xFFCBD0D7),
+    // Hairline: cards, dividers.
+    glassBorder: Color(0xFFE3D6D8),
     rim: Color(0x00FFFFFF),
     innerGlow: Color(0x00FFFFFF),
-    shadow: Color(0x1A14161B),
-    inputFill: Color(0xFFF7F8FA),
+    shadow: Color(0x1A3C141C),
+    // Sunk wells: inputs, list headers.
+    inputFill: Color(0xFFF2EBEC),
     inputFocusFill: Color(0xFFFFFFFF),
-    // 3:1 against the field, so a field's edge is visible (WCAG 1.4.11).
-    inputBorder: Color(0xFF8A919C),
+    // 4:1 against white, so a control's edge is visible (WCAG 1.4.11).
+    inputBorder: Color(0xFF8C7A7D),
     focusBorder: Color(0xFF7A1426),
     danger: Color(0xFFB3261E),
-    dangerSoft: Color(0xFFFBE6E4),
-    dangerInk: Color(0xFF5C0F0B),
-    success: Color(0xFF1E6B4A),
-    successSoft: Color(0xFFE2F1E9),
-    soft: Color(0xFFF5E4E7),
-    softInk: Color(0xFF6A1121),
-    slate: Color(0xFF3E5C80),
+    dangerSoft: Color(0xFFFCE5E3),
+    dangerInk: Color(0xFF7A1A14),
+    success: Color(0xFF1F6B47),
+    successSoft: Color(0xFFDDF1E6),
+    soft: Color(0xFFF9E1E5),
+    softInk: Color(0xFF5E0E1C),
+    slate: Color(0xFF2C4D6E),
     blobs: [
       Color(0x00000000),
       Color(0x00000000),
       Color(0x00000000),
       Color(0x00000000),
     ],
+    warningSoft: Color(0xFFFFF0D1),
+    warningInk: Color(0xFF6B4700),
+    infoSoft: Color(0xFFE1ECF8),
+    infoInk: Color(0xFF174A7A),
+    successInk: Color(0xFF145238),
+    gold: Color(0xFF8A5F0E),
+    goldSoft: Color(0xFFFBEED3),
+    goldInk: Color(0xFF5A3E06),
+    hero: Color(0xFF7A1426),
+    heroInk2: Color(0xFFF3C9D0),
   );
 
-  /// "Crest" dark: neutral charcoal (no maroon cast on the ground), a
-  /// lighter maroon for fills and a rose accent for text links.
+  /// "Crest 2.0" dark: charcoal with a faint burgundy cast, a lifted
+  /// burgundy for fills (white text 6.9:1), a rose accent for links and
+  /// selected text. Depth comes from lighter surfaces, not shadows.
   static const NexusPalette night = NexusPalette(
     isDark: true,
-    ground: Color(0xFF0F1013),
-    ink: Color(0xFFF1F2F4),
-    ink2: Color(0xFFC5C9D1),
-    ink3: Color(0xFF9AA0AB),
-    primary: Color(0xFFB0304A),
-    primaryTop: Color(0xFFB0304A),
-    primaryBottom: Color(0xFFB0304A),
-    accent: Color(0xFFF08AA0),
-    glassTop: Color(0xFF181A1F),
-    glassMid: Color(0xFF181A1F),
-    glassBottom: Color(0xFF181A1F),
-    glassBorder: Color(0xFF333842),
+    ground: Color(0xFF150F10),
+    ink: Color(0xFFF5EEEF),
+    ink2: Color(0xFFD6C8CA),
+    ink3: Color(0xFFA99A9C),
+    primary: Color(0xFFA8283F),
+    primaryTop: Color(0xFFA8283F),
+    primaryBottom: Color(0xFFA8283F),
+    accent: Color(0xFFF4A9B6),
+    glassTop: Color(0xFF1F1719),
+    glassMid: Color(0xFF1F1719),
+    glassBottom: Color(0xFF1F1719),
+    glassBorder: Color(0xFF3A2E30),
     rim: Color(0x00FFFFFF),
     innerGlow: Color(0x00FFFFFF),
     shadow: Color(0x66000000),
-    inputFill: Color(0xFF1E2126),
-    inputFocusFill: Color(0xFF23262C),
-    inputBorder: Color(0xFF2C3038),
-    focusBorder: Color(0xFFF08AA0),
-    danger: Color(0xFFFF8A80),
-    dangerSoft: Color(0xFF3A1D1C),
-    dangerInk: Color(0xFFFFB4AB),
-    success: Color(0xFF9EE0C0),
-    successSoft: Color(0xFF173528),
-    soft: Color(0xFF3A1C24),
-    softInk: Color(0xFFF7B6C4),
-    slate: Color(0xFF5B7DB5),
+    inputFill: Color(0xFF2A2022),
+    inputFocusFill: Color(0xFF2E2426),
+    inputBorder: Color(0xFF857376),
+    focusBorder: Color(0xFFF4A9B6),
+    danger: Color(0xFFFF9C93),
+    dangerSoft: Color(0xFF4A1A16),
+    dangerInk: Color(0xFFFFDAD5),
+    success: Color(0xFFA6E3C3),
+    successSoft: Color(0xFF13301F),
+    soft: Color(0xFF4D1622),
+    softInk: Color(0xFFFFD9DF),
+    slate: Color(0xFFABC6E2),
     blobs: [
       Color(0x00000000),
       Color(0x00000000),
       Color(0x00000000),
       Color(0x00000000),
     ],
+    warningSoft: Color(0xFF3D2C08),
+    warningInk: Color(0xFFFFD98A),
+    infoSoft: Color(0xFF142A42),
+    infoInk: Color(0xFFB5D3F5),
+    successInk: Color(0xFFA6E3C3),
+    gold: Color(0xFFE6C176),
+    goldSoft: Color(0xFF3E2F11),
+    goldInk: Color(0xFFF6DFA9),
+    hero: Color(0xFF5E1020),
+    heroInk2: Color(0xFFF3C9D0),
   );
 
   static NexusPalette lerp(NexusPalette a, NexusPalette b, double t) {
@@ -211,6 +268,16 @@ class NexusPalette {
         a.blobs.length,
         (i) => c(a.blobs[i], b.blobs[i % b.blobs.length]),
       ),
+      warningSoft: c(a.warningSoft, b.warningSoft),
+      warningInk: c(a.warningInk, b.warningInk),
+      infoSoft: c(a.infoSoft, b.infoSoft),
+      infoInk: c(a.infoInk, b.infoInk),
+      successInk: c(a.successInk, b.successInk),
+      gold: c(a.gold, b.gold),
+      goldSoft: c(a.goldSoft, b.goldSoft),
+      goldInk: c(a.goldInk, b.goldInk),
+      hero: c(a.hero, b.hero),
+      heroInk2: c(a.heroInk2, b.heroInk2),
     );
   }
 }
@@ -234,64 +301,110 @@ class NexusScope extends InheritedWidget {
   bool updateShouldNotify(NexusScope oldWidget) => oldWidget.palette != palette;
 }
 
-/// Type scale (docs/ux-redesign/02-design-system.md): serif for display,
-/// the platform sans for everything else.
+/// Type scale (docs/ux-redesign, round 7): one family for Arabic and Latin
+/// ([AppTypography.sansFamily]), ten named roles. Sizes never go below 12.
+///
+/// The named roles ([display] … [labelS]) are the scale. The older names
+/// ([big], [title], [strong], [body], [small], [cap], [over], [mono]) map
+/// onto it so screens that use them pick up the new type as they are.
 class NexusText {
   NexusText._();
 
-  static TextStyle big(NexusPalette p, {double size = 34}) =>
-      AppTypography.asSerif(
-        TextStyle(
-          fontSize: size,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.01 * size,
-          height: 1.12,
-          color: p.ink,
-        ),
-      );
-
-  static TextStyle body(NexusPalette p) => AppTypography.asSans(
+  static TextStyle _s(
+    double size,
+    FontWeight weight,
+    double height,
+    Color color, {
+    double tracking = 0,
+  }) => AppTypography.asSans(
     TextStyle(
-      fontSize: 14,
-      fontWeight: FontWeight.w400,
-      height: 1.45,
-      color: p.ink2,
+      fontSize: size,
+      fontWeight: weight,
+      height: height,
+      letterSpacing: tracking,
+      leadingDistribution: TextLeadingDistribution.even,
+      color: color,
     ),
   );
 
-  static TextStyle small(NexusPalette p) => AppTypography.asSans(
-    TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: p.ink3),
-  );
+  /// 32 / 700: onboarding, empty heroes.
+  static TextStyle display(NexusPalette p) =>
+      _s(32, FontWeight.w700, 1.25, p.ink, tracking: -0.3);
 
-  static TextStyle cap(NexusPalette p) => AppTypography.asSans(
-    TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink3),
-  );
+  /// 26 / 700: page titles.
+  static TextStyle headline(NexusPalette p) =>
+      _s(26, FontWeight.w700, 1.3, p.ink, tracking: -0.25);
+
+  /// 20 / 600: hero and task titles.
+  static TextStyle titleL(NexusPalette p) =>
+      _s(20, FontWeight.w600, 1.4, p.ink, tracking: -0.1);
+
+  /// 17 / 600: card and row titles.
+  static TextStyle titleM(NexusPalette p) =>
+      _s(17, FontWeight.w600, 1.4, p.ink);
+
+  /// 15 / 600: section headers.
+  static TextStyle titleS(NexusPalette p) =>
+      _s(15, FontWeight.w600, 1.45, p.ink);
+
+  /// 16 / 400: descriptions, messages.
+  static TextStyle bodyL(NexusPalette p) =>
+      _s(16, FontWeight.w400, 1.55, p.ink);
+
+  /// 14 / 400: secondary lines.
+  static TextStyle bodyM(NexusPalette p) =>
+      _s(14, FontWeight.w400, 1.5, p.ink2);
+
+  /// 15 / 600: buttons.
+  static TextStyle labelL(NexusPalette p) =>
+      _s(15, FontWeight.w600, 1.35, p.ink);
+
+  /// 13 / 500: chips, meta.
+  static TextStyle labelM(NexusPalette p) =>
+      _s(13, FontWeight.w500, 1.4, p.ink3);
+
+  /// 12 / 500: nav labels, times.
+  static TextStyle labelS(NexusPalette p) =>
+      _s(12, FontWeight.w500, 1.35, p.ink3);
+
+  // Older names, mapped onto the scale.
+
+  static TextStyle big(NexusPalette p, {double size = 26}) =>
+      _s(size, FontWeight.w700, 1.3, p.ink, tracking: -0.01 * size);
+
+  static TextStyle body(NexusPalette p) => bodyM(p);
+
+  static TextStyle small(NexusPalette p) => labelM(p);
+
+  static TextStyle cap(NexusPalette p) =>
+      _s(12, FontWeight.w600, 1.35, p.ink3);
 
   /// Small over-label (sentence case; no tracking).
-  static TextStyle over(NexusPalette p) => AppTypography.asSans(
-    TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink3),
-  );
+  static TextStyle over(NexusPalette p) =>
+      _s(13, FontWeight.w600, 1.4, p.ink3);
 
-  static TextStyle title(NexusPalette p) => AppTypography.asSans(
-    TextStyle(
-      fontSize: 17,
-      fontWeight: FontWeight.w700,
-      letterSpacing: -0.1,
-      color: p.ink,
-    ),
-  );
+  static TextStyle title(NexusPalette p) => titleM(p);
 
   /// Times, counters, numbers (tabular figures).
   static TextStyle mono(NexusPalette p, {double size = 12, Color? color}) =>
       AppTypography.asMono(
-        TextStyle(
-          fontSize: size,
-          fontWeight: FontWeight.w500,
-          color: color ?? p.ink3,
+        AppTypography.asSans(
+          TextStyle(
+            fontSize: size,
+            fontWeight: FontWeight.w500,
+            color: color ?? p.ink3,
+          ),
         ),
       );
 
-  static TextStyle strong(NexusPalette p) => AppTypography.asSans(
-    TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink),
-  );
+  static TextStyle strong(NexusPalette p) =>
+      _s(15, FontWeight.w600, 1.45, p.ink);
 }
+
+/// Ink for text and icons on fixed light surfaces (white pills over media,
+/// light chips) in both themes: the light palette's warm inks, replacing
+/// the cool blue-greys used before (A1).
+const Color nexusInkOnLight = Color(0xFF1E1416);
+const Color nexusInk2OnLight = Color(0xFF4D3F42);
+const Color nexusInk3OnLight = Color(0xFF6B5B5E);
+const Color nexusTrackOnLight = Color(0xFFE3D6D8);

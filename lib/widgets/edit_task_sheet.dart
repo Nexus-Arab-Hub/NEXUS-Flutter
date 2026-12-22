@@ -425,7 +425,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                 children: [
                   if (_loadingMaterials) ...[
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius: BorderRadius.circular(NexusRadius.xs),
                       child: LinearProgressIndicator(
                         minHeight: 2,
                         color: NexusScope.of(context).primary,
@@ -472,7 +472,7 @@ class _EditTaskSheetState extends State<EditTaskSheet> {
                       offsetY: 8,
                       child: NexusFileTile(
                         name: _pending[i].name,
-                        caption: 'New • ${_sizeLabel(_pending[i].size)}',
+                        caption: context.l10n.newFileSize(_sizeLabel(_pending[i].size)),
                         trailing: NexusSmallIconButton(
                           icon: Icons.close_rounded,
                           tooltip: context.l10n.removeFile,

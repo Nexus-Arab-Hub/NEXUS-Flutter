@@ -675,8 +675,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   ringWidth: 4,
                   child: _buildAvatarContent(p),
                 ),
-                Positioned(
-                  right: 0,
+                PositionedDirectional(
+                  end: 0,
                   bottom: 0,
                   child: Container(
                     width: 34,

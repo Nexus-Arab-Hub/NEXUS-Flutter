@@ -154,7 +154,7 @@ class _WorkspaceSearchScreenState extends State<WorkspaceSearchScreen> {
       padding: const EdgeInsetsDirectional.only(start: 14, end: 4),
       decoration: BoxDecoration(
         color: focused ? p.inputFocusFill : p.inputFill,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         border: Border.all(
           color: focused ? p.focusBorder : p.inputBorder,
           width: focused ? 2 : 1,
@@ -182,7 +182,7 @@ class _WorkspaceSearchScreenState extends State<WorkspaceSearchScreen> {
                 color: p.ink,
               ),
               decoration: InputDecoration(
-                hintText: 'Search workspaces',
+                hintText: context.l10n.searchWorkspaces,
                 hintStyle: TextStyle(
                   fontSize: 15,
                   color: p.ink3.withValues(alpha: .8),
@@ -195,7 +195,7 @@ class _WorkspaceSearchScreenState extends State<WorkspaceSearchScreen> {
           ),
           if (_query.isNotEmpty)
             IconButton(
-              tooltip: 'Clear',
+              tooltip: context.l10n.clearSearch,
               onPressed: () => setState(_controller.clear),
               icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
             ),

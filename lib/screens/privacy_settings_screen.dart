@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../services/user_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
-import '../core/theme/app_typography.dart';
 import '../utils/text_direction.dart';
 
 class PrivacySettingsScreen extends StatefulWidget {
@@ -370,7 +369,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 17,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w700,
                       color: p.ink,
                     ),
                   ),
@@ -414,7 +413,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 delay: const Duration(milliseconds: 110),
                 child: _buildVisibilityCard(
                   icon: Icons.person_outline_rounded,
-                  accent: const Color(0xFFE0466A),
                   title: context.l10n.profileAvatar,
                   fieldKey: 'avatar',
                   value: _avatarVisibility,
@@ -438,7 +436,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 delay: const Duration(milliseconds: 150),
                 child: _buildVisibilityCard(
                   icon: Icons.person_outline_rounded,
-                  accent: const Color(0xFF2F9E6B),
                   title: context.l10n.phoneNumber,
                   fieldKey: 'phone',
                   value: _phoneVisibility,
@@ -458,7 +455,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 delay: const Duration(milliseconds: 190),
                 child: _buildVisibilityCard(
                   icon: Icons.person_outline_rounded,
-                  accent: const Color(0xFF5B8DEF),
                   title: context.l10n.emailAddress,
                   fieldKey: 'email',
                   value: _emailVisibility,
@@ -482,10 +478,8 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 delay: const Duration(milliseconds: 250),
                 child: _buildSwitchCard(
                   icon: Icons.done_all_rounded,
-                  accent: const Color(0xFF2F9E6B),
                   title: context.l10n.readReceipts,
-                  description:
-                      "Let others see when you've read their messages.",
+                  description: context.l10n.readReceiptsBody,
                   fieldKey: 'readReceipts',
                   value: _readReceiptsEnabled,
                   onChanged: (value) {
@@ -503,7 +497,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 delay: const Duration(milliseconds: 290),
                 child: _buildSwitchCard(
                   icon: Icons.search_rounded,
-                  accent: const Color(0xFF5B8DEF),
                   title: context.l10n.discoverability,
                   description:
                       context.l10n.allowUsersToFindYouBy,
@@ -532,12 +525,12 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
 
   Widget _buildFootprintCard(NexusPalette p) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(28),
+      borderRadius: BorderRadius.circular(NexusRadius.xl),
       child: BackdropFilter(
         filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
         child: Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(NexusRadius.xl),
             color: p.primary.withValues(alpha: p.isDark ? .5 : .82),
             border: Border.all(color: Colors.white.withValues(alpha: .25)),
           ),
@@ -559,7 +552,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                       height: 56,
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: .22),
-                        borderRadius: BorderRadius.circular(18),
+                        borderRadius: BorderRadius.circular(NexusRadius.lg),
                       ),
                       child: const Icon(
                         Icons.verified_user_outlined,
@@ -570,22 +563,12 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     const SizedBox(height: 16),
                     Text(
                       context.l10n.yourDigitalFootprint,
-                      style: AppTypography.asSerif(TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.44,
-                        color: Colors.white,
-                      )),
+                      style: NexusText.titleL(p).copyWith(color: Colors.white),
                     ),
                     const SizedBox(height: 6),
                     Text(
                       context.l10n.privacyIntro,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.45,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFFF6DCDF),
-                      ),
+                      style: NexusText.bodyM(p).copyWith(color: p.heroInk2),
                     ),
                   ],
                 ),
@@ -603,7 +586,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
 
   Widget _buildVisibilityCard({
     required IconData icon,
-    required Color accent,
     required String title,
     required String fieldKey,
     required int value,
@@ -614,7 +596,9 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
 
     return Builder(builder: (context) {
       final p = NexusScope.of(context);
-      final tile = nexusChipColors(accent, p);
+      // One calm brand tile for every setting (round 7): the rainbow of
+      // per-row accents carried no meaning.
+      final tile = nexusToneColors(NexusTone.maroon, p);
       return GlassSurface(
         radius: 22,
         padding: const EdgeInsets.all(14),
@@ -673,7 +657,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                                     const EdgeInsetsDirectional.fromSTEB(12, 0, 8, 0),
                                 decoration: BoxDecoration(
                                   color: p.soft,
-                                  borderRadius: BorderRadius.circular(12),
+                                  borderRadius: BorderRadius.circular(NexusRadius.md),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -750,23 +734,12 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
           onTap: onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 220),
-            height: 38,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            // A flat pill like every other choice chip (round 7).
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              gradient: selected
-                  ? LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [p.primaryTop, p.primary, p.primaryBottom],
-                      stops: const [0, .6, 1],
-                    )
-                  : null,
-              color: selected
-                  ? null
-                  : (p.isDark
-                      ? Colors.white.withValues(alpha: .06)
-                      : Colors.white.withValues(alpha: .85)),
+              borderRadius: BorderRadius.circular(NexusRadius.full),
+              color: selected ? p.primary : p.glassTop,
               border: Border.all(
                 color: selected ? Colors.transparent : p.inputBorder,
               ),
@@ -774,9 +747,8 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
             alignment: Alignment.center,
             child: Text(
               label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
+              style: NexusText.labelM(p).copyWith(
+                fontWeight: FontWeight.w600,
                 color: selected ? Colors.white : p.ink,
               ),
             ),
@@ -792,7 +764,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
 
   Widget _buildSwitchCard({
     required IconData icon,
-    required Color accent,
     required String title,
     required String description,
     required String fieldKey,
@@ -803,7 +774,9 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
 
     return Builder(builder: (context) {
       final p = NexusScope.of(context);
-      final tile = nexusChipColors(accent, p);
+      // One calm brand tile for every setting (round 7): the rainbow of
+      // per-row accents carried no meaning.
+      final tile = nexusToneColors(NexusTone.maroon, p);
       return GlassSurface(
         radius: 22,
         padding: const EdgeInsets.all(14),
@@ -869,7 +842,7 @@ class _SectionLabel extends StatelessWidget {
     final p = NexusScope.of(context);
     return Padding(
       padding: const EdgeInsetsDirectional.only(start: 2),
-      child: Text(text.toUpperCase(), style: NexusText.over(p)),
+      child: Text(text, style: NexusText.over(p)),
     );
   }
 }

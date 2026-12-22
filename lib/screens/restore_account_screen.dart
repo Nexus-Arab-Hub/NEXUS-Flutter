@@ -105,7 +105,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
                 width: 84,
                 height: 84,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(28),
+                  borderRadius: BorderRadius.circular(NexusRadius.xl),
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
@@ -219,7 +219,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
                       color: p.isDark
                           ? const Color(0x2E6E96FF)
                           : const Color(0xFFDCE6F2),
-                      borderRadius: BorderRadius.circular(11),
+                      borderRadius: BorderRadius.circular(NexusRadius.md),
                     ),
                     child: Icon(
                       Icons.info_outline_rounded,

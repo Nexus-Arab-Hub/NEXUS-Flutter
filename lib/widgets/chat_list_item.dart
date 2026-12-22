@@ -12,6 +12,7 @@ import 'cover_resize_image.dart';
 import 'message_status_tick.dart';
 import 'nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/date_formatting.dart';
 import '../utils/text_direction.dart';
 import 'typing_indicator.dart';
 
@@ -57,10 +58,10 @@ class ChatListItem extends StatelessWidget {
           color: selected
               ? p.accent.withValues(alpha: .10)
               : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(NexusRadius.md),
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(NexusRadius.md),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
               child: Row(
@@ -101,7 +102,7 @@ class ChatListItem extends StatelessWidget {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: NexusText.small(p).copyWith(
-                                    fontSize: 13.5,
+                                    fontSize: 14,
                                     height: 1.35,
                                     color: p.accent,
                                     fontWeight: FontWeight.w600,
@@ -127,7 +128,7 @@ class ChatListItem extends StatelessWidget {
                                   // Quiet preview: regular weight, a touch
                                   // larger; unread is darker, not bolder.
                                   style: NexusText.small(p).copyWith(
-                                    fontSize: 13.5,
+                                    fontSize: 14,
                                     height: 1.35,
                                     color: unread ? p.ink2 : p.ink3,
                                     fontWeight: unread
@@ -151,7 +152,7 @@ class ChatListItem extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          chat.timeLabel,
+                          formatChatListTime(chat.timestamp, context.l10n),
                           textAlign: TextAlign.end,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -169,7 +170,7 @@ class ChatListItem extends StatelessWidget {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(999),
+                              borderRadius: BorderRadius.circular(NexusRadius.full),
                               gradient: LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
@@ -255,7 +256,7 @@ class ChatListAvatar extends StatelessWidget {
           nexusInitials(name),
           style: TextStyle(
             fontSize: 14,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w700,
             color: colors.fg,
           ),
         ),

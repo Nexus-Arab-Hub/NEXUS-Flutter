@@ -282,9 +282,9 @@ class _ChatRow extends StatelessWidget {
       excludeSemantics: true,
       child: Material(
         color: selected ? p.accent.withValues(alpha: .10) : Colors.transparent,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         child: InkWell(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(NexusRadius.lg),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

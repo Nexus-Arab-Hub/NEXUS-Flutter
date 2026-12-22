@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../l10n/l10n.dart';
+import '../utils/date_formatting.dart';
 import '../models/chat_models.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 
@@ -93,14 +94,14 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
     final now = DateTime.now();
     final day = DateTime(t.year, t.month, t.day);
     final today = DateTime(now.year, now.month, now.day);
-    final time = DateFormat.jm(locale).format(t);
+    final time = latinDigits(DateFormat.jm(locale).format(t));
     if (day == today) return '${l10n.today}, $time';
     if (day == today.subtract(const Duration(days: 1))) {
       return '${l10n.messageInfoYesterday}, $time';
     }
-    final date = t.year == now.year
+    final date = latinDigits(t.year == now.year
         ? DateFormat.MMMd(locale).format(t)
-        : DateFormat.yMMMd(locale).format(t);
+        : DateFormat.yMMMd(locale).format(t));
     return '$date, $time';
   }
 
@@ -137,7 +138,7 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
                       l10n.messageInfoReceiptsOff,
                       key: const ValueKey('info-receipts-off'),
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: p.ink3, fontSize: 12.5),
+                      style: TextStyle(color: p.ink3, fontSize: 13),
                     ),
                   ),
                 ],
@@ -284,7 +285,7 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
         Center(
           child: Text(
             l10n.messageInfoEveryoneRead,
-            style: TextStyle(color: p.ink3, fontSize: 12.5),
+            style: TextStyle(color: p.ink3, fontSize: 13),
           ),
         ),
     ];
@@ -318,7 +319,7 @@ class _Card extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: p.glassTop,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         border: Border.all(color: p.glassBorder),
       ),
       clipBehavior: Clip.antiAlias,
@@ -423,7 +424,7 @@ class _PersonRow extends StatelessWidget {
                 ),
                 if (time != null) ...[
                   const SizedBox(height: 2),
-                  Text(time!, style: TextStyle(color: p.ink3, fontSize: 12.5)),
+                  Text(time!, style: TextStyle(color: p.ink3, fontSize: 13)),
                 ],
               ],
             ),

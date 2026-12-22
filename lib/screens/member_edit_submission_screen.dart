@@ -7,8 +7,9 @@ import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../utils/user_messages.dart';
+import '../widgets/locked_next_step.dart';
+import '../utils/date_formatting.dart';
 import '../l10n/l10n.dart';
-import '../core/theme/app_typography.dart';
 import '../utils/text_direction.dart';
 import '../utils/attachment_picker.dart';
 
@@ -162,8 +163,8 @@ class _MemberEditSubmissionScreenState
   String _deadlineText() => _deadline == null
       ? context.l10n.noDueDate
       : (_pastDeadline
-          ? 'Due ${_formatDateTime(_deadline!)} (passed)'
-          : 'Due ${_formatDateTime(_deadline!)}');
+          ? context.l10n.dueOnPassed(_formatDateTime(context, _deadline!))
+          : context.l10n.dueOn(_formatDateTime(context, _deadline!)));
 
   String _visibilityText() =>
       _task.visibility.toUpperCase() == 'PRIVATE' ? context.l10n.visibilityPrivate : context.l10n.visibilityPublic;
@@ -573,13 +574,7 @@ class _MemberEditSubmissionScreenState
           const SizedBox(height: 10),
           ContentText(
             _task.title,
-            style: AppTypography.asSerif(TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -.44,
-              height: 1.2,
-              color: p.ink,
-            )),
+            style: NexusText.headline(p),
           ),
           const SizedBox(height: 10),
           NexusToneChip(
@@ -631,9 +626,13 @@ class _MemberEditSubmissionScreenState
                     Text(context.l10n.you, style: NexusText.strong(p)),
                     Text(
                       submission?.submittedAt != null
-                          ? 'Submitted ${_formatDateTime(submission!.submittedAt!)}'
+                          ? context.l10n.submittedWhen(
+                              _formatDateTime(context, submission!.submittedAt!),
+                            )
                           : (_task.deliveredAt != null
-                              ? 'Task published ${_formatDateTime(_task.deliveredAt!)}'
+                              ? context.l10n.taskPublishedWhen(
+                                  _formatDateTime(context, _task.deliveredAt!),
+                                )
                               : context.l10n.stripNotSubmitted),
                       style: NexusText.cap(p),
                     ),
@@ -655,13 +654,9 @@ class _MemberEditSubmissionScreenState
               Container(
                 padding: const EdgeInsetsDirectional.only(start: 12),
                 decoration: BoxDecoration(
-                  border: Border(
-                    left: BorderSide(
-                      color: p.isDark
-                          ? const Color(0x55E0466A)
-                          : const Color(0xFFF6DCDF),
-                      width: 3,
-                    ),
+                  // Start edge, so the bar flips with the text in Arabic.
+                  border: BorderDirectional(
+                    start: BorderSide(color: p.soft, width: 3),
                   ),
                 ),
                 child: Text(
@@ -685,11 +680,7 @@ class _MemberEditSubmissionScreenState
       children: [
         Text(
           context.l10n.myWork,
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w800,
-            color: p.ink,
-          ),
+          style: NexusText.titleM(p),
         ),
         const SizedBox(height: 10),
         for (var i = 0; i < _attachments.length; i++) ...[
@@ -728,7 +719,7 @@ class _MemberEditSubmissionScreenState
     final solid = nexusToneSolid(style.tone, p);
     final size = _sizeLabel(attachment.data.fileSize);
     final meta = attachment.isNew
-        ? (size.isEmpty ? context.l10n.newLabel : 'New • $size')
+        ? (size.isEmpty ? context.l10n.newLabel : context.l10n.newFileSize(size))
         : (size.isEmpty ? context.l10n.submittedFile : size);
 
     return GlassSurface(
@@ -738,7 +729,7 @@ class _MemberEditSubmissionScreenState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(NexusRadius.md),
             onTap: () => _openAttachment(attachment),
             child: Row(
               children: [
@@ -809,11 +800,21 @@ class _MemberEditSubmissionScreenState
       );
     }
     if (_pastDeadline) {
-      return NexusInfoBanner(
-        title: context.l10n.lockedDeadlinePassed,
-        text: context.l10n.theDeadlineHasPassedThisSubmission,
-        tone: NexusTone.danger,
-        icon: Icons.lock_outline_rounded,
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NexusInfoBanner(
+            title: context.l10n.lockedDeadlinePassed,
+            text: context.l10n.theDeadlineHasPassedThisSubmission,
+            tone: NexusTone.danger,
+            icon: Icons.lock_outline_rounded,
+          ),
+          LockedNextStep(
+          instructorId: widget.task.createdBy,
+          resolveName: (id) async =>
+              (await _service.getUserNamesBatch([id]))[id],
+        ),
+        ],
       );
     }
     if (_attachments.isEmpty) return const SizedBox.shrink();
@@ -830,22 +831,9 @@ class _MemberEditSubmissionScreenState
 // Helpers
 // ---------------------------------------------------------------------------
 
-const _months = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
-
-String _two(int n) => n.toString().padLeft(2, '0');
-
-String _ampm(int hour) => hour >= 12 ? 'PM' : 'AM';
-
-int _hour12(int hour) {
-  final h = hour % 12;
-  return h == 0 ? 12 : h;
-}
-
-String _formatDateTime(DateTime d) =>
-    '${_months[d.month - 1]} ${d.day}, ${_hour12(d.hour)}:${_two(d.minute)} ${_ampm(d.hour)}';
+/// "Dec 23 · 7:59 PM" / "23 ديسمبر · 7:59 م" (was English-only).
+String _formatDateTime(BuildContext context, DateTime d) =>
+    formatDeadlineDate(d, context.l10n.localeName);
 
 String _formatGrade(double grade) =>
     grade == grade.roundToDouble() ? grade.toInt().toString() : grade.toString();

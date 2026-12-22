@@ -6,7 +6,6 @@ import '../l10n/l10n.dart';
 import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../utils/user_messages.dart';
-import '../core/theme/app_typography.dart';
 
 class JoinWorkspaceSheet extends StatefulWidget {
   const JoinWorkspaceSheet({super.key, this.onJoin});
@@ -70,7 +69,7 @@ class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
     return NexusSheetFrame(
       child: Builder(builder: (context) {
         final p = NexusScope.of(context);
-        final blue = nexusChipColors(const Color(0xFF5B8DEF), p);
+        final info = nexusToneColors(NexusTone.blue, p);
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -80,12 +79,7 @@ class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
                 Expanded(
                   child: Text(
                     context.l10n.joinWorkspace,
-                    style: AppTypography.asSerif(TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.44,
-                      color: p.ink,
-                    )),
+                    style: NexusText.titleL(p),
                   ),
                 ),
                 NexusCloseButton(
@@ -99,25 +93,21 @@ class _JoinWorkspaceSheetState extends State<JoinWorkspaceSheet> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: blue.bg.withValues(alpha: p.isDark ? 1 : .8),
-                borderRadius: BorderRadius.circular(20),
+                color: info.bg,
+                borderRadius: BorderRadius.circular(NexusRadius.lg),
               ),
               child: Row(
                 children: [
-                  const NexusIconTile(
+                  NexusIconTile(
                     icon: Icons.key_rounded,
-                    background: Color(0xFF5B8DEF),
-                    foreground: Colors.white,
+                    background: p.glassTop,
+                    foreground: info.fg,
                   ),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Text(
                       context.l10n.joinCodeHelp,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: blue.fg,
-                      ),
+                      style: NexusText.bodyM(p).copyWith(color: info.fg),
                     ),
                   ),
                 ],
@@ -275,19 +265,11 @@ class _CodeBoxesState extends State<_CodeBoxes> {
         duration: const Duration(milliseconds: 200),
         decoration: BoxDecoration(
           color: char.isNotEmpty || current ? p.inputFocusFill : p.inputFill,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(NexusRadius.md),
           border: Border.all(
             color: current ? p.focusBorder : p.inputBorder,
             width: current ? 2 : 1,
           ),
-          boxShadow: current
-              ? [
-                  BoxShadow(
-                    color: p.focusBorder.withValues(alpha: .14),
-                    spreadRadius: 3,
-                  ),
-                ]
-              : null,
         ),
         alignment: Alignment.center,
         child: AnimatedSwitcher(
@@ -297,8 +279,8 @@ class _CodeBoxesState extends State<_CodeBoxes> {
             char,
             key: ValueKey('$index-$char'),
             style: TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
               color: p.ink,
             ),
           ),

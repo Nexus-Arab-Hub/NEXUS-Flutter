@@ -24,12 +24,12 @@ import '../utils/text_direction.dart';
 
 /// Fill of other people's bubbles: a raised surface above the chat ground.
 Color receivedBubbleFill(NexusPalette p) =>
-    p.isDark ? const Color(0xFF23262C) : p.glassTop;
+    p.isDark ? ChatColors.received(p) : p.glassTop;
 
 /// Hairline around other people's bubbles (about 1.6:1 against the fill in
 /// light mode, 1.8:1 against the ground in dark mode).
 Color receivedBubbleBorder(NexusPalette p) =>
-    p.isDark ? const Color(0xFF3A3F48) : const Color(0xFFBCC2CB);
+    p.isDark ? const Color(0xFF524246) : const Color(0xFFCDBFC1);
 
 class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
@@ -311,7 +311,7 @@ class ConversationMessageBubble extends StatelessWidget {
                           child: DecoratedBox(
                             decoration: _isSticker
                                 ? BoxDecoration(
-                                    borderRadius: BorderRadius.circular(18),
+                                    borderRadius: BorderRadius.circular(NexusRadius.lg),
                                     border: isHighlighted
                                         ? Border.all(
                                             color: p.focusBorder,
@@ -398,7 +398,7 @@ class ConversationMessageBubble extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: isSelected ? p.accent.withValues(alpha: .14) : null,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(NexusRadius.md),
           ),
           child: IgnorePointer(child: bubble),
         ),
@@ -456,7 +456,7 @@ class ConversationMessageBubble extends StatelessWidget {
                 color: palette.isDark
                     ? const Color(0xF21C1018)
                     : Colors.white.withValues(alpha: .97),
-                borderRadius: BorderRadius.circular(26),
+                borderRadius: BorderRadius.circular(NexusRadius.xl),
                 border: Border.all(
                   color: palette.isDark
                       ? Colors.white.withValues(alpha: .1)
@@ -471,7 +471,7 @@ class ConversationMessageBubble extends StatelessWidget {
                     height: 4,
                     decoration: BoxDecoration(
                       color: palette.ink3.withValues(alpha: .3),
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: BorderRadius.circular(NexusRadius.xs),
                     ),
                   ),
                   const SizedBox(height: 18),
@@ -532,7 +532,7 @@ class ConversationMessageBubble extends StatelessWidget {
         color: p.isDark
             ? Colors.white.withValues(alpha: .06)
             : Colors.white.withValues(alpha: .55),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(NexusRadius.full),
         border: highlightBorder,
       );
     }
@@ -640,7 +640,7 @@ class ConversationMessageBubble extends StatelessWidget {
               color: palette.isDark
                   ? const Color(0xF21C1018)
                   : Colors.white.withValues(alpha: .96),
-              borderRadius: BorderRadius.circular(26),
+              borderRadius: BorderRadius.circular(NexusRadius.xl),
               border: Border.all(
                 color: palette.isDark
                     ? Colors.white.withValues(alpha: .1)
@@ -668,8 +668,8 @@ class ConversationMessageBubble extends StatelessWidget {
                       width: 38,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: const Color(0xFFD4D6DA),
-                        borderRadius: BorderRadius.circular(4),
+                        color: nexusTrackOnLight,
+                        borderRadius: BorderRadius.circular(NexusRadius.xs),
                       ),
                     ),
                     if (_canFavouriteSticker)
@@ -795,9 +795,9 @@ class ConversationMessageBubble extends StatelessWidget {
   }
 
   BorderRadius _bubbleRadius(BuildContext context) {
-    const large = Radius.circular(18);
-    const small = Radius.circular(7);
-    const joined = Radius.circular(4);
+    const large = Radius.circular(NexusRadius.lg);
+    const small = Radius.circular(NexusRadius.sm);
+    const joined = Radius.circular(NexusRadius.xs);
     final incomingGroup = isGroup && !message.isMe && !_isDeletedMessage;
     return BorderRadiusDirectional.only(
       topStart: incomingGroup && groupedWithPrevious ? joined : large,
@@ -826,8 +826,8 @@ class ConversationMessageBubble extends StatelessWidget {
 
   /// Under a captioned photo the media's bottom corners stay nearly square.
   BorderRadius _captionedMediaRadius(BorderRadius r) => r.copyWith(
-    bottomLeft: const Radius.circular(4),
-    bottomRight: const Radius.circular(4),
+    bottomLeft: const Radius.circular(NexusRadius.xs),
+    bottomRight: const Radius.circular(NexusRadius.xs),
   );
 
   /// The caption under a photo or video, with the time ending its last
@@ -1114,7 +1114,7 @@ void showConversationDeleteChoice(
             color: palette.isDark
                 ? const Color(0xF21C1018)
                 : Colors.white.withValues(alpha: .96),
-            borderRadius: BorderRadius.circular(26),
+            borderRadius: BorderRadius.circular(NexusRadius.xl),
             border: Border.all(
               color: palette.isDark
                   ? Colors.white.withValues(alpha: .1)
@@ -1151,7 +1151,7 @@ void showConversationDeleteChoice(
                           style: TextStyle(
                             color: palette.ink,
                             fontSize: 16,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
@@ -1337,7 +1337,7 @@ class _SenderMetaLine extends StatelessWidget {
               TextSpan(
                 text: '${message.senderUsername} ',
                 style: const TextStyle(
-                  color: Color(0xFF6C7378),
+                  color: nexusInk3OnLight,
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
                 ),
@@ -1345,9 +1345,9 @@ class _SenderMetaLine extends StatelessWidget {
             TextSpan(
               text: context.l10n.you,
               style: TextStyle(
-                color: Color(0xFF111315),
+                color: nexusInkOnLight,
                 fontSize: 12,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ],
@@ -1366,7 +1366,7 @@ class _SenderMetaLine extends StatelessWidget {
                   ? const Color(0xFFF7B6C4)
                   : const Color(0xFF7A1426),
               fontSize: 12,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w700,
             ),
           ),
           if (message.senderName.trim().isNotEmpty &&
@@ -1500,7 +1500,7 @@ class _BubbleFooter extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: const Color(0xBD121015),
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(NexusRadius.sm),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
@@ -1543,26 +1543,26 @@ class _FailureActionLine extends StatelessWidget {
           style: const TextStyle(
             color: kChatAccentColor,
             fontSize: 12,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w700,
           ),
         ),
         if (canRetry) ...[
           const SizedBox(width: 7),
           InkWell(
             onTap: onRetry,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(NexusRadius.md),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
               decoration: BoxDecoration(
                 color: const Color(0xFFF7DDE2),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(NexusRadius.md),
               ),
               child: Text(
                 context.l10n.retry,
                 style: TextStyle(
                   color: kChatAccentColor,
                   fontSize: 12,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
@@ -1572,19 +1572,19 @@ class _FailureActionLine extends StatelessWidget {
           const SizedBox(width: 7),
           InkWell(
             onTap: onDelete,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(NexusRadius.md),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
               decoration: BoxDecoration(
                 color: const Color(0xFFF7DDE2),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(NexusRadius.md),
               ),
               child: Text(
                 context.l10n.delete,
                 style: TextStyle(
                   color: kChatAccentColor,
                   fontSize: 12,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
@@ -1610,7 +1610,7 @@ class _DeletedMessageContent extends StatelessWidget {
           context.l10n.thisMessageWasDeleted,
           style: TextStyle(
             color: p.ink3,
-            fontSize: 12.5,
+            fontSize: 13,
             fontStyle: FontStyle.italic,
             fontWeight: FontWeight.w600,
           ),
@@ -1645,7 +1645,7 @@ class _BubbleReplyPreview extends StatelessWidget {
             : (p.isDark
                   ? Colors.white.withValues(alpha: 0.06)
                   : p.soft.withValues(alpha: 0.7)),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(NexusRadius.sm),
         // Start edge, so the bar sits on the reading side in Arabic too.
         border: BorderDirectional(
           start: BorderSide(
@@ -1666,7 +1666,7 @@ class _BubbleReplyPreview extends StatelessWidget {
             style: TextStyle(
               color: isMe ? Colors.white : p.accent,
               fontSize: 12,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w700,
             ),
           ),
           const SizedBox(height: 2),
@@ -1693,7 +1693,7 @@ class _BubbleReplyPreview extends StatelessWidget {
       label: context.l10n.jumpToRepliedMessage,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(NexusRadius.sm),
         child: content,
       ),
     );
@@ -1968,7 +1968,7 @@ class _DocumentAttachmentCard extends StatelessWidget {
 
     return InkWell(
       onTap: onOpen,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(NexusRadius.md),
       child: Container(
         width: 220,
         padding: const EdgeInsets.symmetric(vertical: 3),
@@ -1982,7 +1982,7 @@ class _DocumentAttachmentCard extends StatelessWidget {
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: isMe ? Colors.white.withValues(alpha: .14) : p.soft,
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(NexusRadius.sm),
                   ),
                   child: Icon(
                     isPdf
@@ -2004,9 +2004,9 @@ class _DocumentAttachmentCard extends StatelessWidget {
                         semanticsLabel: _displayAttachmentName(attachment),
                         style: TextStyle(
                           color: ink,
-                          fontSize: 12.5,
+                          fontSize: 13,
                           height: 1.2,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                       const SizedBox(height: 3),
@@ -2056,13 +2056,13 @@ class _AssetInlineChip extends StatelessWidget {
 
     return InkWell(
       onTap: onDownload,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(NexusRadius.sm),
       child: Container(
         height: 30,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: .85),
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(NexusRadius.full),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -2070,7 +2070,7 @@ class _AssetInlineChip extends StatelessWidget {
             const Icon(
               Icons.attachment_rounded,
               size: 14,
-              color: Color(0xFF4C555B),
+              color: nexusInk2OnLight,
             ),
             const SizedBox(width: 6),
             Flexible(
@@ -2079,7 +2079,7 @@ class _AssetInlineChip extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color: Color(0xFF4C555B),
+                  color: nexusInk2OnLight,
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                 ),
@@ -2089,7 +2089,7 @@ class _AssetInlineChip extends StatelessWidget {
             const Icon(
               Icons.download_rounded,
               size: 14,
-              color: Color(0xFF4C555B),
+              color: nexusInk2OnLight,
             ),
           ],
         ),
@@ -2116,13 +2116,13 @@ class _AttachmentCard extends StatelessWidget {
 
     return InkWell(
       onTap: onDownload,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(NexusRadius.sm),
       child: Container(
         width: 188,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: isMe ? .92 : .85),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(NexusRadius.sm),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2131,7 +2131,7 @@ class _AttachmentCard extends StatelessWidget {
               children: [
                 const Icon(
                   Icons.insert_drive_file_outlined,
-                  color: Color(0xFF4A555B),
+                  color: nexusInk2OnLight,
                   size: 22,
                 ),
                 const SizedBox(width: 8),
@@ -2141,8 +2141,8 @@ class _AttachmentCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color: Color(0xFF344047),
-                      fontSize: 12.5,
+                      color: nexusInk2OnLight,
+                      fontSize: 13,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -2156,7 +2156,7 @@ class _AttachmentCard extends StatelessWidget {
                 child: Text(
                   attachment.readableSize,
                   style: const TextStyle(
-                    color: Color(0xFF68737A),
+                    color: nexusInk3OnLight,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),
@@ -2203,7 +2203,7 @@ class _AttachmentProgressLine extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(NexusRadius.xs),
             child: LinearProgressIndicator(
               value: isFailed
                   ? 0
@@ -2211,9 +2211,9 @@ class _AttachmentProgressLine extends StatelessWidget {
                   ? safeProgress
                   : null,
               minHeight: 4,
-              backgroundColor: const Color(0xFFB9C4CA),
+              backgroundColor: nexusTrackOnLight,
               valueColor: AlwaysStoppedAnimation<Color>(
-                isFailed ? kChatAccentColor : const Color(0xFF61747C),
+                isFailed ? kChatAccentColor : nexusInk3OnLight,
               ),
             ),
           ),
@@ -2221,9 +2221,9 @@ class _AttachmentProgressLine extends StatelessWidget {
           Text(
             isFailed ? failedLabel : uploadingLabel,
             style: TextStyle(
-              color: isFailed ? kChatAccentColor : const Color(0xFF68737A),
+              color: isFailed ? kChatAccentColor : nexusInk3OnLight,
               fontSize: 12,
-              fontWeight: isFailed ? FontWeight.w800 : FontWeight.w600,
+              fontWeight: isFailed ? FontWeight.w700 : FontWeight.w600,
             ),
           ),
         ],
@@ -2291,7 +2291,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
               ? Colors.white.withValues(alpha: .20)
               : palette.accent.withValues(alpha: .13),
           padding: const EdgeInsets.symmetric(horizontal: 3),
-          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
         ),
         child: FittedBox(fit: BoxFit.scaleDown, child: Text(_speedLabel)),
       ),
@@ -2317,13 +2317,13 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
     final hasWaveform = waveform != null && waveform.isNotEmpty;
     final activeColor = canPlay
         ? (onMaroon ? Colors.white : p.accent)
-        : const Color(0xFF9AA0A6);
+        : nexusInk3OnLight;
     final inactiveColor = onMaroon
         ? Colors.white.withValues(alpha: .35)
         : p.accent.withValues(alpha: .44);
     final thumbColor = canPlay
         ? (onMaroon ? Colors.white : p.accent)
-        : const Color(0xFF9AA0A6);
+        : nexusInk3OnLight;
 
     final thumbX =
         (clampedFraction * (waveformWidth - thumbRadius * 2)) + thumbRadius;
@@ -2353,7 +2353,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                               (i + .5) / waveform.length <= clampedFraction
                           ? activeColor
                           : inactiveColor,
-                      borderRadius: BorderRadius.circular(1.5),
+                      borderRadius: BorderRadius.circular(NexusRadius.xs),
                     ),
                   ),
               ],
@@ -2498,7 +2498,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
           children: [
             InkWell(
               onTap: canPlay ? widget.onTap : null,
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(NexusRadius.lg),
               child: SizedBox.square(
                 dimension: 48,
                 child: Icon(
@@ -2561,7 +2561,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
         if (isUploading || isFailed) ...[
           const SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(NexusRadius.xs),
             child: LinearProgressIndicator(
               value: isFailed
                   ? 0
@@ -2569,9 +2569,9 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                   ? progress
                   : null,
               minHeight: 4,
-              backgroundColor: const Color(0xFFB9C4CA),
+              backgroundColor: nexusTrackOnLight,
               valueColor: AlwaysStoppedAnimation<Color>(
-                isFailed ? kChatAccentColor : const Color(0xFF61747C),
+                isFailed ? kChatAccentColor : nexusInk3OnLight,
               ),
             ),
           ),
@@ -2581,9 +2581,9 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
                 ? context.l10n.voiceUploadFailed
                 : context.l10n.preparingVoiceUpload,
             style: TextStyle(
-              color: isFailed ? kChatAccentColor : const Color(0xFF68737A),
+              color: isFailed ? kChatAccentColor : nexusInk3OnLight,
               fontSize: 12,
-              fontWeight: isFailed ? FontWeight.w800 : FontWeight.w600,
+              fontWeight: isFailed ? FontWeight.w700 : FontWeight.w600,
             ),
           ),
         ],
@@ -2763,8 +2763,8 @@ TextStyle _searchHighlightStyle(bool isActiveMatch) => TextStyle(
   backgroundColor: isActiveMatch
       ? const Color(0xFFFFB020)
       : const Color(0xFFFFE08A),
-  color: const Color(0xFF111315),
-  fontWeight: FontWeight.w800,
+  color: nexusInkOnLight,
+  fontWeight: FontWeight.w700,
 );
 
 /// Spans for text[from, to): parts inside [matches] get [highlight] merged
@@ -3125,7 +3125,7 @@ class _VideoAttachmentCard extends StatelessWidget {
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             color: const Color(0xBD121015),
-                            borderRadius: BorderRadius.circular(9),
+                            borderRadius: BorderRadius.circular(NexusRadius.sm),
                           ),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
@@ -3231,7 +3231,7 @@ class _StickerContent extends StatelessWidget {
       width: 150,
       height: 150,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         color: p.isDark
             ? Colors.white.withValues(alpha: .06)
             : Colors.white.withValues(alpha: .5),
@@ -3414,7 +3414,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
             : (p.isDark
                   ? Colors.white.withValues(alpha: .06)
                   : Colors.black.withValues(alpha: .045)),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(NexusRadius.sm),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           key: const ValueKey('link-preview-card'),
@@ -3467,7 +3467,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: soft,
-                            fontSize: 12.5,
+                            fontSize: 13,
                             height: 1.3,
                           ),
                         ),
@@ -3478,7 +3478,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
                           site,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: soft, fontSize: 11.5),
+                          style: TextStyle(color: soft, fontSize: 12),
                         ),
                       ],
                     ],

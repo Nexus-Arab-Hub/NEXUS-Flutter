@@ -10,6 +10,8 @@ export 'nexus_glass.dart';
 export 'nexus_otp_field.dart';
 export 'nexus_palette.dart';
 export 'nexus_theme_controller.dart';
+export 'nexus_tokens.dart';
+export 'nexus_blocks.dart';
 export 'nexus_otp_page.dart';
 export 'nexus_motion.dart';
 export 'nexus_widgets.dart';

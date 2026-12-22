@@ -234,7 +234,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           offsetY: 8,
                           child: _FeedTile(
                             icon: Icons.campaign_outlined,
-                            tone: NexusTone.blue,
+                            tone: NexusTone.maroon,
                             title: announcements[i].title,
                             subtitle:
                                 '${announcements[i].category} · ${formatActivityTime(announcements[i].postedAt, context.l10n)}',
@@ -295,7 +295,7 @@ class _FeedTile extends StatelessWidget {
             type: MaterialType.transparency,
             child: InkWell(
               onTap: onTap,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(NexusRadius.lg),
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Row(

@@ -443,7 +443,7 @@ class _HoldRecordingBar extends StatelessWidget {
                 style: TextStyle(
                   color: p.ink,
                   fontSize: 15,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -510,7 +510,7 @@ class _HoldRecordingBar extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 8),
               decoration: BoxDecoration(
                 color: p.isDark ? const Color(0xFF23262B) : Colors.white,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(NexusRadius.lg),
                 border: Border.all(color: p.glassBorder),
                 boxShadow: const [
                   BoxShadow(color: Color(0x22000000), blurRadius: 8),
@@ -575,9 +575,9 @@ class _RecordingControlsBar extends StatelessWidget {
                 message: context.l10n.cancelRecording,
                 child: Material(
                   color: danger.bg,
-                  borderRadius: BorderRadius.circular(15),
+                  borderRadius: BorderRadius.circular(NexusRadius.lg),
                   child: InkWell(
-                    borderRadius: BorderRadius.circular(15),
+                    borderRadius: BorderRadius.circular(NexusRadius.lg),
                     onTap: onCancel == null
                         ? null
                         : () {
@@ -612,7 +612,7 @@ class _RecordingControlsBar extends StatelessWidget {
                 style: TextStyle(
                   color: p.ink,
                   fontSize: 15,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -722,7 +722,7 @@ class _LiveWave extends StatelessWidget {
                     height: 2 + 24 * level,
                     decoration: BoxDecoration(
                       color: color.withValues(alpha: .8),
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius: BorderRadius.circular(NexusRadius.xs),
                     ),
                   ),
                 ),
@@ -752,7 +752,7 @@ class _PendingOfflineBanner extends StatelessWidget {
       padding: const EdgeInsetsDirectional.fromSTEB(14, 4, 8, 4),
       decoration: BoxDecoration(
         color: c.bg,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
       ),
       child: Row(
         children: [
@@ -774,7 +774,7 @@ class _PendingOfflineBanner extends StatelessWidget {
               foregroundColor: p.accent,
               textStyle: const TextStyle(
                 fontSize: 13,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w700,
               ),
             ),
             child: Text(context.l10n.retryAll),
@@ -811,12 +811,12 @@ class _ComposerContextBar extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 4),
       child: Material(
         color: Color.alphaBlend(p.soft, p.ground),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         child: Row(
           children: [
             Expanded(
               child: InkWell(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(NexusRadius.lg),
                 onTap: onOpen,
                 child: Padding(
                   padding: const EdgeInsetsDirectional.fromSTEB(10, 7, 4, 7),

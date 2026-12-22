@@ -6,6 +6,7 @@ import 'nexus_glass.dart';
 import 'nexus_otp_field.dart';
 import 'nexus_palette.dart';
 import '../../l10n/l10n.dart';
+import 'nexus_tokens.dart';
 
 /// Presentation shared by the three code screens (verify email, confirm
 /// restore, confirm deletion). It owns no logic: each screen passes its own
@@ -93,7 +94,7 @@ class NexusOtpPage extends StatelessWidget {
       children: [
         RiseIn(
           child: Align(
-            alignment: Alignment.centerLeft,
+            alignment: AlignmentDirectional.centerStart,
             child: NexusBackButton(onPressed: isLoading ? null : onBack),
           ),
         ),
@@ -117,7 +118,7 @@ class NexusOtpPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   Align(
-                    alignment: Alignment.centerLeft,
+                    alignment: AlignmentDirectional.centerStart,
                     child: NexusDestinationChip(
                       text: destination,
                       icon: destination.contains('@')
@@ -313,7 +314,7 @@ class _WarningBannerState extends State<_WarningBanner>
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: p.dangerSoft,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         border: Border.all(color: p.danger.withValues(alpha: .3)),
       ),
       child: Row(
@@ -335,7 +336,7 @@ class _WarningBannerState extends State<_WarningBanner>
               height: 34,
               decoration: BoxDecoration(
                 color: p.danger,
-                borderRadius: BorderRadius.circular(11),
+                borderRadius: BorderRadius.circular(NexusRadius.md),
               ),
               child: const Icon(
                 Icons.warning_amber_rounded,

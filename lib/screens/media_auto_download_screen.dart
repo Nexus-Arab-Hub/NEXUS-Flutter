@@ -98,7 +98,7 @@ class MediaAutoDownloadScreen extends StatelessWidget {
               Icon(icon, size: 16, color: p.ink2),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(title.toUpperCase(), style: NexusText.over(p)),
+                child: Text(title, style: NexusText.over(p)),
               ),
             ],
           ),

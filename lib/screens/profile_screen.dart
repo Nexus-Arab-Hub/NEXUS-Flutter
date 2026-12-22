@@ -13,7 +13,6 @@ import 'media_auto_download_screen.dart';
 import 'privacy_settings_screen.dart';
 import '../utils/user_messages.dart';
 import '../l10n/l10n.dart';
-import '../core/theme/app_typography.dart';
 import '../services/push_notification_service.dart';
 import '../widgets/message_previews_row.dart';
 
@@ -236,10 +235,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ============================================================
 
   Widget _buildProfileImage(NexusPalette p) {
+    // No photo: the same maroon initials as the header avatar and member
+    // lists (N10); the person glyph only while no name is known.
+    final name = (_user?.displayName.trim().isNotEmpty ?? false)
+        ? _user!.displayName.trim()
+        : (_user?.username.trim() ?? '');
+    final initials = name.isEmpty ? '' : nexusInitials(name);
+    final tone = nexusToneColors(NexusTone.maroon, p);
     final placeholder = ColoredBox(
-      color: p.soft,
+      color: initials.isEmpty ? p.soft : tone.bg,
       child: Center(
-        child: Icon(Icons.person_rounded, size: 52, color: p.softInk),
+        child: initials.isEmpty
+            ? Icon(Icons.person_rounded, size: 52, color: p.softInk)
+            : Text(
+                initials,
+                maxLines: 1,
+                style: NexusText.display(p).copyWith(
+                  color: tone.fg,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
       ),
     );
 
@@ -322,15 +337,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final p = NexusScope.of(context);
     return Row(
       children: [
-        NexusFloatingSurface(
-          glass: true,
-          child: IconButton(
-            style: IconButton.styleFrom(minimumSize: const Size.square(48)),
-            tooltip: context.l10n.back,
-            onPressed: () => Navigator.maybePop(context),
-            icon: const BackButtonIcon(),
-          ),
-        ),
+        NexusBackButton(onPressed: () => Navigator.maybePop(context)),
         const SizedBox(width: 12),
         // Appearance lives in the settings list below (one place for it).
         Expanded(child: Text(context.l10n.profile, style: NexusText.title(p))),
@@ -390,7 +397,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 17,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w700,
                       color: p.ink,
                     ),
                   ),
@@ -476,22 +483,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
         Text(
           displayName.isEmpty ? context.l10n.newUser : displayName,
           textAlign: TextAlign.center,
-          style: AppTypography.asSerif(
-            TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.56,
-              height: 1.15,
-              color: p.ink,
-            ),
-          ),
+          style: NexusText.headline(p),
         ),
         const SizedBox(height: 8),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           decoration: BoxDecoration(
             color: p.soft,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(NexusRadius.full),
           ),
           child: Text(
             displayUsername,
@@ -566,9 +565,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _statDivider(NexusPalette p) => Container(
     width: 1,
     height: 30,
-    color: p.isDark
-        ? Colors.white.withValues(alpha: .1)
-        : const Color(0xFF1B1D22).withValues(alpha: .08),
+    color: p.glassBorder,
   );
 
   // ============================================================
@@ -576,13 +573,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ============================================================
 
   Widget _buildSettings() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    // One grouped list, like the other settings-style lists (N11), instead
+    // of a separate card per row.
+    return NexusListGroup(
       children: [
         const NexusDarkModeRow(),
-        const SizedBox(height: 10),
         const ChatThemePicker(),
-        const SizedBox(height: 10),
         // Arabic (right-to-left) or English; follows the phone by default.
         ValueListenableBuilder<Locale?>(
           valueListenable: AppLocaleController.locale,
@@ -600,11 +596,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         // Closed-app push copy; Android only, and only once the gateway
         // accepts the field (see messagePreviewsSupported).
         if (PushNotificationService.messagePreviewsSupported &&
-            PushNotificationService.instance.isAvailable) ...[
-          const SizedBox(height: 10),
+            PushNotificationService.instance.isAvailable)
           const MessagePreviewsRow(),
-        ],
-        const SizedBox(height: 10),
         NexusActionRow(
           icon: Icons.download_for_offline_outlined,
           title: context.l10n.mediaAutoDownload,
@@ -614,7 +607,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             nexusPushRoute((context) => const MediaAutoDownloadScreen()),
           ),
         ),
-        const SizedBox(height: 10),
         NexusActionRow(
           icon: Icons.shield_outlined,
           title: context.l10n.privacyVisibility,
@@ -642,7 +634,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           value: 'en',
           icon: Icons.translate_rounded,
           label: l10n.languageEnglish,
-          tone: NexusTone.blue,
+          tone: NexusTone.neutral,
         ),
         NexusSheetAction(
           value: 'ar',
@@ -709,14 +701,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
           CountUpText(
             value: value,
             format: _formatNumber,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: p.ink,
+            style: NexusText.titleL(p).copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
           const SizedBox(height: 4),
-          Text(label, style: NexusText.cap(p)),
+          Text(label, style: NexusText.labelS(p)),
         ],
       ),
     );

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'nexus_glass.dart';
 import 'nexus_palette.dart';
 
 /// Dims scrolling content near a system edge while leaving controls crisp.
@@ -44,23 +43,24 @@ class NexusFloatingSurface extends StatelessWidget {
   final double radius;
   final Color? borderColor;
 
-  /// iOS liquid glass, for icon buttons (back, search, info…).
+  /// For icon buttons (back, search, info…): the same flat surface and
+  /// hairline as [GlassIconButton], so every header control matches. (It
+  /// used to be a glossy "liquid glass" that only the chat header and
+  /// Profile had.)
   final bool glass;
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     if (glass) {
-      return LiquidGlass(
-        radius: radius,
-        child: Material(
-          type: MaterialType.transparency,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(radius),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: child,
+      return Material(
+        color: p.glassTop,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+          side: BorderSide(color: borderColor ?? p.glassBorder),
         ),
+        clipBehavior: Clip.antiAlias,
+        child: child,
       );
     }
     return Material(

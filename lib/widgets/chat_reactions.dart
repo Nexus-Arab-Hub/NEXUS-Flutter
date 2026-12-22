@@ -79,7 +79,7 @@ class MessageReactionChips extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
                 color: p.isDark ? const Color(0xFF2A1F27) : Colors.white,
-                borderRadius: BorderRadius.circular(999),
+                borderRadius: BorderRadius.circular(NexusRadius.full),
                 border: Border.all(
                   color: p.isDark
                       ? const Color(0xFF120A10)
@@ -156,7 +156,7 @@ class ReactionPickerBar extends StatelessWidget {
         color: p.isDark ? const Color(0xFF2A1F27) : Colors.white,
         elevation: 8,
         shadowColor: Colors.black.withValues(alpha: .25),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(NexusRadius.full),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
           child: Row(
@@ -256,7 +256,7 @@ Future<T?> _showNexusSheet<T>(
             color: palette.isDark
                 ? const Color(0xF21C1018)
                 : Colors.white.withValues(alpha: .97),
-            borderRadius: BorderRadius.circular(26),
+            borderRadius: BorderRadius.circular(NexusRadius.xl),
             border: Border.all(
               color: palette.isDark
                   ? Colors.white.withValues(alpha: .1)
@@ -276,7 +276,7 @@ Widget _handle(NexusPalette p) => Center(
         height: 4,
         decoration: BoxDecoration(
           color: p.ink3.withValues(alpha: .3),
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(NexusRadius.xs),
         ),
       ),
     );

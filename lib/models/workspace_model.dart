@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/l10n.dart';
 
 /// The gateway serializes int64/uint64 (and sometimes double) proto fields
 /// as JSON STRINGS (e.g. "size_bytes":"1015452"), and uses snake_case in
@@ -779,7 +780,7 @@ class WorkspaceMember {
   String get displayName {
     final trimmed = name.trim();
     if (trimmed.isNotEmpty) return trimmed;
-    return 'Member';
+    return currentL10n().member;
   }
 
   String get initials {

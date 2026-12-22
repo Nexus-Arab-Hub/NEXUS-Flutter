@@ -67,6 +67,7 @@ class _MessagePreviewsRowState extends State<MessagePreviewsRow> {
     final tile = nexusToneColors(NexusTone.maroon, p);
     final failed = _failedChoice;
     return GlassSurface(
+      flatInGroup: true,
       key: const ValueKey('message-previews-row'),
       radius: 22,
       padding: const EdgeInsets.all(14),

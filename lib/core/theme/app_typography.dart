@@ -1,37 +1,63 @@
 import 'package:flutter/material.dart';
 
-/// Two voices (docs/ux-redesign/02-design-system.md):
+/// One voice for both scripts (docs/ux-redesign, round 7): IBM Plex Sans
+/// Arabic, a family drawn with matching Arabic and Latin letters, so
+/// Arabic and English screens look like the same product.
 ///
-/// * Display text (page titles, the Home greeting) is set in Source Serif 4,
-///   registered at runtime by `AppFonts.load()`: the "crest" voice.
-/// * Everything else uses the platform's own sans (Roboto, SF, the system
-///   Arabic face): installed, legible at small sizes, no first-run download.
+/// The family is registered at runtime by `AppFonts.load()`. Until its
+/// files are on the device (first launch, or offline before the first
+/// download) Flutter falls back to the platform face, and text re-lays out
+/// once the font arrives.
 ///
 /// Numbers keep tabular figures so times and counters line up.
 abstract final class AppTypography {
-  static const String serifFamily = 'Source Serif 4';
+  static const String sansFamily = 'IBM Plex Sans Arabic';
 
-  /// null = the platform face.
-  static const String? sansFamily = null;
+  /// Kept for older call sites: display text no longer uses a serif (the
+  /// serif had no Arabic letters, so Arabic titles fell back to another
+  /// face). It now resolves to [sansFamily].
+  static const String serifFamily = sansFamily;
   static const String? monoFamily = null;
 
-  static TextStyle asSerif(TextStyle s) => s.copyWith(fontFamily: serifFamily);
-  static TextStyle asSans(TextStyle s) => s;
-  static TextStyle asMono(TextStyle s) => s.copyWith(
-        fontFeatures: const [FontFeature.tabularFigures()],
-      );
+  static TextStyle asSans(TextStyle s) => s.copyWith(fontFamily: sansFamily);
+  static TextStyle asSerif(TextStyle s) => asSans(s);
+  static TextStyle asMono(TextStyle s) =>
+      s.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 
-  /// Material text theme: serif for display / headline, the platform sans
-  /// for titles, body and labels.
+  /// Material text theme on the Nexus scale (NexusText): 32 / 26 display
+  /// and headline, 20 / 17 / 15 titles, 16 / 14 body, 15 / 13 / 12 labels.
   static TextTheme textTheme(TextTheme base) {
-    TextStyle? serif(TextStyle? s) => s == null ? null : asSerif(s);
+    TextStyle s(
+      TextStyle? b,
+      double size,
+      FontWeight w,
+      double h, [
+      double tracking = 0,
+    ]) => asSans(
+      (b ?? const TextStyle()).copyWith(
+        fontSize: size,
+        fontWeight: w,
+        height: h,
+        letterSpacing: tracking,
+        leadingDistribution: TextLeadingDistribution.even,
+      ),
+    );
     return base.copyWith(
-      displayLarge: serif(base.displayLarge),
-      displayMedium: serif(base.displayMedium),
-      displaySmall: serif(base.displaySmall),
-      headlineLarge: serif(base.headlineLarge),
-      headlineMedium: serif(base.headlineMedium),
-      headlineSmall: serif(base.headlineSmall),
+      displayLarge: s(base.displayLarge, 40, FontWeight.w700, 1.2, -0.4),
+      displayMedium: s(base.displayMedium, 36, FontWeight.w700, 1.2, -0.35),
+      displaySmall: s(base.displaySmall, 32, FontWeight.w700, 1.25, -0.3),
+      headlineLarge: s(base.headlineLarge, 28, FontWeight.w700, 1.3, -0.25),
+      headlineMedium: s(base.headlineMedium, 26, FontWeight.w700, 1.3, -0.25),
+      headlineSmall: s(base.headlineSmall, 22, FontWeight.w700, 1.35, -0.2),
+      titleLarge: s(base.titleLarge, 20, FontWeight.w600, 1.4, -0.1),
+      titleMedium: s(base.titleMedium, 17, FontWeight.w600, 1.4),
+      titleSmall: s(base.titleSmall, 15, FontWeight.w600, 1.45),
+      bodyLarge: s(base.bodyLarge, 16, FontWeight.w400, 1.55),
+      bodyMedium: s(base.bodyMedium, 14, FontWeight.w400, 1.5),
+      bodySmall: s(base.bodySmall, 13, FontWeight.w400, 1.45),
+      labelLarge: s(base.labelLarge, 15, FontWeight.w600, 1.35),
+      labelMedium: s(base.labelMedium, 13, FontWeight.w500, 1.4),
+      labelSmall: s(base.labelSmall, 12, FontWeight.w500, 1.35),
     );
   }
 }

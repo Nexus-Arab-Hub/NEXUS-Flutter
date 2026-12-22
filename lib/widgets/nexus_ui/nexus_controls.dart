@@ -3,14 +3,17 @@ import 'package:flutter/services.dart';
 
 import 'nexus_glass.dart';
 import 'nexus_palette.dart';
+import 'nexus_tokens.dart';
+import '../../core/theme/app_typography.dart';
 import 'nexus_theme_controller.dart';
 import '../../l10n/l10n.dart';
 import '../../utils/text_direction.dart';
 
 enum NexusButtonTone { primary, danger, soft }
 
-/// Full-width 52 px button (40 px [compact]): solid maroon primary, solid
-/// red danger or tonal soft; cross-fades into a spinner while [loading].
+/// Full-width 52 px pill button (44 px [compact], padded to a 48 px touch
+/// area): solid burgundy primary, solid red danger or tonal soft;
+/// cross-fades into a spinner while [loading].
 class NexusButton extends StatelessWidget {
   const NexusButton({
     super.key,
@@ -30,7 +33,7 @@ class NexusButton extends StatelessWidget {
   final bool loading;
   final NexusButtonTone tone;
 
-  /// 40 px pill-ish variant (e.g. "Resend code").
+  /// 44 px variant that hugs its label (e.g. "Resend code").
   final bool compact;
 
   @override
@@ -50,8 +53,11 @@ class NexusButton extends StatelessWidget {
         fill = p.soft;
         fg = p.softInk;
     }
-    final radius = BorderRadius.circular(compact ? 10 : 12);
-    final height = compact ? 40.0 : 52.0;
+    final disabled = onPressed == null && !loading;
+    final Color fillNow = disabled ? p.glassBorder : fill;
+    final Color fgNow = disabled ? p.ink3 : fg;
+    final radius = BorderRadius.circular(NexusRadius.full);
+    final height = compact ? NexusSize.buttonCompact : NexusSize.button;
 
     final content = AnimatedSwitcher(
       duration: const Duration(milliseconds: 180),
@@ -60,14 +66,14 @@ class NexusButton extends StatelessWidget {
               key: const ValueKey('loading'),
               width: 20,
               height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2.2, color: fg),
+              child: CircularProgressIndicator(strokeWidth: 2.2, color: fgNow),
             )
           : Row(
               key: const ValueKey('label'),
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (leadingIcon != null) ...[
-                  Icon(leadingIcon, size: compact ? 16 : 18, color: fg),
+                  Icon(leadingIcon, size: compact ? 18 : 20, color: fgNow),
                   const SizedBox(width: 8),
                 ],
                 Flexible(
@@ -75,15 +81,16 @@ class NexusButton extends StatelessWidget {
                     label,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: compact ? 13.5 : 15,
+                      fontFamily: AppTypography.sansFamily,
+                      fontSize: 15,
                       fontWeight: FontWeight.w600,
-                      color: fg,
+                      color: fgNow,
                     ),
                   ),
                 ),
                 if (trailingIcon != null) ...[
                   const SizedBox(width: 8),
-                  Icon(trailingIcon, size: compact ? 16 : 18, color: fg),
+                  Icon(trailingIcon, size: compact ? 18 : 20, color: fgNow),
                 ],
               ],
             ),
@@ -93,12 +100,12 @@ class NexusButton extends StatelessWidget {
     // only motion is the press feedback and the label/spinner swap.
     final core = PressScale(
       enabled: enabled,
-      pressedScale: .98,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 150),
-        opacity: onPressed == null && !loading ? .5 : 1,
+      pressedScale: .97,
+      // Disabled reads as a muted fill, not a faded copy of the live one.
+      child: AnimatedContainer(
+        duration: NexusMotion.quick,
         child: Material(
-          color: fill,
+          color: fillNow,
           borderRadius: radius,
           child: InkWell(
             borderRadius: radius,
@@ -109,7 +116,7 @@ class NexusButton extends StatelessWidget {
               height: height,
               width: compact ? null : double.infinity,
               child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 18 : 24),
                 child: Center(widthFactor: 1, child: content),
               ),
             ),
@@ -117,7 +124,7 @@ class NexusButton extends StatelessWidget {
         ),
       ),
     );
-    // The compact look is 40 px; the band around it still takes the tap, so
+    // The compact look is 44 px; the band around it still takes the tap, so
     // the touch area (and the screen-reader focus box) is Android's 48 px
     // minimum.
     return Semantics(
@@ -130,7 +137,7 @@ class NexusButton extends StatelessWidget {
               excludeFromSemantics: true,
               onTap: enabled ? onPressed : null,
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(vertical: 2),
                 child: core,
               ),
             )
@@ -170,20 +177,24 @@ class GlassIconButton extends StatelessWidget {
         child: PressScale(
           enabled: onPressed != null,
           pressedScale: .94,
+          // One header-action style (round 7): a flat surface circle with a
+          // hairline, no shadow or glass.
           child: SizedBox(
-            width: 48,
-            height: 48,
-            child: LiquidGlass(
-              child: Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: onPressed,
-                  child: Center(
-                    child: IconTheme(
-                      data: IconThemeData(color: iconColor ?? p.ink, size: 20),
-                      child: icon,
+            width: NexusSize.target,
+            height: NexusSize.target,
+            child: Material(
+              color: p.glassTop,
+              shape: CircleBorder(side: BorderSide(color: p.glassBorder)),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onPressed,
+                child: Center(
+                  child: IconTheme(
+                    data: IconThemeData(
+                      color: iconColor ?? p.ink,
+                      size: NexusSize.icon,
                     ),
+                    child: icon,
                   ),
                 ),
               ),
@@ -325,14 +336,14 @@ class _NexusTextFieldState extends State<NexusTextField> {
       mainAxisSize: MainAxisSize.min,
       children: [
         ClipRRect(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(NexusRadius.md),
           child: Builder(
             builder: (context) => Container(
               height: 52,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               decoration: BoxDecoration(
                 color: focused ? p.inputFocusFill : p.inputFill,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(NexusRadius.md),
                 border: Border.all(
                   color: borderColor,
                   width: focused || hasError ? 2 : 1,
@@ -347,33 +358,34 @@ class _NexusTextFieldState extends State<NexusTextField> {
                       controller: widget.controller,
                       builder: (_, typingDirection) => TextField(
                         textDirection: typingDirection,
-                      controller: widget.controller,
-                      focusNode: _focus,
-                      enabled: widget.enabled,
-                      keyboardType: widget.keyboardType,
-                      textInputAction: widget.textInputAction,
-                      autofillHints: widget.autofillHints,
-                      autocorrect: false,
-                      onChanged: widget.onChanged,
-                      onSubmitted: widget.onSubmitted,
-                      cursorColor: p.focusBorder,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        color: p.ink,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: widget.hintText,
-                        hintStyle: TextStyle(
+                        controller: widget.controller,
+                        focusNode: _focus,
+                        enabled: widget.enabled,
+                        keyboardType: widget.keyboardType,
+                        textInputAction: widget.textInputAction,
+                        autofillHints: widget.autofillHints,
+                        autocorrect: false,
+                        onChanged: widget.onChanged,
+                        onSubmitted: widget.onSubmitted,
+                        cursorColor: p.focusBorder,
+                        style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w500,
-                          color: p.ink3.withValues(alpha: .8),
+                          color: p.ink,
                         ),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.zero,
+                        decoration: InputDecoration(
+                          hintText: widget.hintText,
+                          hintStyle: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                            color: p.ink3.withValues(alpha: .8),
+                          ),
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.zero,
+                        ),
                       ),
-                    )),
+                    ),
                   ),
                 ],
               ),
@@ -462,7 +474,7 @@ class NexusStatusBanner extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: isError ? p.dangerSoft : p.successSoft,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(NexusRadius.md),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -638,7 +650,7 @@ class NexusAuthFooter extends StatelessWidget {
         icon: Icon(Icons.help_outline_rounded, size: 18, color: p.ink3),
         label: Text(
           context.l10n.howSignInWorks,
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         ),
       ),
     );

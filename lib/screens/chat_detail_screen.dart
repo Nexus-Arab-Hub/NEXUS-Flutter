@@ -3102,7 +3102,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
           decoration: BoxDecoration(
             color: p.glassTop,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(NexusRadius.full),
             border: Border.all(color: p.glassBorder),
           ),
           child: Text(
@@ -5914,7 +5914,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     ? _clearMessageSelection
                     : () => Navigator.maybePop(context),
                 icon: Icon(
-                  selecting ? Icons.close_rounded : Icons.arrow_back_rounded,
+                  selecting ? Icons.close_rounded : Icons.chevron_left_rounded,
+                  size: selecting ? null : 26,
                   color: p.ink,
                 ),
               ),
@@ -6433,7 +6434,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         color: p.isDark
             ? Colors.white.withValues(alpha: .08)
             : Colors.white.withValues(alpha: .6),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(NexusRadius.full),
       ),
       child: child,
     );
@@ -6477,7 +6478,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(NexusRadius.full),
                       gradient: LinearGradient(
                         colors: [p.primaryTop, p.primary],
                       ),
@@ -6493,7 +6494,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 12,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
@@ -6508,11 +6509,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// First-message screen: a playful illustration and quick starters that
   /// fill the composer (nothing is sent until the user taps send).
   Widget _buildEmptyConversation(NexusPalette p) {
-    const starters = [
-      '👋 Hi!',
-      'Can you share the notes?',
-      'When is the deadline?',
-      'Done ✓',
+    final starters = [
+      context.l10n.starterHi,
+      context.l10n.starterNotes,
+      context.l10n.starterDeadline,
+      context.l10n.starterDone,
     ];
     final name = _chat.name.trim();
     return Center(
@@ -6572,11 +6573,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             Text(
               name.isEmpty
                   ? context.l10n.startTheConversation
-                  : context.l10n.sayHiTo(name),
+                  : context.l10n.sayHiTo('\u2068$name\u2069'),
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w800,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
                 color: p.ink,
               ),
             ),
@@ -6642,9 +6643,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final name = _chat.name.isEmpty ? context.l10n.conversation : _chat.name;
     return Material(
       color: Colors.transparent,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(NexusRadius.lg),
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(NexusRadius.lg),
         onTap: _openConversationManagement,
         child: Padding(
           padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 10, 4),

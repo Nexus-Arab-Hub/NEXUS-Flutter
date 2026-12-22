@@ -853,7 +853,7 @@ class NotificationService {
           style: const TextStyle(
             fontFamily: AppTypography.sansFamily,
             fontSize: 46,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w700,
             color: Colors.white,
           ),
         ),

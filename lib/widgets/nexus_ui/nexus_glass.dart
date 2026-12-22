@@ -6,15 +6,35 @@ import 'package:flutter/material.dart';
 
 import 'nexus_palette.dart';
 import '../../l10n/l10n.dart';
+import 'nexus_tokens.dart';
 
 /// The app's card: a solid surface with a 1 px hairline border. (Formerly
 /// a blurred "liquid glass"; the name and parameters are kept so every
 /// caller works unchanged. Glass-only parameters are now ignored.)
+/// Set by [NexusListGroup] around its rows: a [GlassSurface] directly
+/// inside draws flat, since the group already supplies the card.
+class NexusGroupedScope extends InheritedWidget {
+  const NexusGroupedScope({
+    super.key,
+    required this.grouped,
+    required super.child,
+  });
+
+  final bool grouped;
+
+  static bool isGrouped(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NexusGroupedScope>()?.grouped ??
+      false;
+
+  @override
+  bool updateShouldNotify(NexusGroupedScope old) => old.grouped != grouped;
+}
+
 class GlassSurface extends StatefulWidget {
   const GlassSurface({
     super.key,
     required this.child,
-    this.radius = 16,
+    this.radius = 20,
     this.padding = const EdgeInsets.all(20),
     this.blurSigma = 14,
     this.tint,
@@ -26,6 +46,7 @@ class GlassSurface extends StatefulWidget {
     this.interactive = false,
     this.groupedBackdrop = false,
     this.backdropEnabled = true,
+    this.flatInGroup = false,
   });
 
   /// Share the blur pass with sibling surfaces under the nearest
@@ -33,6 +54,10 @@ class GlassSurface extends StatefulWidget {
   /// background separately for each one. Same look; without a group
   /// above, it is an ordinary backdrop blur.
   final bool groupedBackdrop;
+  /// A settings-style row: inside a [NexusListGroup] it draws flat, as
+  /// the group supplies the card.
+  final bool flatInGroup;
+
   final bool backdropEnabled;
 
   final Widget child;
@@ -61,11 +86,19 @@ class GlassSurface extends StatefulWidget {
 
 class _GlassSurfaceState extends State<GlassSurface> {
   /// Containers are rounder than their controls, but never pill-shaped:
-  /// the old 22–28 px radii are capped at the card radius.
-  static const double cardRadius = 16;
+  /// the old 22–28 px radii are capped at the card radius (round 7: 20).
+  static const double cardRadius = 20;
 
   @override
   Widget build(BuildContext context) {
+    // A row inside a NexusListGroup: the group is the card, so draw flat
+    // (N11). Glass nested deeper inside this row draws normally again.
+    if (widget.flatInGroup && NexusGroupedScope.isGrouped(context)) {
+      return NexusGroupedScope(
+        grouped: false,
+        child: Padding(padding: widget.padding, child: widget.child),
+      );
+    }
     final p = NexusScope.of(context);
     final radius = widget.radius >= 40
         ? widget.radius
@@ -80,20 +113,7 @@ class _GlassSurfaceState extends State<GlassSurface> {
         borderRadius: shape,
         color: p.glassTop,
         border: Border.all(color: widget.borderColor ?? p.glassBorder),
-        boxShadow: widget.shadow && !p.isDark
-            ? const [
-                BoxShadow(
-                  color: Color(0x0F14161B),
-                  blurRadius: 2,
-                  offset: Offset(0, 1),
-                ),
-                BoxShadow(
-                  color: Color(0x0D14161B),
-                  blurRadius: 10,
-                  offset: Offset(0, 3),
-                ),
-              ]
-            : null,
+        // Cards are flat (E0): the hairline separates them, no shadow.
       ),
       child: ClipRRect(
         borderRadius: shape,
@@ -367,7 +387,7 @@ class NexusListSkeleton extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
                 color: p.glassMid,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(NexusRadius.lg),
                 border: Border.all(color: p.glassBorder),
               ),
               child: Row(
@@ -403,7 +423,6 @@ class NexusListSkeleton extends StatelessWidget {
     );
   }
 }
-
 
 /// iOS-style liquid glass for icon buttons: a frosted bubble with a bright
 /// rim on top, a soft refraction glow at the bottom and a light shadow.
@@ -493,7 +512,12 @@ class LiquidGlassPainter extends CustomPainter {
     canvas.save();
     canvas.clipRRect(shape);
     // Refraction glow along the bottom edge.
-    final glow = Rect.fromLTWH(0, size.height * .55, size.width, size.height * .45);
+    final glow = Rect.fromLTWH(
+      0,
+      size.height * .55,
+      size.width,
+      size.height * .45,
+    );
     canvas.drawRect(
       glow,
       Paint()

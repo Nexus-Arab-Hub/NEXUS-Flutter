@@ -350,7 +350,7 @@ class _NewTaskSheetState extends State<NewTaskSheet> {
                       offsetY: 8,
                       child: NexusFileTile(
                         name: p.name,
-                        caption: 'New • ${_sizeLabel(p.size)}',
+                        caption: context.l10n.newFileSize(_sizeLabel(p.size)),
                         trailing: NexusSmallIconButton(
                           icon: Icons.close_rounded,
                           tooltip: context.l10n.removeFile,

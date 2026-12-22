@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
+
 import '../local_storage/models/conversation_member_row.dart';
 import '../local_storage/models/conversation_row.dart';
 import '../local_storage/models/message_row.dart';
@@ -527,11 +529,11 @@ extension ConversationRoleX on ConversationRole {
   String get label {
     switch (this) {
       case ConversationRole.owner:
-        return 'Owner';
+        return currentL10n().roleOwner;
       case ConversationRole.admin:
-        return 'Admin';
+        return currentL10n().admin;
       case ConversationRole.member:
-        return 'Member';
+        return currentL10n().member;
     }
   }
 

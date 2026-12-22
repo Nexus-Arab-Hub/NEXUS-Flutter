@@ -10,7 +10,6 @@ import '../utils/bounded_concurrency.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
-import '../core/theme/app_typography.dart';
 import '../utils/text_direction.dart';
 
 /// Result of a grading action from the grade sheet.
@@ -540,7 +539,7 @@ class _SubmissionManagementScreenState
               child: NexusTopRow(
                 title: context.l10n.submissionManagement,
                 subtitle: widget.task.points > 0
-                    ? '${widget.task.title} · ${context.l10n.pointsCount(widget.task.points)}'
+                    ? '\u2068${widget.task.title}\u2069 · ${context.l10n.pointsCount(widget.task.points)}'
                     : widget.task.title,
                 onBack: () => Navigator.pop(context),
                 trailing: const [CurrentUserAvatar(radius: 20)],
@@ -666,21 +665,29 @@ class _SubmissionManagementScreenState
     }
     return NexusHeroCard(
       child: Row(
-        // Top-aligned so both numbers sit on one line even when a label
-        // wraps (they used to sit at different heights).
-        crossAxisAlignment: CrossAxisAlignment.start,
+        // The stats are centred against the ring as one block (N9: they
+        // used to hug the top, leaving the lower third empty). Inside the
+        // block they stay top-aligned, so both numbers share one line even
+        // when a label wraps.
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           NexusProgressRing(
             value: share.clamp(0.0, 1.0),
             size: 84,
-            center: Column(
+            // Large text: the centre scales down to stay inside the ring.
+            center: Padding(
+              padding: const EdgeInsets.all(10),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
                   '${(share * 100).round()}%',
                   style: const TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: [FontFeature.tabularFigures()],
                     color: Colors.white,
                   ),
                 ),
@@ -694,18 +701,33 @@ class _SubmissionManagementScreenState
                 ),
               ],
             ),
+              ),
+            ),
           ),
           const SizedBox(width: 16),
           Expanded(
-            child: students != null
-                ? _heroStat(
-                    l10n.subOfStudents(handedInStudents, students.length),
-                    l10n.subStatSubmitted,
-                  )
-                : _heroStat('$_totalCount', l10n.subStatTotalSubmissions),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: students != null
+                      ? _heroStat(
+                          l10n.subOfStudents(
+                            handedInStudents,
+                            students.length,
+                          ),
+                          l10n.subStatSubmitted,
+                        )
+                      : _heroStat(
+                          '$_totalCount',
+                          l10n.subStatTotalSubmissions,
+                        ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: _heroStat('$graded', l10n.subStatGraded)),
+              ],
+            ),
           ),
-          const SizedBox(width: 10),
-          Expanded(child: _heroStat('$graded', l10n.subStatGraded)),
         ],
       ),
     );
@@ -719,18 +741,23 @@ class _SubmissionManagementScreenState
           value,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: AppTypography.asSerif(TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.w800,
+          style: NexusText.headline(NexusScope.of(context)).copyWith(
             color: Colors.white,
-          )),
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         ),
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: nexusOnHero,
+        // One word per label: scale down rather than "Submitt / ed".
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            label,
+            maxLines: 1,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: nexusOnHero,
+            ),
           ),
         ),
       ],
@@ -787,11 +814,18 @@ class _SubmissionManagementScreenState
                     style: NexusText.strong(p),
                   ),
                 ),
-                NexusToneChip(
-                  label: _deadlinePassed
-                      ? context.l10n.subTabNotSubmitted
-                      : context.l10n.subTabNotYetChip,
-                  tone: _deadlinePassed ? NexusTone.danger : NexusTone.neutral,
+                const SizedBox(width: 8),
+                // Flexible: a long label shortens with an ellipsis instead of
+                // pushing the row past the card.
+                Flexible(
+                  child: NexusToneChip(
+                    label: _deadlinePassed
+                        ? context.l10n.subTabNotSubmitted
+                        : context.l10n.subTabNotYetChip,
+                    tone: _deadlinePassed
+                        ? NexusTone.danger
+                        : NexusTone.neutral,
+                  ),
                 ),
               ],
             ),
@@ -820,11 +854,27 @@ class _SubmissionManagementScreenState
         body = context.l10n.subNoneYetBody;
         break;
     }
+    // Nothing to review yet, but someone still owes work: one tap to the
+    // "Not yet" list (C4).
+    final canChase = tab != _SubmissionTab.notSubmitted &&
+        tab != _SubmissionTab.graded &&
+        _tabOrder.contains(_SubmissionTab.notSubmitted) &&
+        _notSubmitted.isNotEmpty;
     return NexusEmptyCard(
       icon: Icons.inbox_outlined,
-      tone: NexusTone.blue,
+      tone: NexusTone.maroon,
       title: heading,
       text: body,
+      action: canChase
+          ? NexusButton(
+              key: const ValueKey('submissions-empty-not-yet'),
+              label: context.l10n.seeWhoHasntSubmitted,
+              leadingIcon: Icons.groups_outlined,
+              compact: true,
+              onPressed: () =>
+                  setState(() => _tab = _SubmissionTab.notSubmitted),
+            )
+          : null,
     );
   }
 
@@ -880,13 +930,9 @@ class _SubmissionManagementScreenState
                 Container(
                   padding: const EdgeInsetsDirectional.only(start: 12),
                   decoration: BoxDecoration(
-                    border: Border(
-                      left: BorderSide(
-                        color: p.isDark
-                            ? const Color(0x55E0466A)
-                            : const Color(0xFFF6DCDF),
-                        width: 3,
-                      ),
+                    // Start edge, so the bar flips with the text in Arabic.
+                    border: BorderDirectional(
+                      start: BorderSide(color: p.soft, width: 3),
                     ),
                   ),
                   child: Text(
@@ -973,8 +1019,7 @@ class _SubmissionManagementScreenState
   /// Real attachment chip: tap to download (presigned URL → bytes → viewer).
   Widget _attachmentChip(SubmissionAttachment attachment) {
     final p = NexusScope.of(context);
-    final (IconData icon, Color _) =
-        _iconForAttachment(attachment.fileType, attachment.fileName);
+    final icon = _iconForAttachment(attachment.fileType, attachment.fileName);
     final c = nexusToneColors(NexusTone.neutral, p);
     return GestureDetector(
       onTap: _grading ? null : () => _downloadAttachment(attachment),
@@ -984,7 +1029,7 @@ class _SubmissionManagementScreenState
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: c.bg,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(NexusRadius.full),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1222,7 +1267,7 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
   }
 
   Widget _gradeAttachmentTile(SubmissionAttachment attachment) {
-    final (IconData icon, Color _) = _iconForAttachment(
+    final icon = _iconForAttachment(
       attachment.fileType,
       attachment.fileName,
     );
@@ -1235,7 +1280,7 @@ class _GradeSubmissionSheetState extends State<_GradeSubmissionSheet> {
       onTap: () => widget.onDownload(attachment),
       trailing: NexusSmallIconButton(
         icon: Icons.download_rounded,
-        tooltip: 'Download $name',
+        tooltip: context.l10n.downloadNamed(name),
         onPressed: () => widget.onDownload(attachment),
       ),
     );
@@ -1268,21 +1313,22 @@ String _formatGrade(double grade, int maxGrade) {
   return maxGrade > 0 ? '$g/$maxGrade' : g;
 }
 
-/// Icon + color for an attachment, by mime type or file name. Top-level so
-/// both the submission card and the grade sheet can use it.
-(IconData, Color) _iconForAttachment(String fileType, String fileName) {
+/// Icon for an attachment, by mime type or file name. Top-level so both the
+/// submission card and the grade sheet can use it. (The colour it used to
+/// return was never drawn; chips are neutral.)
+IconData _iconForAttachment(String fileType, String fileName) {
   final type = fileType.toLowerCase();
   final lower = fileName.toLowerCase();
   final name = lower.isEmpty ? type : lower;
 
   if (name.contains('.pdf') || type.contains('pdf')) {
-    return (Icons.picture_as_pdf_outlined, const Color(0xFF7D0418));
+    return Icons.picture_as_pdf_outlined;
   }
   if (name.contains('.zip') ||
       name.contains('.rar') ||
       name.contains('.7z') ||
       name.contains('compressed')) {
-    return (Icons.folder_zip_outlined, const Color(0xFF7D0418));
+    return Icons.folder_zip_outlined;
   }
   if (name.contains('.png') ||
       name.contains('.jpg') ||
@@ -1291,41 +1337,41 @@ String _formatGrade(double grade, int maxGrade) {
       name.contains('.webp') ||
       name.contains('.svg') ||
       type.contains('image')) {
-    return (Icons.image_outlined, const Color(0xFF2F6F8F));
+    return Icons.image_outlined;
   }
   if (name.contains('.doc') ||
       type.contains('word') ||
       type.contains('msword')) {
-    return (Icons.description_outlined, const Color(0xFF2F6F8F));
+    return Icons.description_outlined;
   }
   if (name.contains('.xls') ||
       name.contains('.csv') ||
       type.contains('excel') ||
       type.contains('spreadsheet')) {
-    return (Icons.table_chart_outlined, const Color(0xFF2F6F8F));
+    return Icons.table_chart_outlined;
   }
   if (name.contains('.ppt') ||
       type.contains('powerpoint') ||
       type.contains('presentation')) {
-    return (Icons.slideshow_outlined, const Color(0xFF2F6F8F));
+    return Icons.slideshow_outlined;
   }
   if (type.contains('audio') ||
       name.contains('.mp3') ||
       name.contains('.wav')) {
-    return (Icons.audiotrack_outlined, const Color(0xFF2F6F8F));
+    return Icons.audiotrack_outlined;
   }
   if (type.contains('video') ||
       name.contains('.mp4') ||
       name.contains('.mov')) {
-    return (Icons.movie_outlined, const Color(0xFF2F6F8F));
+    return Icons.movie_outlined;
   }
   if (name.contains('.txt') ||
       name.contains('.md') ||
       type.contains('text')) {
-    return (Icons.article_outlined, const Color(0xFF2F6F8F));
+    return Icons.article_outlined;
   }
   if (name.startsWith('http')) {
-    return (Icons.link_rounded, const Color(0xFF2F6F8F));
+    return Icons.link_rounded;
   }
-  return (Icons.insert_drive_file_outlined, const Color(0xFF7D0418));
+  return Icons.insert_drive_file_outlined;
 }

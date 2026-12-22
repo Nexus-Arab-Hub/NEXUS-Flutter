@@ -171,10 +171,10 @@ class ChatTypingBubble extends StatelessWidget {
                         color: receivedBubbleFill(p),
                         border: Border.all(color: receivedBubbleBorder(p)),
                         borderRadius: const BorderRadiusDirectional.only(
-                          topStart: Radius.circular(18),
-                          topEnd: Radius.circular(18),
-                          bottomEnd: Radius.circular(18),
-                          bottomStart: Radius.circular(4),
+                          topStart: Radius.circular(NexusRadius.lg),
+                          topEnd: Radius.circular(NexusRadius.lg),
+                          bottomEnd: Radius.circular(NexusRadius.lg),
+                          bottomStart: Radius.circular(NexusRadius.xs),
                         ).resolve(Directionality.of(context)),
                       ),
                       child: Padding(

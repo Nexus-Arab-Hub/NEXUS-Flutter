@@ -1108,7 +1108,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   style: AppTypography.asSerif(
                     TextStyle(
                       fontSize: 28,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w700,
                       letterSpacing: -.56,
                       height: 1.15,
                       color: p.ink,
@@ -1153,57 +1153,11 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _searchRow(NexusPalette p) {
-    // The whole 48 px box (icon included) puts the cursor in the field.
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      excludeFromSemantics: true,
-      onTap: _searchFocus.requestFocus,
-      child: GlassSurface(
-        radius: 12,
-        shadow: false,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        child: SizedBox(
-          height: 48,
-          child: Row(
-            children: [
-              Icon(Icons.search_rounded, size: 20, color: p.ink3),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TypingDirection(
-                  controller: _searchController,
-                  builder: (_, typingDirection) => TextField(
-                    textDirection: typingDirection,
-                    controller: _searchController,
-                    focusNode: _searchFocus,
-                    textInputAction: TextInputAction.search,
-                    onChanged: _changeSearch,
-                    cursorColor: p.focusBorder,
-                    style: TextStyle(fontSize: 15, color: p.ink),
-                    decoration: InputDecoration(
-                      hintText: context.l10n.searchConversations,
-                      hintStyle: TextStyle(fontSize: 15, color: p.ink3),
-                      border: InputBorder.none,
-                      isDense: true,
-                      // Fills the 48 px box, so a tap anywhere in it counts.
-                      contentPadding: const EdgeInsets.symmetric(vertical: 13),
-                    ),
-                  ),
-                ),
-              ),
-              if (_searchText.isNotEmpty)
-                IconButton(
-                  tooltip: context.l10n.clearSearch,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => setState(() {
-                    _searchController.clear();
-                    _changeSearch('');
-                  }),
-                  icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
-                ),
-            ],
-          ),
-        ),
-      ),
+    return NexusSearchField(
+      controller: _searchController,
+      focusNode: _searchFocus,
+      hint: context.l10n.searchConversations,
+      onChanged: _changeSearch,
     );
   }
 
@@ -1242,7 +1196,7 @@ class _ChatScreenState extends State<ChatScreen> {
           padding: EdgeInsets.zero,
           shadow: false,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(NexusRadius.lg),
             child: Column(
               children: [
                 for (var i = 0; i < people.length; i++) ...[

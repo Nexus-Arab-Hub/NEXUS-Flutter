@@ -1,4 +1,3 @@
-import 'dart:ui' as ui;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -325,23 +324,33 @@ class ChatTabBar extends StatelessWidget {
         _ => context.l10n.tabChats,
       };
 
+  /// Where the indicator pill and the icons sit (round 7 navigation bar).
+  static const double _pillTop = 12;
+  static const Size _pill = Size(64, 32);
+
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final maxPage = (_items.length - 1).toDouble();
     // Built once per bar build; only the translation below follows swipes.
-    // The indicator is a glass pill behind the selected destination (as
-    // the iOS tab bar); it slides with the page while swiping.
+    // The indicator is a tonal pill behind the selected icon (Material 3
+    // navigation bar); it slides with the page while swiping.
     final indicatorBox = FractionallySizedBox(
       widthFactor: 1 / _items.length,
       heightFactor: 1,
-      child: Padding(
-        padding: const EdgeInsets.all(5),
-        child: LiquidGlass(
-          key: const ValueKey('shell-tab-indicator'),
-          tint: (p.isDark ? p.accent : p.primary).withValues(alpha: .07),
-          child: const SizedBox.expand(),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(top: _pillTop),
+          child: DecoratedBox(
+            key: const ValueKey('shell-tab-indicator'),
+            decoration: BoxDecoration(
+              color: p.soft,
+              borderRadius: BorderRadius.circular(NexusRadius.full),
+            ),
+            child: SizedBox.fromSize(size: _pill),
+          ),
         ),
       ),
     );
@@ -354,57 +363,49 @@ class ChatTabBar extends StatelessWidget {
           child: indicatorBox,
         );
     final pageController = controller;
-    // A floating glass bar, as on the iPhone. Its blur is the only live
-    // blur in the shell: one small capsule, so scrolling stays smooth.
-    return SafeArea(
-      top: false,
-      minimum: const EdgeInsets.only(bottom: 8),
-      child: Center(
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(32),
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                child: LiquidGlass(
-                  radius: 32,
-                  translucent: true,
-                  child: Stack(
-            children: [
-              Positioned.fill(
-                child: RepaintBoundary(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: pageController == null
-                        ? placed(page)
-                        : AnimatedBuilder(
-                            animation: pageController,
-                            builder: (context, _) => placed(
-                              pageController.hasClients
-                                  ? (pageController.page ??
-                                      selectedIndex.toDouble())
-                                  : selectedIndex.toDouble(),
+    // Docked, full-width bar on the surface with a hairline above: no blur,
+    // no float, edge-to-edge targets.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.glassTop,
+        border: Border(top: BorderSide(color: p.glassBorder)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: RepaintBoundary(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: pageController == null
+                          ? placed(page)
+                          : AnimatedBuilder(
+                              animation: pageController,
+                              builder: (context, _) => placed(
+                                pageController.hasClients
+                                    ? (pageController.page ??
+                                        selectedIndex.toDouble())
+                                    : selectedIndex.toDouble(),
+                              ),
                             ),
-                          ),
+                    ),
                   ),
                 ),
-              ),
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < _items.length; i++)
-                      Expanded(child: _tab(p, i)),
-                  ],
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < _items.length; i++)
+                        Expanded(child: _tab(p, i)),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-                ),
-              ),
+              ],
             ),
           ),
         ),
@@ -415,7 +416,7 @@ class ChatTabBar extends StatelessWidget {
   Widget _tab(NexusPalette p, int index) {
     final item = _items[index];
     final selected = selectedIndex == index;
-    final foreground = selected ? p.accent : p.ink2;
+    final foreground = selected ? p.softInk : p.ink2;
     return ValueListenableBuilder<bool>(
       valueListenable: index == 2
           ? ChatUnreadIndicator.hasUnreadChats
@@ -426,39 +427,33 @@ class ChatTabBar extends StatelessWidget {
         label: _labelOf(context, index),
         value: unread ? context.l10n.unreadMessagesHint : null,
         child: InkWell(
-          customBorder: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(21),
-          ),
+          // The ripple fills the whole tab, the target users hit.
           overlayColor: WidgetStateProperty.fromMap({
-            WidgetState.pressed: p.accent.withValues(alpha: .16),
-            WidgetState.focused: p.accent.withValues(alpha: .14),
-            WidgetState.hovered: p.accent.withValues(alpha: .08),
+            WidgetState.pressed: p.primary.withValues(alpha: .10),
+            WidgetState.focused: p.primary.withValues(alpha: .12),
+            WidgetState.hovered: p.primary.withValues(alpha: .06),
             WidgetState.any: Colors.transparent,
           }),
           onTap: () => onTap(index),
           child: ExcludeSemantics(
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 60),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 7,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: NexusSize.navBar),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, _pillTop, 4, 10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox.fromSize(
+                      size: _pill,
+                      child: Center(
                         // The unread dot is pinned to the icon's own top
-                        // corner, so it stays on the icon at any tab width.
-                        Stack(
+                        // corner, so it stays on the icon at any width.
+                        child: Stack(
                           clipBehavior: Clip.none,
                           children: [
                             Icon(
                               selected ? item.active : item.icon,
-                              size: 22,
+                              size: NexusSize.icon,
                               color: foreground,
                             ),
                             if (unread)
@@ -467,10 +462,10 @@ class ChatTabBar extends StatelessWidget {
                                 end: -3,
                                 child: DecoratedBox(
                                   decoration: BoxDecoration(
-                                    color: p.accent,
+                                    color: p.danger,
                                     shape: BoxShape.circle,
                                     border: Border.all(
-                                      color: p.ground,
+                                      color: p.glassTop,
                                       width: 1.5,
                                     ),
                                   ),
@@ -479,26 +474,26 @@ class ChatTabBar extends StatelessWidget {
                               ),
                           ],
                         ),
-                        const SizedBox(height: 3),
-                        // One line at any text size: a long label shrinks
-                        // to its tab instead of breaking mid-word.
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            _labelOf(context, index),
-                            maxLines: 1,
-                            style: NexusText.cap(p).copyWith(
-                              color: foreground,
-                              fontWeight:
-                                  selected ? FontWeight.w700 : FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 4),
+                    // One line at any text size: a long label shrinks to
+                    // its tab instead of breaking mid-word.
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        _labelOf(context, index),
+                        maxLines: 1,
+                        style: NexusText.labelS(p).copyWith(
+                          color: foreground,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

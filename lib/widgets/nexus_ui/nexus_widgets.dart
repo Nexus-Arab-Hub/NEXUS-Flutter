@@ -10,6 +10,8 @@ import 'nexus_motion.dart';
 import 'nexus_kit.dart';
 import 'nexus_palette.dart';
 import 'nexus_theme_controller.dart';
+import 'nexus_tokens.dart';
+import '../../core/theme/app_typography.dart';
 import '../../l10n/l10n.dart';
 import '../../utils/text_direction.dart';
 
@@ -162,9 +164,9 @@ class NexusBadgeIconButton extends StatelessWidget {
           onPressed: onPressed,
         ),
         if (showBadge)
-          Positioned(
+          PositionedDirectional(
             top: 10,
-            right: 11,
+            end: 11,
             child: IgnorePointer(
               child: SizedBox(
                 width: 9,
@@ -347,10 +349,13 @@ class NexusActionRow extends StatelessWidget {
     final p = NexusScope.of(context);
     final tileBg = danger ? p.dangerSoft : p.soft;
     final tileFg = danger ? p.danger : p.softInk;
+    // Inside a NexusListGroup the row is a flat list item: plain ripple.
+    final grouped = NexusGroupedScope.isGrouped(context);
     return PressScale(
-      enabled: onTap != null && !loading,
+      enabled: onTap != null && !loading && !grouped,
       pressedScale: .97,
       child: GlassSurface(
+        flatInGroup: true,
         radius: 20,
         padding: EdgeInsets.zero,
         tint: danger ? p.dangerSoft.withValues(alpha: .35) : null,
@@ -358,7 +363,7 @@ class NexusActionRow extends StatelessWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(grouped ? 0 : 20),
             onTap: loading ? null : onTap,
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -439,7 +444,7 @@ class NexusSwitch extends StatelessWidget {
           height: 32,
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(NexusRadius.lg),
             color: value
                 ? p.primary
                 : (p.isDark
@@ -449,7 +454,11 @@ class NexusSwitch extends StatelessWidget {
           child: AnimatedAlign(
             duration: const Duration(milliseconds: 380),
             curve: Curves.easeOutCubic,
-            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+            // On = toward the end edge (left in Arabic), as platform
+            // switches do.
+            alignment: value
+                ? AlignmentDirectional.centerEnd
+                : AlignmentDirectional.centerStart,
             child: Container(
               width: 26,
               height: 26,
@@ -585,7 +594,7 @@ Future<bool?> showNexusConfirmDialog(
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 17,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w700,
                           color: palette.ink,
                         ),
                       ),
@@ -670,43 +679,67 @@ class NexusSegmentedTabs extends StatelessWidget {
     final labelDuration = followsViewport
         ? Duration.zero
         : const Duration(milliseconds: 250);
-    // A sunken track with a raised thumb (the platform segmented-control
-    // pattern): the selection reads by position, the white thumb and its
-    // label in the app's red; the others stay a calm grey. The track is a
-    // step darker than the page with a hairline, so the control is visible
-    // without shouting.
+    // Round 7: a sunk pill track with a burgundy pill thumb that slides
+    // (and follows a swipe). The selected label is white on burgundy, the
+    // others a calm ink-2; selection also reads by position.
     final base = DefaultTextStyle.of(context).style;
-    final selectedInk = p.isDark ? p.accent : p.primary;
+    const selectedInk = Colors.white;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: p.isDark ? const Color(0xFF1A1D22) : const Color(0xFFE0E3E8),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.glassBorder),
+        color: p.inputFill,
+        borderRadius: BorderRadius.circular(NexusRadius.full),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(3),
+        padding: const EdgeInsets.all(4),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final w = constraints.maxWidth / labels.length;
+            // Large system text: one shared text scale for every segment,
+            // the largest at which all of them fit (never below normal
+            // size), so "Archived" isn't smaller than "Active" beside it.
+            final scaler = MediaQuery.textScalerOf(context);
+            var fit = scaler.scale(1);
+            if (fit > 1) {
+              double width(String text, double size) {
+                final painter = TextPainter(
+                  text: TextSpan(
+                    text: text,
+                    style: TextStyle(
+                      fontFamily: AppTypography.sansFamily,
+                      fontSize: size,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  textDirection: Directionality.of(context),
+                  maxLines: 1,
+                )..layout();
+                final result = painter.width;
+                painter.dispose();
+                return result;
+              }
+
+              for (var i = 0; i < labels.length; i++) {
+                // Natural (scale 1) width of the label, gap and count pill.
+                var natural = width(labels[i], 14) + 8;
+                if (counts != null && i < counts!.length) {
+                  natural += 6 + 12 + width('${counts![i]}', 12);
+                }
+                final room = w / natural;
+                if (room < fit) fit = room;
+              }
+              if (fit < 1) fit = 1;
+            }
             final indicator = DecoratedBox(
               key: const ValueKey('segmented-tabs-indicator'),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(9),
-                color: p.isDark ? const Color(0xFF2E323A) : Colors.white,
-                boxShadow: p.isDark
-                    ? null
-                    : const [
-                        BoxShadow(
-                          color: Color(0x1F14161B),
-                          blurRadius: 3,
-                          offset: Offset(0, 1),
-                        ),
-                      ],
+                borderRadius: BorderRadius.circular(NexusRadius.full),
+                color: p.primary,
               ),
             );
             return SizedBox(
-              // 48: Android's minimum touch height for each tab.
-              height: 48,
+              // 44 inside the 4 px track padding: each tab's touch area is the
+              // control's full 52 px height.
+              height: 44,
               child: Stack(
                 children: [
                   if (followsViewport)
@@ -727,7 +760,11 @@ class NexusSegmentedTabs extends StatelessWidget {
                       width: w,
                       child: indicator,
                     ),
-                  Row(
+                  MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      textScaler: TextScaler.linear(fit),
+                    ),
+                    child: Row(
                     children: [
                       for (var i = 0; i < labels.length; i++)
                         Expanded(
@@ -743,19 +780,27 @@ class NexusSegmentedTabs extends StatelessWidget {
                               onTap: () => onChanged(i),
                               child: ExcludeSemantics(
                                 child: Center(
-                                  child: Row(
+                                  // Large system text: the label and its
+                                  // count shrink together to fit the
+                                  // segment, rather than "Arch…".
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Flexible(
-                                        child: AnimatedDefaultTextStyle(
+                                      AnimatedDefaultTextStyle(
                                           duration: labelDuration,
                                           // The app's font, not the
                                           // platform default.
                                           style: base.copyWith(
-                                            fontSize: 13.5,
-                                            fontWeight: i == selected
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
+                                            fontFamily:
+                                                AppTypography.sansFamily,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
                                             color: i == selected
                                                 ? selectedInk
                                                 : p.ink2,
@@ -763,10 +808,8 @@ class NexusSegmentedTabs extends StatelessWidget {
                                           child: Text(
                                             labels[i],
                                             maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
-                                      ),
                                       if (counts != null &&
                                           i < counts!.length) ...[
                                         const SizedBox(width: 6),
@@ -778,23 +821,24 @@ class NexusSegmentedTabs extends StatelessWidget {
                                           ),
                                           decoration: BoxDecoration(
                                             color: i == selected
-                                                ? p.soft
-                                                : (p.isDark
-                                                      ? const Color(0x14FFFFFF)
-                                                      : const Color(
-                                                          0x0F14161B,
-                                                        )),
+                                                ? const Color(0x33FFFFFF)
+                                                : p.glassTop,
                                             borderRadius: BorderRadius.circular(
-                                              7,
+                                              NexusRadius.full,
                                             ),
                                           ),
                                           child: Text(
                                             '${counts![i]}',
                                             style: TextStyle(
+                                              fontFamily:
+                                                  AppTypography.sansFamily,
                                               fontSize: 12,
-                                              fontWeight: FontWeight.w700,
+                                              fontWeight: FontWeight.w600,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
                                               color: i == selected
-                                                  ? p.softInk
+                                                  ? Colors.white
                                                   : p.ink2,
                                             ),
                                           ),
@@ -802,12 +846,15 @@ class NexusSegmentedTabs extends StatelessWidget {
                                       ],
                                     ],
                                   ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
                     ],
+                  ),
                   ),
                 ],
               ),
@@ -850,7 +897,7 @@ class NexusSearchBar extends StatelessWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(NexusRadius.full),
             onTap: onTap,
             child: SizedBox(
               height: 50,
@@ -926,7 +973,7 @@ Future<T?> showNexusSheet<T>(
                     height: 5,
                     decoration: BoxDecoration(
                       color: palette.ink3.withValues(alpha: .3),
-                      borderRadius: BorderRadius.circular(3),
+                      borderRadius: BorderRadius.circular(NexusRadius.xs),
                     ),
                   ),
                 ),
@@ -1019,7 +1066,7 @@ class NexusChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(NexusRadius.full),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1086,7 +1133,7 @@ class NexusInitialsTile extends StatelessWidget {
         text,
         style: TextStyle(
           fontSize: size * .3,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w700,
           color: Colors.white,
         ),
       ),
@@ -1157,7 +1204,7 @@ class _NexusTextAreaState extends State<NexusTextArea> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: focused ? p.inputFocusFill : p.inputFill,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(NexusRadius.md),
         border: Border.all(
           color: focused ? p.focusBorder : p.inputBorder,
           width: focused ? 2 : 1,
@@ -1209,7 +1256,7 @@ class NexusSheetFrame extends StatelessWidget {
       builder: (context, p) => Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
         child: ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(NexusRadius.xl)),
           child: BackdropFilter(
             filter: ui.ImageFilter.blur(sigmaX: 30, sigmaY: 30),
             child: Container(
@@ -1241,7 +1288,7 @@ class NexusSheetFrame extends StatelessWidget {
                           height: 5,
                           decoration: BoxDecoration(
                             color: p.ink3.withValues(alpha: .3),
-                            borderRadius: BorderRadius.circular(3),
+                            borderRadius: BorderRadius.circular(NexusRadius.xs),
                           ),
                         ),
                       ),

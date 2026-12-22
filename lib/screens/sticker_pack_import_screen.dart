@@ -240,7 +240,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                                   final bytes = entry.thumbnail;
                                   return Material(
                                     color: p.soft,
-                                    borderRadius: BorderRadius.circular(14),
+                                    borderRadius: BorderRadius.circular(NexusRadius.md),
                                     clipBehavior: Clip.antiAlias,
                                     child: Stack(
                                       fit: StackFit.expand,

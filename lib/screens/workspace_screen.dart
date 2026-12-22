@@ -20,8 +20,6 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
 import 'workspace_overview_screen.dart';
 import '../l10n/l10n.dart';
-import '../core/theme/app_typography.dart';
-import '../utils/text_direction.dart';
 
 class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({
@@ -295,7 +293,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
           icon: Icons.login_rounded,
           label: context.l10n.join,
           caption: context.l10n.enterACodeFromYourInstructor,
-          tone: NexusTone.blue,
+          tone: NexusTone.neutral,
         ),
         NexusSheetAction(
           value: _AddChoice.create,
@@ -495,17 +493,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
                 child: Text(
                   context.l10n.tabWorkspaces,
                   maxLines: 1,
-                  style: AppTypography.asSerif(TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3,
-                    height: 1.15,
-                    color: p.ink,
-                  )),
+                  style: NexusText.headline(p),
                 ),
               ),
               const SizedBox(height: 2),
-              Text(subtitle, style: NexusText.small(p)),
+              Text(subtitle, style: NexusText.labelM(p)),
             ],
           ),
           ),
@@ -522,7 +514,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
             nexusPushRoute((context) => const NotificationsScreen()),
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         const CurrentUserAvatar(radius: 22),
       ],
     );
@@ -559,48 +551,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
   }
 
   Widget _searchField(NexusPalette p) {
-    return SizedBox(
-      height: 48,
-      child: TypingDirection(
-        controller: _searchController,
-        builder: (_, typingDirection) => TextField(
-          textDirection: typingDirection,
-        key: const ValueKey('workspaces-search'),
-        controller: _searchController,
-        onChanged: (v) => setState(() => _searchText = v.trim()),
-        textInputAction: TextInputAction.search,
-        style: TextStyle(fontSize: 15, color: p.ink),
-        decoration: InputDecoration(
-          hintText: context.l10n.searchWorkspaces,
-          hintStyle: TextStyle(color: p.ink3),
-          prefixIcon: Icon(Icons.search_rounded, color: p.ink3),
-          suffixIcon: _searchText.isEmpty
-              ? null
-              : IconButton(
-                  tooltip: context.l10n.clearSearch,
-                  icon: Icon(Icons.close_rounded, color: p.ink3),
-                  onPressed: () => setState(() {
-                    _searchController.clear();
-                    _searchText = '';
-                  }),
-                ),
-          filled: true,
-          fillColor: p.glassTop,
-          contentPadding: EdgeInsets.zero,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: p.glassBorder),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: p.glassBorder),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: p.focusBorder, width: 1.5),
-          ),
-        ),
-      )),
+    return NexusSearchField(
+      fieldKey: const ValueKey('workspaces-search'),
+      controller: _searchController,
+      hint: context.l10n.searchWorkspaces,
+      onChanged: (v) => setState(() => _searchText = v.trim()),
     );
   }
 
@@ -722,23 +677,27 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Icon(Icons.layers_outlined,
-                                size: 32, color: p.primary),
-                            const SizedBox(height: 12),
+                            Center(
+                              child: NexusIconTile(
+                                icon: Icons.layers_outlined,
+                                background: p.soft,
+                                foreground: p.softInk,
+                                size: 56,
+                                radius: 18,
+                                iconSize: 26,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
                             Text(
                               context.l10n.getStartedTitle,
                               textAlign: TextAlign.center,
-                              style: AppTypography.asSerif(TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w700,
-                                color: p.ink,
-                              )),
+                              style: NexusText.titleL(p),
                             ),
                             const SizedBox(height: 8),
                             Text(
                               context.l10n.getStartedBody,
                               textAlign: TextAlign.center,
-                              style: NexusText.body(p),
+                              style: NexusText.bodyM(p),
                             ),
                             const SizedBox(height: 18),
                             _addButtons(stretch: true),
@@ -783,7 +742,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
                 sliver: SliverGrid(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: columns,
-                    mainAxisSpacing: 16,
+                    mainAxisSpacing: 12,
                     crossAxisSpacing: 16,
                     mainAxisExtent: DetailedWorkspaceCard.classCardHeightFor(
                       MediaQuery.textScalerOf(context),

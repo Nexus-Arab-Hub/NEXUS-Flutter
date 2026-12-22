@@ -56,7 +56,7 @@ class ConversationSearchBar extends StatelessWidget {
             child: Material(
               type: MaterialType.transparency,
               child: InkWell(
-                borderRadius: BorderRadius.circular(13),
+                borderRadius: BorderRadius.circular(NexusRadius.md),
                 onTap: onTap,
                 child: SizedBox.expand(
                   child: Center(
@@ -94,7 +94,7 @@ class ConversationSearchBar extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   decoration: BoxDecoration(
                     color: p.inputFocusFill,
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(NexusRadius.lg),
                     border: Border.all(color: p.focusBorder, width: 2),
                   ),
                   child: Row(

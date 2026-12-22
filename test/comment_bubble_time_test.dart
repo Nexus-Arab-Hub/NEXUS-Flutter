@@ -89,6 +89,12 @@ void main() {
       );
       expect(icon.center.dy, closeTo(time.center.dy, 3));
       expect(icon.left, greaterThan(time.right));
+      // Android's minimum touch target.
+      final button = tester.getSize(
+        find.descendant(of: menu, matching: find.byType(IconButton)),
+      );
+      expect(button.width, greaterThanOrEqualTo(48));
+      expect(button.height, greaterThanOrEqualTo(48));
     });
 
     testWidgets('⋮ > Delete calls onDelete', (tester) async {

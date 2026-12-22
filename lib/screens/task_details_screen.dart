@@ -8,8 +8,9 @@ import '../models/workspace_model.dart';
 import '../services/workspace_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'submission_management_screen.dart';
+import '../widgets/locked_next_step.dart';
 import '../l10n/l10n.dart';
-import '../core/theme/app_typography.dart';
+import '../utils/date_formatting.dart';
 import '../utils/text_direction.dart';
 import '../utils/attachment_picker.dart';
 
@@ -462,17 +463,12 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     }
   }
 
+  /// "Due Today · 11:59 PM" / "Due Fri · 5:00 PM", in the app's language
+  /// (was English-only "Due Today, 11:59 PM").
   String _dueText() {
     final d = _task.deadline?.toLocal();
     if (d == null) return context.l10n.noDueDate;
-    final today = DateTime.now();
-    final sameDay =
-        d.year == today.year && d.month == today.month && d.day == today.day;
-    final hour12 = d.hour % 12 == 0 ? 12 : d.hour % 12;
-    final minute = d.minute.toString().padLeft(2, '0');
-    final period = d.hour >= 12 ? 'PM' : 'AM';
-    if (sameDay) return 'Due Today, $hour12:$minute $period';
-    return '${_months[d.month - 1]} ${d.day}, ${d.year} • $hour12:$minute $period';
+    return context.l10n.dueOn(formatRelativeDeadline(d, context.l10n));
   }
 
   // ---------------------------------------------------------------------------
@@ -481,15 +477,12 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   bool get _isPrivate => _task.visibility.toUpperCase() == 'PRIVATE';
 
-  /// "4h 12m left" / "2d 3h left" / "Deadline passed".
+  /// "5 hours left" / "3 days left" / "Deadline passed", localized.
   String _leftText() {
     final d = _task.deadline?.toLocal();
     if (d == null) return context.l10n.noDeadline;
-    final diff = d.difference(DateTime.now());
-    if (diff.isNegative) return context.l10n.deadlinePassed;
-    if (diff.inDays >= 1) return '${diff.inDays}d ${diff.inHours % 24}h left';
-    if (diff.inHours >= 1) return '${diff.inHours}h ${diff.inMinutes % 60}m left';
-    return '${diff.inMinutes}m left';
+    if (d.isBefore(DateTime.now())) return context.l10n.deadlinePassed;
+    return formatTimeLeft(d, context.l10n);
   }
 
   /// Share of the delivery → deadline window already used (null = unknown).
@@ -558,7 +551,23 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   Widget _memberHero(NexusPalette p) {
     final used = _timeUsed();
-    return NexusHeroCard(
+    final now = DateTime.now();
+    final deadline = _task.deadline?.toLocal();
+    final submitted = _mySubmission != null;
+    // Same urgency colours as the lists: red once missed, amber within
+    // 48 h, neutral otherwise or once handed in.
+    final tone = deadline == null || submitted
+        ? NexusTone.neutral
+        : deadline.isBefore(now)
+            ? NexusTone.danger
+            : deadline.difference(now) < const Duration(hours: 48)
+                ? NexusTone.amber
+                : NexusTone.neutral;
+    final due = nexusToneColors(tone, p);
+    // Round 7: the page leads with the title on a calm card; the one
+    // bold element is the Submit button below.
+    return GlassSurface(
+      padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -571,11 +580,11 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                   children: [
                     NexusToneChip(
                       label: _delivered ? context.l10n.stagePublished : context.l10n.stageDraft,
-                      tone: NexusTone.hero,
+                      tone: _delivered ? NexusTone.mint : NexusTone.amber,
                     ),
                     NexusToneChip(
                       label: _isPrivate ? context.l10n.visibilityPrivate : context.l10n.visibilityPublic,
-                      tone: NexusTone.hero,
+                      tone: NexusTone.neutral,
                       icon: _isPrivate
                           ? Icons.lock_outline_rounded
                           : Icons.public_rounded,
@@ -583,30 +592,22 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                   ],
                 ),
               ),
-              NexusPointsChip(points: _task.points, onHero: true),
+              NexusPointsChip(points: _task.points),
             ],
           ),
-          const SizedBox(height: 12),
-          ContentText(
-            _task.title,
-            style: AppTypography.asSerif(TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -.48,
-              height: 1.2,
-              color: Colors.white,
-            )),
-          ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
+          ContentText(_task.title, style: NexusText.headline(p)),
+          const SizedBox(height: 14),
           Container(
+            key: const ValueKey('task-due-box'),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: .14),
-              borderRadius: BorderRadius.circular(16),
+              color: due.bg,
+              borderRadius: BorderRadius.circular(NexusRadius.md),
             ),
             child: Row(
               children: [
-                const Icon(Icons.schedule_rounded, size: 20, color: Colors.white),
+                Icon(Icons.schedule_rounded, size: 20, color: due.fg),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -614,29 +615,18 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
                     children: [
                       Text(
                         _dueText(),
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
+                        style: NexusText.titleS(p).copyWith(color: due.fg),
                       ),
                       Text(
                         _leftText(),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: nexusOnHero,
-                        ),
+                        style: NexusText.labelM(p).copyWith(color: due.fg),
                       ),
                     ],
                   ),
                 ),
                 if (used != null) ...[
                   const SizedBox(width: 10),
-                  SizedBox(
-                    width: 60,
-                    child: NexusBar(value: used, onHero: true),
-                  ),
+                  SizedBox(width: 60, child: NexusBar(value: used)),
                 ],
               ],
             ),
@@ -651,7 +641,6 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   Widget _staffHeader(NexusPalette p) {
     final description = _task.description.trim();
     return GlassSurface(
-      radius: 28,
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -681,16 +670,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          ContentText(
-            _task.title,
-            style: AppTypography.asSerif(TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -.48,
-              height: 1.2,
-              color: p.ink,
-            )),
-          ),
+          ContentText(_task.title, style: NexusText.headline(p)),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -718,22 +698,14 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
         children: [
           Text(
             _delivered ? context.l10n.thisTaskIsAlreadyDelivered : context.l10n.readyToShare,
-            style: const TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-            ),
+            style: NexusText.titleM(p).copyWith(color: Colors.white),
           ),
           const SizedBox(height: 6),
           Text(
             _delivered
                 ? context.l10n.membersCanSeeItAndSubmit
                 : context.l10n.membersCanTSeeThisTask,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: nexusOnHero,
-            ),
+            style: NexusText.bodyM(p).copyWith(color: p.heroInk2),
           ),
           const SizedBox(height: 14),
           _delivered
@@ -766,18 +738,17 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   Widget _descriptionCard(NexusPalette p) {
     final description = _task.description.trim();
     return GlassSurface(
-      radius: 24,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           NexusOverLabel(context.l10n.description),
           const SizedBox(height: 8),
-          Text(
+          ContentText(
             description.isEmpty
                 ? context.l10n.noDescriptionProvidedForThisTask
                 : description,
-            style: NexusText.body(p),
+            style: NexusText.bodyL(p).copyWith(color: p.ink2),
           ),
         ],
       ),
@@ -789,19 +760,14 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          context.l10n.attachments,
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w800,
-            color: p.ink,
-          ),
+        Semantics(
+          header: true,
+          child: Text(context.l10n.attachments, style: NexusText.titleM(p)),
         ),
         const SizedBox(height: 10),
         if (materials.isEmpty)
           GlassSurface(
-            radius: 18,
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: Text(context.l10n.noAttachments, style: NexusText.small(p)),
           )
         else
@@ -826,7 +792,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       trailing: canOpen
           ? NexusSmallIconButton(
               icon: Icons.download_rounded,
-              tooltip: 'Download ${m.fileName}',
+              tooltip: context.l10n.downloadNamed(m.fileName),
               onPressed: () => _openAsset(m.assetId),
             )
           : null,
@@ -837,7 +803,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
 
   ({String label, NexusTone tone}) _statusChip(String status) {
     return switch (status) {
-      'GRADED' => (label: context.l10n.subStatGraded, tone: NexusTone.mint),
+      'GRADED' => (label: context.l10n.subStatGraded, tone: NexusTone.gold),
       'SUBMITTED' => (label: context.l10n.subStatSubmitted, tone: NexusTone.blue),
       'RETURNED' => (label: context.l10n.stageReturned, tone: NexusTone.amber),
       'DRAFT' => (label: context.l10n.statDraft, tone: NexusTone.neutral),
@@ -851,21 +817,16 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
     final chip = _statusChip(status);
 
     return GlassSurface(
-      radius: 28,
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
               Expanded(
-                child: Text(
-                  context.l10n.myWork,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    color: p.ink,
-                  ),
+                child: Semantics(
+                  header: true,
+                  child: Text(context.l10n.myWork, style: NexusText.titleM(p)),
                 ),
               ),
               if (!_loadingSubmission)
@@ -904,7 +865,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
           offsetY: 8,
           child: NexusFileTile(
             name: f.name,
-            caption: 'New • ${_sizeLabel(f.size)}',
+            caption: context.l10n.newFileSize(_sizeLabel(f.size)),
             trailing: NexusSmallIconButton(
               icon: Icons.close_rounded,
               tooltip: context.l10n.removeFile,
@@ -935,7 +896,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
   /// After submitting: read-only state on this page.
   List<Widget> _sentWork(NexusPalette p, TaskSubmission submission) {
     final strip = submission.isGraded
-        ? (text: context.l10n.reviewedWithScore('${_formatGrade(submission.grade)} / ${_task.points}'), tone: NexusTone.mint, icon: Icons.verified_outlined)
+        ? (text: context.l10n.reviewedWithScore('${_formatGrade(submission.grade)} / ${_task.points}'), tone: NexusTone.gold, icon: Icons.verified_outlined)
         : submission.isReturned
             ? (text: context.l10n.returnedByYourInstructor, tone: NexusTone.amber, icon: Icons.undo_rounded)
             : submission.isDraft
@@ -946,30 +907,26 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
       if (submission.submittedAt != null) ...[
         const SizedBox(height: 8),
         Text(
-          'Submitted ${_formatClock(submission.submittedAt!)}',
+          context.l10n.submittedWhen(
+            formatActivityTime(submission.submittedAt!, context.l10n),
+          ),
           style: NexusText.cap(p),
         ),
       ],
       if (submission.isGraded && submission.feedback.trim().isNotEmpty) ...[
         const SizedBox(height: 12),
         Container(
+          // Feedback as a quote: a bar on the start edge (it was drawn on
+          // the left in Arabic too), no italics (Arabic has none).
           padding: const EdgeInsetsDirectional.only(start: 12),
           decoration: BoxDecoration(
-            border: Border(
-              left: BorderSide(
-                color: p.isDark
-                    ? const Color(0x55E0466A)
-                    : const Color(0xFFF6DCDF),
-                width: 3,
-              ),
+            border: BorderDirectional(
+              start: BorderSide(color: p.soft, width: 3),
             ),
           ),
-          child: Text(
+          child: ContentText(
             '“${submission.feedback.trim()}”',
-            style: NexusText.body(p).copyWith(
-              fontSize: 13,
-              fontStyle: FontStyle.italic,
-            ),
+            style: NexusText.bodyM(p).copyWith(color: p.ink),
           ),
         ),
       ],
@@ -986,7 +943,7 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
               ? null
               : NexusSmallIconButton(
                   icon: Icons.download_rounded,
-                  tooltip: 'Download ${a.fileName}',
+                  tooltip: context.l10n.downloadNamed(a.fileName),
                   onPressed: () => _openAsset(a.assetId),
                 ),
         ),
@@ -1006,6 +963,11 @@ class _TaskDetailsScreenState extends State<TaskDetailsScreen> {
           tone: NexusTone.amber,
           icon: Icons.lock_clock_outlined,
         ),
+        LockedNextStep(
+          instructorId: widget.task.createdBy,
+          resolveName: (id) async =>
+              (await _service.getUserNamesBatch([id]))[id],
+        ),
       ],
     ];
   }
@@ -1019,16 +981,3 @@ String _formatGrade(double grade) =>
     grade == grade.roundToDouble() ? grade.toInt().toString() : grade.toString();
 
 String _sizeLabel(int bytes) => nexusFileSize(bytes);
-
-String _formatClock(DateTime date) {
-  final local = date.toLocal();
-  final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
-  final minute = local.minute.toString().padLeft(2, '0');
-  final period = local.hour >= 12 ? 'PM' : 'AM';
-  return '${_months[local.month - 1]} ${local.day} • $hour12:$minute $period';
-}
-
-const _months = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];

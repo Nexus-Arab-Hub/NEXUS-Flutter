@@ -31,6 +31,25 @@ const List<ChatTheme> kChatThemes = [
   ChatTheme('Magenta', [Color(0xFFF0ABFC), Color(0xFFC026D3), Color(0xFF701A75)]),
 ];
 
+/// The palette's name in the user's language ([ChatTheme.name] stays the
+/// stable English id).
+String chatThemeLabel(BuildContext context, int index) {
+  final l = context.l10n;
+  return switch (index) {
+    0 => l.chatThemeMaroon,
+    1 => l.chatThemeBerry,
+    2 => l.chatThemeOcean,
+    3 => l.chatThemeSunset,
+    4 => l.chatThemeMint,
+    5 => l.chatThemeGrape,
+    6 => l.chatThemeLagoon,
+    7 => l.chatThemeHoney,
+    8 => l.chatThemeSlate,
+    9 => l.chatThemeMagenta,
+    _ => kChatThemes[index % kChatThemes.length].name,
+  };
+}
+
 /// The calm chat palette shared by the Chats list and the conversation:
 /// a soft paper canvas, white bubbles for others, a light tint of the
 /// chosen colour (with dark text) for mine. Nothing saturated covers large
@@ -38,25 +57,26 @@ const List<ChatTheme> kChatThemes = [
 class ChatColors {
   const ChatColors._();
 
-  /// The conversation background.
+  /// The conversation background. Dark values are the app's warm neutrals
+  /// (night ground / glass), not the cool blue-greys used before (N8).
   static Color canvas(NexusPalette p) =>
-      p.isDark ? const Color(0xFF121316) : const Color(0xFFECEEF2);
+      p.isDark ? const Color(0xFF140E0F) : const Color(0xFFECEEF2);
 
   /// Header and composer bars.
   static Color bar(NexusPalette p) =>
-      p.isDark ? const Color(0xFF1A1B1F) : Colors.white;
+      p.isDark ? const Color(0xFF1B1415) : Colors.white;
 
   static Color barLine(NexusPalette p) =>
-      p.isDark ? const Color(0xFF2A2C31) : const Color(0xFFCBD0D7);
+      p.isDark ? const Color(0xFF3A2E30) : const Color(0xFFCBD0D7);
 
   static Color received(NexusPalette p) =>
-      p.isDark ? const Color(0xFF24262B) : Colors.white;
+      p.isDark ? const Color(0xFF2A2023) : Colors.white;
 
   /// My bubble for theme colour [main] (null = the app's maroon).
   static Color sent(NexusPalette p, [Color? main]) {
     final base = main ?? const Color(0xFFA3283D);
     return p.isDark
-        ? Color.alphaBlend(base.withValues(alpha: .34), const Color(0xFF1E1F23))
+        ? Color.alphaBlend(base.withValues(alpha: .34), const Color(0xFF1F1719))
         : Color.alphaBlend(base.withValues(alpha: .13), Colors.white);
   }
 
@@ -169,6 +189,7 @@ class _ChatThemePickerState extends State<ChatThemePicker> {
       builder: (context, selected, _) {
         final current = selected.clamp(0, kChatThemes.length - 1);
         return GlassSurface(
+          flatInGroup: true,
           radius: 24,
           padding: EdgeInsets.zero,
           child: Column(
@@ -195,13 +216,13 @@ class _ChatThemePickerState extends State<ChatThemePicker> {
     return Semantics(
       button: true,
       expanded: _expanded,
-      label: 'Chat bubble color, ${kChatThemes[current].name}',
+      label: context.l10n.chatBubbleColorIs(chatThemeLabel(context, current)),
       excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
           key: ChatThemePicker.rowKey,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(NexusRadius.lg),
           onTap: () => setState(() => _expanded = !_expanded),
           child: Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 14, 14),
@@ -215,10 +236,10 @@ class _ChatThemePickerState extends State<ChatThemePicker> {
                   height: 26,
                   decoration: BoxDecoration(
                     borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(13),
-                      topRight: Radius.circular(13),
-                      bottomLeft: Radius.circular(13),
-                      bottomRight: Radius.circular(4),
+                      topLeft: Radius.circular(NexusRadius.md),
+                      topRight: Radius.circular(NexusRadius.md),
+                      bottomLeft: Radius.circular(NexusRadius.md),
+                      bottomRight: Radius.circular(NexusRadius.xs),
                     ),
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
@@ -237,7 +258,7 @@ class _ChatThemePickerState extends State<ChatThemePicker> {
                     children: [
                       Text(context.l10n.chatBubbleColor, style: NexusText.strong(p)),
                       const SizedBox(height: 2),
-                      Text(kChatThemes[current].name, style: NexusText.cap(p)),
+                      Text(chatThemeLabel(context, current), style: NexusText.cap(p)),
                     ],
                   ),
                 ),
@@ -273,7 +294,7 @@ class _ChatThemePickerState extends State<ChatThemePicker> {
                 Semantics(
                   button: true,
                   selected: i == selected,
-                  label: '${kChatThemes[i].name} theme',
+                  label: context.l10n.chatThemeOption(chatThemeLabel(context, i)),
                   child: PressScale(
                     pressedScale: .88,
                     child: GestureDetector(
@@ -459,7 +480,7 @@ class ChatStreakBadge extends StatelessWidget {
             vertical: compact ? 1 : 2,
           ),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(NexusRadius.full),
             gradient: LinearGradient(
               colors: p.isDark
                   ? const [Color(0x33FF7A59), Color(0x33F2A93B)]
@@ -470,7 +491,7 @@ class ChatStreakBadge extends StatelessWidget {
             '🔥 $n',
             style: TextStyle(
               fontSize: compact ? 11 : 12,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w700,
               color: p.isDark ? const Color(0xFFFFC2B0) : const Color(0xFF5A1F0E),
             ),
           ),

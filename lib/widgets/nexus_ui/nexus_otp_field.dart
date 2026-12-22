@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'nexus_glass.dart';
 import 'nexus_palette.dart';
 import '../../core/theme/app_typography.dart';
+import '../../l10n/l10n.dart';
+import 'nexus_tokens.dart';
 
 enum OtpVisualState { normal, verifying, error, success }
 
@@ -330,7 +332,10 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
     final enter = CurvedAnimation(parent: _enter, curve: Curves.easeOutCubic);
 
     return Semantics(
-      label: 'Verification code digit ${widget.index + 1} of ${widget.count}',
+      label: context.l10n.verificationDigitLabel(
+        widget.index + 1,
+        widget.count,
+      ),
       textField: true,
       child: AnimatedBuilder(
         animation: Listenable.merge([_enter, _bump, _clear]),
@@ -352,7 +357,7 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
           height: 58,
           decoration: BoxDecoration(
             color: fill,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(NexusRadius.lg),
             boxShadow: [
               if (focused && !success && !error)
                 BoxShadow(
@@ -383,7 +388,7 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
                 style: AppTypography.asMono(
                   TextStyle(
                     fontSize: 22,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     color: success
                         ? p.success
                         : error
@@ -409,7 +414,7 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
                   height: 3,
                   decoration: BoxDecoration(
                     color: accent,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(NexusRadius.xs),
                   ),
                 ),
               ),

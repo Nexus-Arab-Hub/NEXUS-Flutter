@@ -18,7 +18,6 @@ import 'tasks_screen.dart';
 import '../services/app_data_events.dart';
 import '../l10n/l10n.dart';
 import '../models/task_status.dart';
-import '../core/theme/app_typography.dart';
 import '../utils/bounded_concurrency.dart';
 import '../utils/date_formatting.dart';
 import '../utils/text_direction.dart';
@@ -71,6 +70,14 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   final Set<int> _visited = {0};
   String? _focusAnnouncementId;
   List<WorkspaceMember> _people = const [];
+
+  /// Profile photos for the people preview, by user id (best effort).
+  final Map<String, Uint8List> _photos = {};
+
+  /// The band already shows the name, so the header title waits until the
+  /// band has scrolled under the header (N7). Other sections always show it.
+  final GlobalKey _heroKey = GlobalKey();
+  final ValueNotifier<bool> _heroInView = ValueNotifier(true);
   List<AnnouncementModel> _latestAnnouncements = const [];
   bool _announcementsLoaded = false;
   bool _isRefreshing = true;
@@ -116,6 +123,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   void dispose() {
     _changes?.cancel();
     if (widget.service == null) _service.dispose();
+    _heroInView.dispose();
     super.dispose();
   }
 
@@ -208,6 +216,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
       if (!mounted) return;
 
+      unawaited(_loadFacePhotos(people));
       setState(() {
         _people = people;
         // The page always follows the role the backend gives this user.
@@ -256,14 +265,27 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     }
   }
 
-  /// Names for the people preview: staff (shown by name) are looked up
-  /// when the member list omits them; students only need initials.
+  /// Names for the people preview. Everyone missing from the member list
+  /// is asked for in ONE batch request (the Members tab does the same), so
+  /// the faces show real initials rather than a placeholder. Staff, shown
+  /// by name, fall back to a single lookup if the batch had no answer.
   Future<List<WorkspaceMember>> _withNames(
     List<WorkspaceMember> members,
   ) async {
     final me = _currentUserId ?? await _service.getCurrentUserId();
+    final missing = [
+      for (final m in members)
+        if (m.name.trim().isEmpty) m.userId,
+    ];
+    var names = const <String, String>{};
+    if (missing.isNotEmpty) {
+      try {
+        names = await _service.getUserNamesBatch(missing);
+      } catch (_) {}
+    }
     return Future.wait(members.map((m) async {
       var name = m.name.trim();
+      if (name.isEmpty) name = (names[m.userId.trim()] ?? '').trim();
       if (name.isEmpty && m.role.isStaff) {
         try {
           name = (await _service.getUserPublicInfo(m.userId)).name ?? '';
@@ -271,6 +293,53 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       }
       return m.copyWith(name: name, isYou: me != null && me == m.userId);
     }));
+  }
+
+  /// Photos for the faces the preview actually shows: up to three staff
+  /// rows and five student faces.
+  Future<void> _loadFacePhotos(List<WorkspaceMember> people) async {
+    final staff = people.where((m) => m.role.isStaff).take(3);
+    final students = people.where((m) => !m.role.isStaff).take(5);
+    final ids = {
+      for (final m in [...staff, ...students])
+        if (m.userId.trim().isNotEmpty && !_photos.containsKey(m.userId))
+          m.userId,
+    };
+    var changed = false;
+    await mapWithConcurrency(ids.toList(), (String id) async {
+      try {
+        final bytes = await _service.fetchUserAvatarBytes(id);
+        if (bytes == null || bytes.isEmpty) return;
+        _photos[id] = bytes;
+        changed = true;
+      } catch (_) {}
+    });
+    if (changed && mounted) setState(() {});
+  }
+
+  /// A face for [m]: their photo, their initials, or (no name known) a
+  /// person glyph, never a placeholder word turned into initials.
+  Widget _face(NexusPalette p, WorkspaceMember m, {double size = 40}) {
+    final photo = _photos[m.userId];
+    final name = m.name.trim();
+    final tone = m.isYou ? NexusTone.maroon : nexusToneFor(m.userId);
+    return NexusPersonAvatar(
+      initials: nexusInitials(name),
+      tone: tone,
+      size: size,
+      image: photo != null
+          ? Image.memory(photo, fit: BoxFit.cover)
+          : name.isEmpty
+          ? ColoredBox(
+              color: nexusToneColors(tone, p).bg,
+              child: Icon(
+                Icons.person_rounded,
+                size: size * .55,
+                color: nexusToneColors(tone, p).fg,
+              ),
+            )
+          : null,
+    );
   }
 
   Future<void> _loadAnnouncements() async {
@@ -555,15 +624,13 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                           _workspace.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppTypography.asSerif(TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.44,
-                            color: p.ink,
-                          )),
+                          style: NexusText.titleL(p),
                         ),
                         const SizedBox(height: 2),
-                        Text(context.l10n.workspaceActions, style: NexusText.small(p)),
+                        Text(
+                          context.l10n.workspaceActions,
+                          style: NexusText.labelM(p),
+                        ),
                       ],
                     ),
                   ),
@@ -578,7 +645,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   sheetContext,
                   value: _OverviewMenu.edit,
                   icon: Icons.edit_outlined,
-                  accent: const Color(0xFF5B8DEF),
+                  tone: NexusTone.neutral,
                   title: context.l10n.editWorkspace,
                   subtitle: context.l10n.nameDescriptionAndCover,
                 ),
@@ -589,7 +656,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   icon: archived
                       ? Icons.unarchive_outlined
                       : Icons.archive_outlined,
-                  accent: const Color(0xFFF2A93B),
+                  tone: NexusTone.amber,
                   title: archived ? context.l10n.restoreWorkspace2 : context.l10n.archiveWorkspace2,
                   subtitle: archived
                       ? context.l10n.showItInTheActiveList
@@ -601,7 +668,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                 sheetContext,
                 value: _OverviewMenu.leave,
                 icon: Icons.logout_rounded,
-                accent: const Color(0xFF5B8DEF),
+                tone: NexusTone.neutral,
                 title: context.l10n.leaveWorkspace,
                 subtitle: context.l10n.rejoinLaterWithTheInviteCode,
               ),
@@ -611,7 +678,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   sheetContext,
                   value: _OverviewMenu.delete,
                   icon: Icons.delete_outline_rounded,
-                  accent: const Color(0xFFB3261E),
+                  tone: NexusTone.danger,
                   title: context.l10n.deleteWorkspace2,
                   subtitle: context.l10n.removesMembersTasksAndAnnouncements,
                   danger: true,
@@ -640,32 +707,26 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     BuildContext sheetContext, {
     required _OverviewMenu value,
     required IconData icon,
-    required Color accent,
+    required NexusTone tone,
     required String title,
     required String subtitle,
     bool danger = false,
   }) {
     return Builder(builder: (context) {
       final p = NexusScope.of(context);
-      final tile = nexusChipColors(accent, p);
+      final tile = nexusToneColors(tone, p);
       return PressScale(
         pressedScale: .97,
         child: Container(
           decoration: BoxDecoration(
-            color: danger
-                ? p.dangerSoft
-                : (p.isDark
-                    ? Colors.white.withValues(alpha: .07)
-                    : Colors.white.withValues(alpha: .72)),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: danger ? p.danger.withValues(alpha: .25) : p.glassBorder,
-            ),
+            color: p.glassTop,
+            borderRadius: BorderRadius.circular(NexusRadius.lg),
+            border: Border.all(color: p.glassBorder),
           ),
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(NexusRadius.lg),
               onTap: () => Navigator.pop(sheetContext, value),
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -683,12 +744,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                         children: [
                           ContentText(
                             title,
-                            style: NexusText.strong(p).copyWith(
+                            style: NexusText.titleS(p).copyWith(
                               color: danger ? p.danger : p.ink,
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Text(subtitle, style: NexusText.cap(p)),
+                          Text(subtitle, style: NexusText.labelM(p)),
                         ],
                       ),
                     ),
@@ -816,11 +877,22 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         NexusBackButton(onPressed: () => _popWith()),
         const SizedBox(width: 12),
         Expanded(
-          child: ContentText(
-            _workspace.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: NexusText.title(p),
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _heroInView,
+            builder: (context, heroInView, title) => AnimatedOpacity(
+              key: const ValueKey('ws-topbar-title'),
+              opacity: _section == _overview && heroInView ? 0 : 1,
+              duration: const Duration(milliseconds: 180),
+              // Screen readers still hear the name in the header.
+              alwaysIncludeSemantics: true,
+              child: title,
+            ),
+            child: ContentText(
+              _workspace.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: NexusText.title(p),
+            ),
           ),
         ),
         const SizedBox(width: 8),
@@ -880,7 +952,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     required int count,
   }) {
     final selected = _section == index;
-    final color = selected ? p.primary : p.ink3;
+    final color = selected ? (p.isDark ? p.accent : p.primary) : p.ink2;
     return Semantics(
       button: true,
       selected: selected,
@@ -894,8 +966,10 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(
-                color: selected ? p.primary : Colors.transparent,
-                width: 2,
+                color: selected
+                    ? (p.isDark ? p.accent : p.primary)
+                    : Colors.transparent,
+                width: 3,
               ),
             ),
           ),
@@ -918,13 +992,14 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: p.primary,
-                          borderRadius: BorderRadius.circular(9),
+                          borderRadius: BorderRadius.circular(NexusRadius.full),
                         ),
                         child: Text(
                           '$count',
                           style: const TextStyle(
                             fontSize: 12,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()],
                             color: Colors.white,
                           ),
                         ),
@@ -938,10 +1013,9 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                 child: Text(
                   label,
                   maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? p.ink : p.ink3,
+                  style: NexusText.labelM(p).copyWith(
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? p.ink : p.ink2,
                   ),
                 ),
               ),
@@ -956,12 +1030,21 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     return RefreshIndicator(
       color: p.primary,
       onRefresh: _loadFromApi,
-      child: ListView(
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (n) {
+          if (n.depth == 0) {
+            final band = _heroKey.currentContext?.size?.height ?? 96;
+            // 16 = the list's top padding above the band.
+            _heroInView.value = n.metrics.pixels < band + 16 - 24;
+          }
+          return false;
+        },
+        child: ListView(
         key: const PageStorageKey('ws-overview'),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
         children: [
-          _buildHero(p),
+          KeyedSubtree(key: _heroKey, child: _buildHero(p)),
           if (_pendingEdit != null && !_savingEdit)
             TextButton.icon(
               onPressed: () => _submitEdit(_pendingEdit!),
@@ -979,6 +1062,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           _buildPeople(p),
         ],
       ),
+      ),
     );
   }
 
@@ -992,91 +1076,95 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     );
   }
 
-  /// A short cover band in the class colour with the workspace tile
-  /// overlapping it, then the name and course on the page (W6): the
-  /// course keeps its identity without taking the first screen.
+  /// The class's tinted band carries its identity: name, course line and
+  /// the full description sit inside it. With a cover photo, a dark scrim
+  /// keeps the text readable on any image.
   Widget _buildHeroContent(NexusPalette p) {
-    final classTheme = classroomThemeFor(_workspace);
+    final tint = workspaceTintFor(_workspace);
     final badge = _workspace.badge.text.trim();
     final subline = [
       _workspace.department.trim(),
       _workspace.instructor.name.trim(),
     ].where((s) => s.isNotEmpty).join(' · ');
     final code = _workspace.code.trim();
+    final description = _workspace.description.trim();
+    final hasCover = _workspace.imageUrl.trim().isNotEmpty;
+    final ink = hasCover ? Colors.white : tint.ink(p);
+    final softInk = hasCover
+        ? Colors.white.withValues(alpha: .88)
+        : tint.ink(p).withValues(alpha: .84);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Stack(
-          clipBehavior: Clip.none,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: SizedBox(
-                height: 92,
-                width: double.infinity,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ColoredBox(color: classTheme.deep),
-                    ClassroomArt(
-                      theme: classTheme,
-                      showIcon: false,
-                      shine: false,
+        ClipRRect(
+          key: const ValueKey('overview-hero-band'),
+          borderRadius: BorderRadius.circular(NexusRadius.lg),
+          child: Stack(
+            children: [
+              Positioned.fill(child: ColoredBox(color: tint.fill(p))),
+              if (hasCover) ...[
+                Positioned.fill(
+                  child: WorkspaceCoverImage(
+                    workspace: _workspace,
+                    fallback: const SizedBox.shrink(),
+                  ),
+                ),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: .35),
+                          Colors.black.withValues(alpha: .70),
+                        ],
+                      ),
                     ),
-                    if (_workspace.imageUrl.trim().isNotEmpty)
-                      Opacity(
-                        opacity: .45,
-                        child: WorkspaceCoverImage(
-                          workspace: _workspace,
-                          fallback: const SizedBox.shrink(),
+                  ),
+                ),
+              ],
+              ConstrainedBox(
+                // Hugs its text: equal padding on every side, whether or not
+                // there is a course line or description.
+                constraints: const BoxConstraints(minWidth: double.infinity),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: ContentText(
+                          _workspace.title,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: NexusText.headline(p).copyWith(color: ink),
                         ),
                       ),
-                  ],
+                      if (subline.isNotEmpty) ...[
+                        const SizedBox(height: NexusSpace.xs),
+                        Text(
+                          subline,
+                          style: NexusText.labelM(p).copyWith(color: softInk),
+                        ),
+                      ],
+                      if (description.isNotEmpty) ...[
+                        const SizedBox(height: NexusSpace.md),
+                        ContentText(
+                          description,
+                          style: NexusText.bodyM(p).copyWith(color: softInk),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            PositionedDirectional(
-              start: 16,
-              bottom: -26,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: p.ground, width: 3),
-                ),
-                child: ClassroomTile(workspace: _workspace, size: 56, radius: 14),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 36),
-        Semantics(
-          header: true,
-          child: ContentText(
-            _workspace.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: AppTypography.asSerif(TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w700,
-              height: 1.15,
-              color: p.ink,
-            )),
+            ],
           ),
         ),
-        if (subline.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(subline, style: NexusText.small(p)),
-        ],
-        if (_workspace.description.trim().isNotEmpty) ...[
-          const SizedBox(height: 8),
-          ContentText(
-            _workspace.description,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: NexusText.body(p),
-          ),
-        ],
         if (badge.isNotEmpty ||
             _workspace.status == TaskStatus.archived ||
             (_isStaff && code.isNotEmpty)) ...[
@@ -1104,9 +1192,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   ),
                   backgroundColor: p.glassTop,
                   side: BorderSide(color: p.glassBorder),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                  shape: const StadiumBorder(),
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: code));
                     _showMessage(context.l10n.joinCodeCopied);
@@ -1161,10 +1247,10 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
             ),
           )
         else
-          for (final a in shown) ...[
-            _announcementRow(p, a),
-            const SizedBox(height: 8),
-          ],
+          NexusListGroup(
+            dividerInset: 16,
+            children: [for (final a in shown) _announcementRow(p, a)],
+          ),
       ],
     );
   }
@@ -1176,10 +1262,8 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         : formatActivityTime(a.createdAt!.toLocal(), l10n);
     final author = a.createdByName.trim();
     final meta = [author, when].where((s) => s.isNotEmpty).join(' · ');
-    return GlassSurface(
+    return KeyedSubtree(
       key: ValueKey('ws-announcement-${a.id}'),
-      padding: EdgeInsets.zero,
-      shadow: false,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
@@ -1304,10 +1388,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 6, 10),
       child: Row(
         children: [
-          NexusPersonAvatar(
-            initials: nexusInitials(name),
-            tone: nexusToneFor(m.userId),
-          ),
+          _face(p, m),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -1358,11 +1439,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                   shape: BoxShape.circle,
                   border: Border.all(color: p.glassTop, width: 2),
                 ),
-                child: NexusPersonAvatar(
-                  initials: nexusInitials(shown[i].displayName),
-                  tone: nexusToneFor(shown[i].userId),
-                  size: size - 4,
-                ),
+                child: _face(p, shown[i], size: size - 4),
               ),
             ),
           if (extra > 0)
@@ -1465,10 +1542,11 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
             ),
           )
         else
-          for (final task in tasks) ...[
-            _nextUpRow(p, task, now),
-            const SizedBox(height: 8),
-          ],
+          NexusListGroup(
+            // Where the row's text starts: 16 padding, 52 stamp, 12 gap.
+            dividerInset: 80,
+            children: [for (final task in tasks) _nextUpRow(p, task, now)],
+          ),
       ],
     );
   }
@@ -1484,10 +1562,8 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         ? ''
         : '${formatTimeLeft(deadline, l10n, now: now)} · '
             '${formatDeadlineDate(deadline, l10n.localeName, now: now)}';
-    return GlassSurface(
+    return KeyedSubtree(
       key: ValueKey('overview-task-${task.id}'),
-      padding: EdgeInsets.zero,
-      shadow: false,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
@@ -1496,19 +1572,27 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
             padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 12),
             child: Row(
               children: [
-                // Urgency only: red overdue, amber within 48 h.
-                Container(
-                  width: 4,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: overdue
-                        ? p.danger
+                // The date stamp, coloured by urgency only: red overdue,
+                // amber within 48 h. No date: a plain task tile.
+                if (deadline != null)
+                  NexusDateStamp(
+                    date: deadline,
+                    now: now,
+                    tone: overdue
+                        ? NexusTone.danger
                         : soon
-                            ? const Color(0xFFD08A1E)
-                            : p.inputBorder,
-                    borderRadius: BorderRadius.circular(2),
+                            ? NexusTone.amber
+                            : NexusTone.neutral,
+                  )
+                else
+                  NexusIconTile(
+                    icon: Icons.assignment_outlined,
+                    background: p.inputFill,
+                    foreground: p.ink2,
+                    size: 52,
+                    radius: 12,
+                    iconSize: 22,
                   ),
-                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(

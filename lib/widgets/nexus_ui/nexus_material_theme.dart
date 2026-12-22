@@ -3,17 +3,18 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_typography.dart';
 import 'nexus_palette.dart';
+import 'nexus_tokens.dart';
 
 /// The Material theme, derived from [NexusPalette] so the parts of the app
 /// built from stock Material widgets (dialogs, menus, snackbars, bottom
 /// sheets, pickers, switches, progress, tooltips) look like the Nexus kit
 /// instead of Material's default purple, in light and dark.
 ///
-/// One set of measures for the whole product:
-/// * radii: 8 small controls, 12 fields and buttons, 16 cards and menus,
-///   20 dialogs, 24 sheet tops;
-/// * spacing on a 4 px grid, 16 px between blocks;
-/// * text from [NexusText] sizes (12 / 13 / 14 / 15 / 17 / 22).
+/// One set of measures for the whole product (docs/ux-redesign, round 7):
+/// * radii from [NexusRadius]: 8 small, 12 fields, 20 cards and menus,
+///   28 dialogs and sheets, pills for buttons and chips;
+/// * spacing on a 4 px grid ([NexusSpace]);
+/// * text on the [NexusText] scale, in IBM Plex Sans Arabic.
 /// Spacing scale (4 px grid) shared by every screen.
 abstract final class NexusSpace {
   static const double xs = 4;
@@ -21,6 +22,8 @@ abstract final class NexusSpace {
   static const double md = 12;
   static const double lg = 16;
   static const double xl = 24;
+  static const double xxl = 32;
+  static const double xxxl = 40;
 
   /// Between cards in any list (chats, members, tasks, announcements...).
   static const double listGap = md;
@@ -33,15 +36,19 @@ abstract final class NexusSpace {
 }
 
 abstract final class NexusMaterialTheme {
-  static const double rSmall = 8;
-  static const double rField = 12;
-  static const double rCard = 16;
-  static const double rDialog = 20;
-  static const double rSheet = 24;
+  static const double rSmall = NexusRadius.sm;
+  static const double rField = NexusRadius.md;
+  static const double rCard = NexusRadius.lg;
+  static const double rDialog = NexusRadius.xl;
+  static const double rSheet = NexusRadius.xl;
 
   static ThemeData of(NexusPalette p) {
     final brightness = p.isDark ? Brightness.dark : Brightness.light;
     final surface = p.glassTop;
+    // Snackbars and tooltips: a deep burgundy-black, light and dark.
+    final snackFill = p.isDark
+        ? const Color(0xFF3A2E30)
+        : const Color(0xFF2B1E21);
     final scheme = ColorScheme(
       brightness: brightness,
       primary: p.primary,
@@ -52,8 +59,11 @@ abstract final class NexusMaterialTheme {
       onSecondary: p.isDark ? p.ground : Colors.white,
       secondaryContainer: p.soft,
       onSecondaryContainer: p.softInk,
-      tertiary: p.slate,
-      onTertiary: Colors.white,
+      // Gold: the subtle second accent (achievements only).
+      tertiary: p.gold,
+      onTertiary: p.isDark ? p.ground : Colors.white,
+      tertiaryContainer: p.goldSoft,
+      onTertiaryContainer: p.goldInk,
       error: p.danger,
       onError: p.isDark ? p.ground : Colors.white,
       errorContainer: p.dangerSoft,
@@ -62,16 +72,16 @@ abstract final class NexusMaterialTheme {
       onSurface: p.ink,
       onSurfaceVariant: p.ink3,
       surfaceContainerLowest: surface,
-      surfaceContainerLow: surface,
+      surfaceContainerLow: p.ground,
       surfaceContainer: surface,
-      surfaceContainerHigh: surface,
+      surfaceContainerHigh: p.inputFill,
       surfaceContainerHighest: p.inputFill,
       outline: p.inputBorder,
       outlineVariant: p.glassBorder,
       shadow: Colors.black,
       scrim: Colors.black,
-      inverseSurface: p.ink,
-      onInverseSurface: p.ground,
+      inverseSurface: snackFill,
+      onInverseSurface: Colors.white,
       inversePrimary: p.accent,
       // No pink/purple wash on raised surfaces.
       surfaceTint: Colors.transparent,
@@ -81,6 +91,7 @@ abstract final class NexusMaterialTheme {
       useMaterial3: true,
       colorScheme: scheme,
       brightness: brightness,
+      fontFamily: AppTypography.sansFamily,
     );
     final text = AppTypography.textTheme(
       base.textTheme,
@@ -94,9 +105,15 @@ abstract final class NexusMaterialTheme {
       side: side,
     );
     final hairline = BorderSide(color: p.glassBorder);
-    const buttonText = TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600);
-    const buttonSize = Size(64, 44);
-    const buttonPad = EdgeInsets.symmetric(horizontal: 18);
+    const buttonText = TextStyle(
+      fontFamily: AppTypography.sansFamily,
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+    );
+    // Pill buttons, 48 tall (the touch minimum); NexusButton draws 52.
+    const buttonSize = Size(64, NexusSize.target);
+    const buttonPad = EdgeInsets.symmetric(horizontal: 20);
+    const pill = StadiumBorder();
 
     return base.copyWith(
       scaffoldBackgroundColor: p.ground,
@@ -132,12 +149,13 @@ abstract final class NexusMaterialTheme {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
+          fontFamily: AppTypography.sansFamily,
           fontSize: 17,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
           color: p.ink,
         ),
       ),
-      iconTheme: IconThemeData(color: p.ink2, size: 22),
+      iconTheme: IconThemeData(color: p.ink2, size: NexusSize.icon),
       dividerTheme: DividerThemeData(
         color: p.glassBorder,
         thickness: 1,
@@ -155,19 +173,21 @@ abstract final class NexusMaterialTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
-        elevation: 6,
-        shadowColor: Colors.black.withValues(alpha: p.isDark ? .5 : .14),
+        elevation: p.isDark ? 0 : 6,
+        shadowColor: const Color(0x293C141C),
         shape: rounded(rDialog),
         insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
         titleTextStyle: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w700,
-          height: 1.3,
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 20,
+          fontWeight: FontWeight.w600,
+          height: 1.4,
           color: p.ink,
         ),
         contentTextStyle: TextStyle(
-          fontSize: 14.5,
-          height: 1.45,
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 15,
+          height: 1.5,
           color: p.ink2,
         ),
         actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -180,6 +200,7 @@ abstract final class NexusMaterialTheme {
         elevation: 0,
         modalElevation: 0,
         showDragHandle: false,
+        modalBarrierColor: const Color(0x661E1416),
         dragHandleColor: p.inputBorder,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(rSheet)),
@@ -190,13 +211,13 @@ abstract final class NexusMaterialTheme {
       popupMenuTheme: PopupMenuThemeData(
         color: surface,
         surfaceTintColor: Colors.transparent,
-        elevation: 8,
-        shadowColor: Colors.black.withValues(alpha: p.isDark ? .5 : .14),
-        shape: rounded(14, hairline),
+        elevation: p.isDark ? 0 : 8,
+        shadowColor: const Color(0x293C141C),
+        shape: rounded(16, hairline),
         menuPadding: const EdgeInsets.symmetric(vertical: 6),
-        textStyle: TextStyle(fontSize: 14.5, color: p.ink),
+        textStyle: TextStyle(fontSize: 15, color: p.ink),
         labelTextStyle: WidgetStatePropertyAll(
-          TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: p.ink),
+          TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: p.ink),
         ),
       ),
       menuTheme: MenuThemeData(
@@ -204,7 +225,7 @@ abstract final class NexusMaterialTheme {
           backgroundColor: WidgetStatePropertyAll(surface),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
           elevation: const WidgetStatePropertyAll(8),
-          shape: WidgetStatePropertyAll(rounded(14, hairline)),
+          shape: WidgetStatePropertyAll(rounded(16, hairline)),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(vertical: 6),
           ),
@@ -214,32 +235,34 @@ abstract final class NexusMaterialTheme {
         menuStyle: MenuStyle(
           backgroundColor: WidgetStatePropertyAll(surface),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-          shape: WidgetStatePropertyAll(rounded(14, hairline)),
+          shape: WidgetStatePropertyAll(rounded(16, hairline)),
         ),
       ),
 
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: p.isDark ? const Color(0xFF2A2D33) : p.ink,
-        contentTextStyle: TextStyle(
+        backgroundColor: snackFill,
+        contentTextStyle: const TextStyle(
+          fontFamily: AppTypography.sansFamily,
           fontSize: 14,
           fontWeight: FontWeight.w500,
-          color: p.isDark ? p.ink : Colors.white,
+          color: Colors.white,
         ),
-        actionTextColor: p.isDark ? p.accent : const Color(0xFFF7B6C4),
-        shape: rounded(rField),
-        elevation: 4,
+        actionTextColor: const Color(0xFFF4A9B6),
+        shape: rounded(16),
+        elevation: p.isDark ? 0 : 4,
         insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       ),
 
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: p.isDark ? const Color(0xFF2A2D33) : p.ink,
+          color: snackFill,
           borderRadius: BorderRadius.circular(rSmall),
         ),
-        textStyle: TextStyle(
-          fontSize: 12.5,
-          color: p.isDark ? p.ink : Colors.white,
+        textStyle: const TextStyle(
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 13,
+          color: Colors.white,
         ),
         waitDuration: const Duration(milliseconds: 400),
       ),
@@ -251,8 +274,8 @@ abstract final class NexusMaterialTheme {
         hintStyle: TextStyle(color: p.ink3),
         labelStyle: TextStyle(color: p.ink3),
         floatingLabelStyle: TextStyle(color: p.accent),
-        helperStyle: TextStyle(color: p.ink3, fontSize: 12.5),
-        errorStyle: TextStyle(color: p.danger, fontSize: 12.5),
+        helperStyle: TextStyle(color: p.ink3, fontSize: 13),
+        errorStyle: TextStyle(color: p.danger, fontSize: 13),
         prefixIconColor: p.ink3,
         suffixIconColor: p.ink3,
       ),
@@ -269,7 +292,7 @@ abstract final class NexusMaterialTheme {
           minimumSize: buttonSize,
           padding: buttonPad,
           textStyle: buttonText,
-          shape: rounded(rField),
+          shape: pill,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -280,7 +303,7 @@ abstract final class NexusMaterialTheme {
           minimumSize: buttonSize,
           padding: buttonPad,
           textStyle: buttonText,
-          shape: rounded(rField),
+          shape: pill,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -290,16 +313,16 @@ abstract final class NexusMaterialTheme {
           minimumSize: buttonSize,
           padding: buttonPad,
           textStyle: buttonText,
-          shape: rounded(rField),
+          shape: pill,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: p.accent,
-          minimumSize: const Size(48, 44),
+          minimumSize: const Size(NexusSize.target, NexusSize.target),
           padding: const EdgeInsets.symmetric(horizontal: 14),
           textStyle: buttonText,
-          shape: rounded(rField),
+          shape: pill,
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
@@ -308,8 +331,52 @@ abstract final class NexusMaterialTheme {
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: p.primary,
         foregroundColor: Colors.white,
-        elevation: 2,
-        shape: rounded(rCard),
+        elevation: p.isDark ? 0 : 3,
+        highlightElevation: p.isDark ? 0 : 4,
+        shape: pill,
+        extendedTextStyle: buttonText,
+        extendedSizeConstraints: const BoxConstraints.tightFor(height: 56),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        height: NexusSize.navBar,
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        indicatorColor: p.soft,
+        indicatorShape: pill,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        iconTheme: WidgetStateProperty.resolveWith(
+          (s) => IconThemeData(
+            size: NexusSize.icon,
+            color: s.contains(WidgetState.selected) ? p.softInk : p.ink2,
+          ),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (s) => TextStyle(
+            fontFamily: AppTypography.sansFamily,
+            fontSize: 12,
+            fontWeight: s.contains(WidgetState.selected)
+                ? FontWeight.w600
+                : FontWeight.w500,
+            color: s.contains(WidgetState.selected) ? p.softInk : p.ink2,
+          ),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          shape: pill,
+          backgroundColor: surface,
+          foregroundColor: p.ink2,
+          selectedBackgroundColor: p.primary,
+          selectedForegroundColor: Colors.white,
+          side: hairline,
+          minimumSize: const Size(48, 40),
+          textStyle: const TextStyle(
+            fontFamily: AppTypography.sansFamily,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
 
       switchTheme: SwitchThemeData(
@@ -330,7 +397,7 @@ abstract final class NexusMaterialTheme {
         ),
         checkColor: const WidgetStatePropertyAll(Colors.white),
         side: BorderSide(color: p.ink3, width: 1.5),
-        shape: rounded(5),
+        shape: rounded(6),
       ),
       radioTheme: RadioThemeData(
         fillColor: WidgetStateProperty.resolveWith(
@@ -350,38 +417,56 @@ abstract final class NexusMaterialTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: surface,
-        selectedColor: p.ink,
+        selectedColor: p.primary,
+        secondarySelectedColor: p.primary,
+        checkmarkColor: Colors.white,
         side: hairline,
-        shape: rounded(rSmall),
+        shape: pill,
         labelStyle: TextStyle(
-          fontSize: 13.5,
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 14,
           fontWeight: FontWeight.w600,
           color: p.ink2,
+        ),
+        secondaryLabelStyle: const TextStyle(
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: Colors.white,
         ),
       ),
       listTileTheme: ListTileThemeData(
         iconColor: p.ink2,
         textColor: p.ink,
         titleTextStyle: TextStyle(
-          fontSize: 15,
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 16,
           fontWeight: FontWeight.w500,
           color: p.ink,
         ),
-        subtitleTextStyle: TextStyle(fontSize: 13, color: p.ink3),
+        subtitleTextStyle: TextStyle(
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 14,
+          color: p.ink3,
+        ),
+        minTileHeight: NexusSize.row,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16),
         shape: rounded(rField),
       ),
       tabBarTheme: TabBarThemeData(
-        labelColor: p.ink,
-        unselectedLabelColor: p.ink3,
-        indicatorColor: p.primary,
+        labelColor: p.isDark ? p.accent : p.primary,
+        unselectedLabelColor: p.ink2,
+        indicatorColor: p.isDark ? p.accent : p.primary,
+        indicatorSize: TabBarIndicatorSize.label,
         dividerColor: p.glassBorder,
         labelStyle: const TextStyle(
-          fontSize: 14.5,
-          fontWeight: FontWeight.w700,
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
         ),
         unselectedLabelStyle: const TextStyle(
-          fontSize: 14.5,
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 14,
           fontWeight: FontWeight.w500,
         ),
       ),
@@ -400,12 +485,12 @@ abstract final class NexusMaterialTheme {
         hourMinuteShape: rounded(rField),
       ),
       scrollbarTheme: ScrollbarThemeData(
-        radius: const Radius.circular(8),
+        radius: const Radius.circular(NexusRadius.sm),
         thickness: const WidgetStatePropertyAll(6),
         thumbColor: WidgetStatePropertyAll(p.ink.withValues(alpha: .22)),
       ),
       badgeTheme: BadgeThemeData(
-        backgroundColor: p.primary,
+        backgroundColor: p.isDark ? const Color(0xFFD93B3B) : p.danger,
         textColor: Colors.white,
       ),
     );

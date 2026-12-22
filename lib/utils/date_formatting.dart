@@ -104,10 +104,50 @@ String _format(
   DateTime date,
 ) {
   try {
-    return make(locale).format(date);
+    return latinDigits(make(locale).format(date));
   } catch (_) {
-    return make(null).format(date);
+    return latinDigits(make(null).format(date));
   }
+}
+
+/// One digit style across the app: Arabic dates come out of intl with
+/// Arabic-Indic digits (١٦), while counts, plurals and the chat clock use
+/// 0-9. Mixing both in one row ("٧:٥٩ م" next to "23") reads as a bug, so
+/// every formatted date is normalised to 0-9.
+String latinDigits(String text) {
+  const arabicIndic = '٠١٢٣٤٥٦٧٨٩';
+  const persian = '۰۱۲۳۴۵۶۷۸۹';
+  final out = StringBuffer();
+  for (final rune in text.runes) {
+    final ch = String.fromCharCode(rune);
+    var i = arabicIndic.indexOf(ch);
+    if (i < 0) i = persian.indexOf(ch);
+    out.write(i < 0 ? ch : '$i');
+  }
+  return out.toString();
+}
+
+/// The chat list's time column: today's time ("4:12 PM" / "4:12 م"),
+/// "Yesterday", the weekday within a week ("Fri" / "الجمعة"), then the
+/// date ("Dec 1", with the year when it isn't this one). Localized; the
+/// old model getter was English-only.
+String formatChatListTime(
+  DateTime time,
+  AppLocalizations l10n, {
+  DateTime? now,
+}) {
+  final at = now ?? DateTime.now();
+  final local = time.toLocal();
+  final today = DateTime(at.year, at.month, at.day);
+  final day = DateTime(local.year, local.month, local.day);
+  final days = today.difference(day).inDays;
+  final locale = l10n.localeName;
+  if (days <= 0) return formatTimeOfDay(local, locale);
+  if (days == 1) return l10n.timeYesterday;
+  if (days < 7) return formatWeekdayShort(local, locale);
+  return at.year == local.year
+      ? _format((l) => DateFormat.MMMd(l), locale, local)
+      : _format((l) => DateFormat.yMd(l), locale, local);
 }
 
 /// "11:58 PM" / "١١:٥٨ م".
@@ -156,6 +196,18 @@ String formatTimeLeft(DateTime dueDate, AppLocalizations l10n, {DateTime? now}) 
 /// "NOV" / "نوفمبر" for the deadline date tile.
 String formatMonthShort(DateTime date, String locale) =>
     _format((l) => DateFormat.MMM(l), locale, date).toUpperCase();
+
+/// Short weekday ("Fri" / "الجمعة") for the date stamp.
+String formatWeekdayShort(DateTime date, String locale) =>
+    _format((l) => DateFormat.E(l), locale, date);
+
+/// Short month in sentence case ("Jan" / "يناير") for the date stamp.
+String formatMonthAbbrev(DateTime date, String locale) =>
+    _format((l) => DateFormat.MMM(l), locale, date);
+
+/// Full date for screen readers ("Friday, December 18, 2026").
+String formatFullDate(DateTime date, String locale) =>
+    _format((l) => DateFormat.yMMMMEEEEd(l), locale, date);
 
 /// How a deadline reads next to "now", in calendar days.
 enum DueDay { earlier, yesterday, today, tomorrow, thisWeek, later }

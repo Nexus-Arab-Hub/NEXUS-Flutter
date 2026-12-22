@@ -490,11 +490,9 @@ class _MembersScreenState extends State<MembersScreen> {
   }
 
   Widget _searchField() {
-    return NexusTextField(
+    return NexusSearchField(
       controller: _search,
-      icon: Icons.search_rounded,
-      hintText: context.l10n.searchMembers,
-      textInputAction: TextInputAction.search,
+      hint: context.l10n.searchMembers,
       onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
     );
   }
@@ -537,9 +535,11 @@ class _MembersScreenState extends State<MembersScreen> {
       return [
         NexusEmptyCard(
           icon: Icons.group_outlined,
-          tone: NexusTone.blue,
+          tone: NexusTone.maroon,
           title: context.l10n.noMembersYet,
           text: context.l10n.shareTheWorkspaceCodeSoClassmates,
+          // No button here: Invite and Invite code sit right above (C4
+          // check: a second "Invite code" was a duplicate).
         ),
       ];
     }
@@ -1261,7 +1261,7 @@ class _WorkspaceCodeDialog extends StatelessWidget {
                       height: 56,
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: .2),
-                        borderRadius: BorderRadius.circular(18),
+                        borderRadius: BorderRadius.circular(NexusRadius.lg),
                       ),
                       child: const Icon(
                         Icons.vpn_key_outlined,
@@ -1286,7 +1286,7 @@ class _WorkspaceCodeDialog extends StatelessWidget {
                                 alignment: Alignment.center,
                                 decoration: BoxDecoration(
                                   color: Colors.white.withValues(alpha: .16),
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(NexusRadius.sm),
                                   border: Border.all(
                                     color: Colors.white.withValues(alpha: .3),
                                   ),
@@ -1294,8 +1294,8 @@ class _WorkspaceCodeDialog extends StatelessWidget {
                                 child: Text(
                                   chars[i],
                                   style: const TextStyle(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w800,
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w700,
                                     color: Colors.white,
                                   ),
                                 ),

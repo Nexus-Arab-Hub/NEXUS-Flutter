@@ -120,8 +120,8 @@ void main() {
     );
     final row = find.byKey(const ValueKey('auto-download-mobile-videos'));
     expect(row, findsOneWidget);
-    expect(find.text('WHEN USING MOBILE DATA'), findsOneWidget);
-    expect(find.text('WHEN CONNECTED ON WI-FI'), findsOneWidget);
+    expect(find.text('When using mobile data'), findsOneWidget);
+    expect(find.text('When connected on Wi-Fi'), findsOneWidget);
 
     await tester.tap(row);
     await tester.pumpAndSettle();

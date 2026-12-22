@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -9,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:nexus/models/workspace_model.dart';
 import 'package:nexus/screens/workspace_overview_screen.dart';
 import 'package:nexus/services/workspace_service.dart';
+import 'package:nexus/widgets/classroom_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 String jwt(String sub) {
@@ -20,10 +22,15 @@ String jwt(String sub) {
 /// A backend for one workspace with [taskCount] delivered tasks; every
 /// answer takes [delay]. Counts how many requests of each kind run at once.
 class SlowBackend {
-  SlowBackend({this.taskCount = 0, this.delay = const Duration(milliseconds: 50)});
+  SlowBackend({
+    this.taskCount = 0,
+    this.delay = const Duration(milliseconds: 50),
+    this.description = '',
+  });
 
   final int taskCount;
   final Duration delay;
+  final String description;
   final requests = <String>[];
   final _running = <String, int>{};
   final maxRunning = <String, int>{};
@@ -52,7 +59,12 @@ class SlowBackend {
       return switch (kind) {
         'workspace' => http.Response(
             jsonEncode({
-              'workspace': {'id': 'w1', 'name': 'Networks', 'owner_id': 'boss'},
+              'workspace': {
+                'id': 'w1',
+                'name': 'Networks',
+                'owner_id': 'boss',
+                'description': description,
+              },
               'caller_role': 'MEMBER',
             }),
             200,
@@ -110,6 +122,36 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   }
+
+  testWidgets('the name and the full description sit inside the band, with '
+      'no monogram tile', (tester) async {
+    const longText = 'Weekly labs on routing and switching. Bring your laptop '
+        'and the lab sheet; we meet in hall B every Sunday at ten, and the '
+        'final project is presented in the last week.';
+    final backend = SlowBackend(description: longText);
+    await pumpOverview(tester, backend);
+    await settle(tester);
+    final band = find.byKey(const ValueKey('overview-hero-band'));
+    expect(band, findsOneWidget);
+    final bandRect = tester.getRect(band);
+    for (final text in ['Networks', longText]) {
+      final f = find.descendant(of: band, matching: find.text(text));
+      expect(f, findsOneWidget, reason: text);
+      final r = tester.getRect(f);
+      expect(r.top, greaterThanOrEqualTo(bandRect.top + 20));
+      expect(r.bottom, lessThanOrEqualTo(bandRect.bottom - 20 + 1));
+      expect(r.left, greaterThanOrEqualTo(bandRect.left + 20));
+    }
+    // Not cut short: the whole description is laid out.
+    final para = tester.renderObject<RenderParagraph>(find.descendant(
+      of: find.descendant(of: band, matching: find.text(longText)),
+      matching: find.byType(RichText),
+    ));
+    expect(para.didExceedMaxLines, isFalse);
+    expect(find.byType(ClassroomTile), findsNothing);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
 
   testWidgets('the workspace, role, tasks and members load together',
       (tester) async {

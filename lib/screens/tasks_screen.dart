@@ -1050,7 +1050,7 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 }
 
-/// A section title over a member's tasks: "OVERDUE  2", "NEXT 7 DAYS  3".
+/// A section title over a member's tasks: "Overdue  2", "Next 7 days  3".
 class _TaskGroupHeader extends StatelessWidget {
   const _TaskGroupHeader({
     super.key,
@@ -1068,30 +1068,31 @@ class _TaskGroupHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final style = NexusText.over(p);
-    final color = danger ? (p.isDark ? p.dangerInk : p.danger) : style.color;
+    // "Overdue · 1" (round 7 group title): sentence case, the count in a
+    // lighter weight, red only for Overdue.
+    final color = danger ? p.danger : p.ink;
     return Padding(
       padding: EdgeInsetsDirectional.only(
         start: 4,
-        top: first ? 4 : 14,
+        top: first ? 4 : 16,
         bottom: 10,
       ),
-      child: Row(
-        children: [
-          Flexible(
-            child: Text(
-              label.toUpperCase(),
-              style: style.copyWith(color: color),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+      child: Semantics(
+        header: true,
+        child: Text.rich(
+          TextSpan(
+            text: label,
+            children: [
+              TextSpan(
+                text: ' · $count',
+                style: const TextStyle(fontWeight: FontWeight.w500),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          Text(
-            '$count',
-            style: style.copyWith(color: color, fontWeight: FontWeight.w800),
-          ),
-        ],
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: NexusText.titleS(p).copyWith(color: color),
+        ),
       ),
     );
   }
@@ -1125,16 +1126,9 @@ class _TaskCard extends StatelessWidget {
 
   bool get _isDelivered => task.isDelivered;
 
-  /// Deadline is today (any card type).
-  bool get _isDueToday =>
-      task.deadline != null &&
-      _isSameDay(task.deadline!.toLocal(), DateTime.now());
-
   bool get _deadlinePassed =>
       task.deadline != null &&
       task.deadline!.toLocal().isBefore(DateTime.now());
-
-  bool get _isMissed => !_isDelivered && _deadlinePassed;
 
   bool get _memberMissed => !isStaff && !_memberHasSubmitted && _deadlinePassed;
 
@@ -1169,27 +1163,6 @@ class _TaskCard extends StatelessWidget {
 
   // ---- colours / labels ----------------------------------------------------
 
-  Color get _rail {
-    if (isStaff) {
-      if (_isMissed) return const Color(0xFFB3261E);
-      if (!_isDelivered) {
-        return _isDueToday ? const Color(0xFFE0466A) : const Color(0xFF4F6D8F);
-      }
-      return _deadlinePassed ? const Color(0xFF2F9E6B) : const Color(0xFF5B8DEF);
-    }
-    if (_status == 'GRADED') return const Color(0xFF2F9E6B);
-    if (_status == 'RETURNED') return const Color(0xFFF2A93B);
-    if (_memberHasSubmitted) return const Color(0xFF5B8DEF);
-    if (_memberMissed) return const Color(0xFFB3261E);
-    // Open work: amber only when due within 48 h, otherwise a quiet rail
-    // (maroon is for actions, not for "this is a task").
-    final d = task.deadline;
-    if (d != null && d.difference(DateTime.now()) < const Duration(hours: 48)) {
-      return const Color(0xFFD08A1E);
-    }
-    return const Color(0xFFDDE0E5);
-  }
-
   /// This card's status in the shared vocabulary (TaskStage), the same as
   /// Home, Notifications and the overview. The card used to show
   /// "Delivered" and a "Published" banner for the same thing.
@@ -1222,7 +1195,11 @@ class _TaskCard extends StatelessWidget {
       case TaskStage.submitted:
         return NexusToneChip(label: l10n.stageSubmitted, tone: NexusTone.blue);
       case TaskStage.graded:
-        return NexusToneChip(label: l10n.stageGraded, tone: NexusTone.mint);
+        return NexusToneChip(
+          label: l10n.stageGraded,
+          tone: NexusTone.gold,
+          icon: Icons.workspace_premium_outlined,
+        );
       case TaskStage.returned:
         return NexusToneChip(label: l10n.stageReturned, tone: NexusTone.amber);
     }
@@ -1243,33 +1220,24 @@ class _TaskCard extends StatelessWidget {
       _stageChip(context),
     ];
 
-    // Deadline chip in Classroom's words: "Today · 11:59 PM",
-    // "Tomorrow · 9:00 AM", "Fri · 11:59 PM", else the full date.
-    final deadline = task.deadline;
-    if (deadline != null) {
-      final local = deadline.toLocal();
-      final day = dueDay(local);
-      final open = isStaff ? _isDelivered : !_memberHasSubmitted;
-      chips.add(NexusToneChip(
-        key: const ValueKey('task-deadline-chip'),
-        label: formatRelativeDeadline(local, l10n),
-        // Red once missed, amber today or tomorrow, blue while open,
-        // grey once it no longer needs anyone.
-        tone: _memberMissed
-            ? NexusTone.danger
-            : open &&
-                    !_deadlinePassed &&
-                    (day == DueDay.today || day == DueDay.tomorrow)
-                ? NexusTone.amber
-                : (open && !_deadlinePassed
-                    ? NexusTone.blue
-                    : NexusTone.neutral),
-        icon: _memberMissed
-            ? Icons.event_busy_outlined
-            : Icons.schedule_rounded,
-      ));
-    }
     return chips;
+  }
+
+  /// Urgency of the deadline for this card: red once missed, amber today
+  /// or tomorrow, blue while open this week or later, grey once it no
+  /// longer needs anyone (submitted, reviewed, closed).
+  NexusTone get _deadlineTone {
+    final deadline = task.deadline;
+    if (deadline == null) return NexusTone.neutral;
+    if (_memberMissed) return NexusTone.danger;
+    final open = isStaff ? _isDelivered : !_memberHasSubmitted;
+    if (!open || _deadlinePassed) return NexusTone.neutral;
+    final day = dueDay(deadline.toLocal());
+    // Urgency only, the same rule as Home and the overview: amber within
+    // two days, otherwise neutral (no extra "this week" colour).
+    return day == DueDay.today || day == DueDay.tomorrow
+        ? NexusTone.amber
+        : NexusTone.neutral;
   }
 
   /// Guidance under a member's description (null = none). Instructors get
@@ -1281,15 +1249,13 @@ class _TaskCard extends StatelessWidget {
     final l10n = context.l10n;
     switch (_stage) {
       case TaskStage.overdue:
-        return (
-          text: l10n.stripOverdue,
-          tone: NexusTone.danger,
-          icon: Icons.timer_off_outlined,
-        );
+        // The red date stamp and the "Overdue" chip already say it; a third
+        // red line repeated the same fact (B5).
+        return null;
       case TaskStage.graded:
         return (
           text: l10n.stripGraded,
-          tone: NexusTone.mint,
+          tone: NexusTone.gold,
           icon: Icons.verified_outlined,
         );
       case TaskStage.returned:
@@ -1320,7 +1286,7 @@ class _TaskCard extends StatelessWidget {
         icon: Icons.edit_outlined,
         label: l10n.editTask,
         caption: l10n.editTaskCaption,
-        tone: NexusTone.blue,
+        tone: NexusTone.neutral,
       ));
       if (!_isDelivered) {
         actions.add(NexusSheetAction(
@@ -1376,7 +1342,9 @@ class _TaskCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
+    final l10n = context.l10n;
     final strip = _statusStrip(context);
+    final deadline = task.deadline?.toLocal();
 
     return Semantics(
       button: true,
@@ -1386,86 +1354,143 @@ class _TaskCard extends StatelessWidget {
         child: GestureDetector(
           onTap: onOpen,
           behavior: HitTestBehavior.opaque,
-          child: NexusRailCard(
-            rail: _rail,
+          // Round 7 task card: a date stamp in front (urgency colour), the
+          // title, its status and one quiet meta line; actions below.
+          child: GlassSurface(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 8, 12),
+            interactive: true,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (deadline != null)
+                      NexusDateStamp(date: deadline, tone: _deadlineTone)
+                    else
+                      NexusIconTile(
+                        icon: Icons.assignment_outlined,
+                        background: p.inputFill,
+                        foreground: p.ink2,
+                        size: 52,
+                        radius: 12,
+                        iconSize: 22,
+                      ),
+                    const SizedBox(width: 12),
                     Expanded(
-                      child: Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: _chips(context),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ContentText(
+                            task.title,
+                            style: NexusText.titleM(p),
+                          ),
+                          if (deadline != null) ...[
+                            const SizedBox(height: 2),
+                            // "Today · 11:59 PM" in Classroom's words.
+                            Text(
+                              key: const ValueKey('task-deadline-chip'),
+                              formatRelativeDeadline(deadline, l10n),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: NexusText.labelM(p).copyWith(
+                                color: _deadlineTone == NexusTone.danger
+                                    ? p.danger
+                                    : p.ink3,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: _chips(context),
+                          ),
+                        ],
                       ),
                     ),
                     if (_hasMenu)
                       NexusSmallIconButton(
                         icon: Icons.more_vert_rounded,
-                        tooltip: context.l10n.taskActions,
+                        tooltip: l10n.taskActions,
                         ghost: true,
                         onPressed: () => _openMenu(context),
-                      ),
+                      )
+                    else
+                      const SizedBox(width: 8),
                   ],
                 ),
-                const SizedBox(height: 12),
-                ContentText(
-                  task.title,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -.17,
-                    height: 1.25,
-                    color: p.ink,
-                  ),
-                ),
                 if (task.description.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  ContentText(
-                    task.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: NexusText.body(p).copyWith(fontSize: 13),
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: ContentText(
+                      task.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: NexusText.bodyM(p),
+                    ),
                   ),
                 ],
                 if (strip != null) ...[
                   const SizedBox(height: 12),
-                  NexusStatusStrip(
-                    text: strip.text,
-                    tone: strip.tone,
-                    icon: strip.icon,
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: NexusStatusStrip(
+                      text: strip.text,
+                      tone: strip.tone,
+                      icon: strip.icon,
+                    ),
                   ),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 4),
                 Row(
                   children: [
-                    InkWell(
+                    // Large text: the comment link shrinks (ellipsis) so the
+                    // points chip always fits beside it.
+                    Flexible(
+                      child: InkWell(
                       onTap: onComment,
-                      borderRadius: BorderRadius.circular(10),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.chat_bubble_outline_rounded,
-                              size: 16,
-                              color: p.ink3,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              commentCount > 0
-                                  ? context.l10n.commentsCount(commentCount)
-                                  : context.l10n.addComment,
-                              style: NexusText.cap(p),
-                            ),
-                          ],
+                      borderRadius: BorderRadius.circular(NexusRadius.full),
+                      child: ConstrainedBox(
+                        constraints:
+                            const BoxConstraints(minHeight: NexusSize.target),
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 8),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.chat_bubble_outline_rounded,
+                                size: 18,
+                                color: p.ink3,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  commentCount > 0
+                                      ? l10n.commentsCount(commentCount)
+                                      : l10n.addComment,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: NexusText.labelM(p),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
+                    ),
+                    const SizedBox(width: 8),
                     const Spacer(),
-                    NexusPointsChip(points: task.points),
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 8),
+                      child: NexusPointsChip(points: task.points),
+                    ),
                   ],
                 ),
               ],
@@ -1806,23 +1831,12 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     );
   }
 
-  String _formatClock(DateTime date) {
-    final local = date.toLocal();
-    final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
-    final minute = local.minute.toString().padLeft(2, '0');
-    final period = local.hour >= 12 ? 'PM' : 'AM';
-    return '${_months[local.month - 1]} ${local.day} • $hour12:$minute $period';
-  }
-
+  /// "Just now", "5 min ago", "Yesterday", then the date, in the app's
+  /// language (it used to be English-only "5m ago" / "Dec 3 • 4:12 PM").
   String _commentTime(WorkspaceTaskComment comment) {
     final date = comment.createdAt;
     if (date == null) return '';
-    final local = date.toLocal();
-    final diff = DateTime.now().difference(local);
-    if (diff.inMinutes < 1) return context.l10n.timeJustNow;
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return _formatClock(date);
+    return formatActivityTime(date, context.l10n);
   }
 
   Widget _commentTile(WorkspaceTaskComment comment) {
@@ -1896,11 +1910,4 @@ Future<bool?> _showDeleteConfirmDialog(
 // Helpers
 // ---------------------------------------------------------------------------
 
-bool _isSameDay(DateTime a, DateTime b) =>
-    a.year == b.year && a.month == b.month && a.day == b.day;
-
-const _months = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
 

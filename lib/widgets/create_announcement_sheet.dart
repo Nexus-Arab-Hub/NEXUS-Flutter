@@ -308,7 +308,7 @@ class _CreateAnnouncementSheetState extends State<CreateAnnouncementSheet> {
                       offsetY: 8,
                       child: NexusFileTile(
                         name: _pending[i].name,
-                        caption: 'New • ${_sizeLabel(_pending[i].size)}',
+                        caption: context.l10n.newFileSize(_sizeLabel(_pending[i].size)),
                         trailing: NexusSmallIconButton(
                           icon: Icons.close_rounded,
                           tooltip: context.l10n.removeFile,
