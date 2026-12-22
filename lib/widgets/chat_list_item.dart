@@ -36,6 +36,18 @@ class ChatListItem extends StatelessWidget {
   /// Text left unsent here; shown as "Draft: …" instead of the preview.
   final String? draft;
 
+  /// Long press (or right click): what can be done with the chat.
+  final VoidCallback? onLongPress;
+
+  /// Kept at the top of the list.
+  final bool pinned;
+
+  /// The user marked it as unread: a dot, with no count.
+  final bool markedUnread;
+
+  /// The signed-in user, to say "You" for their own last message.
+  final String currentUserId;
+
   const ChatListItem({
     super.key,
     required this.chat,
@@ -45,13 +57,40 @@ class ChatListItem extends StatelessWidget {
     this.selected = false,
     this.typingLabel,
     this.draft,
+    this.onLongPress,
+    this.pinned = false,
+    this.markedUnread = false,
+    this.currentUserId = '',
   });
+
+  /// "Ahmed" or "You" before a group's last message; null in direct chats,
+  /// for a deleted message and when the sender's name isn't known.
+  String? _lastSender(BuildContext context) {
+    final id = chat.lastMessageSenderId;
+    if (!chat.isGroup || id.isEmpty || chat.lastMessage.trim().isEmpty) {
+      return null;
+    }
+    if (ChatPreviewParts.parse(chat.lastMessage).kind ==
+        ChatPreviewKind.deleted) {
+      return null;
+    }
+    if (id == currentUserId) return context.l10n.you;
+    final member = chat.members.where((m) => m.userId == id).firstOrNull;
+    final name = (member?.displayName ?? '').trim();
+    if (name.isEmpty) return null;
+    // The first name; two words when it is short, as in "عبد الله".
+    final words = name.split(RegExp(r'\s+'));
+    return words.length > 1 && words.first.length <= 3
+        ? '${words[0]} ${words[1]}'
+        : words.first;
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     final name = chat.name.isEmpty ? context.l10n.conversation : chat.name;
-    final unread = chat.hasUnread;
+    final unread = chat.hasUnread || markedUnread;
+    final sender = _lastSender(context);
 
     // A flat row with a hairline under the text, as in WhatsApp: twice as
     // many chats fit on screen as with one card per chat.
@@ -65,6 +104,8 @@ class ChatListItem extends StatelessWidget {
           borderRadius: BorderRadius.circular(NexusRadius.md),
           child: InkWell(
             onTap: onTap,
+            onLongPress: onLongPress,
+            onSecondaryTap: onLongPress,
             borderRadius: BorderRadius.circular(NexusRadius.md),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
@@ -90,6 +131,16 @@ class ChatListItem extends StatelessWidget {
                               conversationId: chat.id,
                               compact: true,
                             ),
+                            if (pinned) ...[
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.push_pin_rounded,
+                                key: const ValueKey('chat-list-pinned'),
+                                size: 14,
+                                color: p.ink3,
+                                semanticLabel: context.l10n.pinned,
+                              ),
+                            ],
                           ],
                         ),
                         const SizedBox(height: 4),
@@ -146,6 +197,22 @@ class ChatListItem extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 3),
                               ],
+                              if (sender != null) ...[
+                                Text(
+                                  '$sender:',
+                                  key: const ValueKey('chat-list-sender'),
+                                  maxLines: 1,
+                                  style: NexusText.small(p).copyWith(
+                                    fontSize: 14,
+                                    height: 1.35,
+                                    color: unread ? p.ink2 : p.ink3,
+                                    fontWeight: unread
+                                        ? FontWeight.w500
+                                        : FontWeight.w400,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                              ],
                               Expanded(
                                 child: ChatPreviewText(
                                   chat.lastMessage.trim().isEmpty
@@ -185,7 +252,21 @@ class ChatListItem extends StatelessWidget {
                           style: NexusText.mono(p),
                         ),
                         const SizedBox(height: 6),
-                        if (unread)
+                        if (markedUnread && !chat.hasUnread)
+                          Semantics(
+                            label: context.l10n.chatMarkedUnread,
+                            child: Container(
+                              key: const ValueKey('chat-list-marked-unread'),
+                              width: 14,
+                              height: 14,
+                              margin: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: p.primary,
+                              ),
+                            ),
+                          )
+                        else if (unread)
                           Container(
                             constraints: const BoxConstraints(
                               minWidth: 22,

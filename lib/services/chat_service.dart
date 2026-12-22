@@ -18,6 +18,7 @@ import '../local_storage/daos/users_dao.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/conversation_member_row.dart';
 import '../local_storage/models/conversation_row.dart';
+import '../local_storage/models/message_receipt_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../local_storage/models/user_row.dart';
 import '../models/chat_models.dart';
@@ -36,6 +37,7 @@ import 'chat_media_memory.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
 import 'user_avatar_cache.dart';
+import 'user_service.dart' show PrivacySettingsStore;
 import 'workspace_service.dart';
 import '../l10n/l10n.dart';
 import '../utils/log_redaction.dart';
@@ -84,6 +86,16 @@ typedef WebSocketConnector = Future<WebSocket> Function(
   String url,
   Map<String, dynamic> headers,
 );
+
+/// A sync waiting for its turn, or running (see [ChatService.syncConversation]).
+class _QueuedSync {
+  _QueuedSync(this.conversationId, this.lastSeqId, {required this.priority});
+
+  final String conversationId;
+  final int lastSeqId;
+  bool priority;
+  final Completer<void> done = Completer<void>();
+}
 
 /// REST: /api/v1/conversations
 /// WS:   ApiConfig.wsUrl (wss, messages, sync, receipts)
@@ -154,6 +166,7 @@ class ChatService {
     } catch (_) {}
 
     instance._activeSyncs.clear();
+    instance._cancelWaitingSyncs();
     instance._inFlightSends.clear();
     instance._failedAckRepairSyncs.clear();
     instance._pendingDeliveryAcks.clear();
@@ -331,13 +344,16 @@ class ChatService {
   Completer<Map<String, dynamic>>? _pendingSync;
 
   /// Sync coordination: one in-flight sync per conversation (a repeated
-  /// request for the same conversation joins the running one), serialized
-  /// through [_syncTail] because BATCH_PUSH pages are not tagged with a
+  /// request for the same conversation joins the running one), one server
+  /// request at a time because BATCH_PUSH pages are not tagged with a
   /// conversation id, so concurrent page streams could not be attributed.
+  /// Waiting syncs start in order, except that the chat on screen goes
+  /// first, and a long sync lets it in between two of its pages.
   /// Every conversation still gets its own sync — none is dropped the way
   /// the old global "already syncing" flag dropped them.
-  final Map<String, Future<List<ChatMessage>>> _activeSyncs = {};
-  Future<List<ChatMessage>> _syncTail = Future.value(const <ChatMessage>[]);
+  final Map<String, _QueuedSync> _activeSyncs = {};
+  final List<_QueuedSync> _waitingSyncs = [];
+  bool _syncQueueRunning = false;
 
   String? _lastSentLocalId;
 
@@ -892,9 +908,10 @@ class ChatService {
   /// Message info: per member, when they received and read the current
   /// user's message [seqId] (from the MESSAGE_DELIVERED / MESSAGE_READ
   /// receipts already stored on this phone; no server call).
-  Future<Map<String, ({DateTime? deliveredAt, DateTime? readAt})>>
-  getMessageReceipts(String conversationId, int seqId) =>
-      _receiptsDao.getMessageReceipts(conversationId, seqId);
+  Future<Map<String, MessageReceiptTimes>> getMessageReceipts(
+    String conversationId,
+    int seqId,
+  ) => _receiptsDao.getMessageReceipts(conversationId, seqId);
 
   Future<Uint8List?> fetchUserAvatarBytes(String userId) {
     return _workspace.fetchUserAvatarBytes(userId);
@@ -2011,6 +2028,7 @@ class ChatService {
         // The stored status of that same row: what the chat screen shows.
         lastMessageStatus:
             ChatConversation.lastMessageStatusFor(row, currentUserId),
+        lastMessageSenderId: row.senderId,
       );
     }).toList();
   }
@@ -2919,7 +2937,7 @@ class ChatService {
       _connectionManager.ensureConnected('requested');
 
   /// Catches up all locally cached conversations sequentially on the
-  /// serialized sync queue (_syncTail). Called upon socket connection
+  /// serialized sync queue. Called upon socket connection
   /// establishment and pull-to-refresh to recover messages missed while
   /// disconnected.
   Future<void> syncActiveConversations() async {
@@ -3109,7 +3127,7 @@ class ChatService {
     // Re-sync the affected conversations so rows the server already holds
     // (ambiguous sends whose per-item SEND_ACK was lost) are reconciled by
     // BATCH_PUSH. Sequential: syncConversation serializes via the
-    // per-conversation _activeSyncs map + the global _syncTail queue.
+    // per-conversation _activeSyncs map + the global sync queue.
     final conversationIds = pending
         .map((row) => row.conversationId)
         .where((id) => id.trim().isNotEmpty)
@@ -3634,6 +3652,7 @@ class ChatService {
           upToSeqId: entry.value,
           memberId: entry.key,
           ownSenderId: currentUserId,
+          inferred: true,
         );
       }
       final audience = await _audienceMemberIds(conversationId, currentUserId);
@@ -4525,12 +4544,15 @@ class ChatService {
   /// quotes against what it has loaded. No network.
   /// [floorSeqId] is the lowest seq_id the page covered (hidden rows
   /// included), the cursor for the next older page; null for an empty page.
+  /// With [resolveNames], names of senders not cached are looked up on the
+  /// server.
   Future<({List<ChatMessage> messages, bool hasOlder, int? floorSeqId})>
       loadCachedMessagesPage(
     String conversationId, {
     int? limit,
     int? beforeSeqId,
     int? fromSeqId,
+    bool resolveNames = false,
   }) async {
     await _ensureDeletedUnsentIdsLoaded();
     final currentUserId = await getCurrentUserId() ?? '';
@@ -4541,7 +4563,13 @@ class ChatService {
       fromSeqId: fromSeqId,
       includeUnsequenced: beforeSeqId == null,
     );
-    return _hydratePage(conversationId, currentUserId, page);
+    final loaded = await _hydratePage(conversationId, currentUserId, page);
+    if (!resolveNames) return loaded;
+    return (
+      messages: await _withSenderNames(loaded.messages),
+      hasOlder: loaded.hasOlder,
+      floorSeqId: loaded.floorSeqId,
+    );
   }
 
   Future<MessageSearch> localSearch() async {
@@ -4678,51 +4706,68 @@ class ChatService {
     }).toList();
   }
 
-  Future<List<ChatMessage>> fetchConversationMessages(
-    ChatConversation chat,
-  ) async {
-    return syncConversation(chat.id, lastSeqId: 0);
-  }
-
-  Future<List<ChatMessage>> syncConversation(
+  /// Fetches what [conversationId] missed and stores it. Callers read what
+  /// they show from SQLite afterwards (a page, not the whole history).
+  /// [priority] is for the chat on screen: it does not wait for the
+  /// catch-up of the other conversations.
+  Future<void> syncConversation(
     String conversationId, {
     int lastSeqId = 0,
+    bool priority = false,
   }) {
-    // BATCH_PUSH pages are NOT tagged with a page number and there is only
-    // one shared _pendingSync completer, so two concurrent syncs would
-    // steal each other's pages. Syncs are serialized instead: a second
-    // request for a conversation with a running sync attaches to it;
-    // syncs for DIFFERENT conversations queue behind each other on
-    // _syncTail (the pre-fix single _isSyncing flag made every concurrent
-    // caller fall back to a possibly-stale cache).
     final active = _activeSyncs[conversationId];
-    if (active != null) return active;
-
-    final run = _syncTail.then(
-      (_) => _performSync(conversationId, lastSeqId: lastSeqId),
-    );
-
-    _activeSyncs[conversationId] = run;
-    // A failing sync must never poison the queue behind it.
-    _syncTail = run.then(
-      (_) => const <ChatMessage>[],
-      onError: (_) => const <ChatMessage>[],
-    );
-    // Attach cleanup to the settled queue. A second unobserved future
-    // from run.whenComplete would rethrow even a handled shutdown error.
-    _syncTail.whenComplete(() {
-      if (identical(_activeSyncs[conversationId], run)) {
-        _activeSyncs.remove(conversationId);
+    if (active != null) {
+      if (priority && _waitingSyncs.remove(active)) {
+        active.priority = true;
+        _waitingSyncs.insert(0, active);
       }
-    });
-    return run;
+      return active.done.future;
+    }
+    if (_disposed) return Future.value();
+
+    final sync = _QueuedSync(conversationId, lastSeqId, priority: priority);
+    _activeSyncs[conversationId] = sync;
+    priority ? _waitingSyncs.insert(0, sync) : _waitingSyncs.add(sync);
+    unawaited(_runWaitingSyncs());
+    return sync.done.future;
   }
 
-  Future<List<ChatMessage>> _performSync(
-    String conversationId, {
-    int lastSeqId = 0,
-  }) async {
-    if (_disposed) return const [];
+  Future<void> _runWaitingSyncs() async {
+    if (_syncQueueRunning) return;
+    _syncQueueRunning = true;
+    try {
+      while (_waitingSyncs.isNotEmpty) {
+        await _runSync(_waitingSyncs.removeAt(0));
+      }
+    } finally {
+      _syncQueueRunning = false;
+    }
+  }
+
+  /// Runs one sync. A failing one never holds up the queue behind it.
+  Future<void> _runSync(_QueuedSync sync) async {
+    try {
+      await _performSync(sync);
+      if (!sync.done.isCompleted) sync.done.complete();
+    } catch (e, stack) {
+      if (!sync.done.isCompleted) sync.done.completeError(e, stack);
+    } finally {
+      if (identical(_activeSyncs[sync.conversationId], sync)) {
+        _activeSyncs.remove(sync.conversationId);
+      }
+    }
+  }
+
+  void _cancelWaitingSyncs() {
+    for (final sync in _waitingSyncs) {
+      if (!sync.done.isCompleted) sync.done.complete();
+    }
+    _waitingSyncs.clear();
+  }
+
+  Future<void> _performSync(_QueuedSync sync) async {
+    final conversationId = sync.conversationId;
+    if (_disposed) return;
 
     try {
       await connect();
@@ -4730,7 +4775,7 @@ class ChatService {
       debugPrint('CHAT_DIAG: syncConversation connect failed: $e');
     }
 
-    if (_disposed) return const [];
+    if (_disposed) return;
 
     final currentUserId = await getCurrentUserId() ?? '';
 
@@ -4740,10 +4785,10 @@ class ChatService {
         'empty, cannot classify senders or resolve the sync cursor safely '
         '(conversationId=$conversationId)',
       );
-      return loadCachedMessages(conversationId, resolveMissingMetadata: false);
+      return;
     }
 
-    var cursor = lastSeqId;
+    var cursor = sync.lastSeqId;
 
     if (cursor == 0) {
       cursor = await _membersDao.getLastSyncedSeqId(
@@ -4766,7 +4811,7 @@ class ChatService {
       var pageRetries = 0;
 
       while (hasMore && pages < 20) {
-        if (_disposed) return const [];
+        if (_disposed) return;
         pages++;
         final completer = Completer<Map<String, dynamic>>();
         _pendingSync = completer;
@@ -4786,7 +4831,7 @@ class ChatService {
           );
           pageRetries = 0;
         } on TimeoutException {
-          if (_disposed) return const [];
+          if (_disposed) return;
           debugPrint(
             'CHAT SYNC TIMEOUT conversation=$conversationId last_seq_id=$cursor',
           );
@@ -4805,7 +4850,7 @@ class ChatService {
           }
           break;
         } catch (e) {
-          if (_disposed) return const [];
+          if (_disposed) return;
           debugPrint('CHAT SYNC COMPLETER ERROR: $e');
           break;
         } finally {
@@ -4814,7 +4859,7 @@ class ChatService {
           }
         }
 
-        if (_disposed) return const [];
+        if (_disposed) return;
 
         final type = _wsType(batch);
         final payload = _wsPayload(batch);
@@ -5014,7 +5059,7 @@ class ChatService {
           reactionsBySeqId: reactionsBySeqId,
         );
 
-        if (_disposed) return const [];
+        if (_disposed) return;
 
         final genuinelyMissed = pageItems
             .where((m) =>
@@ -5062,7 +5107,7 @@ class ChatService {
           }
         }
 
-        if (_disposed) return const [];
+        if (_disposed) return;
 
         if (deliveredSeqId != null) {
           debugPrint(
@@ -5076,7 +5121,7 @@ class ChatService {
             batch['has_more'] == true ||
             batch['hasMore'] == true;
 
-        if (_disposed) return const [];
+        if (_disposed) return;
 
         sendFrame({
           'type': 'SYNC_ACK',
@@ -5095,6 +5140,15 @@ class ChatService {
         cursor = maxSeq;
 
         if (list.isEmpty) hasMore = false;
+
+        // The user opened a chat while this one catches up: it goes first.
+        // Only here, where no reply of this sync is outstanding.
+        while (hasMore &&
+            !sync.priority &&
+            _waitingSyncs.isNotEmpty &&
+            _waitingSyncs.first.priority) {
+          await _runSync(_waitingSyncs.removeAt(0));
+        }
       }
     } catch (e) {
       debugPrint('SYNC CONVERSATION ERROR: $e');
@@ -5109,17 +5163,6 @@ class ChatService {
         }
       }
     }
-
-    if (_disposed) return const [];
-    // Local metadata only: a sync's result used to look up every attachment
-    // of the whole history on the server, one by one, after every sync. The
-    // chat screen resolves (and caches) the attachments of the messages it
-    // shows; other callers reload from the cache themselves.
-    final allCached = await loadCachedMessages(
-      conversationId,
-      resolveMissingMetadata: false,
-    );
-    return _withSenderNames(allCached);
   }
 
   Future<List<ChatMessage>> _withSenderNames(List<ChatMessage> messages) async {
@@ -5212,6 +5255,30 @@ class ChatService {
 
     await _membersDao.updateLastReadSeqId(conversationId, currentUserId, seqId);
     await refreshUnreadIndicator();
+    // For the chat list, which counts from what was just stored.
+    if (!_frames.isClosed) {
+      _frames.add({
+        'type': 'CONVERSATION_READ',
+        'conversation_id': conversationId,
+      });
+    }
+  }
+
+  /// Marks everything stored of [conversationId] as read without opening it
+  /// (from the chat list or a notification). The sender is told under the
+  /// same rule as in the chat: always in groups, else by the user's setting.
+  Future<void> markAllRead(String conversationId) async {
+    final newest = await _messagesDao.getMessagesPage(conversationId, limit: 1);
+    final seqId = newest.rows.lastOrNull?.seqId;
+    if (seqId == null) return;
+    await markConversationRead(conversationId, seqId);
+
+    final row = await _conversationsDao.getConversationById(conversationId);
+    final group = row?.type.toUpperCase() == 'GROUP';
+    if (!group) await PrivacySettingsStore.ensureLoaded();
+    if (group || PrivacySettingsStore.readReceiptsEnabled) {
+      ackRead(conversationId: conversationId, lastReadSeqId: seqId);
+    }
   }
 
   /// The current user's own read cursor in [conversationId] as stored on

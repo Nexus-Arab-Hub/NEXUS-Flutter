@@ -1721,5 +1721,16 @@
   "chatDeleting": "Deleting…",
   "chatDraftLabel": "Draft:",
   "chatConnecting": "Connecting…",
-  "chatWaitingForNetwork": "Waiting for network…"
+  "chatWaitingForNetwork": "Waiting for network…",
+  "chatPin": "Pin chat",
+  "chatUnpin": "Unpin chat",
+  "chatMarkRead": "Mark as read",
+  "chatMarkUnread": "Mark as unread",
+  "chatMarkedUnread": "Marked as unread",
+  "chatTextCopied": "Copied",
+  "messageInfoBefore": "Before {time}",
+  "@messageInfoBefore": {"placeholders": {"time": {"type": "String"}}},
+  "messageInfoTimeUnknown": "Time unavailable",
+  "messageInfoPeerMayHide": "If {name} has read receipts off, this stays \"Not yet\" even after they read it.",
+  "@messageInfoPeerMayHide": {"placeholders": {"name": {"type": "String"}}}
 }

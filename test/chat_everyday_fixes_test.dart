@@ -11,13 +11,16 @@ import 'package:nexus/l10n/l10n.dart';
 import 'package:nexus/local_storage/app_database.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/screens/chat_detail_screen.dart';
+import 'package:nexus/screens/chat_screen.dart';
 import 'package:nexus/services/auth_session.dart';
 import 'package:nexus/services/chat_connection_manager.dart';
 import 'package:nexus/services/chat_draft_store.dart';
+import 'package:nexus/services/chat_list_marks.dart';
 import 'package:nexus/services/chat_service.dart';
 import 'package:nexus/services/workspace_service.dart';
 import 'package:nexus/utils/date_formatting.dart';
 import 'package:nexus/widgets/chat_list_item.dart';
+import 'package:nexus/widgets/chat_theme.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
 import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -219,6 +222,8 @@ void main() {
       int messages = 3,
       int readUpTo = 0,
       bool online = true,
+      bool mine = false,
+      bool daily = false,
     }) async {
       SharedPreferences.setMockInitialValues({});
       ChatDraftStore.clearMemory();
@@ -251,14 +256,20 @@ void main() {
         });
       }
       for (var seq = 1; seq <= messages; seq++) {
-        final at = DateTime.utc(2026, 10, 16, 9, 0, seq).toIso8601String();
+        final at =
+            (daily
+                    ? DateTime.now().toUtc().subtract(
+                        Duration(days: messages - seq),
+                      )
+                    : DateTime.utc(2026, 10, 16, 9, 0, seq))
+                .toIso8601String();
         await db.insert('messages', {
           'local_id': 'm$seq',
           'conversation_id': 'c1',
-          'sender_id': 'sara',
+          'sender_id': mine ? 'me' : 'sara',
           'seq_id': seq,
           'text': 'message $seq',
-          'status': 'DELIVERED',
+          'status': mine ? 'SENT' : 'DELIVERED',
           'created_at': at,
           'updated_at': at,
         });
@@ -370,6 +381,169 @@ void main() {
               .first,
         )
         .position;
+
+    screenTest('ticks follow a read receipt', (tester) async {
+      await tester.runAsync(() => start(messages: 4, readUpTo: 4, mine: true));
+      await open(tester);
+      Map<int?, ChatMessageStatus> ticks() => {
+        for (final bubble in tester.widgetList<ConversationMessageBubble>(
+          find.byType(ConversationMessageBubble),
+        ))
+          bubble.message.seqId: bubble.message.status,
+      };
+      expect(ticks().values.toSet(), {ChatMessageStatus.sent});
+
+      socket.receive({
+        'type': 'MESSAGE_READ',
+        'conversation_id': 'c1',
+        'sender_id': 'sara',
+        'seq_id': 3,
+      });
+      await settle(tester);
+      expect(ticks(), {
+        1: ChatMessageStatus.read,
+        2: ChatMessageStatus.read,
+        3: ChatMessageStatus.read,
+        4: ChatMessageStatus.sent,
+      });
+    });
+
+    Future<void> openList(WidgetTester tester) async {
+      ChatListMarks.clearMemory();
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(400, 900) * 2;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(app(Scaffold(body: ChatScreen(service: chat))));
+      await settle(tester, 60);
+    }
+
+    ChatListItem row(WidgetTester tester, String id) =>
+        tester.widget<ChatListItem>(
+          find.descendant(
+            of: find.byKey(ValueKey(id)),
+            matching: find.byType(ChatListItem),
+            matchRoot: true,
+          ),
+        );
+
+    screenTest('list: a message that arrives twice counts once, and reading '
+        'clears it', (tester) async {
+      await tester.runAsync(() => start(messages: 3, readUpTo: 3));
+      await openList(tester);
+      expect(row(tester, 'c1').chat.unreadCount, 0);
+      arrives(4);
+      await settle(tester);
+      arrives(4);
+      await settle(tester);
+      expect(row(tester, 'c1').chat.unreadCount, 1);
+      expect(row(tester, 'c1').chat.lastMessageSenderId, 'sara');
+
+      await tester.runAsync(() => chat.markAllRead('c1'));
+      await settle(tester);
+      expect(row(tester, 'c1').chat.unreadCount, 0);
+      expect(read(), 4);
+    });
+
+    screenTest('list: long press pins, and marks unread and read', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await start(messages: 3, readUpTo: 1);
+        await db.insert('conversations', {
+          'id': 'c2',
+          'type': 'GROUP',
+          'title': 'Older',
+          'created_at': '2026-10-01T09:00:00Z',
+        });
+        await db.insert('conversation_members', {
+          'conversation_id': 'c2',
+          'user_id': 'me',
+          'role': 'MEMBER',
+          'joined_at': '2026-10-01T09:00:00Z',
+        });
+      });
+      await openList(tester);
+      double top(String id) => tester.getTopLeft(find.byKey(ValueKey(id))).dy;
+      Future<void> choose(String id, String action) async {
+        await tester.longPress(find.byKey(ValueKey(id)));
+        await settle(tester);
+        await tester.tap(find.text(action));
+        await settle(tester);
+      }
+
+      expect(top('c1'), lessThan(top('c2')));
+      await choose('c2', en.chatPin);
+      expect(top('c2'), lessThan(top('c1')));
+      await choose('c2', en.chatMarkUnread);
+      expect(row(tester, 'c2').markedUnread, isTrue);
+      await choose('c2', en.chatMarkRead);
+      expect(row(tester, 'c2').markedUnread, isFalse);
+      await choose('c2', en.chatUnpin);
+      expect(top('c1'), lessThan(top('c2')));
+
+      expect(row(tester, 'c1').chat.unreadCount, 2);
+      await choose('c1', en.chatMarkRead);
+      expect(row(tester, 'c1').chat.unreadCount, 0);
+      expect(read(), 3);
+    });
+
+    screenTest('several messages: copied together, then hidden together', (
+      tester,
+    ) async {
+      await tester.runAsync(() => start(messages: 3, readUpTo: 3));
+      await open(tester);
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      Finder message(int n) => find.text('message $n', findRichText: true);
+      Future<void> select() async {
+        await tester.longPress(message(1));
+        await settle(tester, 12);
+        await tester.tap(message(3), warnIfMissed: false);
+        await settle(tester, 12);
+      }
+
+      await select();
+      await tester.tap(find.byKey(const ValueKey('selection-copy')));
+      await settle(tester, 8);
+      expect(copied, 'message 1\nmessage 3');
+      expect(find.text(en.chatTextCopied), findsOneWidget);
+      // The note covers the newest message until it goes.
+      await tester.pump(const Duration(seconds: 2));
+      await settle(tester, 12);
+
+      await select();
+      await tester.tap(find.byKey(const ValueKey('selection-delete')));
+      await settle(tester, 12);
+      await tester.tap(find.text(en.deleteForMe).last);
+      await settle(tester);
+      expect(message(1), findsNothing);
+      expect(message(3), findsNothing);
+      expect(message(2), findsOneWidget);
+    });
+
+    screenTest('the streak counts days older than the loaded page', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => start(messages: 60, readUpTo: 60, daily: true),
+      );
+      await open(tester);
+      expect(ChatStreakStore.streakFor('c1'), 60);
+    });
 
     screenTest('a new message is read at the bottom, not while reading '
         'older ones', (tester) async {

@@ -130,7 +130,7 @@ class AppDatabase {
   }
 
   /// Current schema version. Bump together with [upgradeSchema].
-  static const int schemaVersion = 12;
+  static const int schemaVersion = 13;
 
   static Future<void> configureConnection(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -220,6 +220,22 @@ class AppDatabase {
     if (oldVersion < 12) {
       await db.execute(Tables.indexSearchTime);
       await db.execute(Tables.indexSearchChatTime);
+    }
+    // v12 → v13: which receipt times were only inferred. Both times written
+    // in one go are the same to the microsecond: that delivery time was
+    // copied from the read.
+    if (oldVersion < 13) {
+      await _ensureTable(db, Tables.messageReceipts);
+      await _addColumns(
+        db,
+        'message_receipts',
+        ['delivered_inferred', 'read_inferred'],
+        type: 'INTEGER NOT NULL DEFAULT 0',
+      );
+      await db.execute(
+        'UPDATE message_receipts SET delivered_inferred = 1 '
+        'WHERE delivered_at = read_at',
+      );
     }
   }
 

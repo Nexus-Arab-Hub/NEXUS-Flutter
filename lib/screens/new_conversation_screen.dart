@@ -7,6 +7,7 @@ import '../utils/user_messages.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/people_directory.dart';
+import '../services/user_search_ranking.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
 import '../utils/text_direction.dart';
@@ -35,6 +36,7 @@ class NewConversationScreen extends StatefulWidget {
     this.searchUsers,
     this.loadUserPhoto,
     this.loadSuggestions,
+    this.loadRecents,
     this.initialType,
   });
 
@@ -45,6 +47,10 @@ class NewConversationScreen extends StatefulWidget {
   /// People suggested before anything is typed; defaults to
   /// [PeopleDirectory.people] (classmates from your workspaces).
   final Future<List<ChatUserSummary>> Function()? loadSuggestions;
+
+  /// Conversations stored on this phone, for the "Recent chats" people;
+  /// defaults to [ChatService.getCachedConversations].
+  final Future<List<ChatConversation>> Function()? loadRecents;
 
   /// User search; defaults to [ChatService.searchUsers] (ranked results).
   final Future<List<ChatUserSummary>> Function(String query)? searchUsers;
@@ -91,12 +97,18 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
 
   List<_ConversationUser> _suggestions = const [];
   bool _suggestionsLoaded = false;
+
+  /// People you already chat with, newest first: on this phone, so they
+  /// show at once while the classmates load.
+  List<_ConversationUser> _recents = const [];
+  static const int _recentLimit = 6;
   bool _showDescription = false;
 
   @override
   void initState() {
     super.initState();
     _loadCurrentUser();
+    _loadRecents();
     _loadSuggestions();
     // A group needs a name: Create enables as it is typed.
     _titleController.addListener(_onTitleChanged);
@@ -116,6 +128,38 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     }
     return _selectedMembers.length >= 2 &&
         _titleController.text.trim().isNotEmpty;
+  }
+
+  Future<void> _loadRecents() async {
+    final load = widget.loadRecents ?? _service.getCachedConversations;
+    final List<ChatConversation> chats;
+    final String? me;
+    try {
+      chats = [...await load()]
+        ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+      me = await _service.getCurrentUserId();
+    } catch (_) {
+      return; // Only a shortcut: the search is still there.
+    }
+    if (!mounted) return;
+    final people = <String, _ConversationUser>{};
+    for (final chat in chats) {
+      if (chat.type != ChatType.direct) continue;
+      final peer = chat.members.where((m) => m.userId != me).firstOrNull;
+      if (peer == null || peer.userId.isEmpty) continue;
+      final name = peer.displayName.trim();
+      people.putIfAbsent(
+        peer.userId,
+        () => _ConversationUser(
+          id: peer.userId,
+          username: peer.username,
+          displayName: name.isEmpty ? chat.name : name,
+          roleHint: '',
+        ),
+      );
+    }
+    setState(() => _recents = people.values.toList());
+    _loadSearchPhotos(_recents.take(_recentLimit).toList());
   }
 
   Future<void> _loadSuggestions() async {
@@ -149,18 +193,13 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     List<_ConversationUser> people,
     String query,
   ) {
-    final q = query.trim().toLowerCase();
     final mine = _currentUserId;
-    final list = people.where((p) => p.id != mine);
-    if (q.isEmpty) return list.toList();
-    return list
-        .where(
-          (p) =>
-              p.displayName.toLowerCase().contains(q) ||
-              p.username.toLowerCase().contains(q) ||
-              p.roleHint.toLowerCase().contains(q),
-        )
-        .toList();
+    return matchPeople(
+      query,
+      people.where((p) => p.id != mine),
+      of: (p) =>
+          (name: p.displayName, username: p.username, workspace: p.roleHint),
+    );
   }
 
   /// Direct: the person is the answer, the chat opens. Group: toggles the
@@ -364,6 +403,9 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
           .map((item) => item.id == userId ? item.copyWith(photo: bytes) : item)
           .toList();
       _suggestions = _suggestions
+          .map((item) => item.id == userId ? item.copyWith(photo: bytes) : item)
+          .toList();
+      _recents = _recents
           .map((item) => item.id == userId ? item.copyWith(photo: bytes) : item)
           .toList();
       _selectedMembers = _selectedMembers
@@ -591,7 +633,16 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
     final l10n = context.l10n;
     final query = _memberSearchText.trim();
     final searching = query.length >= NewConversationScreen.minQueryLength;
-    final local = _filterLocal(_suggestions, query);
+    // Before typing, the last few; a search looks through all of them.
+    final matchingRecents = _filterLocal(_recents, query);
+    final recents = query.isEmpty
+        ? matchingRecents.take(_recentLimit).toList()
+        : matchingRecents;
+    final recentIds = {for (final user in recents) user.id};
+    final local = _filterLocal(
+      _suggestions,
+      query,
+    ).where((user) => !recentIds.contains(user.id)).toList();
 
     return Form(
       key: _formKey,
@@ -705,12 +756,33 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                     ),
                   ),
                 ),
-              if (local.isNotEmpty) const SizedBox(height: 18),
+              if (recents.isNotEmpty || local.isNotEmpty)
+                const SizedBox(height: 18),
             ] else if (query.isNotEmpty)
               _hint(
                 p,
                 l10n.typeAtLeastChars(NewConversationScreen.minQueryLength),
               ),
+            if (recents.isNotEmpty) ...[
+              NexusSectionHeader(
+                key: const ValueKey('recents-header'),
+                title: l10n.forwardRecentChats,
+              ),
+              const SizedBox(height: 8),
+              _PeopleCard(
+                children: [
+                  for (final user in recents)
+                    _PersonRow(
+                      key: ValueKey('recent-${user.id}'),
+                      user: user,
+                      group: isGroup,
+                      selected: _isMemberSelected(user),
+                      onTap: () => _onPersonTap(user, fromSearch: false),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 18),
+            ],
             // Classmates, before anything is typed (H2); typing narrows them.
             if (local.isNotEmpty) ...[
               NexusSectionHeader(
@@ -734,7 +806,9 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                     ),
                 ],
               ),
-            ] else if (!searching && query.isEmpty && _suggestionsLoaded)
+            ] else if (!_suggestionsLoaded)
+              _hint(p, l10n.loading)
+            else if (!searching && query.isEmpty && recents.isEmpty)
               _hint(p, l10n.noPeopleYet),
           ],
         ),

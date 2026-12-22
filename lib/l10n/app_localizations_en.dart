@@ -3764,4 +3764,35 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatWaitingForNetwork => 'Waiting for network…';
+
+  @override
+  String get chatPin => 'Pin chat';
+
+  @override
+  String get chatUnpin => 'Unpin chat';
+
+  @override
+  String get chatMarkRead => 'Mark as read';
+
+  @override
+  String get chatMarkUnread => 'Mark as unread';
+
+  @override
+  String get chatMarkedUnread => 'Marked as unread';
+
+  @override
+  String get chatTextCopied => 'Copied';
+
+  @override
+  String messageInfoBefore(String time) {
+    return 'Before $time';
+  }
+
+  @override
+  String get messageInfoTimeUnknown => 'Time unavailable';
+
+  @override
+  String messageInfoPeerMayHide(String name) {
+    return 'If $name has read receipts off, this stays \"Not yet\" even after they read it.';
+  }
 }

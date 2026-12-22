@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../app_database.dart';
+import '../models/message_receipt_row.dart';
 
 /// Persistence for per-member delivery/read receipts (message_receipts).
 ///
@@ -26,6 +27,7 @@ class MessageReceiptsDao {
     required int upToSeqId,
     required String memberId,
     required String ownSenderId,
+    bool inferred = false,
   }) async {
     // A receipt is another member's: never one keyed by the sender.
     if (conversationId.trim().isEmpty ||
@@ -45,6 +47,7 @@ class MessageReceiptsDao {
         upToSeqId: upToSeqId,
         memberId: memberId,
         ownSenderId: ownSenderId,
+        inferred: inferred,
       ),
     );
   }
@@ -53,12 +56,15 @@ class MessageReceiptsDao {
   /// sync page). Forward-only: rows are inserted with INSERT OR IGNORE and
   /// only a missing delivered_at is filled, so a delayed or duplicate cursor
   /// can never clear or move back a receipt, and read_at is never touched.
+  ///
+  /// [inferred]: learned later (a sync), not as it happened.
   Future<void> markDeliveredByMemberTx({
     required DatabaseExecutor executor,
     required String conversationId,
     required int upToSeqId,
     required String memberId,
     required String ownSenderId,
+    bool inferred = false,
   }) async {
     if (conversationId.trim().isEmpty ||
         upToSeqId <= 0 ||
@@ -71,17 +77,25 @@ class MessageReceiptsDao {
     final now = _now();
     await executor.rawInsert(
       'INSERT OR IGNORE INTO message_receipts '
-      '(conversation_id, seq_id, user_id, delivered_at) '
-      'SELECT conversation_id, seq_id, ?, ? FROM messages '
+      '(conversation_id, seq_id, user_id, delivered_at, delivered_inferred) '
+      'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
       'WHERE conversation_id = ? AND sender_id = ? '
       'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
-      [memberId, now, conversationId, ownSenderId, upToSeqId, 'DELETED'],
+      [
+        memberId,
+        now,
+        inferred ? 1 : 0,
+        conversationId,
+        ownSenderId,
+        upToSeqId,
+        'DELETED',
+      ],
     );
     await executor.rawUpdate(
-      'UPDATE message_receipts SET delivered_at = ? '
+      'UPDATE message_receipts SET delivered_at = ?, delivered_inferred = ? '
       'WHERE conversation_id = ? AND user_id = ? '
       'AND seq_id <= ? AND delivered_at IS NULL',
-      [now, conversationId, memberId, upToSeqId],
+      [now, inferred ? 1 : 0, conversationId, memberId, upToSeqId],
     );
   }
 
@@ -108,24 +122,15 @@ class MessageReceiptsDao {
     }
 
     final db = await AppDatabase.instance.database;
-    final now = _now();
-
-    await db.transaction((txn) async {
-      await txn.rawInsert(
-        'INSERT OR IGNORE INTO message_receipts '
-        '(conversation_id, seq_id, user_id, delivered_at, read_at) '
-        'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
-        'WHERE conversation_id = ? AND sender_id = ? '
-        'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
-        [memberId, now, now, conversationId, ownSenderId, upToSeqId, 'DELETED'],
-      );
-      await txn.rawUpdate(
-        'UPDATE message_receipts SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) '
-        'WHERE conversation_id = ? AND user_id = ? '
-        'AND seq_id <= ? AND (read_at IS NULL OR delivered_at IS NULL)',
-        [now, now, conversationId, memberId, upToSeqId],
-      );
-    });
+    await db.transaction(
+      (txn) => translateReadCursorToReceiptsTx(
+        executor: txn,
+        conversationId: conversationId,
+        peerUserId: memberId,
+        ownSenderId: ownSenderId,
+        lastReadSeqId: upToSeqId,
+      ),
+    );
   }
 
   /// Atomically:
@@ -162,25 +167,15 @@ class MessageReceiptsDao {
       // 2-3. Receipt rows record OTHER members reading the sender's
       // messages: the sender's own read cursor (moved above) never becomes
       // a receipt on their own messages.
-      if (memberId != ownSenderId) {
-        // 2. Insert missing receipt rows (read_at != null => delivered_at != null)
-        await txn.rawInsert(
-          'INSERT OR IGNORE INTO message_receipts '
-          '(conversation_id, seq_id, user_id, delivered_at, read_at) '
-          'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
-          'WHERE conversation_id = ? AND sender_id = ? '
-          'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
-          [memberId, now, now, conversationId, ownSenderId, seqId, 'DELETED'],
-        );
-
-        // 3. Update existing receipt rows ensuring both read_at and delivered_at are set
-        await txn.rawUpdate(
-          'UPDATE message_receipts SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) '
-          'WHERE conversation_id = ? AND user_id = ? '
-          'AND seq_id <= ? AND (read_at IS NULL OR delivered_at IS NULL)',
-          [now, now, conversationId, memberId, seqId],
-        );
-      }
+      // (translateReadCursorToReceiptsTx checks that.)
+      await translateReadCursorToReceiptsTx(
+        executor: txn,
+        conversationId: conversationId,
+        peerUserId: memberId,
+        ownSenderId: ownSenderId,
+        lastReadSeqId: seqId,
+        timestamp: now,
+      );
 
       // 4. Calculate canonical watermark
       final audienceRows = await txn.rawQuery(
@@ -228,6 +223,8 @@ class MessageReceiptsDao {
   /// - [peerUserId] == [ownSenderId] (the current user's own cursor, which
   ///   BATCH_PUSH also lists) writes nothing: reading your own messages is
   ///   not a receipt, and such a row would count toward READ.
+  /// - [inferred]: learned later (a sync), not as it happened. A delivery
+  ///   time that only comes from the read is always marked inferred.
   Future<void> translateReadCursorToReceiptsTx({
     required DatabaseExecutor executor,
     required String conversationId,
@@ -235,6 +232,7 @@ class MessageReceiptsDao {
     required String ownSenderId,
     required int lastReadSeqId,
     String? timestamp,
+    bool inferred = false,
   }) async {
     if (conversationId.trim().isEmpty ||
         peerUserId.trim().isEmpty ||
@@ -249,14 +247,16 @@ class MessageReceiptsDao {
     // 1. Insert missing receipts for local user's messages up to peer's read cursor
     await executor.rawInsert(
       'INSERT OR IGNORE INTO message_receipts '
-      '(conversation_id, seq_id, user_id, delivered_at, read_at) '
-      'SELECT conversation_id, seq_id, ?, ?, ? FROM messages '
+      '(conversation_id, seq_id, user_id, delivered_at, read_at, '
+      'delivered_inferred, read_inferred) '
+      'SELECT conversation_id, seq_id, ?, ?, ?, 1, ? FROM messages '
       'WHERE conversation_id = ? AND sender_id = ? '
       'AND seq_id IS NOT NULL AND seq_id <= ? AND status != ?',
       [
         peerUserId,
         now,
         now,
+        inferred ? 1 : 0,
         conversationId,
         ownSenderId,
         lastReadSeqId,
@@ -264,12 +264,25 @@ class MessageReceiptsDao {
       ],
     );
 
-    // 2. Update existing receipts where read_at was NULL (and ensure delivered_at is set)
+    // 2. Fill what existing receipts miss; a time already there stays.
+    // (SET reads the values from before the update.)
     await executor.rawUpdate(
-      'UPDATE message_receipts SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) '
+      'UPDATE message_receipts SET '
+      'delivered_inferred = '
+      'CASE WHEN delivered_at IS NULL THEN 1 ELSE delivered_inferred END, '
+      'read_inferred = CASE WHEN read_at IS NULL THEN ? ELSE read_inferred END, '
+      'read_at = COALESCE(read_at, ?), '
+      'delivered_at = COALESCE(delivered_at, ?) '
       'WHERE conversation_id = ? AND user_id = ? '
       'AND seq_id <= ? AND (read_at IS NULL OR delivered_at IS NULL)',
-      [now, now, conversationId, peerUserId, lastReadSeqId],
+      [
+        inferred ? 1 : 0,
+        now,
+        now,
+        conversationId,
+        peerUserId,
+        lastReadSeqId,
+      ],
     );
   }
 
@@ -322,37 +335,57 @@ class MessageReceiptsDao {
   }
 
   /// Who has received and who has read the current user's message [seqId]
-  /// in [conversationId]: { memberId: (deliveredAt, readAt) } in UTC.
+  /// in [conversationId], by member id.
   ///
   /// Receipts are cursors ("everything up to S"), so a member whose row for
   /// a LATER message exists has this one too; the time is this message's own
-  /// row when there is one, otherwise the earliest later one (the moment the
-  /// cursor first passed it, as far as this phone knows).
-  Future<Map<String, ({DateTime? deliveredAt, DateTime? readAt})>>
-  getMessageReceipts(String conversationId, int seqId) async {
+  /// row when there is one, otherwise the earliest later one, which is only
+  /// a time it had happened by.
+  Future<Map<String, MessageReceiptTimes>> getMessageReceipts(
+    String conversationId,
+    int seqId,
+  ) async {
     final db = await AppDatabase.instance.database;
-    final rows = await db.rawQuery(
-      'SELECT user_id, '
-      'MAX(CASE WHEN seq_id = ? THEN delivered_at END) AS own_delivered, '
-      'MIN(delivered_at) AS first_delivered, '
-      'MAX(CASE WHEN seq_id = ? THEN read_at END) AS own_read, '
-      'MIN(read_at) AS first_read '
-      'FROM message_receipts '
-      'WHERE conversation_id = ? AND seq_id >= ? '
-      'GROUP BY user_id',
-      [seqId, seqId, conversationId, seqId],
+    final rows = await db.query(
+      'message_receipts',
+      where: 'conversation_id = ? AND seq_id >= ?',
+      whereArgs: [conversationId, seqId],
+      orderBy: 'seq_id',
     );
-    DateTime? at(Object? own, Object? first) =>
-        DateTime.tryParse(((own ?? first) ?? '').toString())?.toUtc();
-    return {
-      for (final row in rows)
-        row['user_id'] as String: (
-          deliveredAt:
-              at(row['own_delivered'], row['first_delivered']) ??
-              // read implies delivered
-              at(row['own_read'], row['first_read']),
-          readAt: at(row['own_read'], row['first_read']),
+
+    ({DateTime? at, bool inferred}) pick(
+      List<Map<String, Object?>> rows,
+      String column,
+    ) {
+      DateTime? first;
+      for (final row in rows) {
+        final at = DateTime.tryParse('${row['${column}_at'] ?? ''}')?.toUtc();
+        if (at == null) continue;
+        if (row['seq_id'] == seqId) {
+          return (at: at, inferred: row['${column}_inferred'] == 1);
+        }
+        if (first == null || at.isBefore(first)) first = at;
+      }
+      return (at: first, inferred: first != null);
+    }
+
+    final byMember = <String, List<Map<String, Object?>>>{};
+    for (final row in rows) {
+      (byMember[row['user_id'] as String] ??= []).add(row);
+    }
+    return byMember.map((member, rows) {
+      final delivered = pick(rows, 'delivered');
+      final read = pick(rows, 'read');
+      return MapEntry(
+        member,
+        MessageReceiptTimes(
+          // Read implies delivered.
+          deliveredAt: delivered.at ?? read.at,
+          deliveredInferred: delivered.at == null || delivered.inferred,
+          readAt: read.at,
+          readInferred: read.inferred,
         ),
-    };
+      );
+    });
   }
 }

@@ -7,10 +7,13 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import '../navigation/chat_route.dart';
 
 import '../models/chat_models.dart';
+import '../models/text_match.dart';
 import '../local_storage/daos/message_search.dart';
 import '../services/message_search_controller.dart';
 import '../widgets/message_search_row.dart';
 import '../services/chat_draft_store.dart';
+import '../services/chat_list_marks.dart';
+import '../services/notification_service.dart';
 import '../services/chat_service.dart';
 import '../services/people_directory.dart';
 import '../services/user_avatar_cache.dart';
@@ -22,6 +25,7 @@ import '../widgets/current_user_avatar.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
 import 'chat_detail_screen.dart';
+import 'conversation_management.dart';
 import 'new_conversation_screen.dart';
 import '../navigation/direct_chat_navigation.dart';
 import '../l10n/l10n.dart';
@@ -185,6 +189,16 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) unawaited(_refreshAfterReturn());
   }
 
+  String _currentUserId = '';
+
+  /// Pinning reorders the list and an unread mark changes the filters.
+  void _marksChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool _isUnread(ChatConversation chat) =>
+      chat.hasUnread || ChatListMarks.isMarkedUnread(chat.id);
+
   /// What every row redraws for: the read-receipt setting and drafts.
   final Listenable _rowSettings = Listenable.merge([
     PrivacySettingsStore.notifier,
@@ -195,10 +209,14 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     unawaited(
-      _service.getCurrentUserId().then(
-        (id) => ChatDraftStore.ensureLoaded(id ?? ''),
-      ),
+      _service.getCurrentUserId().then((id) {
+        if (!mounted || id == null) return;
+        setState(() => _currentUserId = id);
+        unawaited(ChatDraftStore.ensureLoaded(id));
+        unawaited(ChatListMarks.ensureLoaded(id));
+      }),
     );
+    ChatListMarks.marks.addListener(_marksChanged);
     _results = MessageSearchController(_service)..addListener(_resultsChanged);
     _chatDataFuture = _loadChats();
     // The read-receipt setting decides whether a read last message shows
@@ -214,6 +232,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    ChatListMarks.marks.removeListener(_marksChanged);
     _frameSubscription?.cancel();
     _avatarChangeSubscription?.cancel();
     _results.dispose();
@@ -326,6 +345,7 @@ class _ChatScreenState extends State<ChatScreen> {
         unawaited(_handleMessageDeletedPreview(frame));
         break;
       case 'CONVERSATION_SYNCED':
+      case 'CONVERSATION_READ':
         final convId =
             (frame['conversation_id'] ??
                     frame['conversationId'] ??
@@ -452,16 +472,9 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
 
-    if (incoming.isMe) {
-      await _refreshSingleConversationPreview(incoming.conversationId);
-      return;
-    }
-    _patchConversationPreview(
-      incoming.conversationId,
-      previewText: incoming.previewText,
-      timestamp: incoming.createdAt,
-      incrementUnread: true,
-    );
+    // Counted from the stored messages: adding one here counted a message
+    // that arrived twice, or was read in the open chat, once too many.
+    await _refreshSingleConversationPreview(incoming.conversationId);
   }
 
   Future<void> _handleMessageDeletedPreview(Map<String, dynamic> frame) async {
@@ -517,6 +530,7 @@ class _ChatScreenState extends State<ChatScreen> {
           row,
           currentUserId,
         ),
+        lastMessageSenderId: row.senderId,
       );
     }
 
@@ -525,39 +539,11 @@ class _ChatScreenState extends State<ChatScreen> {
         next.lastMessage == current.lastMessage &&
         next.timestamp == current.timestamp &&
         next.unreadCount == current.unreadCount &&
+        next.lastMessageSenderId == current.lastMessageSenderId &&
         next.lastMessageStatus == current.lastMessageStatus;
     if (unchanged) return;
 
     setState(() => list[index] = next);
-
-    _publishUnreadIndicator();
-  }
-
-  void _patchConversationPreview(
-    String conversationId, {
-    required String previewText,
-    required DateTime timestamp,
-    bool incrementUnread = false,
-  }) {
-    if (!mounted) return;
-
-    setState(() {
-      final list = _liveConversations;
-      if (list == null) return;
-
-      final index = list.indexWhere((c) => c.id == conversationId);
-      if (index == -1) return;
-
-      list[index] = list[index].copyWith(
-        lastMessage: previewText,
-        timestamp: timestamp,
-        unreadCount: incrementUnread
-            ? list[index].unreadCount + 1
-            : list[index].unreadCount,
-        // An incoming message: no outgoing tick.
-        lastMessageStatus: null,
-      );
-    });
 
     _publishUnreadIndicator();
   }
@@ -675,12 +661,81 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  /// Long press on a chat: pin, read or unread, info.
+  Future<void> _showChatActions(ChatConversation chat) async {
+    final l10n = context.l10n;
+    final pinned = ChatListMarks.isPinned(chat.id);
+    final unread = _isUnread(chat);
+    final action = await showNexusActionSheet<Future<void> Function()>(
+      context,
+      title: chat.name.isEmpty ? l10n.conversation : chat.name,
+      actions: [
+        NexusSheetAction(
+          value: () => ChatListMarks.setPinned(chat.id, !pinned),
+          icon: pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+          label: pinned ? l10n.chatUnpin : l10n.chatPin,
+        ),
+        NexusSheetAction(
+          value: () => unread
+              ? _markRead(chat)
+              : ChatListMarks.setUnread(chat.id, true),
+          icon: unread
+              ? Icons.mark_chat_read_outlined
+              : Icons.mark_chat_unread_outlined,
+          label: unread ? l10n.chatMarkRead : l10n.chatMarkUnread,
+        ),
+        NexusSheetAction(
+          value: () => _openChatInfo(chat),
+          icon: Icons.info_outline_rounded,
+          label: l10n.conversationInfo,
+        ),
+      ],
+    );
+    if (mounted) await action?.call();
+  }
+
+  Future<void> _markRead(ChatConversation chat) async {
+    unawaited(ChatListMarks.setUnread(chat.id, false));
+    if (!chat.hasUnread) return;
+    try {
+      await _service.markAllRead(chat.id);
+      unawaited(NotificationService.instance.cancelNotification(chat.id));
+    } catch (e) {
+      debugPrint('CHAT: could not mark as read: ${e.runtimeType}');
+      if (mounted) showNexusSnack(context, context.l10n.somethingWentWrong);
+    }
+  }
+
+  Future<void> _openChatInfo(ChatConversation chat) async {
+    final deleted = await Navigator.push(
+      context,
+      nexusPushRoute(
+        (context) => ConversationManagementScreen(
+          chat: chat,
+          currentUserRole:
+              chat.members
+                  .where((m) => m.userId == _currentUserId)
+                  .firstOrNull
+                  ?.role ??
+              ConversationRole.member,
+          service: _service,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (deleted == true && _openChat?.id == chat.id) {
+      setState(() => _openChat = null);
+    }
+    unawaited(_refreshAfterReturn());
+  }
+
   Future<void> _openChatDetails(
     ChatConversation chat, {
     SearchTarget? target,
   }) async {
     _opening++;
     if (target == null) _markConversationReadInList(chat.id);
+    unawaited(ChatListMarks.setUnread(chat.id, false));
 
     // Desktop: the conversation opens beside the list, which stays put.
     if (_wide) {
@@ -745,13 +800,13 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_searchText.isNotEmpty) {
       result = result
           .where(
-            (c) => c.name.toLowerCase().contains(_searchText.toLowerCase()),
+            (c) => containsSearchMatch(c.name, _searchText),
           )
           .toList();
     }
 
     if (_selectedFilter == 1) {
-      result = result.where((c) => c.hasUnread).toList();
+      result = result.where(_isUnread).toList();
     } else if (_selectedFilter == 2) {
       result = result.where((c) => c.type == ChatType.group).toList();
     }
@@ -884,7 +939,13 @@ class _ChatScreenState extends State<ChatScreen> {
               final all =
                   _liveConversations ?? snapshot.data?.conversations ?? [];
               final filtered = List<ChatConversation>.from(_applyFilters(all))
-                ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+                ..sort((a, b) {
+                  final pinned = ChatListMarks.isPinned(a.id);
+                  if (pinned != ChatListMarks.isPinned(b.id)) {
+                    return pinned ? -1 : 1;
+                  }
+                  return b.timestamp.compareTo(a.timestamp);
+                });
               final searching = _searchText.isNotEmpty;
               final chats = {
                 if (searching)
@@ -1023,8 +1084,20 @@ class _ChatScreenState extends State<ChatScreen> {
                                                       : ChatDraftStore
                                                             .drafts
                                                             .value[chat.id],
+                                                  currentUserId: _currentUserId,
+                                                  pinned:
+                                                      ChatListMarks.isPinned(
+                                                        chat.id,
+                                                      ),
+                                                  markedUnread:
+                                                      ChatListMarks
+                                                          .isMarkedUnread(
+                                                            chat.id,
+                                                          ),
                                                   onTap: () =>
                                                       _openChatDetails(chat),
+                                                  onLongPress: () =>
+                                                      _showChatActions(chat),
                                                 ),
                                           ),
                                     ),
@@ -1196,7 +1269,7 @@ class _ChatScreenState extends State<ChatScreen> {
         labels: _filterLabels(context),
         counts: [
           all.length,
-          all.where((c) => c.hasUnread).length,
+          all.where(_isUnread).length,
           all.where((c) => c.type == ChatType.group).length,
         ],
         selected: _selectedFilter,
@@ -1205,9 +1278,29 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  final Set<String> _requestedPeople = {};
+
+  Future<void> _loadPeoplePhotos(List<String> userIds) async {
+    final photos = await Future.wait([
+      for (final id in userIds) _service.fetchUserAvatarBytes(id),
+    ]);
+    if (!mounted) return;
+    final loaded = {
+      for (final (i, bytes) in photos.indexed)
+        if (bytes != null && bytes.isNotEmpty) userIds[i]: bytes,
+    };
+    if (loaded.isNotEmpty) setState(() => _photos.addAll(loaded));
+  }
+
   /// "People" under the matching chats: tap (or the chat icon) starts or
   /// opens the direct chat with that person.
   Widget _peopleResults(NexusPalette p, List<ChatUserSummary> people) {
+    final wanted = [
+      for (final person in people)
+        if (!_photos.containsKey(person.id) && _requestedPeople.add(person.id))
+          person.id,
+    ];
+    if (wanted.isNotEmpty) unawaited(_loadPeoplePhotos(wanted));
     return Column(
       key: const ValueKey('chat-search-people'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1242,6 +1335,14 @@ class _ChatScreenState extends State<ChatScreen> {
                               initials: nexusInitials(people[i].displayName),
                               tone: nexusToneFor(people[i].id),
                               size: 42,
+                              image: switch (_photos[people[i].id]) {
+                                final photo? => Image.memory(
+                                  photo,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 126,
+                                ),
+                                null => null,
+                              },
                             ),
                             const SizedBox(width: 12),
                             Expanded(

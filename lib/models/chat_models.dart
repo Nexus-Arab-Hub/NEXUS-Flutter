@@ -271,6 +271,9 @@ class ChatConversation {
   /// shows.
   final ChatMessageStatus? lastMessageStatus;
 
+  /// Who sent the last message ('' when unknown): named in group rows.
+  final String lastMessageSenderId;
+
   /// The Chat List tick for the newest local [row]: its stored status if
   /// the current user sent it and it is not deleted, else null.
   static ChatMessageStatus? lastMessageStatusFor(
@@ -300,6 +303,7 @@ class ChatConversation {
     this.memberAvatars = const [],
     this.members = const [],
     this.lastMessageStatus,
+    this.lastMessageSenderId = '',
   });
 
   bool get isGroup => type == ChatType.group;
@@ -353,6 +357,7 @@ class ChatConversation {
     List<ChatMember>? members,
     // Pass `lastMessageStatus: null` to clear it; omit to keep it.
     Object? lastMessageStatus = _keepStatus,
+    String? lastMessageSenderId,
   }) {
     return ChatConversation(
       id: id ?? this.id,
@@ -369,6 +374,7 @@ class ChatConversation {
       lastMessageStatus: identical(lastMessageStatus, _keepStatus)
           ? this.lastMessageStatus
           : lastMessageStatus as ChatMessageStatus?,
+      lastMessageSenderId: lastMessageSenderId ?? this.lastMessageSenderId,
     );
   }
 

@@ -1,4 +1,5 @@
 import '../models/chat_models.dart';
+import '../models/text_match.dart';
 
 /// Orders user-search results by how well they match [query].
 ///
@@ -16,7 +17,7 @@ import '../models/chat_models.dart';
 ///  3. the query appears anywhere in the display name or username
 ///  4. no visible match (the backend matched the email)
 ///
-/// Comparisons ignore case, surrounding/repeated whitespace and a leading
+/// Comparisons ignore case, Arabic spelling variants (see [foldArabic]), surrounding/repeated whitespace and a leading
 /// `@` on the query or username.
 List<ChatUserSummary> rankUserMatches(
   String query,
@@ -31,7 +32,9 @@ List<ChatUserSummary> rankUserMatches(
   ];
   if (q.isEmpty) return unique;
 
-  final tiers = <int>[for (final user in unique) _tier(q, user)];
+  final tiers = <int>[
+    for (final user in unique) _tier(q, user.displayName, user.username),
+  ];
   final order = List<int>.generate(unique.length, (i) => i)
     ..sort((a, b) {
       final byTier = tiers[a].compareTo(tiers[b]);
@@ -40,9 +43,28 @@ List<ChatUserSummary> rankUserMatches(
   return [for (final i in order) unique[i]];
 }
 
-int _tier(String q, ChatUserSummary user) {
-  final name = _normalize(user.displayName);
-  final username = _normalize(user.username);
+/// The [people] on this phone who match [query], best first: by name or
+/// username in the tiers above, then those whose shared workspace matches.
+List<T> matchPeople<T>(
+  String query,
+  Iterable<T> people, {
+  required ({String name, String username, String workspace}) Function(T) of,
+}) {
+  final q = _normalize(query);
+  if (q.isEmpty) return people.toList();
+  final tiers = List.generate(5, (_) => <T>[]);
+  for (final person in people) {
+    final fields = of(person);
+    final tier = _tier(q, fields.name, fields.username);
+    if (tier == 4 && !_normalize(fields.workspace).contains(q)) continue;
+    tiers[tier].add(person);
+  }
+  return [for (final tier in tiers) ...tier];
+}
+
+int _tier(String q, String displayName, String userName) {
+  final name = _normalize(displayName);
+  final username = _normalize(userName);
 
   if (name == q || username == q) return 0;
   if (name.startsWith(q) || username.startsWith(q)) return 1;
@@ -60,7 +82,7 @@ int _tier(String q, ChatUserSummary user) {
 }
 
 String _normalize(String value) {
-  var text = value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  var text = foldArabic(value.trim().toLowerCase()).replaceAll(RegExp(r'\s+'), ' ');
   if (text.startsWith('@')) text = text.substring(1).trimLeft();
   return text;
 }

@@ -544,23 +544,38 @@ class MessagesDao {
   }
 
   /// { seq_id -> raw status } for the caller's own server-acked messages
-  /// in one conversation. The chat screen applies these as receipt-driven
-  /// display overrides after MESSAGE_DELIVERED / MESSAGE_READ frames.
+  /// in one conversation, from [fromSeqId] up. The chat screen applies these
+  /// as receipt-driven display overrides after MESSAGE_DELIVERED /
+  /// MESSAGE_READ frames.
   Future<Map<int, String>> getOwnSeqStatusMap(
     String conversationId,
-    String ownSenderId,
-  ) async {
+    String ownSenderId, {
+    int fromSeqId = 0,
+  }) async {
     final db = await AppDatabase.instance.database;
     final rows = await db.query(
       'messages',
       columns: ['seq_id', 'status'],
-      where: 'conversation_id = ? AND sender_id = ? AND seq_id IS NOT NULL',
-      whereArgs: [conversationId, ownSenderId],
+      where: 'conversation_id = ? AND sender_id = ? AND seq_id >= ?',
+      whereArgs: [conversationId, ownSenderId, fromSeqId],
     );
     return {
       for (final row in rows)
         (row['seq_id'] as num).toInt(): (row['status'] as String? ?? ''),
     };
+  }
+
+  /// The local days [conversationId] has messages on, for the chat streak.
+  Future<List<DateTime>> getMessageDays(String conversationId) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.rawQuery(
+      "SELECT DISTINCT date(created_at, 'localtime') AS day FROM messages "
+      'WHERE conversation_id = ? AND $notLocallyDeleted',
+      [conversationId],
+    );
+    return [
+      for (final row in rows) ?DateTime.tryParse(row['day'] as String? ?? ''),
+    ];
   }
 
   /// A message arriving from the server (PUSH_MESSAGE / BATCH_PUSH) for
@@ -771,6 +786,7 @@ class MessagesDao {
             peerUserId: read.userId,
             ownSenderId: currentUserId,
             lastReadSeqId: read.lastReadSeqId,
+            inferred: true,
           );
         }
       }
@@ -789,6 +805,7 @@ class MessagesDao {
             upToSeqId: delivered.lastSyncedSeqId,
             memberId: delivered.userId,
             ownSenderId: currentUserId,
+            inferred: true,
           );
         }
       }

@@ -1349,9 +1349,11 @@ class _SenderMetaLine extends StatelessWidget {
           TextSpan(
             text: ConversationMessageBubble._senderDisplayName(message),
             style: TextStyle(
-              color: NexusScope.of(context).isDark
-                  ? const Color(0xFFF7B6C4)
-                  : const Color(0xFF7A1426),
+              // The colour of the person's avatar, so names are told apart.
+              color: nexusToneColors(
+                nexusToneFor(message.senderId),
+                NexusScope.of(context),
+              ).fg,
               fontSize: 12,
               fontWeight: FontWeight.w700,
             ),

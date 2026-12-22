@@ -1052,5 +1052,14 @@
   "chatDeleting": "جارٍ الحذف…",
   "chatDraftLabel": "مسودة:",
   "chatConnecting": "جارٍ الاتصال…",
-  "chatWaitingForNetwork": "في انتظار الشبكة…"
+  "chatWaitingForNetwork": "في انتظار الشبكة…",
+  "chatPin": "تثبيت المحادثة",
+  "chatUnpin": "إلغاء تثبيت المحادثة",
+  "chatMarkRead": "تعليم كمقروءة",
+  "chatMarkUnread": "تعليم كغير مقروءة",
+  "chatMarkedUnread": "معلّمة كغير مقروءة",
+  "chatTextCopied": "تم النسخ",
+  "messageInfoBefore": "قبل {time}",
+  "messageInfoTimeUnknown": "الوقت مش معروف",
+  "messageInfoPeerMayHide": "لو إيصالات القراءة مقفولة عند {name}، هتفضل «لسه» حتى بعد ما الرسالة تتقري."
 }

@@ -64,7 +64,9 @@ class NexusFloatingSurface extends StatelessWidget {
       );
     }
     return Material(
-      color: p.ground.withValues(alpha: p.isDark ? .77 : .88),
+      // Solid: messages scrolling behind showed through and mixed with
+      // the text in it.
+      color: p.ground,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(radius),
         side: BorderSide(color: borderColor ?? p.glassBorder, width: .7),

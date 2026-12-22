@@ -39,3 +39,20 @@ class MessageReceiptRow {
         readAt: map['read_at'] as String?,
       );
 }
+
+/// When one member received / read a message (UTC), null if not yet.
+class MessageReceiptTimes {
+  const MessageReceiptTimes({
+    this.deliveredAt,
+    this.readAt,
+    this.deliveredInferred = false,
+    this.readInferred = false,
+  });
+
+  final DateTime? deliveredAt;
+  final DateTime? readAt;
+
+  /// The time is when this phone found out, so it happened at or before it.
+  final bool deliveredInferred;
+  final bool readInferred;
+}

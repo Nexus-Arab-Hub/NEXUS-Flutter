@@ -3823,4 +3823,35 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get chatWaitingForNetwork => 'في انتظار الشبكة…';
+
+  @override
+  String get chatPin => 'تثبيت المحادثة';
+
+  @override
+  String get chatUnpin => 'إلغاء تثبيت المحادثة';
+
+  @override
+  String get chatMarkRead => 'تعليم كمقروءة';
+
+  @override
+  String get chatMarkUnread => 'تعليم كغير مقروءة';
+
+  @override
+  String get chatMarkedUnread => 'معلّمة كغير مقروءة';
+
+  @override
+  String get chatTextCopied => 'تم النسخ';
+
+  @override
+  String messageInfoBefore(String time) {
+    return 'قبل $time';
+  }
+
+  @override
+  String get messageInfoTimeUnknown => 'الوقت مش معروف';
+
+  @override
+  String messageInfoPeerMayHide(String name) {
+    return 'لو إيصالات القراءة مقفولة عند $name، هتفضل «لسه» حتى بعد ما الرسالة تتقري.';
+  }
 }

@@ -16,6 +16,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
 import '../utils/date_formatting.dart';
+import '../utils/local_uuid.dart';
 import '../utils/user_messages.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
@@ -146,9 +147,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// the full list did before paging).
   bool _syncedOnce = false;
 
-  /// Dates of synced messages below the loaded window, so the chat streak is
-  /// still computed from the whole history.
-  List<DateTime> _unloadedHistoryDates = const [];
+  /// Day of the newest message the chat streak was last worked out for.
+  DateTime? _streakDay;
 
   String _currentUserId = '';
   final String _currentUsername = '';
@@ -632,13 +632,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _frameSubscription ??= _service.frames.listen(_onFrame);
       unawaited(_refreshConversationInfo());
 
-      // The sync returns the whole cached history; only the loaded window
-      // (newest page plus older pages the user already loaded) is kept,
-      // and only it pays for attachment preparation.
-      final syncedMessages = await _service.fetchConversationMessages(_chat);
-      if (!mounted) return;
-      if (version != _windowVersion) return;
-      final window = _windowOf(syncedMessages);
+      // Then only the loaded window is read again (the newest page plus
+      // older pages the user already loaded), whatever the history's size.
+      await _service.syncConversation(_chat.id, priority: true);
+      if (!mounted || version != _windowVersion) return;
+      final loadedFloor = _windowFloorSeq;
+      final window = await _service.loadCachedMessagesPage(
+        _chat.id,
+        limit: loadedFloor == null ? pageSize : null,
+        fromSeqId: loadedFloor,
+        resolveNames: true,
+      );
+      if (!mounted || version != _windowVersion) return;
       final hydratedMessages = await _hydrateMessageAttachments(
         window.messages,
         resolveMissingMetadata: true,
@@ -654,7 +659,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       setState(() {
         // Older pages may have loaded while attachments were prepared:
         // keep them, and their floor.
-        final floor = window.floor;
+        final floor = loadedFloor ?? window.floorSeqId;
         final current = _windowFloorSeq;
         final floorMovedMeanwhile =
             floor != null && current != null && current < floor;
@@ -665,12 +670,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           _windowFloorSeq = floor;
           _hasOlder = window.hasOlder;
         }
-        _unloadedHistoryDates = window.unloadedDates;
         _syncedOnce = true;
         _initialSyncRunning = false;
         _isLoading = false;
       });
 
+      unawaited(_refreshStreak());
       _loadSenderPhotos(hydratedMessages);
       _preloadVoiceAttachments(hydratedMessages, allowDownload: true);
       // Whether to send read receipts depends on the user's setting.
@@ -719,6 +724,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     unawaited(_loadHeaderPhoto());
   }
 
+  /// Works the 🔥 chat streak out again: when the first message of a day
+  /// shows up, and after a sync, which may bring older days.
+  Future<void> _refreshStreak() async {
+    try {
+      final days = await _service.messagesDao.getMessageDays(_chat.id);
+      // A message just sent may not be stored yet.
+      ChatStreakStore.update(_chat.id, [...days, ?_streakDay]);
+    } catch (e) {
+      debugPrint('CHAT: streak not refreshed: ${e.runtimeType}');
+    }
+  }
+
   List<ChatMessage> _prepareMessages(List<ChatMessage> messages) {
     // Every list update funnels through here, so hidden ("Delete for me")
     // messages are dropped for live frames and sync results alike.
@@ -730,6 +747,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final prepared = _withResolvedReplyPreviews(sorted);
     _preserveReadingPosition(prepared);
     _syncMessageKeys(prepared);
+    if (prepared.isNotEmpty) {
+      final newest = prepared.last.createdAt.toLocal();
+      final day = DateTime(newest.year, newest.month, newest.day);
+      if (day != _streakDay) {
+        _streakDay = day;
+        unawaited(_refreshStreak());
+      }
+    }
     if (_selectedMessageIds.isNotEmpty) {
       _selectedMessageIds.retainAll(
         prepared.where(_canSelectMessage).map((message) => message.localId),
@@ -781,59 +806,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   // ---------------------------------------------------------------------------
   // History paging
   // ---------------------------------------------------------------------------
-
-  /// Cuts a full (synced) history down to the loaded window: messages at or
-  /// above [_windowFloorSeq], or the newest [pageSize] when no window exists
-  /// yet. Reply quotes are resolved against the whole history first, so a
-  /// reply keeps its quote when the original is outside the window.
-  ({
-    List<ChatMessage> messages,
-    int? floor,
-    bool hasOlder,
-    List<DateTime> unloadedDates,
-  })
-  _windowOf(List<ChatMessage> full) {
-    final visible = ChatService.excludeLocallyDeleted(
-      full,
-      _locallyDeletedSeqIds,
-    );
-    final sorted = List<ChatMessage>.from(visible)..sort(_compareMessages);
-    final resolved = _withResolvedReplyPreviews(sorted);
-
-    var floor = _windowFloorSeq;
-    if (floor == null) {
-      final seqs = [
-        for (final m in resolved)
-          if (m.seqId != null) m.seqId!,
-      ];
-      if (seqs.isNotEmpty) floor = seqs[max(0, seqs.length - pageSize)];
-    }
-    if (floor == null) {
-      return (
-        messages: resolved,
-        floor: null,
-        hasOlder: false,
-        unloadedDates: const <DateTime>[],
-      );
-    }
-
-    final kept = <ChatMessage>[];
-    final unloadedDates = <DateTime>[];
-    for (final m in resolved) {
-      final seq = m.seqId;
-      if (seq != null && seq < floor) {
-        unloadedDates.add(m.createdAt);
-      } else {
-        kept.add(m);
-      }
-    }
-    return (
-      messages: kept,
-      floor: floor,
-      hasOlder: unloadedDates.isNotEmpty,
-      unloadedDates: unloadedDates,
-    );
-  }
 
   static List<ChatMessage> _olderThan(List<ChatMessage> messages, int? floor) {
     if (floor == null) return const [];
@@ -2487,37 +2459,42 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   ///
   /// No server request is made. The UI changes only after the SQLite write
   /// succeeded, so there is nothing to roll back on failure.
-  Future<void> _deleteMessageForMe(ChatMessage message) async {
-    if (message.isDeleted || message.kind == ChatMessageKind.deleted) return;
+  Future<void> _deleteMessageForMe(ChatMessage message) =>
+      _deleteForMe([message]);
 
-    final seqId = message.seqId;
-    if (seqId == null) {
-      _showSnackBar(context.l10n.onlySentMessagesCanBeDeleted);
-      return;
-    }
-
-    try {
-      final hidden = await _service.deleteMessageForMe(
-        conversationId: _chat.id,
-        seqId: seqId,
-      );
-      if (!hidden) {
-        if (mounted) _showSnackBar(context.l10n.couldNotDeleteTheMessage);
+  Future<void> _deleteForMe(List<ChatMessage> messages) async {
+    final hidden = <int>{};
+    var failed = false;
+    for (final message in messages) {
+      if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
+        continue;
+      }
+      final seqId = message.seqId;
+      if (seqId == null) {
+        _showSnackBar(context.l10n.onlySentMessagesCanBeDeleted);
         return;
       }
-    } catch (e) {
-      debugPrint('CHAT_DIAG: delete for me failed: $e');
-      if (mounted) _showSnackBar(context.l10n.couldNotDeleteTheMessage);
-      return;
+      try {
+        final done = await _service.deleteMessageForMe(
+          conversationId: _chat.id,
+          seqId: seqId,
+        );
+        done ? hidden.add(seqId) : failed = true;
+      } catch (e) {
+        debugPrint('CHAT_DIAG: delete for me failed: $e');
+        failed = true;
+      }
+      if (!mounted) return;
     }
 
-    if (!mounted) return;
+    if (failed) _showSnackBar(context.l10n.couldNotDeleteTheMessage);
+    if (hidden.isEmpty) return;
     setState(() {
-      _locallyDeletedSeqIds = {..._locallyDeletedSeqIds, seqId};
+      _locallyDeletedSeqIds = {..._locallyDeletedSeqIds, ...hidden};
       _messages = _prepareMessages(_messages);
-      if (_replyingTo?.seqId == seqId) _replyingTo = null;
+      if (hidden.contains(_replyingTo?.seqId)) _replyingTo = null;
     });
-    if (_editing?.seqId == seqId) _endEdit();
+    if (hidden.contains(_editing?.seqId)) _endEdit();
   }
 
   bool _canDeleteForEveryone(ChatMessage message) =>
@@ -2603,29 +2580,42 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final currentUserId = await _service.getCurrentUserId() ?? '';
     if (currentUserId.isEmpty) return;
 
+    // Only what can still change: my loaded messages nobody has read yet.
+    int? from;
+    for (final message in _messages) {
+      final seq = message.seqId;
+      if (!message.isMe ||
+          seq == null ||
+          message.status == ChatMessageStatus.read) {
+        continue;
+      }
+      if (from == null || seq < from) from = seq;
+    }
+    if (from == null) return;
+
     final statuses = await _service.messagesDao.getOwnSeqStatusMap(
       _chat.id,
       currentUserId,
+      fromSeqId: from,
     );
 
     if (!mounted || statuses.isEmpty) return;
 
-    setState(() {
-      _messages = _prepareMessages(
-        _messages.map((message) {
-          if (!message.isMe) return message;
-          final raw = statuses[message.seqId];
-          if (raw == null || raw.isEmpty) return message;
-
-          return message.copyWith(
-            status: mergeChatMessageStatus(
-              message.status,
-              parseChatMessageStatus(raw),
-            ),
-          );
-        }).toList(),
+    // Ticks never move or hide a message, so the list needs no sorting.
+    List<ChatMessage>? updated;
+    for (var i = 0; i < _messages.length; i++) {
+      final message = _messages[i];
+      if (!message.isMe) continue;
+      final raw = statuses[message.seqId];
+      if (raw == null || raw.isEmpty) continue;
+      final status = mergeChatMessageStatus(
+        message.status,
+        parseChatMessageStatus(raw),
       );
-    });
+      if (status == message.status) continue;
+      (updated ??= List.of(_messages))[i] = message.copyWith(status: status);
+    }
+    if (updated != null) setState(() => _messages = updated!);
   }
 
   void _onConversationUpdated(Map<String, dynamic> frame) {
@@ -2729,21 +2719,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           message.seqId == null &&
           message.isEligibleForRetry(now: now);
     }).length;
-  }
-
-  String _newLocalUuid() {
-    final random = Random.secure();
-    final values = List<int>.generate(16, (i) => random.nextInt(256));
-
-    // Set version to 4.
-    values[6] = (values[6] & 0x0f) | 0x40;
-
-    // Set variant to RFC 4122.
-    values[8] = (values[8] & 0x3f) | 0x80;
-
-    final hex = values.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-
-    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}';
   }
 
   String _newClientLabel(String prefix) {
@@ -3270,7 +3245,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final reply = _replyingTo;
 
     final newMessage = ChatMessage(
-      localId: _newLocalUuid(),
+      localId: newLocalUuid(),
       clientLabel: _newClientLabel('reply_'),
       conversationId: _chat.id,
       senderId: _currentUserId,
@@ -3897,7 +3872,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     Future<void>? after,
   }) async {
     assert((bytes == null) != (sourceFile == null));
-    final localId = _newLocalUuid();
+    final localId = newLocalUuid();
 
     final mime = mimeType.trim().isEmpty
         ? 'application/octet-stream'
@@ -4183,7 +4158,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               .where((f) {
                 final type = '${f['type'] ?? ''}'.toUpperCase();
                 return (type == 'MESSAGE_READ' ||
-                        type == 'MESSAGE_DELIVERED') &&
+                        type == 'MESSAGE_DELIVERED' ||
+                        type == 'CONVERSATION_SYNCED') &&
                     '${f['conversation_id'] ?? f['conversationId'] ?? ''}' ==
                         conversationId;
               })
@@ -5377,13 +5353,36 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   // ── Forward ─────────────────────────────────────────────────────────────
 
   List<ChatMessage> _selectedForForward() {
-    final selected = [
-      for (final m in _messages)
-        if (_selectedMessageIds.contains(m.localId)) m,
-    ];
+    final selected = _selectedMessages;
     return selected.isNotEmpty && selected.every((m) => m.canForward)
         ? selected
         : const [];
+  }
+
+  List<ChatMessage> get _selectedMessages => [
+    for (final m in _messages)
+      if (_selectedMessageIds.contains(m.localId)) m,
+  ];
+
+  /// What copying [message] gives: its text, or the caption of its photo,
+  /// video or file. Empty when it has neither.
+  static String _copyableText(ChatMessage message) =>
+      (message.attachment == null ? message.text : messageCaption(message))
+          ?.trim() ??
+      '';
+
+  void _copyMessages(List<ChatMessage> messages) {
+    final text = [
+      for (final message in messages)
+        if (_copyableText(message) case final part when part.isNotEmpty) part,
+    ].join('\n');
+    if (text.isEmpty) return;
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    // Short: it lies over the newest message.
+    _showSnackBar(
+      context.l10n.chatTextCopied,
+      duration: const Duration(milliseconds: 1500),
+    );
   }
 
   Future<void> _forwardSelected() async {
@@ -5414,7 +5413,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     if (targets == null || targets.isEmpty || !mounted) return;
     final failed = await _service.forwardMessages(messages, [
       for (final t in targets) t.id,
-    ], newLocalId: _newLocalUuid);
+    ], newLocalId: newLocalUuid);
     if (!mounted) return;
     if (failed > 0) {
       _showSnackBar(context.l10n.forwardSomeFailed(failed));
@@ -5439,7 +5438,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
-  void _showSnackBar(String message) {
+  void _showSnackBar(
+    String message, {
+    Duration duration = const Duration(seconds: 4),
+  }) {
     if (!mounted) return;
     showNexusSnack(
       context,
@@ -5450,6 +5452,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         0.0,
         _composerHeight - MediaQuery.paddingOf(context).bottom - 8,
       ),
+      duration: duration,
     );
   }
 
@@ -5828,15 +5831,37 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     );
     final message = _singleSelectedMessage;
     if (message == null) {
-      // Several messages: forwarding is the one action for all of them.
-      return _selectedForForward().isNotEmpty ? [forward] : const [];
+      // Several messages: what works for all of them.
+      final selected = _selectedMessages;
+      return [
+        if (selected.any((m) => _copyableText(m).isNotEmpty))
+          IconButton(
+            key: const ValueKey('selection-copy'),
+            tooltip: context.l10n.copyText,
+            onPressed: () {
+              _clearMessageSelection();
+              _copyMessages(selected);
+            },
+            icon: Icon(Icons.copy_rounded, color: p.ink),
+          ),
+        if (_selectedForForward().isNotEmpty) forward,
+        if (selected.isNotEmpty && selected.every((m) => m.seqId != null))
+          IconButton(
+            key: const ValueKey('selection-delete'),
+            tooltip: context.l10n.deleteForMe,
+            onPressed: () => showConversationDeleteChoice(
+              context,
+              onDeleteForMe: () {
+                _clearMessageSelection();
+                unawaited(_deleteForMe(selected));
+              },
+            ),
+            icon: Icon(Icons.delete_outline_rounded, color: p.danger),
+          ),
+      ];
     }
     final id = message.localId;
-    final text = message.text ?? '';
-    final canCopy =
-        message.kind == ChatMessageKind.text &&
-        message.attachment == null &&
-        text.trim().isNotEmpty;
+    final canCopy = _copyableText(message).isNotEmpty;
     final canOpenAttachment =
         message.attachment?.assetId.trim().isNotEmpty ?? false;
 
@@ -5855,11 +5880,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         ),
       if (canCopy)
         NexusMenuItem(
-          value: () => _actOnSelectedMessage(id, (current) {
-            unawaited(
-              Clipboard.setData(ClipboardData(text: current.text ?? '')),
-            );
-          }),
+          value: () => _actOnSelectedMessage(
+            id,
+            (current) => _copyMessages([current]),
+          ),
           icon: Icons.copy_rounded,
           label: context.l10n.copyText,
         ),
@@ -5949,15 +5973,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
     final highlightedLocalId = _currentHighlightedLocalId;
     final unseen = _unseenCount;
-
-    // Keep the 🔥 chat streak up to date with the loaded messages.
-    final streakDates = [
-      ..._unloadedHistoryDates,
-      for (final m in _messages) m.createdAt,
-    ];
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ChatStreakStore.update(_chat.id, streakDates);
-    });
 
     return Stack(
       key: _listAreaKey,

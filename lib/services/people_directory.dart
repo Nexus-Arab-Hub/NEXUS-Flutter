@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../models/chat_models.dart';
 import '../models/workspace_model.dart';
 import '../utils/bounded_concurrency.dart';
+import 'user_search_ranking.dart';
 import 'workspace_service.dart';
 
 /// The people you share a workspace with: the suggestions shown by "New
@@ -106,18 +107,15 @@ class PeopleDirectory {
     }
   }
 
-  /// Local, instant filter over [people] by name or shared workspace.
+  /// Local, instant filter over [people]: matching names first, then
+  /// people whose shared workspace matches.
   static List<ChatUserSummary> filter(
     List<ChatUserSummary> people,
     String query,
-  ) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return people;
-    return people
-        .where((p) =>
-            p.displayName.toLowerCase().contains(q) ||
-            p.username.toLowerCase().contains(q) ||
-            p.roleHint.toLowerCase().contains(q))
-        .toList();
-  }
+  ) => matchPeople(
+    query,
+    people,
+    of: (p) =>
+        (name: p.displayName, username: p.username, workspace: p.roleHint),
+  );
 }

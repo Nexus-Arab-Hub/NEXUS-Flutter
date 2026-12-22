@@ -121,6 +121,10 @@ CREATE INDEX idx_workspace_assets_expiry ON workspace_asset_cache(expires_at)
   /// so each frame rows (conversation_id, seq_id, user_id) is recorded here.
   /// Rows are only stored for messages the CURRENT user sent — that is the
   /// only place the UI derives a display status from receipts.
+  ///
+  /// The backend sends no receipt times, only positions. *_inferred = 1: the
+  /// time is not when it happened but when this phone found out (a sync
+  /// after being offline, or a read with no delivery receipt before it).
   static const String messageReceipts = '''
 CREATE TABLE message_receipts (
   conversation_id TEXT NOT NULL,
@@ -128,6 +132,8 @@ CREATE TABLE message_receipts (
   user_id TEXT NOT NULL,
   delivered_at TEXT,
   read_at TEXT,
+  delivered_inferred INTEGER NOT NULL DEFAULT 0,
+  read_inferred INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (conversation_id, seq_id, user_id),
   FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
 )

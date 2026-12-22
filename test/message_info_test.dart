@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/l10n/app_localizations.dart';
 import 'package:nexus/local_storage/app_database.dart';
 import 'package:nexus/local_storage/daos/message_receipts_dao.dart';
+import 'package:nexus/local_storage/models/message_receipt_row.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/screens/message_info_screen.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
@@ -95,6 +96,97 @@ void main() {
       expect(r['u2']!.readAt, isNull);
       expect(r['u2']!.deliveredAt, DateTime.utc(2026, 12, 9, 10, 1));
       expect(r['u3']!.readAt, DateTime.utc(2026, 12, 9, 11, 30));
+      expect((r['u1']!.readInferred, r['u1']!.deliveredInferred), (false, false));
+      expect(r['u3']!.readInferred, isTrue, reason: "a later message's time");
+    });
+
+    group('what the times are worth', () {
+      const dao = MessageReceiptsDao();
+      setUp(() async {
+        await db.delete('message_receipts');
+        await db.insert('messages', {
+          'local_id': 'm5',
+          'conversation_id': 'c1',
+          'sender_id': 'me',
+          'seq_id': 5,
+          'text': 'hi',
+          'status': 'SENT',
+          'created_at': '2026-12-09T09:00:00Z',
+          'updated_at': '2026-12-09T09:00:00Z',
+        });
+      });
+      Future<MessageReceiptTimes> of() async =>
+          (await dao.getMessageReceipts('c1', 5))['u1']!;
+      Future<void> delivered({bool inferred = false}) =>
+          dao.markDeliveredByMember(
+            conversationId: 'c1',
+            upToSeqId: 5,
+            memberId: 'u1',
+            ownSenderId: 'me',
+            inferred: inferred,
+          );
+      Future<void> read() => dao.applyMemberReadReceiptTransaction(
+        conversationId: 'c1',
+        memberId: 'u1',
+        seqId: 5,
+        ownSenderId: 'me',
+      );
+
+      test('seen live, one after the other: both exact and apart', () async {
+        await delivered();
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        await read();
+        final r = await of();
+        expect(r.readAt!.isAfter(r.deliveredAt!), isTrue);
+        expect((r.deliveredInferred, r.readInferred), (false, false));
+      });
+
+      test('a read with no delivery before it: only the read is exact, and '
+          'a repeat changes nothing', () async {
+        await read();
+        final first = await of();
+        expect((first.deliveredInferred, first.readInferred), (true, false));
+        await delivered();
+        await read();
+        final again = await of();
+        expect(again.readAt, first.readAt);
+        expect(again.deliveredInferred, isTrue);
+      });
+
+      test('found out in a sync: neither is exact', () async {
+        await dao.translateReadCursorToReceiptsTx(
+          executor: db,
+          conversationId: 'c1',
+          peerUserId: 'u1',
+          ownSenderId: 'me',
+          lastReadSeqId: 5,
+          inferred: true,
+        );
+        final r = await of();
+        expect((r.deliveredInferred, r.readInferred), (true, true));
+      });
+
+      test('the upgrade marks delivery times copied from the read', () async {
+        await db.execute('DROP TABLE message_receipts');
+        await db.execute(
+          'CREATE TABLE message_receipts (conversation_id TEXT, '
+          'seq_id INTEGER, user_id TEXT, delivered_at TEXT, read_at TEXT)',
+        );
+        for (final (user, d) in [('u1', '10:05'), ('u2', '10:00')]) {
+          await db.insert('message_receipts', {
+            'conversation_id': 'c1',
+            'seq_id': 5,
+            'user_id': user,
+            'delivered_at': '2026-12-09T$d:00Z',
+            'read_at': '2026-12-09T10:05:00Z',
+          });
+        }
+        await AppDatabase.upgradeSchema(db, 12);
+        final r = await dao.getMessageReceipts('c1', 5);
+        expect(r['u1']!.deliveredInferred, isTrue);
+        expect(r['u2']!.deliveredInferred, isFalse);
+        expect(r['u2']!.readAt, DateTime.utc(2026, 12, 9, 10, 5));
+      });
     });
   });
 
@@ -173,11 +265,11 @@ void main() {
       final changes = StreamController<void>.broadcast();
       addTearDown(changes.close);
       var receipts = <String, MessageReceiptTimes>{
-        'u1': (
+        'u1': MessageReceiptTimes(
           deliveredAt: DateTime.utc(2026, 12, 9, 10),
           readAt: DateTime.utc(2026, 12, 9, 10, 5),
         ),
-        'u2': (deliveredAt: DateTime.utc(2026, 12, 9, 10, 1), readAt: null),
+        'u2': MessageReceiptTimes(deliveredAt: DateTime.utc(2026, 12, 9, 10, 1), readAt: null),
       };
       await tester.pumpWidget(
         _app(
@@ -206,7 +298,7 @@ void main() {
       // Mona reads it while the screen is open.
       receipts = {
         ...receipts,
-        'u3': (
+        'u3': MessageReceiptTimes(
           deliveredAt: DateTime.utc(2026, 12, 9, 12),
           readAt: DateTime.utc(2026, 12, 9, 12),
         ),
@@ -227,7 +319,7 @@ void main() {
             isGroup: false,
             members: [members.first],
             loadReceipts: () async => {
-              'u1': (deliveredAt: DateTime.utc(2026, 12, 9, 10), readAt: null),
+              'u1': MessageReceiptTimes(deliveredAt: DateTime.utc(2026, 12, 9, 10), readAt: null),
             },
           ),
         ),
@@ -244,36 +336,113 @@ void main() {
       expect(find.byKey(const ValueKey('info-delivered')), findsOneWidget);
     });
 
-    testWidgets('my read receipts off: no "Read by", a note instead', (
-      tester,
-    ) async {
+    Future<void> show(
+      WidgetTester tester,
+      MessageReceiptTimes receipt, {
+      bool group = false,
+      bool mineOn = true,
+    }) async {
+      await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(
         _app(
           MessageInfoScreen(
             message: _mine(),
             preview: const Text('preview'),
-            isGroup: true,
-            members: members,
-            readReceiptsEnabled: false,
-            loadReceipts: () async => {
-              'u1': (
-                deliveredAt: DateTime.utc(2026, 12, 9, 10),
-                readAt: DateTime.utc(2026, 12, 9, 10, 5),
-              ),
-            },
+            isGroup: group,
+            members: group ? members : [members.first],
+            readReceiptsEnabled: mineOn,
+            loadReceipts: () async => {'u1': receipt},
           ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('info-read-by')), findsNothing);
-      expect(find.byKey(const ValueKey('info-receipts-off')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('info-delivered-to')),
-          matching: find.text('Sara Ahmed'),
-        ),
-        findsOneWidget,
+    }
+
+    Finder inRow(String key, Pattern text) => find.descendant(
+      of: find.byKey(ValueKey(key)),
+      matching: find.textContaining(text),
+    );
+    final delivered = DateTime.utc(2026, 12, 9, 10);
+    final read = DateTime.utc(2026, 12, 9, 10, 5);
+
+    testWidgets('an inferred time is never shown as the real one', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        MessageReceiptTimes(deliveredAt: delivered, readAt: read),
       );
+      expect(inRow('info-read', 'Before'), findsNothing);
+      expect(inRow('info-read', ':05'), findsOneWidget);
+      expect(inRow('info-delivered', ':00'), findsOneWidget);
+
+      await show(
+        tester,
+        MessageReceiptTimes(
+          deliveredAt: read,
+          readAt: read,
+          deliveredInferred: true,
+        ),
+      );
+      expect(inRow('info-read', ':05'), findsOneWidget);
+      expect(inRow('info-delivered', 'Time unavailable'), findsOneWidget);
+
+      await show(
+        tester,
+        MessageReceiptTimes(
+          deliveredAt: read,
+          readAt: read,
+          deliveredInferred: true,
+          readInferred: true,
+        ),
+      );
+      expect(inRow('info-read', 'Before'), findsOneWidget);
+
+      await show(
+        tester,
+        MessageReceiptTimes(deliveredAt: read, deliveredInferred: true),
+      );
+      expect(inRow('info-delivered', 'Before'), findsOneWidget);
+    });
+
+    testWidgets('delivered but not read: says their receipts may be off', (
+      tester,
+    ) async {
+      final note = find.byKey(const ValueKey('info-peer-may-hide'));
+      await show(tester, MessageReceiptTimes(deliveredAt: delivered));
+      expect(note, findsOneWidget);
+      expect(find.textContaining('Sara Ahmed'), findsOneWidget);
+      await show(tester, const MessageReceiptTimes());
+      expect(note, findsNothing, reason: 'not even delivered yet');
+      await show(
+        tester,
+        MessageReceiptTimes(deliveredAt: delivered, readAt: read),
+      );
+      expect(note, findsNothing);
+      await show(
+        tester,
+        group: true,
+        MessageReceiptTimes(deliveredAt: delivered),
+      );
+      expect(note, findsNothing);
+    });
+
+    testWidgets('my receipts off: a direct chat hides the read and its time; '
+        'a group shows it, as its ticks do', (tester) async {
+      final receipt = MessageReceiptTimes(
+        deliveredAt: read,
+        readAt: read,
+        deliveredInferred: true,
+      );
+      await show(tester, receipt, mineOn: false);
+      expect(find.byKey(const ValueKey('info-read')), findsNothing);
+      expect(find.byKey(const ValueKey('info-receipts-off')), findsOneWidget);
+      expect(find.textContaining(':05'), findsNothing);
+      expect(inRow('info-delivered', 'Time unavailable'), findsOneWidget);
+
+      await show(tester, receipt, group: true, mineOn: false);
+      expect(inRow('info-read-by', 'Sara Ahmed'), findsOneWidget);
+      expect(find.byKey(const ValueKey('info-receipts-off')), findsNothing);
     });
   });
 }

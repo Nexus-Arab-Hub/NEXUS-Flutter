@@ -230,6 +230,9 @@ void main() {
         await tester.tap(find.text('Copy text'));
         await tester.pumpAndSettle();
         expect(copiedText, 'cached message 3');
+        // "Copied" lies over the newest message for a moment.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
         expect(find.text('1 selected'), findsNothing);
 
         await tester.longPress(received);

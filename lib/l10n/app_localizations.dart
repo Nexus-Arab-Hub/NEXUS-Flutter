@@ -6415,6 +6415,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Waiting for network…'**
   String get chatWaitingForNetwork;
+
+  /// No description provided for @chatPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin chat'**
+  String get chatPin;
+
+  /// No description provided for @chatUnpin.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin chat'**
+  String get chatUnpin;
+
+  /// No description provided for @chatMarkRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as read'**
+  String get chatMarkRead;
+
+  /// No description provided for @chatMarkUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as unread'**
+  String get chatMarkUnread;
+
+  /// No description provided for @chatMarkedUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked as unread'**
+  String get chatMarkedUnread;
+
+  /// No description provided for @chatTextCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get chatTextCopied;
+
+  /// No description provided for @messageInfoBefore.
+  ///
+  /// In en, this message translates to:
+  /// **'Before {time}'**
+  String messageInfoBefore(String time);
+
+  /// No description provided for @messageInfoTimeUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Time unavailable'**
+  String get messageInfoTimeUnknown;
+
+  /// No description provided for @messageInfoPeerMayHide.
+  ///
+  /// In en, this message translates to:
+  /// **'If {name} has read receipts off, this stays \"Not yet\" even after they read it.'**
+  String messageInfoPeerMayHide(String name);
 }
 
 class _AppLocalizationsDelegate

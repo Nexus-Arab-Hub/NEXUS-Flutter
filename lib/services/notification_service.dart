@@ -14,6 +14,9 @@ import '../screens/chat_detail_screen.dart';
 import 'chat_service.dart';
 import 'push_notification_service.dart';
 import '../core/theme/app_typography.dart';
+import '../l10n/l10n.dart';
+import '../utils/local_uuid.dart';
+import 'chat_draft_store.dart';
 
 /// Top-level navigator key used for notification-tap routing.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -343,6 +346,10 @@ class NotificationService {
       final payload = launchDetails?.notificationResponse?.payload;
       if (payload != null && payload.isNotEmpty) {
         pendingLaunchConversationId = payload;
+        // Typed while the app was closed. The system can hand over the same
+        // launch twice, so this is kept as a draft, never sent unseen.
+        final typed = _replyIn(launchDetails!.notificationResponse!);
+        if (typed != null) await _keepAsDraft(payload, typed);
       }
     }
 
@@ -723,6 +730,7 @@ class NotificationService {
         groupKey: notificationGroupKey,
         visibility: NotificationVisibility.private,
         autoCancel: true,
+        actions: _actions(),
       );
 
       final darwinDetails = DarwinNotificationDetails(
@@ -763,6 +771,7 @@ class NotificationService {
           groupKey: notificationGroupKey,
           visibility: NotificationVisibility.private,
           autoCancel: true,
+          actions: _actions(),
         );
         await _plugin.show(
           notificationId,
@@ -946,9 +955,76 @@ class NotificationService {
     return nextId;
   }
 
+  static const String replyActionId = 'reply';
+
+  /// The answer box on a notification this app shows. (While the app is in
+  /// the background, Android draws the server's push itself, without it.)
+  static List<AndroidNotificationAction> _actions() => [
+    AndroidNotificationAction(
+      replyActionId,
+      currentL10n().reply,
+      showsUserInterface: true,
+      allowGeneratedReplies: true,
+      inputs: [AndroidNotificationActionInput(label: currentL10n().message)],
+    ),
+  ];
+
+  static String? _replyIn(NotificationResponse response) {
+    if (response.actionId != replyActionId) return null;
+    final text = response.input?.trim() ?? '';
+    return text.isEmpty ? null : text;
+  }
+
+  Future<void> _keepAsDraft(String conversationId, String text) async {
+    try {
+      final account = await _chatService.getCurrentUserId() ?? '';
+      await ChatDraftStore.ensureLoaded(account);
+      final before = ChatDraftStore.of(conversationId);
+      if (before.endsWith(text)) return;
+      await ChatDraftStore.save(
+        account,
+        conversationId,
+        before.isEmpty ? text : '$before\n$text',
+      );
+    } catch (e) {
+      debugPrint('NOTIFICATION_SERVICE: reply not kept: ${e.runtimeType}');
+    }
+  }
+
+  /// Sends what was typed in a notification. Without a connection the
+  /// message waits in the outbox like any other.
+  Future<void> replyTo(String conversationId, String text) async {
+    unawaited(cancelNotification(conversationId));
+    if (ChatService.isTextTooLong(text)) {
+      await _keepAsDraft(conversationId, text);
+      await navigateToConversation(conversationId);
+      return;
+    }
+    try {
+      await _chatService.markAllRead(conversationId);
+    } catch (e) {
+      debugPrint('NOTIFICATION_SERVICE: not marked read: ${e.runtimeType}');
+    }
+    try {
+      await _chatService.sendTextMessage(
+        localId: newLocalUuid(),
+        conversationId: conversationId,
+        text: text,
+      );
+    } catch (e) {
+      debugPrint('NOTIFICATION_SERVICE: reply waits to be sent: '
+          '${e.runtimeType}');
+    }
+  }
+
   static void _onNotificationResponse(NotificationResponse response) {
     final payload = response.payload;
     if (payload != null && payload.trim().isNotEmpty) {
+      final typed = _replyIn(response);
+      if (typed != null) {
+        unawaited(instance.replyTo(payload.trim(), typed));
+        return;
+      }
       navigateToConversation(payload.trim());
     }
   }

@@ -6,11 +6,9 @@ import 'package:intl/intl.dart';
 
 import '../l10n/l10n.dart';
 import '../utils/date_formatting.dart';
+import '../local_storage/models/message_receipt_row.dart';
 import '../models/chat_models.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
-
-/// When one member received / read the message (UTC), null if not yet.
-typedef MessageReceiptTimes = ({DateTime? deliveredAt, DateTime? readAt});
 
 /// Loads the receipts of the message, keyed by member id.
 typedef MessageReceiptsLoader =
@@ -47,7 +45,8 @@ class MessageInfoScreen extends StatefulWidget {
   final Stream<void>? changes;
 
   /// The current user's own privacy choice. Off: like WhatsApp, they don't
-  /// see read receipts of others either.
+  /// see read receipts of others either. Direct chats only: groups always
+  /// send and show them.
   final bool readReceiptsEnabled;
 
   @override
@@ -86,8 +85,32 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
     }
   }
 
-  String _when(BuildContext context, DateTime? utc) {
+  /// Groups share read receipts whatever the setting, as their ticks do.
+  bool get _showRead => widget.isGroup || widget.readReceiptsEnabled;
+
+  String _readTime(BuildContext context, MessageReceiptTimes? r) =>
+      _when(context, r?.readAt, inferred: r?.readInferred ?? false);
+
+  String _deliveredTime(BuildContext context, MessageReceiptTimes? r) {
+    // Known only because it was read: the read's time says nothing about
+    // when it arrived (and would give the read away when that is hidden).
+    if (r != null && r.deliveredInferred && r.readAt != null) {
+      return context.l10n.messageInfoTimeUnknown;
+    }
+    return _when(
+      context,
+      r?.deliveredAt,
+      inferred: r?.deliveredInferred ?? false,
+    );
+  }
+
+  String _when(BuildContext context, DateTime? utc, {bool inferred = false}) {
     if (utc == null) return context.l10n.messageInfoWaiting;
+    final when = _clock(context, utc);
+    return inferred ? context.l10n.messageInfoBefore(when) : when;
+  }
+
+  String _clock(BuildContext context, DateTime utc) {
     final l10n = context.l10n;
     final locale = Localizations.localeOf(context).toString();
     final t = utc.toLocal();
@@ -130,13 +153,13 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
                   ..._groupSections(context, p, receipts)
                 else
                   _directSection(context, p, receipts),
-                if (!widget.readReceiptsEnabled) ...[
+                if (_note(context, receipts) case final note?) ...[
                   const SizedBox(height: 12),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: Text(
-                      l10n.messageInfoReceiptsOff,
-                      key: const ValueKey('info-receipts-off'),
+                      note.text,
+                      key: ValueKey(note.key),
                       textAlign: TextAlign.center,
                       style: TextStyle(color: p.ink3, fontSize: 13),
                     ),
@@ -147,13 +170,30 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
     );
   }
 
-  ({DateTime? delivered, DateTime? read}) _of(
+  /// Why "Read" is missing or may never come, in a direct chat. The server
+  /// does not say whether the other person turned their receipts off.
+  ({String key, String text})? _note(
+    BuildContext context,
     Map<String, MessageReceiptTimes> receipts,
-    String memberId,
   ) {
-    final r = receipts[memberId];
-    final read = widget.readReceiptsEnabled ? r?.readAt : null;
-    return (delivered: r?.deliveredAt ?? r?.readAt, read: read);
+    if (!_showRead) {
+      return (
+        key: 'info-receipts-off',
+        text: context.l10n.messageInfoReceiptsOff,
+      );
+    }
+    final other = widget.members.firstOrNull;
+    if (widget.isGroup || other == null) return null;
+    final r = receipts[other.userId];
+    if (r?.deliveredAt == null || r?.readAt != null) return null;
+    final name = other.displayName.trim().isEmpty
+        ? other.username
+        : other.displayName.trim();
+    if (name.isEmpty) return null;
+    return (
+      key: 'info-peer-may-hide',
+      text: context.l10n.messageInfoPeerMayHide(name),
+    );
   }
 
   Widget _directSection(
@@ -163,23 +203,21 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
   ) {
     final l10n = context.l10n;
     final other = widget.members.isEmpty ? null : widget.members.first;
-    final r = other == null
-        ? (delivered: null, read: null)
-        : _of(receipts, other.userId);
+    final r = receipts[other?.userId];
     return _Card(
       children: [
-        if (widget.readReceiptsEnabled)
+        if (_showRead)
           _StatusRow(
             key: const ValueKey('info-read'),
             ticks: _Ticks.read,
             label: l10n.messageInfoRead,
-            time: _when(context, r.read),
+            time: _readTime(context, r),
           ),
         _StatusRow(
           key: const ValueKey('info-delivered'),
           ticks: _Ticks.delivered,
           label: l10n.messageInfoDelivered,
-          time: _when(context, r.delivered),
+          time: _deliveredTime(context, r),
         ),
       ],
     );
@@ -191,22 +229,22 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
     Map<String, MessageReceiptTimes> receipts,
   ) {
     final l10n = context.l10n;
-    final read = <(ChatMember, DateTime)>[];
-    final delivered = <(ChatMember, DateTime)>[];
+    final read = <(ChatMember, MessageReceiptTimes)>[];
+    final delivered = <(ChatMember, MessageReceiptTimes)>[];
     final waiting = <ChatMember>[];
     for (final m in widget.members) {
-      final r = _of(receipts, m.userId);
-      if (r.read != null) {
-        read.add((m, r.read!));
-      } else if (r.delivered != null) {
-        delivered.add((m, r.delivered!));
+      final r = receipts[m.userId];
+      if (r?.readAt != null) {
+        read.add((m, r!));
+      } else if (r?.deliveredAt != null) {
+        delivered.add((m, r!));
       } else {
         waiting.add(m);
       }
     }
     // Newest first, as on WhatsApp.
-    read.sort((a, b) => b.$2.compareTo(a.$2));
-    delivered.sort((a, b) => b.$2.compareTo(a.$2));
+    read.sort((a, b) => b.$2.readAt!.compareTo(a.$2.readAt!));
+    delivered.sort((a, b) => b.$2.deliveredAt!.compareTo(a.$2.deliveredAt!));
 
     Widget section({
       required Key key,
@@ -252,25 +290,23 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
     );
 
     return [
-      if (widget.readReceiptsEnabled)
-        section(
-          key: const ValueKey('info-read-by'),
-          ticks: _Ticks.read,
-          title: l10n.messageInfoReadBy,
-          rows: read.isEmpty
-              ? [_EmptyRow(text: '—')]
-              : [for (final (m, t) in read) person(m, _when(context, t))],
-        ),
-      if (delivered.isNotEmpty ||
-          (read.isEmpty && waiting.isNotEmpty) ||
-          !widget.readReceiptsEnabled)
+      section(
+        key: const ValueKey('info-read-by'),
+        ticks: _Ticks.read,
+        title: l10n.messageInfoReadBy,
+        rows: read.isEmpty
+            ? [_EmptyRow(text: '—')]
+            : [for (final (m, t) in read) person(m, _readTime(context, t))],
+      ),
+      if (delivered.isNotEmpty || (read.isEmpty && waiting.isNotEmpty))
         section(
           key: const ValueKey('info-delivered-to'),
           ticks: _Ticks.delivered,
           title: l10n.messageInfoDeliveredTo,
           rows: delivered.isEmpty
               ? [_EmptyRow(text: '—')]
-              : [for (final (m, t) in delivered) person(m, _when(context, t))],
+              : [for (final (m, t) in delivered)
+                    person(m, _deliveredTime(context, t))],
         ),
       if (waiting.isNotEmpty)
         section(
@@ -280,8 +316,7 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
           rows: [for (final m in waiting) person(m, null)],
         )
       else if (read.length == widget.members.length &&
-          widget.members.isNotEmpty &&
-          widget.readReceiptsEnabled)
+          widget.members.isNotEmpty)
         Center(
           child: Text(
             l10n.messageInfoEveryoneRead,

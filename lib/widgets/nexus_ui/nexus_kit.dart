@@ -2705,6 +2705,7 @@ void showNexusSnack(
   String message, {
   bool error = false,
   double bottomOffset = 0,
+  Duration duration = const Duration(seconds: 4),
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
@@ -2714,6 +2715,7 @@ void showNexusSnack(
     ..showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
+        duration: duration,
         margin: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomOffset),
         elevation: 0,
         backgroundColor: error
