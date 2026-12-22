@@ -114,6 +114,20 @@ flutter:
     - assets/stickers/study_life/
     - assets/stickers/reactions/
     - assets/stickers/cat_memes/
+    - assets/fonts/OFL.txt
+
+  # The app's one typeface, Arabic and Latin (AppTypography.sansFamily).
+  fonts:
+    - family: IBM Plex Sans Arabic
+      fonts:
+        - asset: assets/fonts/IBMPlexSansArabic-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/IBMPlexSansArabic-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/IBMPlexSansArabic-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/IBMPlexSansArabic-Bold.ttf
+          weight: 700
    
     
      

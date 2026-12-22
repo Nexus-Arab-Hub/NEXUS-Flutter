@@ -1712,5 +1712,14 @@
   "starterHi": "👋 Hi!",
   "starterNotes": "Can you share the notes?",
   "starterDeadline": "When is the deadline?",
-  "starterDone": "Done ✓"
+  "starterDone": "Done ✓",
+  "chatFileEmpty": "The file is empty.",
+  "chatFileOverLimit": "Files larger than 1 GB can’t be sent.",
+  "chatFileTypeNotSupported": "This type of file is not supported in chat.",
+  "chatAttachmentNotSentYet": "This attachment hasn’t been sent yet.",
+  "chatCouldNotAddMembers": "Could not add members.",
+  "chatDeleting": "Deleting…",
+  "chatDraftLabel": "Draft:",
+  "chatConnecting": "Connecting…",
+  "chatWaitingForNetwork": "Waiting for network…"
 }

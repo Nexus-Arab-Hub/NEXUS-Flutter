@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 
+import '../core/theme/app_typography.dart';
 import '../models/chat_models.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'chat_preview_text.dart';
@@ -322,12 +323,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                     // Follows what is typed: Arabic is right-to-left even
                     // in the English app (null keeps the app's direction).
                     textDirection: textDirectionOf(widget.controller.text),
-                    style: TextStyle(
-                      color: p.ink,
-                      fontSize: 15,
-                      height: 1.35,
-                      fontWeight: FontWeight.w500,
-                    ),
+                    style: AppTypography.message(p.ink),
                     decoration: InputDecoration(
                       hintText: context.l10n.message,
                       hintStyle: TextStyle(color: p.ink3),

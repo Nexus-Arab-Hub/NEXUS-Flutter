@@ -379,6 +379,17 @@ class MessagesDao {
     );
   }
 
+  /// A not-sent message the user asked to send again.
+  Future<void> markMessagePending(String localId) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      'messages',
+      {'status': 'PENDING', 'updated_at': _now()},
+      where: 'local_id = ? AND status = ? AND seq_id IS NULL',
+      whereArgs: [localId, 'FAILED'],
+    );
+  }
+
   /// Persists the client-owned voice duration (milliseconds) for a
   /// message — written at send time (recording timer) or after computing
   /// it from locally cached audio bytes. Deliberately does not touch
@@ -943,6 +954,24 @@ class MessagesDao {
       'messages',
       where:
           "status = 'PENDING' AND sender_id = ? AND (asset_id IS NULL OR asset_id NOT LIKE 'local_file:%')",
+      whereArgs: [senderId.trim()],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(MessageRow.fromMap).toList();
+  }
+
+  /// The rows [getAllPendingMessages] leaves out: attachments whose file is
+  /// not uploaded yet, oldest first.
+  Future<List<MessageRow>> getPendingLocalAttachments({
+    required String senderId,
+  }) async {
+    if (senderId.trim().isEmpty) return [];
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'messages',
+      where:
+          "status = 'PENDING' AND seq_id IS NULL AND sender_id = ? "
+          "AND asset_id LIKE 'local_file:%'",
       whereArgs: [senderId.trim()],
       orderBy: 'created_at ASC',
     );

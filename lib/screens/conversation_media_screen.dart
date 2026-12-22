@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../utils/date_formatting.dart';
+import '../utils/user_messages.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/chat_media_preview.dart';
@@ -567,7 +569,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     } catch (e) {
       if (mounted) {
         _showSnackBar(
-          e is ChatServiceException ? e.message : context.l10n.failedToDownloadFile,
+          userMessageFor(e, fallback: context.l10n.failedToDownloadFile),
         );
       }
     } finally {
@@ -1259,55 +1261,10 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     return map;
   }
 
-  String _monthYearLabel(DateTime dt) {
-    const months = [
-      'January',
-      'February',
-      'March',
-      'April',
-      'May',
-      'June',
-      'July',
-      'August',
-      'September',
-      'October',
-      'November',
-      'December'
-    ];
-    return '${months[dt.month - 1]} ${dt.year}';
-  }
+  String _monthYearLabel(DateTime dt) =>
+      formatMonthYear(dt, context.l10n.localeName);
 
-  String _formatItemDate(DateTime dt) {
-    final now = DateTime.now();
-    if (now.year == dt.year && now.month == dt.month && now.day == dt.day) {
-      final h = dt.hour.toString().padLeft(2, '0');
-      final m = dt.minute.toString().padLeft(2, '0');
-      return 'Today at $h:$m';
-    }
-
-    final yesterday = now.subtract(const Duration(days: 1));
-    if (yesterday.year == dt.year &&
-        yesterday.month == dt.month &&
-        yesterday.day == dt.day) {
-      return context.l10n.timeYesterday;
-    }
-
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec'
-    ];
-    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
-  }
+  String _formatItemDate(DateTime dt) => formatMediaDate(dt, context.l10n);
 }
 
 class _MediaGridThumbnail extends StatefulWidget {

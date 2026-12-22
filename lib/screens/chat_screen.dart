@@ -10,6 +10,7 @@ import '../models/chat_models.dart';
 import '../local_storage/daos/message_search.dart';
 import '../services/message_search_controller.dart';
 import '../widgets/message_search_row.dart';
+import '../services/chat_draft_store.dart';
 import '../services/chat_service.dart';
 import '../services/people_directory.dart';
 import '../services/user_avatar_cache.dart';
@@ -184,9 +185,20 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) unawaited(_refreshAfterReturn());
   }
 
+  /// What every row redraws for: the read-receipt setting and drafts.
+  final Listenable _rowSettings = Listenable.merge([
+    PrivacySettingsStore.notifier,
+    ChatDraftStore.drafts,
+  ]);
+
   @override
   void initState() {
     super.initState();
+    unawaited(
+      _service.getCurrentUserId().then(
+        (id) => ChatDraftStore.ensureLoaded(id ?? ''),
+      ),
+    );
     _results = MessageSearchController(_service)..addListener(_resultsChanged);
     _chatDataFuture = _loadChats();
     // The read-receipt setting decides whether a read last message shows
@@ -975,10 +987,10 @@ class _ChatScreenState extends State<ChatScreen> {
                               }
                               // Keyed on the outermost widget, as
                               // findChildIndexCallback expects.
-                              return ValueListenableBuilder(
+                              return ListenableBuilder(
                                 key: ValueKey(chat.id),
-                                valueListenable: PrivacySettingsStore.notifier,
-                                builder: (context, _, _) =>
+                                listenable: _rowSettings,
+                                builder: (context, _) =>
                                     ValueListenableBuilder<Uint8List?>(
                                       valueListenable: _rowPhotoFor(chat),
                                       builder: (context, photo, _) =>
@@ -1001,6 +1013,16 @@ class _ChatScreenState extends State<ChatScreen> {
                                                     chat,
                                                     typing[chat.id] ?? const [],
                                                   ),
+                                                  // Not for the chat being
+                                                  // written in beside it.
+                                                  draft:
+                                                      _wide &&
+                                                          _openChat?.id ==
+                                                              chat.id
+                                                      ? null
+                                                      : ChatDraftStore
+                                                            .drafts
+                                                            .value[chat.id],
                                                   onTap: () =>
                                                       _openChatDetails(chat),
                                                 ),

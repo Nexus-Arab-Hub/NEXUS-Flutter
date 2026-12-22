@@ -9,6 +9,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/theme/app_typography.dart';
 import '../l10n/l10n.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 
@@ -643,6 +644,7 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
                           text: TextSpan(
                             text: t.text,
                             style: TextStyle(
+                              fontFamily: AppTypography.sansFamily,
                               fontSize: t.size * short,
                               fontWeight: FontWeight.w700,
                             ),
@@ -999,6 +1001,7 @@ class _EditPainter extends CustomPainter {
         text: TextSpan(
           text: t.text,
           style: TextStyle(
+            fontFamily: AppTypography.sansFamily,
             color: t.color,
             fontSize: t.size * short,
             fontWeight: FontWeight.w700,

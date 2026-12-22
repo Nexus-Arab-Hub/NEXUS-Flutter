@@ -4,10 +4,8 @@ import 'package:flutter/material.dart';
 /// Arabic, a family drawn with matching Arabic and Latin letters, so
 /// Arabic and English screens look like the same product.
 ///
-/// The family is registered at runtime by `AppFonts.load()`. Until its
-/// files are on the device (first launch, or offline before the first
-/// download) Flutter falls back to the platform face, and text re-lays out
-/// once the font arrives.
+/// The files ship with the app (`assets/fonts`, declared in pubspec.yaml),
+/// so the font is there from the first frame, offline too.
 ///
 /// Numbers keep tabular figures so times and counters line up.
 abstract final class AppTypography {
@@ -18,6 +16,17 @@ abstract final class AppTypography {
   /// face). It now resolves to [sansFamily].
   static const String serifFamily = sansFamily;
   static const String? monoFamily = null;
+
+  /// Chat message text, the same while it is typed and once it is sent.
+  /// The family is named here because the bubble draws a raw [RichText],
+  /// which does not inherit the theme's font.
+  static TextStyle message(Color color) => TextStyle(
+    fontFamily: sansFamily,
+    color: color,
+    fontSize: 15,
+    height: 1.4,
+    fontWeight: FontWeight.w400,
+  );
 
   static TextStyle asSans(TextStyle s) => s.copyWith(fontFamily: sansFamily);
   static TextStyle asSerif(TextStyle s) => asSans(s);

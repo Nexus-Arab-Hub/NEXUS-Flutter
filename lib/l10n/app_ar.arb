@@ -1043,5 +1043,14 @@
   "starterHi": "👋 مرحبًا!",
   "starterNotes": "ممكن ترسل الملاحظات؟",
   "starterDeadline": "متى الموعد النهائي؟",
-  "starterDone": "تم ✓"
+  "starterDone": "تم ✓",
+  "chatFileEmpty": "الملف فارغ.",
+  "chatFileOverLimit": "لا يمكن إرسال ملفات أكبر من 1 جيجابايت.",
+  "chatFileTypeNotSupported": "لا يمكن إرسال هذا النوع من الملفات في المحادثة.",
+  "chatAttachmentNotSentYet": "لم يُرسل هذا المرفق بعد.",
+  "chatCouldNotAddMembers": "تعذّرت إضافة الأعضاء.",
+  "chatDeleting": "جارٍ الحذف…",
+  "chatDraftLabel": "مسودة:",
+  "chatConnecting": "جارٍ الاتصال…",
+  "chatWaitingForNetwork": "في انتظار الشبكة…"
 }

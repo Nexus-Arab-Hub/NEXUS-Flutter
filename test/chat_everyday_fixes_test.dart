@@ -1,0 +1,480 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:nexus/l10n/l10n.dart';
+import 'package:nexus/local_storage/app_database.dart';
+import 'package:nexus/models/chat_models.dart';
+import 'package:nexus/screens/chat_detail_screen.dart';
+import 'package:nexus/services/auth_session.dart';
+import 'package:nexus/services/chat_connection_manager.dart';
+import 'package:nexus/services/chat_draft_store.dart';
+import 'package:nexus/services/chat_service.dart';
+import 'package:nexus/services/workspace_service.dart';
+import 'package:nexus/utils/date_formatting.dart';
+import 'package:nexus/widgets/chat_list_item.dart';
+import 'package:nexus/widgets/conversation_message_bubble.dart';
+import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'attachment_outbox_test.dart' show FakeBackend, FakeSocket, jwtFor;
+
+class Network implements ConnectivitySource {
+  Network(this.online);
+  final bool online;
+  @override
+  Future<bool> isOnline() async => online;
+  @override
+  Stream<bool> get onlineChanges => const Stream.empty();
+}
+
+/// Answers each sync with "nothing new".
+class ServerSocket extends FakeSocket {
+  ServerSocket(super.sent);
+  @override
+  void add(dynamic data) {
+    super.add(data);
+    if (sent.last['type'] == 'SYNC_CONVERSATION') {
+      receive({'type': 'BATCH_PUSH', 'messages': [], 'has_more': false});
+    }
+  }
+}
+
+double contrast(Color a, Color b) {
+  final l = [a.computeLuminance(), b.computeLuminance()]..sort();
+  return (l[1] + .05) / (l[0] + .05);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  final ar = lookupAppLocalizations(const Locale('ar'));
+  final en = lookupAppLocalizations(const Locale('en'));
+
+  Widget app(Widget home, {Locale locale = const Locale('en')}) => MaterialApp(
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: home,
+  );
+
+  group('dates inside a chat', () {
+    setUpAll(() async {
+      await initializeDateFormatting('ar');
+      await initializeDateFormatting('en');
+    });
+    final now = DateTime(2026, 12, 22, 9);
+
+    test('Arabic', () {
+      expect(formatChatDay(DateTime(2026, 12, 22), ar, now: now), ar.today);
+      expect(
+        formatChatDay(DateTime(2026, 12, 21, 23), ar, now: now),
+        ar.timeYesterday,
+      );
+      expect(formatChatDay(DateTime(2026, 12, 18), ar, now: now), 'الجمعة');
+      expect(formatChatDay(DateTime(2026, 11, 3), ar, now: now), '3 نوفمبر');
+      expect(formatMonthYear(DateTime(2026, 11), 'ar'), 'نوفمبر 2026');
+    });
+
+    test('English', () {
+      expect(formatChatDay(DateTime(2026, 12, 18), en, now: now), 'Friday');
+      expect(formatChatDay(DateTime(2026, 11, 3), en, now: now), 'Nov 3');
+      expect(formatChatDay(DateTime(2025, 11, 3), en, now: now), 'Nov 3, 2025');
+      expect(formatMediaDate(DateTime(2026, 11, 3), en, now: now), 'Nov 3, 2026');
+    });
+  });
+
+  test('chat errors follow the app language', () async {
+    AppLocaleController.locale.value = const Locale('ar');
+    addTearDown(() => AppLocaleController.locale.value = null);
+    final backend = FakeBackend();
+    final chat = ChatService(
+      client: backend.client,
+      workspace: WorkspaceService(client: backend.client),
+      authSession: AuthSession(() async {}),
+      connectivityFactory: () => Network(false),
+      webSocketConnector: (_, _) async => throw const SocketException('x'),
+    );
+    addTearDown(chat.dispose);
+    await expectLater(
+      chat.uploadConversationAsset(
+        conversationId: 'c1',
+        ownerId: 'me',
+        fileName: 'a.png',
+        mimeType: 'image/png',
+        bytes: const [],
+      ),
+      throwsA(
+        isA<ChatServiceException>().having(
+          (e) => e.message,
+          'message',
+          ar.chatFileEmpty,
+        ),
+      ),
+    );
+  });
+
+  for (final dark in [true, false]) {
+    testWidgets('"Not sent" can be read, ${dark ? 'dark' : 'light'}', (
+      tester,
+    ) async {
+      final palette = dark ? NexusPalette.night : NexusPalette.light;
+      await tester.pumpWidget(
+        app(
+          NexusScope(
+            palette: palette,
+            child: Scaffold(
+              body: ConversationMessageBubble(
+                message: ChatMessage(
+                  localId: 'm',
+                  conversationId: 'c1',
+                  senderId: 'me',
+                  senderName: 'Me',
+                  isMe: true,
+                  kind: ChatMessageKind.text,
+                  text: 'hello',
+                  status: ChatMessageStatus.failed,
+                  createdAt: DateTime(2026, 12, 1),
+                ),
+                isHighlighted: false,
+                searchQuery: '',
+                onRetry: () {},
+                onPlayVoice: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final text = tester.widget<Text>(find.text(en.notSent));
+      expect(
+        contrast(text.style!.color!, palette.ground),
+        greaterThanOrEqualTo(4.5),
+      );
+    });
+  }
+
+  testWidgets('the list shows a draft instead of the last message', (
+    tester,
+  ) async {
+    Widget row({String? draft}) => app(
+      Scaffold(
+        body: ChatListItem(
+          chat: ChatConversation(
+            id: 'c1',
+            name: 'Sara',
+            avatarUrl: '',
+            lastMessage: 'see you',
+            timestamp: DateTime(2026, 12, 1),
+            unreadCount: 0,
+            isOnline: false,
+            type: ChatType.direct,
+          ),
+          onTap: () {},
+          draft: draft,
+        ),
+      ),
+    );
+    await tester.pumpWidget(row(draft: 'half a thought'));
+    expect(find.text('Draft:'), findsOneWidget);
+    expect(
+      find.textContaining('half a thought', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.textContaining('see you', findRichText: true), findsNothing);
+    await tester.pumpWidget(row());
+    expect(find.text('Draft:'), findsNothing);
+    expect(find.textContaining('see you', findRichText: true), findsOneWidget);
+  });
+
+  test('drafts belong to one account and survive a restart', () async {
+    SharedPreferences.setMockInitialValues({});
+    ChatDraftStore.clearMemory();
+    await ChatDraftStore.save('me', 'c1', 'for Sara');
+    await ChatDraftStore.ensureLoaded('someone-else');
+    expect(ChatDraftStore.of('c1'), '');
+    ChatDraftStore.clearMemory();
+    await ChatDraftStore.ensureLoaded('me');
+    expect(ChatDraftStore.of('c1'), 'for Sara');
+    await ChatDraftStore.save('me', 'c1', '  ');
+    ChatDraftStore.clearMemory();
+    await ChatDraftStore.ensureLoaded('me');
+    expect(ChatDraftStore.of('c1'), '');
+  });
+
+  group('the open chat', () {
+    late Database db;
+    late ChatService chat;
+    late List<Map<String, dynamic>> frames;
+    late ServerSocket socket;
+
+    Future<void> start({
+      int messages = 3,
+      int readUpTo = 0,
+      bool online = true,
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      ChatDraftStore.clearMemory();
+      FlutterSecureStorage.setMockInitialValues({'access_token': jwtFor('me')});
+      db = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: AppDatabase.schemaVersion,
+          singleInstance: false,
+          onConfigure: AppDatabase.configureConnection,
+          onCreate: (db, v) => AppDatabase.createSchema(db),
+        ),
+      );
+      AppDatabase.instance.attachDatabaseForTesting(db, 'me');
+      // A group: read marks are sent whatever the privacy setting.
+      await db.insert('conversations', {
+        'id': 'c1',
+        'type': 'GROUP',
+        'title': 'Class',
+        'created_at': '2026-10-16T09:00:00Z',
+      });
+      for (final id in ['me', 'sara']) {
+        await db.insert('conversation_members', {
+          'conversation_id': 'c1',
+          'user_id': id,
+          'role': 'MEMBER',
+          'last_read_seq_id': id == 'me' ? readUpTo : 0,
+          'last_synced_seq_id': 0,
+          'joined_at': '2026-10-16T09:00:00Z',
+        });
+      }
+      for (var seq = 1; seq <= messages; seq++) {
+        final at = DateTime.utc(2026, 10, 16, 9, 0, seq).toIso8601String();
+        await db.insert('messages', {
+          'local_id': 'm$seq',
+          'conversation_id': 'c1',
+          'sender_id': 'sara',
+          'seq_id': seq,
+          'text': 'message $seq',
+          'status': 'DELIVERED',
+          'created_at': at,
+          'updated_at': at,
+        });
+      }
+      frames = [];
+      final backend = FakeBackend();
+      chat = ChatService(
+        client: backend.client,
+        workspace: WorkspaceService(client: backend.client),
+        authSession: AuthSession(() async {}),
+        connectivityFactory: () => Network(online),
+        webSocketConnector: (_, _) async => online
+            ? socket = ServerSocket(frames)
+            : throw const SocketException('offline'),
+      );
+    }
+
+    Future<void> stop() async {
+      await chat.dispose();
+      await db.close();
+    }
+
+    Future<void> settle(WidgetTester tester, [int steps = 25]) async {
+      for (var i = 0; i < steps; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+    }
+
+    Future<void> open(WidgetTester tester, {int unread = 0}) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      for (final name in [
+        'xyz.luan/audioplayers',
+        'xyz.luan/audioplayers.global',
+        'com.llfbandit.record/messages',
+        'dexterous.com/flutter/local_notifications',
+      ]) {
+        messenger.setMockMethodCallHandler(
+          MethodChannel(name),
+          (_) async => null,
+        );
+      }
+      await tester.pumpWidget(
+        app(
+          ChatDetailScreen(
+            service: chat,
+            chat: ChatConversation(
+              id: 'c1',
+              name: 'Class',
+              avatarUrl: '',
+              lastMessage: '',
+              timestamp: DateTime(2026, 10, 16),
+              unreadCount: unread,
+              isOnline: false,
+              type: ChatType.group,
+            ),
+          ),
+        ),
+      );
+      await settle(tester);
+    }
+
+    /// Runs [body] with the noise of missing audio plugins filtered out.
+    void screenTest(String name, Future<void> Function(WidgetTester) body) {
+      testWidgets(name, (tester) async {
+        final original = FlutterError.onError;
+        FlutterError.onError = (details) {
+          if (details.exception is MissingPluginException) return;
+          original?.call(details);
+        };
+        try {
+          await body(tester);
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          await tester.runAsync(stop);
+          await settle(tester, 4);
+          FlutterError.onError = original;
+        }
+      });
+    }
+
+    int read() => [
+      0,
+      for (final f in frames)
+        if (f['type'] == 'ACK_READ') f['last_read_seq_id'] as int,
+    ].reduce(math.max);
+
+    void arrives(int seq) => socket.receive({
+      'type': 'PUSH_MESSAGE',
+      'message': {
+        'local_id': 'm$seq',
+        'conversation_id': 'c1',
+        'sender_id': 'sara',
+        'seq_id': seq,
+        'text': 'message $seq',
+      },
+    });
+
+    ScrollPosition position(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(CustomScrollView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+
+    screenTest('a new message is read at the bottom, not while reading '
+        'older ones', (tester) async {
+      await tester.runAsync(() => start(messages: 45, readUpTo: 45));
+      await open(tester);
+      expect(read(), 45);
+
+      arrives(46);
+      await settle(tester);
+      expect(read(), 46);
+
+      position(tester).jumpTo(900);
+      await settle(tester, 12);
+      arrives(47);
+      await settle(tester);
+      expect(read(), 46, reason: 'it is below what is on screen');
+
+      position(tester).jumpTo(0);
+      await settle(tester, 12);
+      expect(read(), 47);
+    });
+
+    screenTest('opened at the first unread: only what was seen is read', (
+      tester,
+    ) async {
+      await tester.runAsync(() => start(messages: 45, readUpTo: 5));
+      await open(tester, unread: 40);
+      final seen = read();
+      expect(position(tester).pixels, greaterThan(0));
+      expect(seen, greaterThan(5));
+      expect(seen, lessThan(45));
+      position(tester).jumpTo(0);
+      await settle(tester, 12);
+      expect(read(), 45);
+    });
+
+    screenTest('not read while another screen covers the chat, or the app '
+        'is in the background', (tester) async {
+      await tester.runAsync(() => start(messages: 3, readUpTo: 3));
+      await open(tester);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push(MaterialPageRoute<void>(builder: (_) => const Text('p'))),
+      );
+      await settle(tester);
+      arrives(4);
+      await settle(tester);
+      final covered = read();
+      navigator.pop();
+      await settle(tester);
+      final back = read();
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      arrives(5);
+      await settle(tester);
+      final away = read();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester);
+
+      expect([covered, back, away, read()], [3, 4, 4, 5]);
+    });
+
+    screenTest('a draft comes back, and goes once sent', (tester) async {
+      await tester.runAsync(start);
+      await open(tester);
+      await tester.enterText(find.byType(TextField).last, 'half a thought');
+      await tester.pumpWidget(const SizedBox()); // left at once
+      await settle(tester, 4);
+      expect(ChatDraftStore.of('c1'), 'half a thought');
+
+      frames.clear();
+      await open(tester);
+      final box = tester.widget<TextField>(find.byType(TextField).last);
+      expect(box.controller!.text, 'half a thought');
+      expect(
+        frames.where((f) => '${f['type']}'.contains('TYPING')),
+        isEmpty,
+        reason: 'restoring is not typing',
+      );
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await settle(tester);
+      expect(frames.where((f) => f['type'] == 'SEND_MESSAGE'), hasLength(1));
+      expect(ChatDraftStore.of('c1'), '');
+    });
+
+    screenTest('says why messages wait, and nothing once connected', (
+      tester,
+    ) async {
+      final line = find.byKey(const ValueKey('chat-connection'));
+      await tester.runAsync(() async {
+        await start(online: false);
+        await chat.startConnectionManagement();
+      });
+      await open(tester);
+      expect(tester.widget<Text>(line).data, en.chatWaitingForNetwork);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(stop);
+      await tester.runAsync(() async {
+        await start();
+        await chat.startConnectionManagement();
+      });
+      await open(tester);
+      expect(chat.connectionState.value, ChatConnectionState.connected);
+      expect(line, findsNothing);
+    });
+  });
+}

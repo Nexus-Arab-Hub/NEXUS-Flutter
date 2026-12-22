@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'widgets/nexus_ui/nexus_ui.dart';
 
-import 'core/theme/app_fonts.dart';
 import 'l10n/l10n.dart';
 import 'screens/auth_gate.dart';
 import 'services/auth_refresh_bridge.dart';
@@ -24,9 +23,6 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // "Gallery" opens the phone's photo picker, not the Files screen.
   useSystemPhotoPicker();
-  // IBM Plex Sans Arabic: from the device cache, or
-  // downloaded once. Text re-lays out by itself when they arrive.
-  unawaited(AppFonts.load());
   // The push handler's background isolate refreshes an expired session
   // through this isolate while the app runs (single-use refresh tokens).
   AuthRefreshBridge.serve(AuthSession.instance);

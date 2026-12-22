@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../utils/user_messages.dart';
 import '../models/chat_models.dart';
 import '../services/people_directory.dart';
 import '../services/chat_service.dart';
@@ -299,9 +300,7 @@ class _ConversationManagementScreenState
       final status = e is ChatServiceException ? e.statusCode : null;
       if (status == 403 || status == 404) {
         _showSnackBar(
-          e is ChatServiceException
-              ? e.message
-              : context.l10n.couldNotLoadConversationDetails,
+          userMessageFor(e, fallback: context.l10n.couldNotLoadConversationDetails),
         );
       }
       return false;
@@ -427,9 +426,7 @@ class _ConversationManagementScreenState
       if (!mounted) return false;
       setState(() => _isSavingInfo = false);
       _showSnackBar(
-        e is ChatServiceException
-            ? e.message
-            : context.l10n.couldNotUpdateTheConversation,
+        userMessageFor(e, fallback: context.l10n.couldNotUpdateTheConversation),
       );
       return false;
     }
@@ -621,7 +618,7 @@ class _ConversationManagementScreenState
       _showSnackBar('${member.displayName} removed.');
     } catch (e) {
       _showSnackBar(
-        e is ChatServiceException ? e.message : currentL10n().couldNotRemoveTheMember,
+        userMessageFor(e, fallback: currentL10n().couldNotRemoveTheMember),
       );
     }
   }
@@ -669,7 +666,7 @@ class _ConversationManagementScreenState
           context.l10n.roleChangedTo(_memberName(member), newRole.label));
     } catch (e) {
       _showSnackBar(
-        e is ChatServiceException ? e.message : context.l10n.couldNotChangeTheRole,
+        userMessageFor(e, fallback: context.l10n.couldNotChangeTheRole),
       );
     }
   }
@@ -700,9 +697,7 @@ class _ConversationManagementScreenState
       if (!mounted) return;
       setState(() => _isDeleting = false);
       _showSnackBar(
-        e is ChatServiceException
-            ? e.message
-            : context.l10n.couldNotDeleteTheConversation,
+        userMessageFor(e, fallback: context.l10n.couldNotDeleteTheConversation),
       );
     }
   }
@@ -1649,7 +1644,7 @@ class _DangerZoneSection extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           NexusButton(
-            label: isDeleting ? 'Deleting...' : context.l10n.deleteConversation2,
+            label: isDeleting ? context.l10n.chatDeleting : context.l10n.deleteConversation2,
             leadingIcon: Icons.delete_outline_rounded,
             tone: NexusButtonTone.danger,
             loading: isDeleting,

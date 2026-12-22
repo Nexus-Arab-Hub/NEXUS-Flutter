@@ -702,10 +702,7 @@ class ConversationMessageBubble extends StatelessWidget {
                       ),
                     if (_canMakeSticker)
                       ListTile(
-                        leading: const Icon(
-                          Icons.auto_awesome_outlined,
-                          color: kChatAccentColor,
-                        ),
+                        leading: Icon(Icons.auto_awesome_outlined, color: NexusScope.of(context).accent),
                         title: Text(
                           context.l10n.makeSticker,
                           style: TextStyle(
@@ -724,10 +721,7 @@ class ConversationMessageBubble extends StatelessWidget {
                         (message.status == ChatMessageStatus.pending ||
                             message.status == ChatMessageStatus.failed))
                       ListTile(
-                        leading: const Icon(
-                          Icons.refresh_rounded,
-                          color: kChatAccentColor,
-                        ),
+                        leading: Icon(Icons.refresh_rounded, color: NexusScope.of(context).accent),
                         title: Text(
                           context.l10n.retrySend2,
                           style: TextStyle(
@@ -843,11 +837,8 @@ class ConversationMessageBubble extends StatelessWidget {
           fill: false,
           searchQuery: searchQuery,
           isActiveMatch: isActiveSearchMatch,
-          style: TextStyle(
-            color: message.isMe ? Colors.white : NexusScope.of(context).ink,
-            fontSize: 15,
-            height: 1.4,
-            fontWeight: FontWeight.w400,
+          style: AppTypography.message(
+            message.isMe ? Colors.white : NexusScope.of(context).ink,
           ),
         ),
       ),
@@ -1033,12 +1024,8 @@ class ConversationMessageBubble extends StatelessWidget {
           fill: message.replyTo != null,
           searchQuery: searchQuery,
           isActiveMatch: isActiveSearchMatch,
-          style: TextStyle(
-            color: message.isMe ? Colors.white : NexusScope.of(context).ink,
-            // Regular weight a touch larger reads calmer than medium 14.
-            fontSize: 15,
-            height: 1.4,
-            fontWeight: FontWeight.w400,
+          style: AppTypography.message(
+            message.isMe ? Colors.white : NexusScope.of(context).ink,
           ),
         );
         // A link's card above the text (as in WhatsApp).
@@ -1523,6 +1510,7 @@ class _FailureActionLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
     // 'Upload failed' is definitive — the REST upload itself failed, the
     // server never saw the message. Everything else is a SEND_ACK{FAILED}
     // (or transport failure): per the backend contract that means the send
@@ -1540,8 +1528,8 @@ class _FailureActionLine extends StatelessWidget {
       children: [
         Text(
           failureText,
-          style: const TextStyle(
-            color: kChatAccentColor,
+          style: TextStyle(
+            color: p.danger,
             fontSize: 12,
             fontWeight: FontWeight.w700,
           ),
@@ -1810,11 +1798,16 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
       return TextWithMeta(
         text: span,
         textDirection: direction,
+        textScaler: MediaQuery.textScalerOf(context),
         meta: meta,
         fill: widget.fill,
       );
     }
-    return RichText(textDirection: direction, text: span);
+    return RichText(
+      textDirection: direction,
+      textScaler: MediaQuery.textScalerOf(context),
+      text: span,
+    );
   }
 }
 

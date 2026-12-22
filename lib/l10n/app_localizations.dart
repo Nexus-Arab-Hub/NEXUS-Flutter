@@ -6361,6 +6361,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Done ✓'**
   String get starterDone;
+
+  /// No description provided for @chatFileEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'The file is empty.'**
+  String get chatFileEmpty;
+
+  /// No description provided for @chatFileOverLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Files larger than 1 GB can’t be sent.'**
+  String get chatFileOverLimit;
+
+  /// No description provided for @chatFileTypeNotSupported.
+  ///
+  /// In en, this message translates to:
+  /// **'This type of file is not supported in chat.'**
+  String get chatFileTypeNotSupported;
+
+  /// No description provided for @chatAttachmentNotSentYet.
+  ///
+  /// In en, this message translates to:
+  /// **'This attachment hasn’t been sent yet.'**
+  String get chatAttachmentNotSentYet;
+
+  /// No description provided for @chatCouldNotAddMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not add members.'**
+  String get chatCouldNotAddMembers;
+
+  /// No description provided for @chatDeleting.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting…'**
+  String get chatDeleting;
+
+  /// No description provided for @chatDraftLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Draft:'**
+  String get chatDraftLabel;
+
+  /// No description provided for @chatConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get chatConnecting;
+
+  /// No description provided for @chatWaitingForNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for network…'**
+  String get chatWaitingForNetwork;
 }
 
 class _AppLocalizationsDelegate

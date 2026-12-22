@@ -3735,4 +3735,33 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get starterDone => 'Done ✓';
+
+  @override
+  String get chatFileEmpty => 'The file is empty.';
+
+  @override
+  String get chatFileOverLimit => 'Files larger than 1 GB can’t be sent.';
+
+  @override
+  String get chatFileTypeNotSupported =>
+      'This type of file is not supported in chat.';
+
+  @override
+  String get chatAttachmentNotSentYet =>
+      'This attachment hasn’t been sent yet.';
+
+  @override
+  String get chatCouldNotAddMembers => 'Could not add members.';
+
+  @override
+  String get chatDeleting => 'Deleting…';
+
+  @override
+  String get chatDraftLabel => 'Draft:';
+
+  @override
+  String get chatConnecting => 'Connecting…';
+
+  @override
+  String get chatWaitingForNetwork => 'Waiting for network…';
 }

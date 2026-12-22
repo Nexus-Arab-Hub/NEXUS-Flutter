@@ -20,12 +20,14 @@ class TextWithMeta extends MultiChildRenderObjectWidget {
     required InlineSpan text,
     required TextDirection textDirection,
     required Widget meta,
+    TextScaler textScaler = TextScaler.noScaling,
     this.fill = false,
     this.gap = 8,
   }) : super(children: [
           RichText(
             text: text,
             textDirection: textDirection,
+            textScaler: textScaler,
             // The paragraph is as wide as its longest line, not the parent.
             textWidthBasis: TextWidthBasis.longestLine,
           ),

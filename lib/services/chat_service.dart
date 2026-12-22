@@ -26,6 +26,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../config/api_config.dart';
 import '../utils/bounded_concurrency.dart';
+import 'attachment_outbox.dart';
 import 'auth_service.dart';
 import 'asset_ids.dart';
 import 'auth_session.dart';
@@ -345,6 +346,16 @@ class ChatService {
   /// never sent twice concurrently as SEND_BATCH + SEND_MESSAGE sharing
   /// one local_id.
   final Set<String> _inFlightSends = {};
+
+  /// Uploads and sends attachments independently of the open screen.
+  late final AttachmentOutbox attachments = AttachmentOutbox(
+    service: this,
+    isDisposed: () => _disposed,
+    announce: (frame) {
+      if (!_disposed && !_frames.isClosed) _frames.add(frame);
+    },
+    flushMessages: () => unawaited(_flushPendingOutbox()),
+  );
   static const _sendAckTimeout = Duration(seconds: 15);
   final Map<String, Timer> _sendAckTimers = {};
   final Set<String> _syncAfterConversationUpdate = {};
@@ -1094,7 +1105,10 @@ class ChatService {
     if (attachment == null) return message;
 
     final assetId = attachment.assetId.trim();
-    if (assetId.isEmpty || assetId.startsWith('local_file:')) return message;
+    if (assetId.isEmpty) return message;
+    if (assetId.startsWith('local_file:')) {
+      return _withLocalFileDetails(message, attachment, assetId);
+    }
 
     String fileName = attachment.fileName.trim();
     String mimeType = attachment.mimeType.trim();
@@ -1205,6 +1219,37 @@ class ChatService {
     );
   }
 
+  /// An attachment not uploaded yet, reopened from storage: its own name and
+  /// type, so a photo shows as a photo and a caption is not taken for a name.
+  Future<ChatMessage> _withLocalFileDetails(
+    ChatMessage message,
+    ChatAttachment attachment,
+    String assetId,
+  ) async {
+    if (attachment.mimeType.trim().isNotEmpty) return message;
+    AssetCacheRow? saved;
+    try {
+      saved = await _assetCacheDao.getAssetCache(assetId);
+    } catch (e) {
+      debugPrint('GET CHAT ASSET CACHE ERROR: $e');
+    }
+    if (saved == null) return message;
+    final detailed = attachment.copyWith(
+      fileName: saved.fileName,
+      mimeType: saved.mimeType,
+      sizeBytes: saved.sizeBytes,
+      pixelWidth: saved.pixelWidth,
+      pixelHeight: saved.pixelHeight,
+    );
+    return message.copyWith(
+      attachment: detailed,
+      kind: message.kind == ChatMessageKind.voice ||
+              _metadataLooksAudio(detailed.mimeType, detailed.fileName)
+          ? ChatMessageKind.voice
+          : parseChatMessageKind(null, attachment: detailed),
+    );
+  }
+
   /// Asset ids whose voice metadata was already asked for this session
   /// (old notes have none: one request each, not one per screen).
   final Set<String> _voiceMetadataAsked = {};
@@ -1288,7 +1333,7 @@ class ChatService {
     try {
       size = await file.length();
     } on FileSystemException {
-      throw ChatServiceException('Could not read the file.');
+      throw ChatServiceException(currentL10n().couldNotReadTheFile);
     }
     return _uploadConversationAsset(
       conversationId: conversationId,
@@ -1317,15 +1362,15 @@ class ChatService {
     Uint8List? voiceWaveform,
   }) async {
     if (conversationId.trim().isEmpty) {
-      throw ChatServiceException('Conversation id is missing.');
+      throw ChatServiceException(currentL10n().somethingWentWrongTryAgain);
     }
 
     if (sizeBytes <= 0) {
-      throw ChatServiceException('The file is empty.');
+      throw ChatServiceException(currentL10n().chatFileEmpty);
     }
 
     if (sizeBytes > maxChatAssetBytes) {
-      throw ChatServiceException('Files larger than 1 GB cannot be sent.');
+      throw ChatServiceException(currentL10n().chatFileOverLimit);
     }
 
     final mime = serverMimeTypeFor(mimeType);
@@ -1335,7 +1380,7 @@ class ChatService {
       // 400 — fail fast locally so the attachment bubble gets a clean,
       // accurate error instead of a confusing server round-trip.
       throw ChatServiceException(
-        'This file type is not supported for chat attachments.',
+        currentL10n().chatFileTypeNotSupported,
       );
     }
 
@@ -1387,7 +1432,7 @@ class ChatService {
           .trim();
 
       if (assetId.isEmpty || uploadUrl.isEmpty) {
-        throw ChatServiceException('The server did not return an upload URL.');
+        throw ChatServiceException(currentL10n().errorUploadUnavailable);
       }
 
       await put(uploadUrl, mime);
@@ -1415,7 +1460,7 @@ class ChatService {
       throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('CHAT UPLOAD ERROR: $e');
-      throw ChatServiceException('Could not upload the file.');
+      throw ChatServiceException(currentL10n().couldNotUploadTheFile);
     }
   }
 
@@ -1432,12 +1477,12 @@ class ChatService {
     required int seqId,
   }) async {
     if (conversationId.trim().isEmpty || assetId.trim().isEmpty) {
-      throw ChatServiceException('Asset download information is missing.');
+      throw ChatServiceException(currentL10n().couldNotDownloadTheFile);
     }
 
     if (seqId <= 0) {
       throw ChatServiceException(
-        'The message must be sent before its attachment can be downloaded.',
+        currentL10n().chatAttachmentNotSentYet,
       );
     }
 
@@ -1484,7 +1529,7 @@ class ChatService {
           .trim();
 
       if (url.isEmpty) {
-        throw ChatServiceException('The server did not return a download URL.');
+        throw ChatServiceException(currentL10n().couldNotDownloadTheFile);
       }
 
       final info = WorkspaceAssetDownload(
@@ -1532,7 +1577,7 @@ class ChatService {
       throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('CHAT DOWNLOAD ERROR: $e');
-      throw ChatServiceException('Could not download the file.');
+      throw ChatServiceException(currentL10n().couldNotDownloadTheFile);
     }
   }
 
@@ -1575,7 +1620,7 @@ class ChatService {
   }) async {
     final cleanAssetId = assetId.trim();
     if (cleanAssetId.isEmpty || cleanAssetId.startsWith('local_file:')) {
-      throw ChatServiceException('Attachment is not available on the server.');
+      throw ChatServiceException(currentL10n().errorNotFound);
     }
 
     // 1. Return immediately if already cached on disk
@@ -1638,7 +1683,7 @@ class ChatService {
     } else {
       final bytes = await fetchPresignedBytes(info.url);
       if (bytes.isEmpty) {
-        throw ChatServiceException('Downloaded file is empty.');
+        throw ChatServiceException(currentL10n().couldNotDownloadTheFile);
       }
       await file.writeAsBytes(bytes, flush: true);
       written = bytes.length;
@@ -1818,7 +1863,7 @@ class ChatService {
       throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('SEARCH USERS ERROR: $e');
-      throw ChatServiceException('Could not search users.');
+      throw ChatServiceException(currentL10n().couldNotSearchUsers);
     }
   }
 
@@ -1893,14 +1938,14 @@ class ChatService {
       }
 
       _ensureSuccess(response);
-      throw ChatServiceException('Could not create the conversation.');
+      throw ChatServiceException(currentL10n().couldNotCreateTheConversation);
     } on ChatServiceException {
       rethrow;
     } on http.ClientException {
       throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('CREATE CONVERSATION ERROR: $e');
-      throw ChatServiceException('Could not create the conversation.');
+      throw ChatServiceException(currentL10n().couldNotCreateTheConversation);
     }
   }
 
@@ -2141,7 +2186,7 @@ class ChatService {
       final cached = await getCachedConversations();
       if (cached.isNotEmpty) return cached;
 
-      throw ChatServiceException('Could not load conversations.');
+      throw ChatServiceException(currentL10n().couldNotLoadChats);
     }
   }
 
@@ -2283,7 +2328,7 @@ class ChatService {
 
       final conversation = ChatConversation.fromJson(_decodeMap(response));
       if (conversation.id != id) {
-        throw ChatServiceException('The server returned different chat details.');
+        throw ChatServiceException(currentL10n().couldNotLoadConversationDetails);
       }
       await _conversationsDao.upsertConversation(conversation.toRow());
 
@@ -2362,7 +2407,7 @@ class ChatService {
 
       if (!fallbackToCache) {
         if (e is ChatServiceException) rethrow;
-        throw ChatServiceException('Could not load the conversation.');
+        throw ChatServiceException(currentL10n().couldNotLoadConversationDetails);
       }
 
       debugPrint('GET CONVERSATION ERROR (falling back to cache): $e');
@@ -2391,7 +2436,7 @@ class ChatService {
 
       if (e is ChatServiceException) rethrow;
 
-      throw ChatServiceException('Could not load the conversation.');
+      throw ChatServiceException(currentL10n().couldNotLoadConversationDetails);
     }
   }
 
@@ -2524,7 +2569,7 @@ class ChatService {
       throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE CONVERSATION ERROR: $e');
-      throw ChatServiceException('Could not update the conversation.');
+      throw ChatServiceException(currentL10n().couldNotUpdateTheConversation);
     }
   }
 
@@ -2547,7 +2592,7 @@ class ChatService {
       throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('DELETE CONVERSATION ERROR: $e');
-      throw ChatServiceException('Could not delete the conversation.');
+      throw ChatServiceException(currentL10n().couldNotDeleteTheConversation);
     }
 
     // Mirror the server state locally only after it confirmed the delete.
@@ -2588,7 +2633,7 @@ class ChatService {
       throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('ADD CONVERSATION USERS ERROR: $e');
-      throw ChatServiceException('Could not add members.');
+      throw ChatServiceException(currentL10n().chatCouldNotAddMembers);
     }
   }
 
@@ -2628,7 +2673,7 @@ class ChatService {
       throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('REMOVE CONVERSATION USERS ERROR: $e');
-      throw ChatServiceException('Could not remove members.');
+      throw ChatServiceException(currentL10n().couldNotRemoveTheMember);
     }
   }
 
@@ -2658,7 +2703,7 @@ class ChatService {
       throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e) {
       debugPrint('UPDATE CONVERSATION MEMBER ROLE ERROR: $e');
-      throw ChatServiceException('Could not change the role.');
+      throw ChatServiceException(currentL10n().couldNotChangeTheRole);
     }
   }
 
@@ -2702,7 +2747,7 @@ class ChatService {
     var token = await _tokenStorage.getAccessToken();
     if (token == null || token.isEmpty) {
       throw ChatAuthException(
-        'Authentication token was not found. Please login again.',
+        currentL10n().errorSessionExpired,
       );
     }
 
@@ -2712,14 +2757,14 @@ class ChatService {
     if (!retriedAfterRefresh && _isExpiredJwt(token)) {
       final result = await _refreshAccessTokenOnce();
       if (result == RefreshResult.sessionExpired) {
-        throw ChatAuthException('Session expired. Please log in again.');
+        throw ChatAuthException(currentL10n().errorSessionExpired);
       }
       if (result == RefreshResult.temporaryFailure) {
-        throw ChatServiceException('Could not refresh the session.');
+        throw ChatServiceException(currentL10n().errorNetwork);
       }
       token = await _tokenStorage.getAccessToken();
       if (token == null || token.isEmpty) {
-        throw ChatAuthException('Session expired. Please log in again.');
+        throw ChatAuthException(currentL10n().errorSessionExpired);
       }
     }
 
@@ -2736,10 +2781,10 @@ class ChatService {
       debugPrint('CHAT_DIAG: WS CONNECTED');
     } on SocketException {
       throw ChatServiceException(
-        'Could not connect to the chat server ($wsUrl).',
+        currentL10n().errorNetwork,
       );
     } on TimeoutException {
-      throw ChatServiceException('Chat connection timed out.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     } catch (e, stack) {
       debugPrint('CHAT WS CONNECT ERROR: $e');
       debugPrint('CHAT_DIAG: ORIGINAL STACK TRACE = $stack');
@@ -2747,7 +2792,7 @@ class ChatService {
       if (_isUnauthorizedHandshake(e)) {
         if (retriedAfterRefresh) {
           // A 401 even with a freshly issued token: retrying can't help.
-          throw ChatAuthException('The chat server rejected the session.');
+          throw ChatAuthException(currentL10n().errorSessionExpired);
         }
         // Single-flight refresh: the backend rotates (single-use) refresh
         // tokens, so this must never race a REST-triggered refresh — the
@@ -2760,11 +2805,11 @@ class ChatService {
           return _openSocket(retriedAfterRefresh: true);
         }
         if (result == RefreshResult.sessionExpired) {
-          throw ChatAuthException('Session expired. Please log in again.');
+          throw ChatAuthException(currentL10n().errorSessionExpired);
         }
       }
 
-      throw ChatServiceException('Could not open the chat connection.');
+      throw ChatServiceException(currentL10n().errorNetwork);
     }
 
     final socket = _socket!;
@@ -2793,7 +2838,15 @@ class ChatService {
     // Contract §14.6: on (re)connect — after the ack backlog flush — send
     // everything still PENDING via SEND_BATCH with the original local_ids.
     // Runs in the background so callers of connect() are not delayed.
-    unawaited(_flushOutboxOnConnect(socket));
+    // Then the attachments whose upload was cut short when the app closed:
+    // last, so their work does not slow the messages down.
+    unawaited(
+      _flushOutboxOnConnect(socket)
+          .then((_) => attachments.resume())
+          .catchError((Object e) {
+        debugPrint('CHAT: connect outbox failed: ${e.runtimeType}');
+      }),
+    );
 
     // Recover messages missed while disconnected across all locally cached conversations.
     unawaited(syncActiveConversations());
@@ -2983,6 +3036,7 @@ class ChatService {
           // putting them into a SEND_BATCH now would duplicate the
           // local_id on the wire concurrently.
           if (!_inFlightSends.contains(row.localId) &&
+              !attachments.isSending(row.localId) &&
               !_sendAckTimers.containsKey(row.localId) &&
               !_deletedUnsentLocalIds.contains(row.localId))
             row,
@@ -3857,7 +3911,7 @@ class ChatService {
     final socket = _socket;
 
     if (socket == null || socket.readyState != WebSocket.open) {
-      throw ChatTransportException('Chat is not connected.');
+      throw ChatTransportException(currentL10n().errorNetwork);
     }
 
     final encoded = jsonEncode(frame);
@@ -3991,10 +4045,7 @@ class ChatService {
       // (row stays PENDING, outbox will retry — the UI must keep showing
       // it as pending-retryable, NOT failed) from a definite server-side
       // rejection (SEND_ACK{FAILED}).
-      throw ChatTransportException(
-        'Message could not be sent right now (transport failure). '
-        'It stays queued and will be retried automatically.',
-      );
+      throw ChatTransportException(currentL10n().errorNetwork);
     } finally {
       _inFlightSends.remove(localId);
     }
@@ -4102,7 +4153,7 @@ class ChatService {
       _unconfirmedReactions.add(pending);
     } catch (_) {
       await _applyReaction(pending, add: !add);
-      throw ChatTransportException('Reaction could not be sent.');
+      throw ChatTransportException(currentL10n().reactionFailed);
     }
   }
 
@@ -5227,7 +5278,7 @@ class ChatService {
     required int seqId,
   }) async {
     if (conversationId.trim().isEmpty) {
-      throw ChatServiceException('Conversation id is missing.');
+      throw ChatServiceException(currentL10n().somethingWentWrongTryAgain);
     }
 
     if (seqId <= 0) {
@@ -5327,7 +5378,7 @@ class ChatService {
     final pendingSync = _pendingSync;
     _pendingSync = null;
     if (pendingSync != null && !pendingSync.isCompleted) {
-      pendingSync.completeError(ChatTransportException('Chat socket closed.'));
+      pendingSync.completeError(ChatTransportException(currentL10n().errorNetwork));
     }
 
     try {
@@ -5387,7 +5438,7 @@ class ChatService {
 
     if (accessToken == null || accessToken.isEmpty) {
       throw ChatServiceException(
-        'Authentication token was not found. Please login again.',
+        currentL10n().errorSessionExpired,
       );
     }
 
@@ -5406,7 +5457,7 @@ class ChatService {
     if (decoded is Map<String, dynamic>) return decoded;
     if (decoded is Map) return Map<String, dynamic>.from(decoded);
 
-    throw ChatServiceException('Invalid response received from the server.');
+    throw ChatServiceException(currentL10n().errorServer);
   }
 
   String _extractError(http.Response response) {

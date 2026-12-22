@@ -246,3 +246,41 @@ String formatRelativeDeadline(
     _ => formatDeadlineDate(local, locale, now: now),
   };
 }
+
+/// The day separator inside a chat: "Today", "Yesterday", the full weekday
+/// within a week ("Monday" / "الاثنين"), then the date ("Dec 1", with the
+/// year when it isn't this one).
+String formatChatDay(DateTime date, AppLocalizations l10n, {DateTime? now}) {
+  final at = now ?? DateTime.now();
+  final local = date.toLocal();
+  // In UTC, so a clock change does not make a day 23 or 25 hours long.
+  final days = DateTime.utc(
+    at.year,
+    at.month,
+    at.day,
+  ).difference(DateTime.utc(local.year, local.month, local.day)).inDays;
+  final locale = l10n.localeName;
+  if (days == 0) return l10n.today;
+  if (days == 1) return l10n.timeYesterday;
+  if (days > 1 && days < 7) {
+    return _format((l) => DateFormat.EEEE(l), locale, local);
+  }
+  return local.year == at.year
+      ? _format((l) => DateFormat.MMMd(l), locale, local)
+      : _format((l) => DateFormat.yMMMd(l), locale, local);
+}
+
+/// "December 2026" / "ديسمبر 2026": section title of a chat's shared media.
+String formatMonthYear(DateTime date, String locale) =>
+    _format((l) => DateFormat.yMMMM(l), locale, date);
+
+/// A shared file's date: "Today · 4:12 PM", "Yesterday", "Dec 1, 2026".
+String formatMediaDate(DateTime date, AppLocalizations l10n, {DateTime? now}) {
+  final at = now ?? DateTime.now();
+  final day = formatChatDay(date, l10n, now: at);
+  if (day == l10n.today) {
+    return l10n.todayAt(formatTimeOfDay(date.toLocal(), l10n.localeName));
+  }
+  if (day == l10n.timeYesterday) return day;
+  return _format((l) => DateFormat.yMMMd(l), l10n.localeName, date.toLocal());
+}

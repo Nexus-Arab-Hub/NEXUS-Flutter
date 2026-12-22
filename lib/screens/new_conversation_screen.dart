@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../utils/user_messages.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
 import '../services/people_directory.dart';
@@ -507,9 +508,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            e is ChatServiceException
-                ? e.message
-                : context.l10n.couldNotCreateTheConversation,
+            userMessageFor(e, fallback: context.l10n.couldNotCreateTheConversation),
           ),
           backgroundColor: kChatAccentColor,
           behavior: SnackBarBehavior.floating,

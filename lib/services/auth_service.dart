@@ -7,6 +7,7 @@ import 'package:jwt_decoder/jwt_decoder.dart';
 import '../config/api_config.dart';
 import '../local_storage/app_database.dart';
 import 'token_storage.dart';
+import 'chat_draft_store.dart';
 import 'chat_service.dart';
 import 'notification_service.dart';
 import 'push_notification_service.dart';
@@ -374,6 +375,7 @@ class AuthService {
       statusCode == 400 || statusCode == 401 || statusCode == 404;
 
   Future<void> _clearSessionState() async {
+    ChatDraftStore.clearMemory();
     await _tokenStorage.clearTokens();
     ChatService.clearAllCachedIdentities();
     PrivacySettingsStore.clear();
@@ -828,7 +830,8 @@ class AuthService {
     await NotificationService.instance.reset();
     // 3. Close local database connection without wiping persistent chat state
     await AppDatabase.instance.close();
-    // 4. Clear stored authentication tokens
+    // 4. Forget drafts in memory, then the stored tokens
+    ChatDraftStore.clearMemory();
     await _tokenStorage.clearTokens();
     // 5. Clear in-memory identity, profile & privacy caches
     ChatService.clearAllCachedIdentities();

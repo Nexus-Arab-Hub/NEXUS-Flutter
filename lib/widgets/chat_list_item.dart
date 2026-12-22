@@ -33,6 +33,9 @@ class ChatListItem extends StatelessWidget {
   /// "typing…" while someone is typing here; replaces the preview.
   final String? typingLabel;
 
+  /// Text left unsent here; shown as "Draft: …" instead of the preview.
+  final String? draft;
+
   const ChatListItem({
     super.key,
     required this.chat,
@@ -41,6 +44,7 @@ class ChatListItem extends StatelessWidget {
     this.readReceiptsEnabled = true,
     this.selected = false,
     this.typingLabel,
+    this.draft,
   });
 
   @override
@@ -106,6 +110,28 @@ class ChatListItem extends StatelessWidget {
                                     height: 1.35,
                                     color: p.accent,
                                     fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ] else if (draft != null) ...[
+                              Text(
+                                context.l10n.chatDraftLabel,
+                                key: const ValueKey('chat-list-draft'),
+                                style: NexusText.small(p).copyWith(
+                                  fontSize: 14,
+                                  height: 1.35,
+                                  color: p.accent,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: ChatPreviewText(
+                                  draft!,
+                                  style: NexusText.small(p).copyWith(
+                                    fontSize: 14,
+                                    height: 1.35,
+                                    color: p.ink3,
                                   ),
                                 ),
                               ),
