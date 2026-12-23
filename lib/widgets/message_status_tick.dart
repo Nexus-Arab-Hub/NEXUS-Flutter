@@ -41,6 +41,10 @@ MessageTick messageTickFor(
 /// app's red would not show.
 const Color kReadTickOnMaroon = Color(0xFF53BDEB);
 
+/// The same blue, lighter, for bubbles in a colour the user chose: some of
+/// them (Ocean, Honey) are too close to the darker one.
+const Color kReadTickOnTheme = Color(0xFF8AD8FF);
+
 /// Read ticks on the app's own surfaces (the Chat List, Message info): its
 /// red (the rose accent in dark mode), apart from the grey Sent / Delivered.
 Color readTickOnSurface(NexusPalette p) => p.isDark ? p.accent : p.primary;

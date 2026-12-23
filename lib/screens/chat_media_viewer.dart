@@ -4,10 +4,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import '../utils/open_file.dart';
 import '../l10n/l10n.dart';
 import '../utils/date_formatting.dart';
 import '../models/chat_models.dart';
@@ -173,8 +173,13 @@ class _ChatMediaViewerState extends State<ChatMediaViewer> {
   }
 
   Future<void> _openWith() async {
+    final messenger = ScaffoldMessenger.of(context);
     final file = await _fileFor(_current);
-    if (file != null) await OpenFilex.open(file.path);
+    if (file == null) return;
+    final problem = await openFileOrExplain(file.path);
+    if (problem != null) {
+      messenger.showSnackBar(SnackBar(content: Text(problem)));
+    }
   }
 
   /// The phone's own share sheet (WhatsApp, Telegram, Mail, AirDrop, …)

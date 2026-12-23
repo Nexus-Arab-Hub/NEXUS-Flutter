@@ -11,7 +11,6 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, HapticFeedback;
-import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
@@ -63,6 +62,7 @@ import 'package:image_picker/image_picker.dart';
 import '../widgets/chat_reactions.dart';
 import 'forward_picker_screen.dart';
 import '../utils/text_direction.dart';
+import '../utils/open_file.dart';
 import '../utils/attachment_picker.dart' show maxPickedAtOnce;
 import 'chat_photo_review_screen.dart';
 import '../widgets/typing_indicator.dart';

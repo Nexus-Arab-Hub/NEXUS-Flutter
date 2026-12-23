@@ -1820,6 +1820,12 @@ abstract class AppLocalizations {
   /// **'Could not open the file.'**
   String get couldNotOpenTheFile;
 
+  /// No description provided for @noAppToOpenFile.
+  ///
+  /// In en, this message translates to:
+  /// **'No app on this phone can open this file.'**
+  String get noAppToOpenFile;
+
   /// No description provided for @announcementPosted.
   ///
   /// In en, this message translates to:

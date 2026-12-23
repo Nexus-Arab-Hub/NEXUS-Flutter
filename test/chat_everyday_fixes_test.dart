@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:nexus/utils/open_file.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:nexus/l10n/l10n.dart';
 import 'package:nexus/local_storage/app_database.dart';
 import 'package:nexus/local_storage/daos/messages_dao.dart';
@@ -514,6 +516,57 @@ void main() {
       await settle(tester);
       expect(row(tester, 'c1').chat.unreadCount, 0);
       expect(read(), 4);
+    });
+
+    screenTest('list: a server failure is told in words, not a code', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await start();
+        for (final table in ['messages', 'conversation_members', 'conversations']) {
+          await db.delete(table);
+        }
+      });
+      await openList(tester);
+      expect(find.text(en.couldNotLoadChats), findsOneWidget);
+      expect(find.text(en.errorServer), findsOneWidget);
+      expect(find.textContaining('503'), findsNothing);
+    });
+
+    screenTest('chat: tapping a file no app can open says so', (tester) async {
+      final file = File('${Directory.systemTemp.path}/nexus_open_test.docx');
+      addTearDown(() {
+        fileOpener = OpenFilex.open;
+        if (file.existsSync()) file.deleteSync();
+      });
+      final opened = <String>[];
+      fileOpener = (path) async {
+        opened.add(path);
+        return OpenResult(type: ResultType.noAppToOpen, message: 'raw');
+      };
+      await tester.runAsync(() async {
+        file.writeAsStringSync('x');
+        await start(messages: 3, readUpTo: 3);
+        await db.insert('asset_cache', {
+          'asset_id': 'doc1',
+          'file_name': 'plan.docx',
+          'mime_type':
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'size_bytes': 1,
+          'download_state': 'DOWNLOADED',
+          'local_path': file.path,
+        });
+        await db.update(
+          'messages',
+          {'asset_id': 'doc1', 'text': ''},
+          where: 'seq_id = 3',
+        );
+      });
+      await open(tester);
+      await tester.tap(find.textContaining('plan', findRichText: true).last);
+      await settle(tester);
+      expect(opened, [file.path]);
+      expect(find.text(en.noAppToOpenFile), findsOneWidget);
     });
 
     screenTest('list: long press pins, and marks unread and read', (

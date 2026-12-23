@@ -33,6 +33,7 @@ import '../navigation/direct_chat_navigation.dart';
 import '../l10n/l10n.dart';
 import '../core/theme/app_typography.dart';
 import '../utils/text_direction.dart';
+import '../utils/user_messages.dart';
 import '../widgets/typing_indicator.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -1106,11 +1107,10 @@ class _ChatScreenState extends State<ChatScreen> {
                               else if (failed)
                                 NexusErrorCard(
                                   title: context.l10n.couldNotLoadChats,
-                                  message:
-                                      snapshot.error is ChatServiceException
-                                      ? (snapshot.error as ChatServiceException)
-                                            .message
-                                      : context.l10n.somethingWentWrong,
+                                  message: userMessageFor(
+                                    snapshot.error!,
+                                    fallback: context.l10n.somethingWentWrong,
+                                  ),
                                   onRetry: _retryLoad,
                                 )
                               else if (searching && filtered.isNotEmpty)

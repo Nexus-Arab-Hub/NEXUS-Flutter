@@ -586,6 +586,7 @@
   "addAComment": "Add a comment",
   "couldNotGetADownloadUrl": "Couldn’t prepare the download link.",
   "couldNotOpenTheFile": "Could not open the file.",
+  "noAppToOpenFile": "No app on this phone can open this file.",
   "announcementPosted": "Announcement posted.",
   "couldNotPostTheAnnouncement": "Could not post the announcement.",
   "announcementUpdated": "Announcement updated.",

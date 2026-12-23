@@ -246,6 +246,7 @@ class ConversationMessageBubble extends StatelessWidget {
       readReceiptsEnabled: readReceiptsEnabled,
       isGroup: isGroup,
       onMedia: overlayTime,
+      themed: themeColors != null,
     );
     final incomingGroup = !isMe && isGroup && !_isDeletedMessage;
     final senderName = _senderDisplayName(message);
@@ -552,7 +553,7 @@ class ConversationMessageBubble extends StatelessWidget {
       // pale to read); the icon and the red line under it say it failed.
       // Same colours Profile's "Chat bubble color" swatch shows.
       final base = themeColors != null
-          ? [themeColors![1], themeColors!.last]
+          ? themeColors!
           : chatBubbleColors(0, dark: p.isDark);
       final alpha = themeColors != null
           ? .94
@@ -1250,7 +1251,7 @@ class _ForwardedLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final color = isMe ? Colors.white.withValues(alpha: .82) : p.ink3;
+    final color = isMe ? Colors.white.withValues(alpha: .92) : p.ink3;
     return Row(
       key: const ValueKey('forwarded-label'),
       mainAxisSize: MainAxisSize.min,
@@ -1280,11 +1281,15 @@ class _BubbleFooter extends StatelessWidget {
   final bool isGroup;
   final bool onMedia;
 
+  /// On a bubble in a colour the user chose, not the app's maroon.
+  final bool themed;
+
   const _BubbleFooter({
     required this.message,
     required this.readReceiptsEnabled,
     required this.isGroup,
     required this.onMedia,
+    required this.themed,
   });
 
   @override
@@ -1309,7 +1314,11 @@ class _BubbleFooter extends StatelessWidget {
     // Read is blue here: on the maroon bubble (and the dark pill over media)
     // the app's red would not show, and blue stands apart from the white Sent / Delivered ticks.
     // The pale amber used before was hard to tell from white.
-    final statusInk = tick.isRead ? kReadTickOnMaroon : ink;
+    final statusInk = !tick.isRead
+        ? ink
+        : themed && !onMedia
+        ? kReadTickOnTheme
+        : kReadTickOnMaroon;
 
     final content = Row(
       mainAxisSize: MainAxisSize.min,
@@ -2481,8 +2490,9 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
   Widget build(BuildContext context) {
     final attachment = widget.message.attachment;
     final totalDuration = attachment?.duration;
-    final totalDurationLabel = attachment?.readableDuration ?? '0:00';
     final totalMs = totalDuration?.inMilliseconds.toDouble() ?? 0.0;
+    // Unknown until the note is on the phone; "0:00" looked like an empty one.
+    final totalDurationLabel = totalMs > 0 ? attachment!.readableDuration : '';
 
     final uploadState = attachment?.uploadState ?? ChatUploadState.none;
     final isUploading = uploadState == ChatUploadState.uploading;

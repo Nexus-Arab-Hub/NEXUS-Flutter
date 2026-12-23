@@ -21,19 +21,19 @@ extension _Downloads on _ChatDetailScreenState {
     final attachment = message.attachment;
 
     if (attachment == null) {
-      throw ChatServiceException('Attachment information is missing.');
+      throw ChatServiceException(currentL10n().couldNotDownloadTheFile);
     }
 
     final assetId = attachment.assetId.trim();
 
     if (assetId.isEmpty || assetId.startsWith('local_file:')) {
-      throw ChatServiceException('Attachment is not available on the server.');
+      throw ChatServiceException(currentL10n().couldNotDownloadTheFile);
     }
 
     final downloadSeqId = message.seqId;
 
     if (downloadSeqId == null) {
-      throw ChatServiceException('Attachment is not available on the server.');
+      throw ChatServiceException(currentL10n().couldNotDownloadTheFile);
     }
 
     await _cacheAttachmentMetadata(attachment);
@@ -90,7 +90,7 @@ extension _Downloads on _ChatDetailScreenState {
     final bytes = await _service.fetchPresignedBytes(info.url);
 
     if (bytes.isEmpty) {
-      throw ChatServiceException('Downloaded file is empty.');
+      throw ChatServiceException(currentL10n().couldNotDownloadTheFile);
     }
 
     final sizeBytes = info.sizeBytes > 0 ? info.sizeBytes : bytes.length;
@@ -554,6 +554,11 @@ extension _Downloads on _ChatDetailScreenState {
 
   Future<void> _playVideo(ChatMessage message) => _openMediaViewer(message);
 
+  Future<void> _openFile(String path) async {
+    final problem = await openFileOrExplain(path);
+    if (problem != null) _showSnackBar(problem);
+  }
+
   Future<void> _downloadAttachment(ChatMessage message) async {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       return;
@@ -581,7 +586,7 @@ extension _Downloads on _ChatDetailScreenState {
     if (assetId.startsWith('local_file:')) {
       final path = assetId.replaceFirst('local_file:', '');
       if (path.trim().isNotEmpty) {
-        await OpenFilex.open(path);
+        await _openFile(path);
       }
       return;
     }
@@ -607,7 +612,7 @@ extension _Downloads on _ChatDetailScreenState {
             }
           }
 
-          await OpenFilex.open(localFile.path);
+          await _openFile(localFile.path);
           return;
         }
       }
@@ -620,7 +625,7 @@ extension _Downloads on _ChatDetailScreenState {
         setState(() => _keepInlineImage(assetId, downloaded.bytes));
       }
 
-      await OpenFilex.open(downloaded.localPath);
+      await _openFile(downloaded.localPath);
     } catch (e) {
       try {
         await _service.assetCacheDao.markFailed(assetId);

@@ -1168,6 +1168,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get couldNotOpenTheFile => 'تعذّر فتح الملف.';
 
   @override
+  String get noAppToOpenFile => 'لا يوجد تطبيق على هذا الهاتف يفتح هذا الملف.';
+
+  @override
   String get announcementPosted => 'تم نشر الإعلان.';
 
   @override

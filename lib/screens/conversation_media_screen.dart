@@ -4,9 +4,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../utils/open_file.dart';
 import '../utils/date_formatting.dart';
 import '../utils/text_direction.dart';
 import '../utils/user_messages.dart';
@@ -563,12 +563,8 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
         fallbackMimeType: mimeType,
       );
 
-      final result = await OpenFilex.open(file.path);
-      if (result.type != ResultType.done && mounted) {
-        _showSnackBar(result.message.isNotEmpty
-            ? result.message
-            : context.l10n.couldNotOpenFile);
-      }
+      final problem = await openFileOrExplain(file.path);
+      if (problem != null && mounted) _showSnackBar(problem);
     } catch (e) {
       if (mounted) {
         _showSnackBar(
@@ -1351,8 +1347,10 @@ class _FullScreenMediaViewerState extends State<_FullScreenMediaViewer> {
   }
 
   Future<void> _openExternal() async {
+    final messenger = ScaffoldMessenger.of(context);
+    String? problem;
     if (_localFilePath != null) {
-      await OpenFilex.open(_localFilePath!);
+      problem = await openFileOrExplain(_localFilePath!);
     } else if (widget.item.message.seqId != null) {
       try {
         final file = await widget.service.downloadAndCacheAttachmentFile(
@@ -1362,8 +1360,16 @@ class _FullScreenMediaViewerState extends State<_FullScreenMediaViewer> {
           fallbackFileName: widget.item.fileName,
           fallbackMimeType: widget.item.mimeType,
         );
-        await OpenFilex.open(file.path);
-      } catch (_) {}
+        problem = await openFileOrExplain(file.path);
+      } catch (e) {
+        problem = userMessageFor(
+          e,
+          fallback: currentL10n().couldNotDownloadTheFile,
+        );
+      }
+    }
+    if (problem != null) {
+      messenger.showSnackBar(SnackBar(content: Text(problem)));
     }
   }
 

@@ -543,8 +543,9 @@ void main() {
         ),
       );
 
-      // Should not throw, displays 0:00
-      expect(find.text('0:00'), findsOneWidget);
+      // Should not throw. An unknown length is left out: "0:00" read as empty.
+      expect(tester.takeException(), isNull);
+      expect(find.text('0:00'), findsNothing);
       expect(find.textContaining('/'), findsNothing);
 
       notifier.dispose();

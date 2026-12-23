@@ -294,6 +294,7 @@
   "addAComment": "أضف تعليقًا",
   "couldNotGetADownloadUrl": "تعذّر تجهيز رابط التنزيل.",
   "couldNotOpenTheFile": "تعذّر فتح الملف.",
+  "noAppToOpenFile": "لا يوجد تطبيق على هذا الهاتف يفتح هذا الملف.",
   "announcementPosted": "تم نشر الإعلان.",
   "couldNotPostTheAnnouncement": "تعذّر نشر الإعلان.",
   "announcementUpdated": "تم تحديث الإعلان.",

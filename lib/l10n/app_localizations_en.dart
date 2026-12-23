@@ -1117,6 +1117,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get couldNotOpenTheFile => 'Could not open the file.';
 
   @override
+  String get noAppToOpenFile => 'No app on this phone can open this file.';
+
+  @override
   String get announcementPosted => 'Announcement posted.';
 
   @override

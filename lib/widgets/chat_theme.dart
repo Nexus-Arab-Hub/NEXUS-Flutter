@@ -13,23 +13,24 @@ class ChatTheme {
 
   final String name;
 
-  /// Light → deep. My bubbles use the last two.
+  /// The two colours of my bubbles. Both are deep enough for white text
+  /// (4.5:1); a test keeps it so.
   final List<Color> colors;
 
-  Color get main => colors[1];
+  Color get main => colors.first;
 }
 
 const List<ChatTheme> kChatThemes = [
-  ChatTheme('Maroon', [Color(0xFFD05A74), Color(0xFFA3283D), Color(0xFF7A1426)]),
-  ChatTheme('Berry', [Color(0xFFFF7EA0), Color(0xFFE0466A), Color(0xFF8A1E3A)]),
-  ChatTheme('Ocean', [Color(0xFF8FB4FF), Color(0xFF5B8DEF), Color(0xFF2B4C9B)]),
-  ChatTheme('Sunset', [Color(0xFFFFB36B), Color(0xFFFF7A59), Color(0xFFC2410C)]),
-  ChatTheme('Mint', [Color(0xFF6FD3A4), Color(0xFF2F9E6B), Color(0xFF1B5E40)]),
-  ChatTheme('Grape', [Color(0xFFB79BFF), Color(0xFF8E5BEF), Color(0xFF4A2A8F)]),
-  ChatTheme('Lagoon', [Color(0xFF6FE0DA), Color(0xFF1FB5B0), Color(0xFF0E6764)]),
-  ChatTheme('Honey', [Color(0xFFFFC56B), Color(0xFFF2A93B), Color(0xFFB45309)]),
-  ChatTheme('Slate', [Color(0xFF8AA4C2), Color(0xFF4F6D8F), Color(0xFF233547)]),
-  ChatTheme('Magenta', [Color(0xFFF0ABFC), Color(0xFFC026D3), Color(0xFF701A75)]),
+  ChatTheme('Maroon', [Color(0xFFA3283D), Color(0xFF7A1426)]),
+  ChatTheme('Berry', [Color(0xFFCD224A), Color(0xFF8A1E3A)]),
+  ChatTheme('Ocean', [Color(0xFF185EE8), Color(0xFF2B4C9A)]),
+  ChatTheme('Sunset', [Color(0xFFCD2900), Color(0xFF913109)]),
+  ChatTheme('Mint', [Color(0xFF23754F), Color(0xFF1A5A3D)]),
+  ChatTheme('Grape', [Color(0xFF7B40EC), Color(0xFF4A2A8F)]),
+  ChatTheme('Lagoon', [Color(0xFF147470), Color(0xFF0C5956)]),
+  ChatTheme('Honey', [Color(0xFF915B0A), Color(0xFF823C07)]),
+  ChatTheme('Slate', [Color(0xFF4C698A), Color(0xFF233547)]),
+  ChatTheme('Magenta', [Color(0xFFB123C3), Color(0xFF701A75)]),
 ];
 
 /// The palette's name in the user's language ([ChatTheme.name] stays the
@@ -145,8 +146,7 @@ List<Color> chatBubbleColors(int index, {required bool dark}) {
         ? const [Color(0xFFCF4561), Color(0xFFB8304A)]
         : const [Color(0xFFA3283D), Color(0xFF7A1426)];
   }
-  final theme = kChatThemes[index];
-  return [theme.colors[1], theme.colors.last];
+  return kChatThemes[index].colors;
 }
 
 /// What the chat screen passes to my bubbles for theme [index]: null keeps
@@ -319,7 +319,7 @@ class _ChatThemePickerState extends State<ChatThemePicker> {
                             gradient: LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
-                              colors: kChatThemes[i].colors,
+                              colors: chatBubbleColors(i, dark: p.isDark),
                             ),
                           ),
                           child: i == selected
