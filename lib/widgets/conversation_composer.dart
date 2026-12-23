@@ -276,7 +276,9 @@ class _ConversationComposerState extends State<ConversationComposer> {
             else if (widget.replyingTo case final reply?)
               _ComposerContextBar(
                 icon: Icons.reply_rounded,
-                title: reply.senderName.trim().isEmpty
+                title: reply.isMe
+                    ? context.l10n.replyingToYou
+                    : reply.senderName.trim().isEmpty
                     ? context.l10n.replyingToMessage
                     : context.l10n.replyingTo(reply.senderName),
                 preview: reply.previewText,

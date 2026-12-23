@@ -812,12 +812,6 @@ abstract class AppLocalizations {
   /// **'{count, plural, =0{Nothing due soon} =1{1 task due soon or overdue} other{{count} tasks due soon or overdue}}'**
   String dueSoonTasksCount(int count);
 
-  /// No description provided for @directConversation.
-  ///
-  /// In en, this message translates to:
-  /// **'Direct conversation'**
-  String get directConversation;
-
   /// No description provided for @manageRoles.
   ///
   /// In en, this message translates to:
@@ -2035,12 +2029,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The file is no longer on this device, so it can’t be sent again.'**
   String get localFileNoLongerExistsCannot;
-
-  /// No description provided for @noDirectConversationActionsAreAvailable.
-  ///
-  /// In en, this message translates to:
-  /// **'No direct conversation actions are available for your current role.'**
-  String get noDirectConversationActionsAreAvailable;
 
   /// No description provided for @conversationInformation.
   ///
@@ -4568,12 +4556,6 @@ abstract class AppLocalizations {
   /// **'Remove {name} from this workspace?'**
   String removeFromWorkspace(String name);
 
-  /// No description provided for @currentRole.
-  ///
-  /// In en, this message translates to:
-  /// **'Current role: {role}'**
-  String currentRole(String role);
-
   /// No description provided for @linkCopied.
   ///
   /// In en, this message translates to:
@@ -6499,6 +6481,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'If {name} has read receipts off, this stays \"Not yet\" even after they read it.'**
   String messageInfoPeerMayHide(String name);
+
+  /// No description provided for @replyingToYou.
+  ///
+  /// In en, this message translates to:
+  /// **'Replying to yourself'**
+  String get replyingToYou;
+
+  /// No description provided for @sentBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent by {name}'**
+  String sentBy(String name);
+
+  /// No description provided for @sentByYou.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent by you'**
+  String get sentByYou;
+
+  /// No description provided for @mediaTabMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Media'**
+  String get mediaTabMedia;
+
+  /// No description provided for @mediaTabDocs.
+  ///
+  /// In en, this message translates to:
+  /// **'Docs'**
+  String get mediaTabDocs;
+
+  /// No description provided for @mediaTabLinks.
+  ///
+  /// In en, this message translates to:
+  /// **'Links'**
+  String get mediaTabLinks;
+
+  /// No description provided for @noMatchingMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching media'**
+  String get noMatchingMedia;
+
+  /// No description provided for @noMediaSharedYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No media shared yet'**
+  String get noMediaSharedYet;
+
+  /// No description provided for @noMatchingStickers.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching stickers'**
+  String get noMatchingStickers;
+
+  /// No description provided for @noStickersSharedYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No stickers shared yet'**
+  String get noStickersSharedYet;
+
+  /// No description provided for @thisMonth.
+  ///
+  /// In en, this message translates to:
+  /// **'This month'**
+  String get thisMonth;
+
+  /// No description provided for @memberRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} removed.'**
+  String memberRemoved(String name);
+
+  /// No description provided for @infoSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search'**
+  String get infoSearch;
+
+  /// No description provided for @infoPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin'**
+  String get infoPin;
+
+  /// No description provided for @infoUnpin.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin'**
+  String get infoUnpin;
 }
 
 class _AppLocalizationsDelegate

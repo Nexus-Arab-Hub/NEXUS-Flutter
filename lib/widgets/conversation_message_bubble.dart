@@ -1656,7 +1656,9 @@ class _BubbleReplyPreview extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ContentText(
-            reply.senderName.trim().isEmpty
+            reply.isMe
+                ? context.l10n.you
+                : reply.senderName.trim().isEmpty
                 ? context.l10n.repliedMessage
                 : reply.senderName,
             maxLines: 1,

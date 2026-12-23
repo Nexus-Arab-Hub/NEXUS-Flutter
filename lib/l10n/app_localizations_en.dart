@@ -582,9 +582,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get directConversation => 'Direct conversation';
-
-  @override
   String get manageRoles => 'manage roles';
 
   @override
@@ -1232,10 +1229,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get localFileNoLongerExistsCannot =>
       'The file is no longer on this device, so it can’t be sent again.';
-
-  @override
-  String get noDirectConversationActionsAreAvailable =>
-      'No direct conversation actions are available for your current role.';
 
   @override
   String get conversationInformation => 'Conversation information';
@@ -2598,11 +2591,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String currentRole(String role) {
-    return 'Current role: $role';
-  }
-
-  @override
   String get linkCopied => 'Link copied to clipboard';
 
   @override
@@ -3811,4 +3799,53 @@ class AppLocalizationsEn extends AppLocalizations {
   String messageInfoPeerMayHide(String name) {
     return 'If $name has read receipts off, this stays \"Not yet\" even after they read it.';
   }
+
+  @override
+  String get replyingToYou => 'Replying to yourself';
+
+  @override
+  String sentBy(String name) {
+    return 'Sent by $name';
+  }
+
+  @override
+  String get sentByYou => 'Sent by you';
+
+  @override
+  String get mediaTabMedia => 'Media';
+
+  @override
+  String get mediaTabDocs => 'Docs';
+
+  @override
+  String get mediaTabLinks => 'Links';
+
+  @override
+  String get noMatchingMedia => 'No matching media';
+
+  @override
+  String get noMediaSharedYet => 'No media shared yet';
+
+  @override
+  String get noMatchingStickers => 'No matching stickers';
+
+  @override
+  String get noStickersSharedYet => 'No stickers shared yet';
+
+  @override
+  String get thisMonth => 'This month';
+
+  @override
+  String memberRemoved(String name) {
+    return '$name removed.';
+  }
+
+  @override
+  String get infoSearch => 'Search';
+
+  @override
+  String get infoPin => 'Pin';
+
+  @override
+  String get infoUnpin => 'Unpin';
 }

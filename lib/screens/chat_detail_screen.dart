@@ -81,7 +81,11 @@ class ChatDetailScreen extends StatefulWidget {
     this.onClose,
     this.searchTarget,
     this.searchRequest = 0,
+    this.startSearch = false,
   });
+
+  /// Opens with the in-chat search ready to type in.
+  final bool startSearch;
 
   /// Set when the conversation is shown beside the Chats list (desktop):
   /// it has no Back button, and leaving it (e.g. the chat was deleted)
@@ -267,6 +271,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             widget.searchRequest != oldWidget.searchRequest)) {
       if (_isSearchActive) _closeSearch();
       unawaited(_revealHit(target, external: true));
+    } else if (widget.startSearch &&
+        widget.searchRequest != oldWidget.searchRequest) {
+      _openSearch();
     }
     if (oldWidget.chat.id != widget.chat.id) _selectedMessageIds.clear();
   }
@@ -329,6 +336,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     } else {
       _frameSubscription = _service.frames.listen(_onFrame);
       unawaited(_revealHit(target, external: true));
+    }
+    if (widget.startSearch) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openSearch();
+      });
     }
   }
 
@@ -5230,6 +5242,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         _leaveDeletedChat();
         return;
       }
+      if (deleted == ConversationManagementScreen.openSearch) _openSearch();
 
       try {
         final updated = await _service.getConversation(_chat.id);
@@ -6723,6 +6736,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final p = NexusScope.of(context);
     final isGroup = _chat.isGroup;
     final memberCount = _chat.members.length;
+    final hasMembersLine = isGroup && memberCount > 0;
+    // Large text leaves no room beside the name either.
+    final streakBelow =
+        hasMembersLine || MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final streak = ChatStreakBadge(conversationId: _chat.id, compact: true);
     final name = _chat.name.isEmpty ? context.l10n.conversation : _chat.name;
     return Material(
       color: Colors.transparent,
@@ -6746,14 +6764,21 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ContentText(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: NexusText.strong(p),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: ContentText(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: NexusText.strong(p),
+                          ),
+                        ),
+                        if (!streakBelow) streak,
+                      ],
                     ),
-                    // The streak is on this line: the name keeps the whole
-                    // width above it.
+                    // With a members line the streak is on it, so the name
+                    // keeps the whole width above.
                     Row(
                       children: [
                         Flexible(
@@ -6794,7 +6819,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                                   ),
                                 );
                               }
-                              if (isGroup && memberCount > 0) {
+                              if (hasMembersLine) {
                                 return Text(
                                   context.l10n.membersCount(memberCount),
                                   maxLines: 1,
@@ -6806,10 +6831,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                             },
                           ),
                         ),
-                        ChatStreakBadge(
-                          conversationId: _chat.id,
-                          compact: true,
-                        ),
+                        if (streakBelow) streak,
                       ],
                     ),
                   ],

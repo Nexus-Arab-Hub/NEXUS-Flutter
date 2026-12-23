@@ -373,7 +373,6 @@
       }
     }
   },
-  "directConversation": "Direct conversation",
   "manageRoles": "manage roles",
   "moreActions": "More actions",
   "activity": "Activity",
@@ -615,7 +614,6 @@
   "voiceMessageIsStillPreparing": "Voice message is still preparing.",
   "couldNotPlayVoiceMessageIf": "Couldn’t play the voice message. Check your volume and try again.",
   "localFileNoLongerExistsCannot": "The file is no longer on this device, so it can’t be sent again.",
-  "noDirectConversationActionsAreAvailable": "No direct conversation actions are available for your current role.",
   "conversationInformation": "Conversation information",
   "dangerZone": "Danger zone",
   "sticker": "Sticker",
@@ -1075,14 +1073,6 @@
   "@removeFromWorkspace": {
     "placeholders": {
       "name": {
-        "type": "String"
-      }
-    }
-  },
-  "currentRole": "Current role: {role}",
-  "@currentRole": {
-    "placeholders": {
-      "role": {
         "type": "String"
       }
     }
@@ -1736,5 +1726,34 @@
   "@messageInfoBefore": {"placeholders": {"time": {"type": "String"}}},
   "messageInfoTimeUnknown": "Time unavailable",
   "messageInfoPeerMayHide": "If {name} has read receipts off, this stays \"Not yet\" even after they read it.",
-  "@messageInfoPeerMayHide": {"placeholders": {"name": {"type": "String"}}}
+  "@messageInfoPeerMayHide": {"placeholders": {"name": {"type": "String"}}},
+  "replyingToYou": "Replying to yourself",
+  "sentBy": "Sent by {name}",
+  "@sentBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sentByYou": "Sent by you",
+  "mediaTabMedia": "Media",
+  "mediaTabDocs": "Docs",
+  "mediaTabLinks": "Links",
+  "noMatchingMedia": "No matching media",
+  "noMediaSharedYet": "No media shared yet",
+  "noMatchingStickers": "No matching stickers",
+  "noStickersSharedYet": "No stickers shared yet",
+  "thisMonth": "This month",
+  "memberRemoved": "{name} removed.",
+  "@memberRemoved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "infoSearch": "Search",
+  "infoPin": "Pin",
+  "infoUnpin": "Unpin"
 }

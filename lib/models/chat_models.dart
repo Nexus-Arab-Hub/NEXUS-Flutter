@@ -925,6 +925,9 @@ class ChatReplyPreview {
   final String localId;
   final String senderId;
   final String senderName;
+
+  /// My own message: shown as "You" in the screen's language.
+  final bool isMe;
   final String? text;
   final ChatMessageKind kind;
   final String? attachmentFileName;
@@ -934,6 +937,7 @@ class ChatReplyPreview {
     required this.localId,
     required this.senderId,
     required this.senderName,
+    this.isMe = false,
     this.text,
     required this.kind,
     this.attachmentFileName,
@@ -973,7 +977,8 @@ class ChatReplyPreview {
     return ChatReplyPreview(
       localId: message.localId,
       senderId: message.senderId,
-      senderName: message.isMe ? 'You' : message.senderName,
+      senderName: message.senderName,
+      isMe: message.isMe,
       text: message.previewText,
       kind: message.kind,
       attachmentFileName: message.attachment?.fileName,

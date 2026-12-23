@@ -119,6 +119,7 @@ class _ChatScreenState extends State<ChatScreen> {
   late final MessageSearchController _results;
   SearchTarget? _paneTarget;
   int _paneRequest = 0;
+  bool _paneSearch = false;
   int _opening = 0;
 
   void _resultsChanged() {
@@ -722,7 +723,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _openChatInfo(ChatConversation chat) async {
-    final deleted = await Navigator.push(
+    final result = await Navigator.push(
       context,
       nexusPushRoute(
         (context) => ConversationManagementScreen(
@@ -738,8 +739,11 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (!mounted) return;
-    if (deleted == true && _openChat?.id == chat.id) {
+    if (result == true && _openChat?.id == chat.id) {
       setState(() => _openChat = null);
+    }
+    if (result == ConversationManagementScreen.openSearch) {
+      return _openChatDetails(chat, startSearch: true);
     }
     unawaited(_refreshAfterReturn());
   }
@@ -747,6 +751,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _openChatDetails(
     ChatConversation chat, {
     SearchTarget? target,
+    bool startSearch = false,
   }) async {
     _opening++;
     if (target == null) _markConversationReadInList(chat.id);
@@ -757,6 +762,7 @@ class _ChatScreenState extends State<ChatScreen> {
       setState(() {
         _openChat = chat;
         _paneTarget = target;
+        _paneSearch = startSearch;
         _paneRequest++;
       });
       return;
@@ -770,6 +776,7 @@ class _ChatScreenState extends State<ChatScreen> {
           chat: chat,
           service: _service,
           searchTarget: target,
+          startSearch: startSearch,
         ),
       ),
     );
@@ -878,6 +885,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           chat: open,
                           searchTarget: _paneTarget,
                           searchRequest: _paneRequest,
+                          startSearch: _paneSearch,
                           service: _service,
                           onClose: () {
                             setState(() => _openChat = null);

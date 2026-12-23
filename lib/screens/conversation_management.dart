@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../utils/user_messages.dart';
 import '../models/chat_models.dart';
 import '../services/people_directory.dart';
+import '../services/chat_list_marks.dart';
 import '../services/chat_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
@@ -57,6 +58,10 @@ class ConversationManagementScreen extends StatefulWidget {
 
   /// Defaults to [ChatService.shared] (tests pass their own).
   final ChatService? service;
+
+  /// What the screen closes with when Search is tapped: whoever opened it
+  /// shows the chat with its search open.
+  static const openSearch = 'open-search';
 
   @visibleForTesting
   static int calculateMediaCount(List<ChatMessage> messages) =>
@@ -208,6 +213,7 @@ class _ConversationManagementScreenState
     unawaited(_loadPhotos());
     unawaited(_loadMediaCount());
     unawaited(_loadConversation());
+    if (!_isGroup) unawaited(_loadPins());
   }
 
   /// Fills in what this account's local copy knows, without the network.
@@ -615,7 +621,7 @@ class _ConversationManagementScreenState
             .toList();
       });
 
-      _showSnackBar('${member.displayName} removed.');
+      _showSnackBar(currentL10n().memberRemoved(member.displayName));
     } catch (e) {
       _showSnackBar(
         userMessageFor(e, fallback: currentL10n().couldNotRemoveTheMember),
@@ -701,6 +707,52 @@ class _ConversationManagementScreenState
       );
     }
   }
+
+  /// Pinned chats are kept per account; normally the Chats list has them.
+  Future<void> _loadPins() async {
+    final me = await _service.getCurrentUserId();
+    if (me != null) await ChatListMarks.ensureLoaded(me);
+  }
+
+  /// What can be done with a person's chat, one tap each.
+  Widget _directActions() => Row(
+    children: [
+      Expanded(
+        child: _QuickAction(
+          key: const ValueKey('direct-search'),
+          icon: Icons.search_rounded,
+          label: context.l10n.infoSearch,
+          onTap: () => Navigator.of(
+            context,
+          ).pop(ConversationManagementScreen.openSearch),
+        ),
+      ),
+      Expanded(
+        child: _QuickAction(
+          key: const ValueKey('direct-media'),
+          icon: Icons.photo_library_outlined,
+          label: context.l10n.mediaTabMedia,
+          onTap: () => _openMediaDocs(ConversationMediaTab.media),
+        ),
+      ),
+      Expanded(
+        child: ValueListenableBuilder(
+          valueListenable: ChatListMarks.marks,
+          builder: (context, _, _) {
+            final pinned = ChatListMarks.isPinned(_chat.id);
+            return _QuickAction(
+              key: const ValueKey('direct-pin'),
+              icon: pinned
+                  ? Icons.push_pin_rounded
+                  : Icons.push_pin_outlined,
+              label: pinned ? context.l10n.infoUnpin : context.l10n.infoPin,
+              onTap: () => ChatListMarks.setPinned(_chat.id, !pinned),
+            );
+          },
+        ),
+      ),
+    ],
+  );
 
   void _openMediaDocs(ConversationMediaTab tab) {
     Navigator.of(context)
@@ -796,13 +848,6 @@ class _ConversationManagementScreenState
                         isDeleting: _isDeleting,
                         onDelete: _deleteConversation,
                       ),
-                    ),
-                  ] else if (!_isGroup) ...[
-                    const SizedBox(height: 14),
-                    Text(
-                      context.l10n.noDirectConversationActionsAreAvailable,
-                      textAlign: TextAlign.center,
-                      style: NexusText.small(p),
                     ),
                   ],
                 ],
@@ -922,25 +967,9 @@ class _ConversationManagementScreenState
           ),
           const SizedBox(height: 4),
         ] else ...[
-        const SizedBox(height: 10),
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            NexusToneChip(
-              label: _isGroup
-                  ? context.l10n.membersCount(_members.length)
-                  : context.l10n.directConversation,
-              tone: NexusTone.neutral,
-            ),
-            NexusToneChip(
-              label: context.l10n.currentRole(_currentUserRole.label),
-              tone: _isAdminLike ? NexusTone.solid : NexusTone.maroon,
-              icon: Icons.shield_outlined,
-            ),
-          ],
-        ),
+          const SizedBox(height: 16),
+          _directActions(),
+          const SizedBox(height: 4),
         ],
       ],
     );

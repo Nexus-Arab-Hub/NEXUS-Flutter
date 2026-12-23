@@ -210,12 +210,15 @@ String _extensionOf(String fileName) {
 }
 
 enum ConversationMediaTab {
-  media('Media'),
-  docs('Docs'),
-  links('Links');
+  media,
+  docs,
+  links;
 
-  const ConversationMediaTab(this.label);
-  final String label;
+  String labelIn(AppLocalizations l10n) => switch (this) {
+    media => l10n.mediaTabMedia,
+    docs => l10n.mediaTabDocs,
+    links => l10n.mediaTabLinks,
+  };
 }
 
 class ConversationMediaIndex {
@@ -660,7 +663,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                       title: widget.chat.name.isNotEmpty
                           ? widget.chat.name
                           : context.l10n.groupMedia,
-                      subtitle: '$totalItems items shared',
+                      subtitle: context.l10n.itemsCount(totalItems),
                       onBack: () => Navigator.of(context).pop(),
                     ),
                   ),
@@ -723,7 +726,10 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                     builder: (context, _) {
                       final position = _tabController.animation!.value;
                       return NexusSegmentedTabs(
-                        labels: [for (final tab in ConversationMediaTab.values) tab.label],
+                        labels: [
+                          for (final tab in ConversationMediaTab.values)
+                            tab.labelIn(context.l10n),
+                        ],
                         counts: MediaQuery.textScalerOf(context).scale(13) > 17
                             ? null
                             : tabCounts,
@@ -771,14 +777,14 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
   }) {
     final p = NexusScope.of(context);
     if (items.isEmpty) {
-      final type = isStickers ? 'stickers' : 'media';
+      final l10n = context.l10n;
       return _buildEmptyState(
         icon: isStickers
             ? Icons.emoji_emotions_outlined
             : Icons.photo_library_outlined,
         title: _searchQuery.isNotEmpty
-            ? 'No matching $type'
-            : 'No $type shared yet',
+            ? (isStickers ? l10n.noMatchingStickers : l10n.noMatchingMedia)
+            : (isStickers ? l10n.noStickersSharedYet : l10n.noMediaSharedYet),
         subtitle: _searchQuery.isNotEmpty
             ? context.l10n.trySearchingWithADifferentTerm
             : isStickers
@@ -976,7 +982,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
 
     final extLabel = item.extension.isNotEmpty
         ? item.extension.toUpperCase()
-        : 'FILE';
+        : context.l10n.file.toUpperCase();
 
     final dateLabel = _formatItemDate(item.createdAt);
     void open() => _downloadAndOpenFile(
@@ -1035,7 +1041,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                         style: NexusText.cap(p),
                       ),
                       Text(
-                        'Sent by ${item.isMe ? context.l10n.you : item.senderName}',
+                        _sentBy(item.isMe, item.senderName),
                         style: NexusText.cap(p),
                       ),
                     ],
@@ -1165,7 +1171,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                       style: NexusText.strong(p).copyWith(color: blue.fg),
                     ),
                     Text(
-                      'Sent by ${item.message.isMe ? context.l10n.you : item.senderName} • $dateLabel',
+                      '${_sentBy(item.message.isMe, item.senderName)} • $dateLabel',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: NexusText.cap(p),
@@ -1234,6 +1240,9 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     );
   }
 
+  String _sentBy(bool isMe, String name) =>
+      isMe ? context.l10n.sentByYou : context.l10n.sentBy(name);
+
   // --- Date grouping helper ---
   Map<String, List<T>> _groupItemsByDate<T>(
     List<T> items,
@@ -1248,9 +1257,9 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
 
       String key;
       if (diffDays <= 7 && now.month == dt.month && now.year == dt.year) {
-        key = 'Recent';
+        key = context.l10n.recent;
       } else if (now.month == dt.month && now.year == dt.year) {
-        key = 'This month';
+        key = context.l10n.thisMonth;
       } else {
         key = _monthYearLabel(dt);
       }

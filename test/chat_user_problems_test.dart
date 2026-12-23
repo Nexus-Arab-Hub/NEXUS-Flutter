@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -11,9 +12,12 @@ import 'package:nexus/screens/chat_detail_screen.dart';
 import 'package:nexus/screens/conversation_management.dart';
 import 'package:nexus/services/auth_session.dart';
 import 'package:nexus/services/chat_draft_store.dart';
+import 'package:nexus/services/chat_list_marks.dart';
 import 'package:nexus/services/chat_service.dart';
 import 'package:nexus/services/voice_draft_store.dart';
 import 'package:nexus/services/workspace_service.dart';
+import 'package:nexus/utils/text_direction.dart';
+import 'package:nexus/widgets/chat_theme.dart';
 import 'package:nexus/widgets/conversation_composer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -491,6 +495,109 @@ void main() {
       await settle(tester);
       expect(screen, findsNothing);
       expect(find.text('THE LIST'), findsOneWidget);
+    });
+  });
+
+  group('P0 of the design review', () {
+    /// "c1" as a direct chat with Sara, who answered my message.
+    Future<void> openDirect(WidgetTester tester, Locale locale) async {
+      await open(tester, locale: locale);
+      navigator.currentState!.pop();
+      await settle(tester, 8);
+      await tester.runAsync(() async {
+        await db.update('conversations', {
+          'type': 'DIRECT',
+        }, where: "id = 'c1'");
+        await seed('needle one');
+        await db.insert('messages', {
+          'local_id': 's2',
+          'conversation_id': 'c1',
+          'sender_id': 'sara',
+          'seq_id': 2,
+          'text': 'the answer',
+          'reply_to_seq_id': 1,
+          'status': 'SENT',
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      });
+      ChatStreakStore.update('c1', [
+        DateTime.now(),
+        DateTime.now().subtract(const Duration(days: 1)),
+      ]);
+      unawaited(
+        navigator.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => ChatDetailScreen(
+              service: chat,
+              chat: ChatConversation(
+                id: 'c1',
+                name: 'Sara',
+                avatarUrl: '',
+                lastMessage: '',
+                timestamp: DateTime.now(),
+                unreadCount: 0,
+                isOnline: false,
+                type: ChatType.direct,
+              ),
+            ),
+          ),
+        ),
+      );
+      await settle(tester);
+    }
+
+    chatTest('a reply to me says so in Arabic', (tester) async {
+      await openDirect(tester, const Locale('ar'));
+      expect(find.text('أنت'), findsOneWidget);
+      expect(find.text('You'), findsNothing);
+    });
+
+    chatTest('direct chat: the streak is beside the name', (tester) async {
+      await openDirect(tester, const Locale('en'));
+      final badge = find.descendant(
+        of: find.byType(ChatStreakBadge),
+        matching: find.byType(Text),
+      );
+      final header = find.descendant(
+        of: find.byKey(const ValueKey('chat-header')),
+        matching: find.byType(ContentText),
+      );
+      final name = tester.getRect(header.first);
+      final chip = tester.getRect(badge.first);
+      expect(chip.center.dy, closeTo(name.center.dy, 4));
+      expect(chip.left, greaterThan(name.right));
+    });
+
+    chatTest('info of a person: things to do, no roles', (tester) async {
+      await openDirect(tester, const Locale('en'));
+      await tester.tap(find.byKey(const ValueKey('chat-info-button')));
+      await settle(tester);
+      expect(find.textContaining('role'), findsNothing);
+      expect(find.text('Direct conversation'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('direct-pin')));
+      await settle(tester, 8);
+      expect(ChatListMarks.isPinned('c1'), isTrue);
+      expect(find.text('Unpin'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('direct-search')));
+      await settle(tester, 12);
+      expect(find.byTooltip('Close search'), findsOneWidget);
+    });
+
+    chatTest('shared media speaks Arabic', (tester) async {
+      await openDirect(tester, const Locale('ar'));
+      await tester.tap(find.byKey(const ValueKey('chat-info-button')));
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('direct-media')));
+      await settle(tester);
+      expect(find.text('المستندات'), findsOneWidget);
+      expect(find.text('لم تُشارك وسائط بعد'), findsOneWidget);
+      expect(
+        find.textContaining(RegExp('Media|Docs|Links|items|Sent by')),
+        findsNothing,
+      );
     });
   });
 

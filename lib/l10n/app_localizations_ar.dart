@@ -640,9 +640,6 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get directConversation => 'محادثة فردية';
-
-  @override
   String get manageRoles => 'إدارة الأدوار';
 
   @override
@@ -1279,10 +1276,6 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get localFileNoLongerExistsCannot =>
       'لم يعد الملف موجودًا على هذا الجهاز، لذا لا يمكن إعادة إرساله.';
-
-  @override
-  String get noDirectConversationActionsAreAvailable =>
-      'لا توجد إجراءات متاحة لهذه المحادثة الفردية بدورك الحالي.';
 
   @override
   String get conversationInformation => 'معلومات المحادثة';
@@ -2635,11 +2628,6 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String currentRole(String role) {
-    return 'الدور الحالي: $role';
-  }
-
-  @override
   String get linkCopied => 'تم نسخ الرابط';
 
   @override
@@ -3870,4 +3858,53 @@ class AppLocalizationsAr extends AppLocalizations {
   String messageInfoPeerMayHide(String name) {
     return 'لو إيصالات القراءة مقفولة عند $name، هتفضل «لسه» حتى بعد ما الرسالة تتقري.';
   }
+
+  @override
+  String get replyingToYou => 'رد على رسالتك';
+
+  @override
+  String sentBy(String name) {
+    return 'مرسلة من $name';
+  }
+
+  @override
+  String get sentByYou => 'مرسلة منك';
+
+  @override
+  String get mediaTabMedia => 'الوسائط';
+
+  @override
+  String get mediaTabDocs => 'المستندات';
+
+  @override
+  String get mediaTabLinks => 'الروابط';
+
+  @override
+  String get noMatchingMedia => 'لا توجد وسائط مطابقة';
+
+  @override
+  String get noMediaSharedYet => 'لم تُشارك وسائط بعد';
+
+  @override
+  String get noMatchingStickers => 'لا توجد ملصقات مطابقة';
+
+  @override
+  String get noStickersSharedYet => 'لم تُشارك ملصقات بعد';
+
+  @override
+  String get thisMonth => 'هذا الشهر';
+
+  @override
+  String memberRemoved(String name) {
+    return 'تمت إزالة $name.';
+  }
+
+  @override
+  String get infoSearch => 'بحث';
+
+  @override
+  String get infoPin => 'تثبيت';
+
+  @override
+  String get infoUnpin => 'إلغاء التثبيت';
 }
