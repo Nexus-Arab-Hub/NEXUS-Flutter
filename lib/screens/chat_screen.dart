@@ -96,9 +96,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
   final TextEditingController _searchController = TextEditingController();
 
-  /// Two panes (list + open conversation) from this window width.
-  static const double _twoPaneFrom = 960;
-  static const double _listPaneWidth = 380;
+  /// Two panes (list + open conversation): any window from 960 wide, and a
+  /// tablet from 720. A phone on its side is as wide as a small tablet but
+  /// too short for two panes, so it keeps one.
+  static bool _twoPanes(Size window) =>
+      window.width >= 960 || (window.width >= 720 && window.shortestSide >= 600);
+
+  /// The list gives way on a tablet, so the conversation keeps more than half.
+  static double _listPaneWidth(double window) =>
+      (window * .4).clamp(320.0, 380.0);
   bool _wide = false;
 
   /// The search box's field, focused by a tap anywhere in the box.
@@ -845,7 +851,8 @@ class _ChatScreenState extends State<ChatScreen> {
       MediaQuery.paddingOf(context).bottom -
           MediaQuery.viewPaddingOf(context).bottom,
     );
-    final wide = MediaQuery.sizeOf(context).width >= _twoPaneFrom;
+    final window = MediaQuery.sizeOf(context);
+    final wide = _twoPanes(window);
     if (wide != _wide) {
       _wide = wide;
       // Back to one pane: the open chat is no longer on screen.
@@ -865,16 +872,23 @@ class _ChatScreenState extends State<ChatScreen> {
             if (!wide) return list;
             final p = NexusScope.of(context);
             final open = _openChat;
+            final listWidth = _listPaneWidth(window.width);
             return Row(
               children: [
-                SizedBox(width: _listPaneWidth, child: list),
+                SizedBox(
+                  width: listWidth,
+                  child: _pane(context, listWidth, list, atStart: true),
+                ),
                 VerticalDivider(
                   width: 1,
                   thickness: 1,
                   color: ChatColors.barLine(p),
                 ),
                 Expanded(
-                  child: open == null
+                  child: _pane(
+                    context,
+                    window.width - listWidth - 1,
+                    open == null
                       ? _noChatOpen(p)
                       : ChatDetailScreen(
                           key: ValueKey('pane-${open.id}'),
@@ -888,6 +902,8 @@ class _ChatScreenState extends State<ChatScreen> {
                             unawaited(_refreshAfterReturn());
                           },
                         ),
+                    atStart: false,
+                  ),
                 ),
               ],
             );
@@ -909,6 +925,26 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             ),
+    );
+  }
+
+  /// One of the two panes. What is inside sizes itself (bubbles, photos) by
+  /// the pane, not the whole window, and keeps clear of the screen's cut-out
+  /// only on its own outer edge.
+  Widget _pane(
+    BuildContext context,
+    double width,
+    Widget child, {
+    required bool atStart,
+  }) {
+    final media = MediaQuery.of(context);
+    final atLeft =
+        atStart == (Directionality.of(context) == TextDirection.ltr);
+    return MediaQuery(
+      data: media
+          .copyWith(size: Size(width, media.size.height))
+          .removePadding(removeLeft: !atLeft, removeRight: atLeft),
+      child: child,
     );
   }
 

@@ -185,6 +185,9 @@ void main() {
   testWidgets('the cached chat list shows while the server never answers', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 800); // a phone: one pane
+    addTearDown(tester.view.reset);
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
@@ -404,4 +407,97 @@ void main() {
     expect(selected, ['c1']);
     expect(noBack, isTrue, reason: 'no Back button inside the pane');
   });
+
+  for (final (size, panes) in const [
+    (Size(720, 1100), 2),
+    (Size(1024, 768), 2),
+    (Size(700, 1000), 1),
+    (Size(900, 400), 1), // a phone on its side
+  ]) {
+    testWidgets('${size.width.round()}x${size.height.round()}: $panes pane(s)', (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dexterous.com/flutter/local_notifications'),
+      (_) async => null,
+    );
+    // Opening a conversation creates the voice recorder and player.
+    for (final name in const [
+      'xyz.luan/audioplayers',
+      'xyz.luan/audioplayers.global',
+      'com.llfbandit.record/messages',
+      'plugins.flutter.io/path_provider',
+    ]) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+    }
+    // Audio event streams and the documents folder have no test platform.
+    final originalOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final e = details.exception;
+      if (e is MissingPluginException ||
+          e.runtimeType.toString() == 'MissingPlatformDirectoryException') {
+        return;
+      }
+      originalOnError?.call(details);
+    };
+    addTearDown(() => FlutterError.onError = originalOnError);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late ChatService service;
+    await tester.runAsync(() async {
+      await openDb();
+      service = serviceWith(
+          MockClient((request) => Completer<http.Response>().future));
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        // As in the app: the page runs under the tab bar.
+        extendBody: true,
+        bottomNavigationBar: const SizedBox(height: 70),
+        body: ChatScreen(service: service),
+      ),
+    ));
+    Future<void> real() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await real();
+    final placeholder = find.text('Pick a conversation').evaluate().length;
+    double? bubbleRoom;
+    double? composerBottom;
+    if (panes == 2) {
+      await tester.tap(find.byType(ChatListItem).first);
+      await real();
+      final pane = find.byType(ChatDetailScreen);
+      bubbleRoom =
+          MediaQuery.sizeOf(tester.element(pane)).width -
+          tester.getSize(pane).width;
+      composerBottom = tester
+          .getRect(
+            find.descendant(of: pane, matching: find.byType(TextField)).last,
+          )
+          .bottom;
+    }
+
+    await tester.pumpWidget(const SizedBox());
+    await real();
+    await tester.runAsync(() async {
+      await service.dispose();
+      await db.close();
+    });
+    await tester.pump(const Duration(minutes: 2));
+
+    expect(placeholder, panes - 1);
+    if (panes == 2) {
+      expect(bubbleRoom, 0, reason: 'bubbles are sized by the pane');
+      expect(composerBottom, lessThanOrEqualTo(size.height - 70));
+    }
+  });
+  }
 }
