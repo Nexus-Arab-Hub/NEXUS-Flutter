@@ -975,6 +975,8 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                   child: extLabel.length <= 4
                       ? Text(
                           extLabel,
+                          // Sized by its tile, not by the text setting.
+                          textScaler: TextScaler.noScaling,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 12,
@@ -988,15 +990,15 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ContentText(
-                        fileNameForDisplay(item.fileName),
+                      FileNameText(
+                        item.fileName,
                         style: NexusText.strong(p),
                         maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${item.readableSize} • $dateLabel',
+                        '${sizeForDisplay(context, item.readableSize)}'
+                        ' • $dateLabel',
                         style: NexusText.cap(p),
                       ),
                       Text(
@@ -1454,20 +1456,21 @@ class _FullScreenMediaViewerState extends State<_FullScreenMediaViewer> {
           child: Row(
             children: [
               Expanded(
-                child: ContentText(
-                  fileNameForDisplay(widget.item.fileName),
+                child: FileNameText(
+                  widget.item.fileName,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               if (widget.item.sizeBytes > 0)
                 Text(
-                  widget.item.attachment.readableSize,
+                  sizeForDisplay(
+                    context,
+                    widget.item.attachment.readableSize,
+                  ),
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 12,

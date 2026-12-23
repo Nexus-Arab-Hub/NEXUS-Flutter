@@ -278,8 +278,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   /// Floating day pill ("Today", "Yesterday"…) while scrolling.
   String? _stickyDay;
   bool _stickyVisible = false;
+  bool _stickyCheckPending = false;
   Timer? _stickyTimer;
   final GlobalKey _listAreaKey = GlobalKey();
+  final GlobalKey _stickyPillKey = GlobalKey();
+
+  /// The day dividers between the messages, by their row and side.
+  final Map<(String, bool), ({GlobalKey key, String label})> _dayDividers = {};
 
   @override
   void didUpdateWidget(covariant ChatDetailScreen oldWidget) {
@@ -997,6 +1002,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final ids = messages.map((message) => message.localId).toSet();
 
     _messageKeys.removeWhere((localId, _) => !ids.contains(localId));
+    _dayDividers.removeWhere((at, _) => !ids.contains(at.$1));
 
     for (final message in messages) {
       _messageKeys.putIfAbsent(message.localId, () => GlobalKey());
@@ -4981,16 +4987,33 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _awayFromBottomAt = DateTime.now();
     }
 
-    // The day pill only floats while reading older messages.
-    final day = nearBottom ? null : _firstVisibleDay();
+    if (showJump != _showJumpToLatest) {
+      setState(() => _showJumpToLatest = showJump);
+    }
+    // The rows still have their old places here: looked at once they moved.
+    if (!_stickyCheckPending) {
+      _stickyCheckPending = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _stickyCheckPending = false;
+        if (mounted) _updateStickyDay();
+      });
+    }
+  }
+
+  /// The day pill only floats while reading older messages, and not when the
+  /// day's own divider is on screen.
+  void _updateStickyDay() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final nearBottom = position.pixels - position.minScrollExtent < 160;
+    var day = nearBottom ? null : _firstVisibleDay();
+    if (day != null && _dividerReplacesPill(day)) day = null;
     final wantSticky = day != null;
     final changed =
-        showJump != _showJumpToLatest ||
         (day != null && day != _stickyDay) ||
         wantSticky != _stickyVisible;
     if (changed && mounted) {
       setState(() {
-        _showJumpToLatest = showJump;
         if (day != null) _stickyDay = day;
         _stickyVisible = wantSticky;
       });
@@ -5015,6 +5038,27 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       if (bottom > top + 8) return _dayLabel(message.createdAt);
     }
     return null;
+  }
+
+  /// Whether [day]'s divider is on screen, or any divider is where the
+  /// floating pill would be: one date at a time.
+  bool _dividerReplacesPill(String day) {
+    final areaBox =
+        _listAreaKey.currentContext?.findRenderObject() as RenderBox?;
+    if (areaBox == null || !areaBox.attached) return false;
+    final area = areaBox.localToGlobal(Offset.zero).dy;
+    final pillTop = area + _headerHeight + 8;
+    final pillBottom =
+        pillTop + (_stickyPillKey.currentContext?.size?.height ?? 28);
+    final areaBottom = area + areaBox.size.height - _composerHeight;
+    for (final divider in _dayDividers.values) {
+      final box = divider.key.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (top + box.size.height <= pillTop || top >= areaBottom) continue;
+      if (divider.label == day || top < pillBottom + 4) return true;
+    }
+    return false;
   }
 
   int get _unseenCount {
@@ -6463,10 +6507,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   child: bubble,
                 );
               }
-              Widget pill(DateTime day) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Center(child: _dayPill(p, _dayLabel(day))),
-              );
+              Widget pill(DateTime day, {required bool leading}) {
+                final at = (message.localId, leading);
+                final divider = (
+                  key: _dayDividers[at]?.key ?? GlobalKey(),
+                  label: _dayLabel(day),
+                );
+                _dayDividers[at] = divider;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Center(
+                    child: KeyedSubtree(
+                      key: divider.key,
+                      child: _dayPill(p, divider.label),
+                    ),
+                  ),
+                );
+              }
+
               // The bubble takes the start margin itself: it belongs to
               // the sender avatar's touch area.
               Widget inset(Widget child) => Padding(
@@ -6478,11 +6536,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 key: ValueKey(message.localId),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (showLeadingDay) inset(pill(message.createdAt)),
+                  if (showLeadingDay) inset(pill(message.createdAt, leading: true)),
                   if (unreadDivider)
                     inset(_unreadDividerBar(p, _unreadAtOpen)),
                   bubble,
-                  if (showTrailingDay) inset(pill(next.createdAt)),
+                  if (showTrailingDay) inset(pill(next.createdAt, leading: false)),
                 ],
               );
             }
@@ -6561,9 +6619,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           right: 0,
           child: IgnorePointer(
             child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 220),
+              duration: const Duration(milliseconds: 120),
               opacity: _stickyVisible && _stickyDay != null ? 1 : 0,
-              child: Center(child: _dayPill(p, _stickyDay ?? '', glass: true)),
+              child: Center(
+                key: const ValueKey('floating-day'),
+                child: KeyedSubtree(
+                  key: _stickyPillKey,
+                  child: _dayPill(p, _stickyDay ?? '', glass: true),
+                ),
+              ),
             ),
           ),
         ),

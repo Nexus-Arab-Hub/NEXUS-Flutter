@@ -864,39 +864,54 @@ class _PendingOfflineBanner extends StatelessWidget {
         color: c.bg,
         borderRadius: BorderRadius.circular(NexusRadius.lg),
       ),
-      child: Row(
-        children: [
-          Icon(Icons.cloud_off_outlined, color: c.fg, size: 18),
-          const SizedBox(width: 10),
-          Expanded(
-            flex: 3,
-            child: Text(
-              context.l10n.pendingOfflineCount(pendingCount),
-              style: TextStyle(
-                color: c.fg,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final sentence = context.l10n.pendingOfflineCount(pendingCount);
+          final label = context.l10n.retryAll;
+          final style = AppTypography.asSans(
+            const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          );
+          final words = Row(
+            children: [
+              Icon(Icons.cloud_off_outlined, color: c.fg, size: 18),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(sentence, style: style.copyWith(color: c.fg)),
               ),
+            ],
+          );
+          final button = TextButton(
+            onPressed: onRetryAll,
+            style: TextButton.styleFrom(
+              foregroundColor: p.accent,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              textStyle: style,
             ),
-          ),
-          Flexible(
-            flex: 2,
-            child: TextButton(
-              onPressed: onRetryAll,
-              style: TextButton.styleFrom(
-                foregroundColor: p.accent,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                textStyle: AppTypography.asSans(
-                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                ),
+            child: Text(label, textAlign: TextAlign.center),
+          );
+          // Side by side while the sentence needs two lines at most there;
+          // with larger text the button goes under it. The button's own
+          // words are never squeezed into a narrow column.
+          final room =
+              box.maxWidth - 28 - 20 - singleLineWidth(context, label, style);
+          if (singleLineWidth(context, sentence, style) <= room * 1.7) {
+            return Row(children: [Expanded(child: words), button]);
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.only(top: 8, end: 10),
+                child: words,
               ),
-              child: Text(
-                context.l10n.retryAll,
-                textAlign: TextAlign.center,
+              // Its words line up with the sentence.
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 18),
+                child: button,
               ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

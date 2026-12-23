@@ -88,7 +88,7 @@ Future<bool> confirmConversationAttachment(
             ContentText(name, style: NexusText.strong(palette)),
             const SizedBox(height: 4),
             Text(
-              '${mimeType == 'application/octet-stream' ? context.l10n.file : mimeType} · ${_sizeLabel(size)}',
+              '${mimeType == 'application/octet-stream' ? context.l10n.file : mimeType} · ${sizeForDisplay(context, _sizeLabel(size))}',
               style: NexusText.small(palette),
             ),
           ],

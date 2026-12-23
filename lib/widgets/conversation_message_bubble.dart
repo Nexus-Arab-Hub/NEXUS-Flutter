@@ -1863,10 +1863,9 @@ class _DocumentAttachmentCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ContentText(
-                        fileNameForDisplay(_displayAttachmentName(attachment)),
+                      FileNameText(
+                        _displayAttachmentName(attachment),
                         maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: ink,
                           fontSize: 13,
@@ -2001,10 +2000,8 @@ class _AttachmentCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: ContentText(
-                    fileNameForDisplay(_displayAttachmentName(attachment)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: FileNameText(
+                    _displayAttachmentName(attachment),
                     style: const TextStyle(
                       color: nexusInk2OnLight,
                       fontSize: 13,
@@ -2019,7 +2016,7 @@ class _AttachmentCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 30),
                 child: Text(
-                  attachment.readableSize,
+                  sizeForDisplay(context, attachment.readableSize),
                   style: const TextStyle(
                     color: nexusInk3OnLight,
                     fontSize: 12,
@@ -2806,7 +2803,7 @@ String _documentMetaLabel(BuildContext context, ChatAttachment attachment) {
   }
 
   if (attachment.readableSize.isNotEmpty) {
-    parts.add(attachment.readableSize);
+    parts.add(sizeForDisplay(context, attachment.readableSize));
   }
 
   return parts.join(' • ');
@@ -2871,11 +2868,11 @@ class _VideoAttachmentCard extends StatelessWidget {
     final duration = attachment.duration;
     final size = attachment.readableSize;
     final meta = isDownloading
-        ? downloading.label
+        ? sizeForDisplay(context, downloading.label)
         : [
             if (duration != null && duration > Duration.zero)
               '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
-            if (size.isNotEmpty) size,
+            if (size.isNotEmpty) sizeForDisplay(context, size),
           ].join(' · ');
 
     return InkWell(
@@ -3583,7 +3580,9 @@ class _TapToDownload extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               sizeBytes > 0
-                  ? context.l10n.tapToDownloadSize(readableBytes(sizeBytes))
+                  ? context.l10n.tapToDownloadSize(
+                      sizeForDisplay(context, readableBytes(sizeBytes)),
+                    )
                   : context.l10n.tapToDownload,
               textAlign: TextAlign.center,
               style: TextStyle(color: p.ink2, fontSize: 13),

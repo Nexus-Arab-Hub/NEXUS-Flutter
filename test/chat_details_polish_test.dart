@@ -421,6 +421,92 @@ void main() {
       }
     });
 
+    testWidgets('a long file name keeps its end, in a bubble with a reply', (
+      tester,
+    ) async {
+      const name = 'ملخص المحاضرة النهائي النسخة الأخيرة جدا (2).docx';
+      for (final locale in ['ar', 'en']) {
+        await tester.pumpWidget(
+          app(
+            bubble(
+              message(
+                isMe: false,
+                text: null,
+                attachment: const ChatAttachment(
+                  assetId: 'd',
+                  fileName: name,
+                  mimeType: 'application/msword',
+                  sizeBytes: 2411724,
+                ),
+              ),
+            ),
+            locale: locale,
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        final shown = tester.widget<Text>(find.textContaining('(2).docx'));
+        expect(shown.data, startsWith('ملخص'));
+        expect(shown.data, contains('…'));
+        expect(shown.semanticsLabel, name);
+        final drawn = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.textContaining('(2).docx'),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(drawn.didExceedMaxLines, isFalse, reason: 'cut only once');
+        expect(find.textContaining('2.3 MB'), findsOneWidget);
+
+        // The size reads the same way in both languages.
+        await tester.pumpWidget(
+          app(
+            Builder(
+              builder: (context) =>
+                  Text('ملف • ${sizeForDisplay(context, '2.3 MB')}'),
+            ),
+            locale: locale,
+          ),
+        );
+        final size = find.textContaining('2.3 MB');
+        final line = tester.widget<Text>(size).data!;
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: size, matching: find.byType(RichText)),
+        );
+        double left(String part) => paragraph
+            .getBoxesForSelection(
+              TextSelection(
+                baseOffset: line.indexOf(part),
+                extentOffset: line.indexOf(part) + part.length,
+              ),
+            )
+            .first
+            .left;
+        expect(left('2.3'), lessThan(left('MB')), reason: locale);
+      }
+    });
+
+    testWidgets('file names: whole when they fit, any shape is safe', (
+      tester,
+    ) async {
+      Future<String> shown(String name, double width) async {
+        await tester.pumpWidget(
+          app(SizedBox(width: width, child: FileNameText(name))),
+        );
+        expect(tester.takeException(), isNull);
+        return tester.widget<Text>(find.byType(Text)).data!;
+      }
+
+      expect(await shown('a.pdf', 300), 'a.pdf');
+      final long = await shown('${'lecture notes ' * 6}final.pdf', 300);
+      expect(long, startsWith('lect'));
+      expect(long, endsWith('…final.pdf'));
+      for (final odd in ['', '.', 'x' * 90, '😀' * 40, 'a.${'b' * 60}']) {
+        await shown(odd, 120);
+      }
+      // No room for start and end: the usual cut.
+      expect(await shown('lecture notes final.pdf', 20), contains('notes'));
+    });
+
     testWidgets('chat list: the streak shows only beside a whole name', (
       tester,
     ) async {

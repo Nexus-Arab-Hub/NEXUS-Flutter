@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 /// Arabic, Hebrew, Syriac, Thaana, N'Ko and their presentation forms.
@@ -63,6 +64,101 @@ String fileNameForDisplay(String name) =>
             (m) => '\u2066${m[0]}\u2069',
           );
 
+/// A size such as "2.3 MB" inside the app's own text: in Arabic the number
+/// and its unit keep their order ("2.3 MB", not "MB 2.3").
+String sizeForDisplay(BuildContext context, String size) =>
+    size.isEmpty || Directionality.of(context) != TextDirection.rtl
+    ? size
+    : '\u2066$size\u2069';
+
+/// The end of a file name worth keeping: a few letters or a number in
+/// brackets, then the extension.
+final RegExp _fileNameEnd = RegExp(
+  r'(?:\([^()]{1,10}\)|[^\s.()]{0,5})(?:\.[A-Za-z0-9]{1,8})?$',
+  unicode: true,
+);
+
+/// A file's name, shortened in its middle when it does not fit: two
+/// versions of one lecture differ at the end ("ملخص…(2).docx").
+class FileNameText extends StatelessWidget {
+  const FileNameText(this.name, {super.key, this.style, this.maxLines = 1});
+
+  final String name;
+  final TextStyle? style;
+  final int maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    return _NoIntrinsicSize(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final painter = TextPainter(
+            maxLines: maxLines,
+            textScaler: MediaQuery.textScalerOf(context),
+          );
+          final merged = DefaultTextStyle.of(context).style.merge(style);
+          bool fits(String text) {
+            painter
+              ..text = TextSpan(text: fileNameForDisplay(text), style: merged)
+              ..textDirection = contentDirection(context, text)
+              ..layout(maxWidth: box.maxWidth);
+            return !painter.didExceedMaxLines;
+          }
+
+          var shown = name;
+          if (!fits(name)) {
+            final end = _fileNameEnd.stringMatch(name) ?? '';
+            final start = name
+                .substring(0, name.length - end.length)
+                .characters;
+            String cut(int n) => '${start.take(n).string.trimRight()}…$end';
+            // The longest start that still leaves room for the end.
+            var low = 0, high = start.length;
+            while (low < high) {
+              final middle = (low + high + 1) ~/ 2;
+              fits(cut(middle)) ? low = middle : high = middle - 1;
+            }
+            // No room even for that: the usual cut at the end.
+            if (low > 0) shown = cut(low);
+          }
+          painter.dispose();
+          return ContentText(
+            fileNameForDisplay(shown),
+            style: style,
+            maxLines: maxLines,
+            overflow: TextOverflow.ellipsis,
+            semanticsLabel: shown == name ? null : name,
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Lets a [LayoutBuilder] sit in a message bubble, whose [IntrinsicWidth]
+/// asks every child for its natural size: this one says it needs none.
+class _NoIntrinsicSize extends SingleChildRenderObjectWidget {
+  const _NoIntrinsicSize({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNoIntrinsicSize();
+}
+
+class _RenderNoIntrinsicSize extends RenderProxyBox {
+  @override
+  double computeMinIntrinsicWidth(double height) => 0;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => 0;
+
+  @override
+  double computeMinIntrinsicHeight(double width) => 0;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => 0;
+}
+
 /// Aligns a single-line label (name, preview) with the app's start edge
 /// while its words keep their own order: an Arabic preview in the English
 /// list reads correctly but still lines up with the English ones.
@@ -86,6 +182,7 @@ class ContentText extends StatelessWidget {
     this.alignToApp = true,
     this.textAlign,
     this.softWrap,
+    this.semanticsLabel,
   });
 
   final String data;
@@ -95,6 +192,7 @@ class ContentText extends StatelessWidget {
   final bool alignToApp;
   final TextAlign? textAlign;
   final bool? softWrap;
+  final String? semanticsLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -104,6 +202,7 @@ class ContentText extends StatelessWidget {
       maxLines: maxLines,
       overflow: overflow,
       softWrap: softWrap,
+      semanticsLabel: semanticsLabel,
       textDirection: contentDirection(context, data),
       textAlign:
           textAlign ?? (alignToApp ? appStartAlign(context) : TextAlign.start),

@@ -756,6 +756,73 @@ void main() {
     }
   });
 
+  chatTest('scrolling back shows one date at a time', (tester) async {
+    await open(tester);
+    navigator.currentState!.pop();
+    await settle(tester, 8);
+    await tester.runAsync(() async {
+      final noon = DateTime.now().copyWith(hour: 12, minute: 0);
+      for (var i = 0; i < 36; i++) {
+        final at = noon
+            .subtract(Duration(days: 2 - i ~/ 12))
+            .copyWith(minute: i)
+            .toUtc()
+            .toIso8601String();
+        await db.insert('messages', {
+          'local_id': 'd$i',
+          'conversation_id': 'c1',
+          'sender_id': 'me',
+          'seq_id': i + 1,
+          'text': 'line $i',
+          'status': 'SENT',
+          'created_at': at,
+          'updated_at': at,
+        });
+      }
+    });
+    openChat();
+    await settle(tester);
+
+    final floating = find.byKey(const ValueKey('floating-day'));
+    final date = find.descendant(of: floating, matching: find.byType(Text));
+    final dates = <String>{};
+    var floated = 0, hidden = 0;
+    final finger = await tester.startGesture(const Offset(170, 200));
+    for (var i = 0; i < 100; i++) {
+      await finger.moveBy(const Offset(0, 11));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 16));
+      final opacity = tester
+          .widget<AnimatedOpacity>(
+            find.ancestor(of: floating, matching: find.byType(AnimatedOpacity)),
+          )
+          .opacity;
+      if (opacity == 0) {
+        hidden++;
+        continue;
+      }
+      floated++;
+      final label = tester.widget<Text>(date).data!;
+      dates.add(label);
+      final pill = tester.getRect(date);
+      for (final other in find.textContaining('day').evaluate()) {
+        final box = other.renderObject! as RenderBox;
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        if (rect == pill) continue;
+        expect(rect.overlaps(pill), isFalse, reason: 'step $i');
+        if ((other.widget as Text).data == label) {
+          expect(rect.top, lessThan(pill.top), reason: 'step $i: twice');
+        }
+      }
+    }
+    await finger.up();
+    await settle(tester, 8);
+    expect(floated, greaterThan(20));
+    expect(hidden, greaterThan(5));
+    expect(dates, contains('Yesterday'));
+    expect(dates, hasLength(2), reason: 'and the day before it');
+  });
+
   group('unsent messages', () {
     final banner = find.byKey(const ValueKey('pending-offline-banner'));
 
@@ -777,6 +844,9 @@ void main() {
 
     chatTest('two: a small bar resends both', (tester) async {
       await open(tester, failed: 2);
+      // The test font is about twice as wide as the app's.
+      tester.view.physicalSize = const Size(440, 700) * 2;
+      await settle(tester, 4);
       expect(banner, findsOneWidget);
       expect(find.text('2 messages waiting to send'), findsOneWidget);
       expect(tester.getSize(banner).height, lessThanOrEqualTo(64));
@@ -792,6 +862,15 @@ void main() {
       expect(banner, findsOneWidget);
       expect(tester.takeException(), isNull);
       expect(tester.getSize(banner).height, lessThan(200));
+      // Under the sentence, not squeezed beside it.
+      final sentence = find.descendant(
+        of: banner,
+        matching: find.textContaining('بانتظار'),
+      );
+      expect(
+        tester.getRect(find.text('إعادة إرسال الكل')).top,
+        greaterThanOrEqualTo(tester.getRect(sentence).bottom),
+      );
     });
   });
 }
