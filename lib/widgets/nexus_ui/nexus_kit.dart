@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import 'nexus_backdrop.dart';
 import 'nexus_controls.dart';
@@ -2821,19 +2820,37 @@ Future<bool?> showNexusDeleteDialog(
   );
 }
 
-/// For a list under a [NexusFab]: false once the user scrolls down (the
-/// button shrinks to its icon), true when they scroll back up or reach the
-/// top. Null when the notification changes nothing.
-bool? nexusFabExtendedAfter(UserScrollNotification n) {
-  if (n.depth != 0 || n.metrics.axis != Axis.vertical) return null;
-  // The notification for a new drag comes before the list moves, so "at
-  // the top" is only read once the scroll has settled.
-  return switch (n.direction) {
-    ScrollDirection.reverse => false,
-    ScrollDirection.forward => true,
-    ScrollDirection.idle =>
-      n.metrics.pixels <= n.metrics.minScrollExtent + 8 ? true : null,
-  };
+/// Whether a [NexusFab] over a list shows its label: it shrinks to its icon
+/// once the user scrolls down, and widens when they scroll back up or reach
+/// the top.
+///
+/// A turn counts only after [_turn] pixels: a finger that slips back a little
+/// as it lifts used to widen the button in the middle of a fast scroll down.
+class NexusFabScroll extends ValueNotifier<bool> {
+  NexusFabScroll() : super(true);
+
+  static const double _turn = 24;
+
+  /// How far the list has gone in its present direction (down is positive).
+  double _travelled = 0;
+
+  /// For a [NotificationListener] around the list; lets the notification on.
+  bool onScroll(ScrollNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    if (n is ScrollStartNotification) _travelled = 0;
+    // Past either end the list only stretches and springs back.
+    if (n is ScrollUpdateNotification && !n.metrics.outOfRange) {
+      final step = n.scrollDelta ?? 0;
+      _travelled = step.sign == -_travelled.sign ? step : _travelled + step;
+      if (_travelled >= _turn) value = false;
+      if (_travelled <= -_turn) value = true;
+    }
+    if (n is ScrollEndNotification &&
+        n.metrics.pixels <= n.metrics.minScrollExtent + 8) {
+      value = true;
+    }
+    return false;
+  }
 }
 
 /// The one "create" button of a tab (Workspaces, Chats): a labelled,

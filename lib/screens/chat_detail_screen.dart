@@ -6825,14 +6825,48 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     ChatConnectionState.authRequired => null,
   };
 
+  /// The line under the name: the connection, else who is typing, else how
+  /// many members a group has.
+  ({String? text, Key? key, TextStyle style, bool live}) _headerStatusLine(
+    NexusPalette p,
+    int memberCount,
+  ) {
+    final cap = NexusText.cap(p);
+    final connection = _connectionLabel(_service.connectionState.value);
+    if (connection != null) {
+      return (
+        text: connection,
+        key: const ValueKey('chat-connection'),
+        style: cap,
+        live: true,
+      );
+    }
+    final typing = _typingLabel(
+      _service.typingTracker.typing.value[_chat.id] ?? const [],
+    );
+    if (typing != null) {
+      return (
+        text: typing,
+        key: const ValueKey('chat-typing'),
+        style: cap.copyWith(color: p.accent, fontWeight: FontWeight.w700),
+        live: true,
+      );
+    }
+    return (
+      text: _chat.isGroup && memberCount > 0
+          ? context.l10n.membersCount(memberCount)
+          : null,
+      key: null,
+      style: cap,
+      live: false,
+    );
+  }
+
   Widget _buildHeaderTitle() {
     final p = NexusScope.of(context);
     final isGroup = _chat.isGroup;
     final memberCount = _chat.members.length;
     final hasMembersLine = isGroup && memberCount > 0;
-    // Large text leaves no room beside the name either.
-    final streakBelow =
-        hasMembersLine || MediaQuery.textScalerOf(context).scale(1) > 1.3;
     final streak = ChatStreakBadge(conversationId: _chat.id, compact: true);
     final name = _chat.name.isEmpty ? context.l10n.conversation : _chat.name;
     return Material(
@@ -6853,81 +6887,76 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: ContentText(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: NexusText.strong(p),
-                          ),
-                        ),
-                        if (!streakBelow) streak,
-                      ],
-                    ),
-                    // With a members line the streak is on it, so the name
-                    // keeps the whole width above.
-                    Row(
-                      children: [
-                        Flexible(
-                          child: ListenableBuilder(
-                            listenable: _headerStatus,
-                            builder: (context, _) {
-                              final connection = _connectionLabel(
-                                _service.connectionState.value,
-                              );
-                              if (connection != null) {
-                                return Semantics(
-                                  liveRegion: true,
-                                  child: Text(
-                                    connection,
-                                    key: const ValueKey('chat-connection'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: NexusText.cap(p),
-                                  ),
-                                );
-                              }
-                              final typingLabel = _typingLabel(
-                                _service.typingTracker.typing.value[_chat.id] ??
-                                    const [],
-                              );
-                              if (typingLabel != null) {
-                                return Semantics(
-                                  liveRegion: true,
-                                  child: Text(
-                                    typingLabel,
-                                    key: const ValueKey('chat-typing'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: NexusText.cap(p).copyWith(
-                                      color: p.accent,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                );
-                              }
-                              if (hasMembersLine) {
-                                return Text(
-                                  context.l10n.membersCount(memberCount),
+                child: ValueListenableBuilder<int>(
+                  valueListenable: ChatStreakStore.version,
+                  builder: (context, _, _) => LayoutBuilder(
+                    builder: (context, box) {
+                      // The name comes first: the streak is beside it only
+                      // when both fit whole, else on the line below, and
+                      // there only when it leaves that line's words whole.
+                      final streakWidth = ChatStreakBadge.compactWidth(
+                        context,
+                        _chat.id,
+                      );
+                      bool roomBeside(String text, TextStyle style) =>
+                          singleLineWidth(context, text, style) + streakWidth <=
+                          box.maxWidth;
+                      final streakBelow =
+                          hasMembersLine || !roomBeside(name, NexusText.strong(p));
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: ContentText(
+                                  name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: NexusText.cap(p),
-                                );
+                                  style: NexusText.strong(p),
+                                ),
+                              ),
+                              if (!streakBelow) streak,
+                            ],
+                          ),
+                          ListenableBuilder(
+                            listenable: _headerStatus,
+                            builder: (context, _) {
+                              final (:text, :key, :style, :live) =
+                                  _headerStatusLine(p, memberCount);
+                              if (text == null) {
+                                return streakBelow
+                                    ? Row(children: [streak])
+                                    : const SizedBox.shrink();
                               }
-                              return const SizedBox.shrink();
+                              final line = Text(
+                                text,
+                                key: key,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: style,
+                              );
+                              return Row(
+                                children: [
+                                  Flexible(
+                                    child: live
+                                        ? Semantics(
+                                            liveRegion: true,
+                                            child: line,
+                                          )
+                                        : line,
+                                  ),
+                                  if (streakBelow && roomBeside(text, style))
+                                    streak,
+                                ],
+                              );
                             },
                           ),
-                        ),
-                        if (streakBelow) streak,
-                      ],
-                    ),
-                  ],
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ],

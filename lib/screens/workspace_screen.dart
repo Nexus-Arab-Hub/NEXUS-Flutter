@@ -407,7 +407,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
 
   /// The "Add workspace" button shows its label until the list scrolls
   /// down. A notifier, so scrolling rebuilds the button only.
-  final ValueNotifier<bool> _fabExtended = ValueNotifier(true);
+  final NexusFabScroll _fabExtended = NexusFabScroll();
 
   int get _activeCount =>
       _workspaces.where((w) => w.status == TaskStatus.active).length;
@@ -437,12 +437,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
                       );
                     }),
                     Expanded(
-                      child: NotificationListener<UserScrollNotification>(
-                        onNotification: (n) {
-                          final extended = nexusFabExtendedAfter(n);
-                          if (extended != null) _fabExtended.value = extended;
-                          return false;
-                        },
+                      child: NotificationListener<ScrollNotification>(
+                        onNotification: _fabExtended.onScroll,
                         child: _buildBody(context),
                       ),
                     ),

@@ -3,7 +3,6 @@ import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/l10n/l10n.dart';
 import 'package:nexus/models/chat_models.dart';
@@ -333,6 +332,49 @@ void main() {
       ar.messageInfoYesterday,
     ]) {
       expect(text, isNot(matches(colloquial)));
+    }
+  });
+
+  testWidgets('the time is lighter than the message', (tester) async {
+    await tester.pumpWidget(app(bubble(message()), locale: 'en'));
+    final time = tester.widget<Text>(find.textContaining(RegExp(r'\d:\d\d')));
+    expect(time.style!.fontWeight, FontWeight.w400);
+  });
+
+  testWidgets('not sent: the two buttons stay together', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final (width, scale) in [(360.0, 1.0), (320.0, 1.0), (320.0, 1.3)]) {
+      tester.view.physicalSize = Size(width, 740);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await tester.pumpWidget(
+        app(
+          ConversationMessageBubble(
+            message: ChatMessage(
+              localId: 'm',
+              conversationId: 'c',
+              senderId: 'me',
+              isMe: true,
+              kind: ChatMessageKind.text,
+              text: 'hello',
+              senderName: 'me',
+              status: ChatMessageStatus.failed,
+              createdAt: DateTime.utc(2026, 12, 1, 12),
+            ),
+            isHighlighted: false,
+            searchQuery: '',
+            onRetry: () {},
+            onDeleteUnsent: () {},
+          ),
+          locale: 'en',
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final retry = tester.getCenter(find.text('Retry'));
+      final delete = tester.getCenter(find.text('Delete'));
+      expect(retry.dy, delete.dy, reason: '$width x$scale');
+      expect(tester.getRect(find.text('Delete')).right, lessThan(width));
     }
   });
 

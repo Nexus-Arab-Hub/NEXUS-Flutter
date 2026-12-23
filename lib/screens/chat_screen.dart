@@ -106,7 +106,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// The "New chat" button shows its label until the list scrolls down.
   /// A notifier, so scrolling rebuilds the button only, never the list.
-  final ValueNotifier<bool> _fabExtended = ValueNotifier(true);
+  final NexusFabScroll _fabExtended = NexusFabScroll();
 
   /// The conversation open next to the list (two-pane layout only).
   ChatConversation? _openChat;
@@ -858,12 +858,8 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Builder(
           builder: (context) {
             final wide = _wide;
-            final list = NotificationListener<UserScrollNotification>(
-              onNotification: (n) {
-                final extended = nexusFabExtendedAfter(n);
-                if (extended != null) _fabExtended.value = extended;
-                return false;
-              },
+            final list = NotificationListener<ScrollNotification>(
+              onNotification: _fabExtended.onScroll,
               child: _buildListPane(context, tabBarInset),
             );
             if (!wide) return list;

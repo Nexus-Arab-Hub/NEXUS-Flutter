@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
+import '../utils/text_direction.dart';
 
 /// The device-wide appearance used in conversations.
 class ChatTheme {
@@ -465,6 +466,20 @@ class ChatStreakBadge extends StatelessWidget {
   final String conversationId;
   final bool compact;
 
+  static String _label(int days) => '🔥 $days';
+
+  static TextStyle _style(bool compact) => TextStyle(
+    fontSize: compact ? 11 : 12,
+    fontWeight: FontWeight.w700,
+  );
+
+  /// How wide the compact pill is, with its margin; 0 when it is hidden.
+  static double compactWidth(BuildContext context, String conversationId) {
+    final n = ChatStreakStore.streakFor(conversationId);
+    if (n < 2) return 0;
+    return singleLineWidth(context, _label(n), _style(true)) + 12 + 6;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
@@ -488,10 +503,8 @@ class ChatStreakBadge extends StatelessWidget {
             ),
           ),
           child: Text(
-            '🔥 $n',
-            style: TextStyle(
-              fontSize: compact ? 11 : 12,
-              fontWeight: FontWeight.w700,
+            _label(n),
+            style: _style(compact).copyWith(
               color: p.isDark ? const Color(0xFFFFC2B0) : const Color(0xFF5A1F0E),
             ),
           ),

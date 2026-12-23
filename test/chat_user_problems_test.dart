@@ -570,6 +570,33 @@ void main() {
       expect(chip.left, greaterThan(name.right));
     });
 
+    chatTest('narrow, large text: the streak leaves the line to the name', (
+      tester,
+    ) async {
+      await openDirect(tester, const Locale('en'));
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 740);
+      await settle(tester, 8);
+      Finder inHeader(Finder f) => find.descendant(
+        of: find.byKey(const ValueKey('chat-header')),
+        matching: f,
+      );
+      Rect name() =>
+          tester.getRect(inHeader(find.byType(ContentText)).first);
+      Rect chip() => tester.getRect(inHeader(find.textContaining('🔥')));
+      // Both fit: side by side, even with large text.
+      expect(chip().center.dy, closeTo(name().center.dy, 4));
+
+      final whole = name().width;
+      tester.view.physicalSize = const Size(270, 740);
+      await settle(tester, 8);
+      expect(chip().top, greaterThanOrEqualTo(name().bottom - 1));
+      expect(name().width, whole, reason: 'the name is not cut');
+    });
+
     chatTest('info of a person: things to do, no roles', (tester) async {
       await openDirect(tester, const Locale('en'));
       await tester.tap(find.byKey(const ValueKey('chat-info-button')));

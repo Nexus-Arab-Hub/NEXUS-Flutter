@@ -1315,7 +1315,8 @@ class _BubbleFooter extends StatelessWidget {
             TextStyle(
               color: ink,
               fontSize: 12,
-              fontWeight: FontWeight.w600,
+              // Lighter than the message; a little firmer over a photo.
+              fontWeight: onMedia ? FontWeight.w500 : FontWeight.w400,
               height: 1.15,
             ),
           ),
@@ -1372,7 +1373,9 @@ class _FailureActionLine extends StatelessWidget {
     final canRetry = message.isEligibleForRetry();
     final canDelete = message.canDeleteUnsentMessage && onDelete != null;
 
+    // With no room for one line, the two buttons go below together.
     return Wrap(
+      alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
@@ -1383,10 +1386,16 @@ class _FailureActionLine extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
-        if (canRetry)
-          _FailureAction(label: context.l10n.retry, onTap: onRetry),
-        if (canDelete)
-          _FailureAction(label: context.l10n.delete, onTap: onDelete!),
+        if (canRetry || canDelete)
+          Wrap(
+            alignment: WrapAlignment.end,
+            children: [
+              if (canRetry)
+                _FailureAction(label: context.l10n.retry, onTap: onRetry),
+              if (canDelete)
+                _FailureAction(label: context.l10n.delete, onTap: onDelete!),
+            ],
+          ),
       ],
     );
   }

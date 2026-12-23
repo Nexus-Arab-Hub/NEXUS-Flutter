@@ -23,6 +23,22 @@ TextDirection? textDirectionOf(String text) {
 TextDirection contentDirection(BuildContext context, String text) =>
     textDirectionOf(text) ?? Directionality.of(context);
 
+/// How wide [text] is on one line, as a [Text] here would draw it.
+double singleLineWidth(BuildContext context, String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    maxLines: 1,
+    textDirection: contentDirection(context, text),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width.ceilToDouble();
+}
+
 final RegExp _digitBeforeExtension = RegExp(r'\d(?=\.[A-Za-z0-9]+$)', unicode: true);
 
 /// [name] as shown on screen: in an Arabic name ending with a number, the
