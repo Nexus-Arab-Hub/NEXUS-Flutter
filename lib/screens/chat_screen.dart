@@ -1291,6 +1291,7 @@ class _ChatScreenState extends State<ChatScreen> {
           all.where(_isUnread).length,
           all.where((c) => c.type == ChatType.group).length,
         ],
+        hideZeroCounts: true,
         selected: _selectedFilter,
         onChanged: (index) => setState(() => _selectedFilter = index),
       ),

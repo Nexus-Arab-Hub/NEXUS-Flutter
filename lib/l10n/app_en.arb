@@ -281,7 +281,6 @@
       }
     }
   },
-  "searchTypeToSearch": "Type to search messages",
   "searchMessages": "Messages",
   "searchLocalEmpty": "No matches in downloaded messages",
   "searchUnavailable": "Message no longer available",

@@ -225,9 +225,7 @@ void main() {
 
         await tester.longPress(received);
         await tester.pump();
-        await tester.tap(find.byTooltip('More message actions'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Copy text'));
+        await tester.tap(find.byTooltip('Copy text'));
         await tester.pumpAndSettle();
         expect(copiedText, 'cached message 3');
         // "Copied" lies over the newest message for a moment.
@@ -285,12 +283,11 @@ void main() {
           tester.widget<TextField>(composer).controller!.text,
           'unsent draft',
         );
-        // Someone else's message offers no Edit.
+        // Someone else's message offers no Edit: nothing is left for a menu.
         await tester.longPress(received);
         await tester.pump();
-        await tester.tap(find.byTooltip('More message actions'));
-        await tester.pumpAndSettle();
-        expect(find.text('Edit'), findsNothing);
+        expect(find.byTooltip('Copy text'), findsOneWidget);
+        expect(find.byTooltip('More message actions'), findsNothing);
       }
 
       // Close the screen and the service, and let their timers (sync and

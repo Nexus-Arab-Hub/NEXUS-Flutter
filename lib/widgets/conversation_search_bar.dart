@@ -33,9 +33,9 @@ class ConversationSearchBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasMatches = matchCount > 0;
-    final helperText = controller.text.trim().isEmpty
-        ? context.l10n.searchTypeToSearch
-        : loading
+    // The second row is only there while there is something to say.
+    final searching = controller.text.trim().isNotEmpty;
+    final helperText = loading
         ? context.l10n.loading
         : hasMatches
         ? context.l10n.searchMatchPosition(currentMatchIndex + 1, matchCount)
@@ -47,10 +47,10 @@ class ConversationSearchBar extends StatelessWidget {
       return Tooltip(
         message: tip,
         child: SizedBox(
-          width: 38,
-          height: 38,
+          width: 48,
+          height: 48,
           child: GlassSurface(
-            radius: 13,
+            radius: NexusRadius.lg,
             padding: EdgeInsets.zero,
             blurSigma: 10,
             child: Material(
@@ -77,7 +77,7 @@ class ConversationSearchBar extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(10, 10, 14, 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(8, 4, 12, 6),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -135,9 +135,9 @@ class ConversationSearchBar extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsetsDirectional.only(start: 14),
+          if (searching || onRetry != null)
+            Padding(
+            padding: const EdgeInsetsDirectional.only(start: 14, top: 6),
             child: Row(
               children: [
                 Expanded(

@@ -661,6 +661,7 @@ class NexusSegmentedTabs extends StatelessWidget {
     required this.selected,
     required this.onChanged,
     this.counts,
+    this.hideZeroCounts = false,
     this.indicatorPosition,
   });
 
@@ -668,6 +669,14 @@ class NexusSegmentedTabs extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onChanged;
   final List<int>? counts;
+
+  /// Leaves out a "0" (no unread chats is not worth a number).
+  final bool hideZeroCounts;
+
+  bool _showsCount(int i) =>
+      counts != null &&
+      i < counts!.length &&
+      !(hideZeroCounts && counts![i] == 0);
 
   /// The viewport's current page, including fractional swipe progress.
   final double? indicatorPosition;
@@ -721,7 +730,7 @@ class NexusSegmentedTabs extends StatelessWidget {
               for (var i = 0; i < labels.length; i++) {
                 // Natural (scale 1) width of the label, gap and count pill.
                 var natural = width(labels[i], 14) + 8;
-                if (counts != null && i < counts!.length) {
+                if (_showsCount(i)) {
                   natural += 6 + 12 + width('${counts![i]}', 12);
                 }
                 final room = w / natural;
@@ -810,8 +819,7 @@ class NexusSegmentedTabs extends StatelessWidget {
                                             maxLines: 1,
                                           ),
                                         ),
-                                      if (counts != null &&
-                                          i < counts!.length) ...[
+                                      if (_showsCount(i)) ...[
                                         const SizedBox(width: 6),
                                         AnimatedContainer(
                                           duration: labelDuration,

@@ -716,12 +716,6 @@ abstract class AppLocalizations {
   /// **'{index} of {count, plural, =1{1 match} other{{count} matches}}'**
   String searchMatchPosition(int index, int count);
 
-  /// No description provided for @searchTypeToSearch.
-  ///
-  /// In en, this message translates to:
-  /// **'Type to search messages'**
-  String get searchTypeToSearch;
-
   /// No description provided for @searchMessages.
   ///
   /// In en, this message translates to:

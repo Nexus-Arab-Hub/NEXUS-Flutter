@@ -182,6 +182,24 @@ void main() {
     expect(stamp, isNot(matches(RegExp('[٠-٩]'))));
   });
 
+  testWidgets('no unread chats: no number, never a 0', (tester) async {
+    await tester.pumpWidget(
+      app(
+        NexusSegmentedTabs(
+          labels: const ['الكل', 'غير مقروءة', 'المجموعات'],
+          counts: const [4, 0, 2],
+          hideZeroCounts: true,
+          selected: 0,
+          onChanged: (_) {},
+        ),
+        NexusPalette.light,
+      ),
+    );
+    expect(find.text('0'), findsNothing);
+    expect(find.text('4'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+  });
+
   test('roles are named in the language of the screen', () {
     final ar = lookupAppLocalizations(const Locale('ar'));
     expect(ConversationRole.admin.labelIn(ar), ar.admin);

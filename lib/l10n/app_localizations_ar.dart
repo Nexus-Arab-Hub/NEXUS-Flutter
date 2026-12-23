@@ -506,9 +506,6 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get searchTypeToSearch => 'اكتب للبحث في الرسائل';
-
-  @override
   String get searchMessages => 'الرسائل';
 
   @override

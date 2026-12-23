@@ -5772,10 +5772,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              _buildHeader(context),
+                              // Search takes the header's place: one row,
+                              // one back arrow.
                               AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 180),
-                                child: _isSearchActive
+                                child: _isSearchActive && !selecting
                                     ? ConversationSearchBar(
                                         key: const ValueKey(
                                           'conversation-search',
@@ -5806,11 +5807,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                                         matchCount: matches.length,
                                         currentMatchIndex: safeMatchIndex,
                                       )
-                                    : const SizedBox(
-                                        key: ValueKey(
-                                          'conversation-search-empty',
-                                        ),
-                                        height: 0,
+                                    : KeyedSubtree(
+                                        key: const ValueKey('chat-header'),
+                                        child: _buildHeader(context),
                                       ),
                               ),
                             ],
@@ -5891,11 +5890,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
+  // Measured, not the screen's width: on a wide screen the list is beside it.
+  Widget _buildHeader(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) =>
+        _buildHeaderFor(context, constraints.maxWidth),
+  );
+
+  Widget _buildHeaderFor(BuildContext context, double width) {
     final p = NexusScope.of(context);
     final selecting = _selectedMessageIds.isNotEmpty;
     final actions = selecting
-        ? _selectionActions(context, p)
+        ? _selectionActions(context, p, roomForCopy: width >= 356)
         : [
             IconButton(
               tooltip: context.l10n.searchConversation,
@@ -5946,21 +5951,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       constraints: const BoxConstraints(minHeight: 48),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
+                          horizontal: 6,
                           vertical: 6,
                         ),
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              context.l10n.selectedCount(
-                                _selectedMessageIds.length,
-                              ),
-                              style: NexusText.strong(p),
-                            ),
-                          ),
-                        ),
+                        child: _selectedCountLabel(context, p),
                       ),
                     )
                   : _buildHeaderTitle(),
@@ -5981,7 +5975,42 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     );
   }
 
-  List<Widget> _selectionActions(BuildContext context, NexusPalette p) {
+  /// "3 selected", or just "3" where the actions leave no room for it.
+  Widget _selectedCountLabel(BuildContext context, NexusPalette p) {
+    final count = _selectedMessageIds.length;
+    final label = context.l10n.selectedCount(count);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final room = MediaQuery.textScalerOf(context).scale(100);
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Semantics(
+            liveRegion: true,
+            label: label,
+            excludeSemantics: true,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(
+                  constraints.maxWidth < room ? '$count' : label,
+                  style: NexusText.strong(p),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// [roomForCopy]: Copy gets its own button; on a very narrow phone it
+  /// stays in the menu.
+  List<Widget> _selectionActions(
+    BuildContext context,
+    NexusPalette p, {
+    required bool roomForCopy,
+  }) {
     final forward = IconButton(
       key: const ValueKey('selection-forward'),
       tooltip: context.l10n.forwardAction,
@@ -6037,7 +6066,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           icon: Icons.edit_outlined,
           label: context.l10n.edit,
         ),
-      if (canCopy)
+      if (canCopy && !roomForCopy)
         NexusMenuItem(
           value: () => _actOnSelectedMessage(
             id,
@@ -6078,6 +6107,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           tooltip: context.l10n.reply,
           onPressed: () => _actOnSelectedMessage(id, _startReply),
           icon: Icon(Icons.reply_rounded, color: p.ink),
+        ),
+      if (canCopy && roomForCopy)
+        IconButton(
+          key: const ValueKey('selection-copy'),
+          tooltip: context.l10n.copyText,
+          onPressed: () => _actOnSelectedMessage(
+            id,
+            (current) => _copyMessages([current]),
+          ),
+          icon: Icon(Icons.copy_rounded, color: p.ink),
         ),
       if (message.canForward) forward,
       if (message.seqId != null || message.canDeleteUnsentMessage)
@@ -6713,58 +6752,69 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       overflow: TextOverflow.ellipsis,
                       style: NexusText.strong(p),
                     ),
-                    ListenableBuilder(
-                      listenable: _headerStatus,
-                      builder: (context, _) {
-                        final connection = _connectionLabel(
-                          _service.connectionState.value,
-                        );
-                        if (connection != null) {
-                          return Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              connection,
-                              key: const ValueKey('chat-connection'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: NexusText.cap(p),
-                            ),
-                          );
-                        }
-                        final typingLabel = _typingLabel(
-                          _service.typingTracker.typing.value[_chat.id] ??
-                              const [],
-                        );
-                        if (typingLabel != null) {
-                          return Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              typingLabel,
-                              key: const ValueKey('chat-typing'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: NexusText.cap(p).copyWith(
-                                color: p.accent,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          );
-                        }
-                        if (isGroup && memberCount > 0) {
-                          return Text(
-                            context.l10n.membersCount(memberCount),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: NexusText.cap(p),
-                          );
-                        }
-                        return const SizedBox.shrink();
-                      },
+                    // The streak is on this line: the name keeps the whole
+                    // width above it.
+                    Row(
+                      children: [
+                        Flexible(
+                          child: ListenableBuilder(
+                            listenable: _headerStatus,
+                            builder: (context, _) {
+                              final connection = _connectionLabel(
+                                _service.connectionState.value,
+                              );
+                              if (connection != null) {
+                                return Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    connection,
+                                    key: const ValueKey('chat-connection'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: NexusText.cap(p),
+                                  ),
+                                );
+                              }
+                              final typingLabel = _typingLabel(
+                                _service.typingTracker.typing.value[_chat.id] ??
+                                    const [],
+                              );
+                              if (typingLabel != null) {
+                                return Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    typingLabel,
+                                    key: const ValueKey('chat-typing'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: NexusText.cap(p).copyWith(
+                                      color: p.accent,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                );
+                              }
+                              if (isGroup && memberCount > 0) {
+                                return Text(
+                                  context.l10n.membersCount(memberCount),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: NexusText.cap(p),
+                                );
+                              }
+                              return const SizedBox.shrink();
+                            },
+                          ),
+                        ),
+                        ChatStreakBadge(
+                          conversationId: _chat.id,
+                          compact: true,
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-              ChatStreakBadge(conversationId: _chat.id, compact: true),
             ],
           ),
         ),

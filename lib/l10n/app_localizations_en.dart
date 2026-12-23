@@ -469,9 +469,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get searchTypeToSearch => 'Type to search messages';
-
-  @override
   String get searchMessages => 'Messages';
 
   @override

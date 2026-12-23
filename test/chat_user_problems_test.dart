@@ -251,6 +251,33 @@ void main() {
     });
   }
 
+  Future<void> seed(String text) => db.insert('messages', {
+    'local_id': 's1',
+    'conversation_id': 'c1',
+    'sender_id': 'me',
+    'seq_id': 1,
+    'text': text,
+    'status': 'SENT',
+    'created_at': DateTime.now().toUtc().toIso8601String(),
+    'updated_at': DateTime.now().toUtc().toIso8601String(),
+  });
+
+  /// Reopens the chat with one sent message, on a phone [width] wide.
+  Future<void> openWithMessage(
+    WidgetTester tester,
+    double width, {
+    Locale locale = const Locale('en'),
+    double textScale = 1,
+  }) async {
+    await open(tester, locale: locale, textScale: textScale);
+    navigator.currentState!.pop();
+    await settle(tester, 8);
+    tester.view.physicalSize = Size(width, 740) * 2;
+    await tester.runAsync(() => seed('needle one'));
+    openChat();
+    await settle(tester);
+  }
+
   final screen = find.byType(ChatDetailScreen);
   void deleted(String id) =>
       socket.receive({'type': 'CONVERSATION_DELETED', 'conversation_id': id});
@@ -464,6 +491,72 @@ void main() {
       await settle(tester);
       expect(screen, findsNothing);
       expect(find.text('THE LIST'), findsOneWidget);
+    });
+  });
+
+  group('the top bar', () {
+    final message = find.text('needle one', findRichText: true);
+    final copy = find.byKey(const ValueKey('selection-copy'));
+
+    chatTest('Copy is one tap away on a 360 phone, large text too', (
+      tester,
+    ) async {
+      String? copied;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          });
+      await openWithMessage(
+        tester,
+        360,
+        locale: const Locale('ar'),
+        textScale: 1.6,
+      );
+      await tester.longPress(message);
+      await settle(tester, 6);
+      expect(tester.takeException(), isNull);
+      expect(find.text('1'), findsOneWidget); // how many are selected
+      await tester.tap(copy);
+      await settle(tester, 6);
+      expect(copied, 'needle one');
+    });
+
+    chatTest('on a very narrow one it stays in the menu', (tester) async {
+      await openWithMessage(tester, 320);
+      await tester.longPress(message);
+      await settle(tester, 6);
+      expect(tester.takeException(), isNull);
+      expect(copy, findsNothing);
+      await tester.tap(find.byTooltip('More message actions'));
+      await settle(tester, 8);
+      expect(find.text('Copy text'), findsOneWidget);
+    });
+
+    chatTest('search takes its place: one row, one way back', (tester) async {
+      await openWithMessage(tester, 360);
+      final bar = find.byKey(const ValueKey('chat-header-bar'));
+      final before = tester.getSize(bar).height;
+      await tester.tap(find.byTooltip('Search conversation'));
+      await settle(tester, 8);
+      expect(find.byTooltip('Back'), findsNothing);
+      expect(find.byTooltip('Close search'), findsOneWidget);
+      expect(tester.getSize(bar).height, lessThanOrEqualTo(before + 8));
+      expect(find.byTooltip('Previous match'), findsNothing);
+
+      await tester.enterText(find.byType(TextField).first, 'needle');
+      await settle(tester);
+      expect(find.byTooltip('Previous match'), findsOneWidget);
+      expect(
+        tester.getSize(find.byTooltip('Previous match')).height,
+        greaterThanOrEqualTo(48),
+      );
+      await tester.tap(find.byTooltip('Close search'));
+      await settle(tester, 8);
+      expect(find.byTooltip('Back'), findsOneWidget);
+      expect(find.text('c1'), findsOneWidget); // the chat's name
     });
   });
 
