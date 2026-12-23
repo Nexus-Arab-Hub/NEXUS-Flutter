@@ -13,6 +13,7 @@ import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/services/auth_session.dart';
 import 'package:nexus/services/chat_connection_manager.dart';
 import 'package:nexus/services/chat_service.dart';
+import 'package:nexus/widgets/sticker_icon.dart';
 import 'package:nexus/widgets/conversation_composer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -395,7 +396,7 @@ void main() {
       );
       expect(find.byKey(const ValueKey('composer-editing')), findsOneWidget);
       expect(find.byIcon(Icons.attach_file_rounded), findsNothing);
-      expect(find.byIcon(Icons.emoji_emotions_outlined), findsNothing);
+      expect(find.byType(StickerIcon), findsNothing);
       await tester.tap(find.byIcon(Icons.check_rounded));
       await tester.tap(find.byIcon(Icons.close_rounded));
       expect((saved, cancelled), (1, 1));

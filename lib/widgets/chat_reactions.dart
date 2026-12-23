@@ -234,84 +234,29 @@ class _EmojiButton extends StatelessWidget {
   }
 }
 
-Future<T?> _showNexusSheet<T>(
-  BuildContext context,
-  Widget Function(BuildContext sheetContext, NexusPalette palette) builder,
-) {
-  final palette = NexusScope.of(context);
-  return showModalBottomSheet<T>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    builder: (sheetContext) => NexusScope(
-      palette: palette,
-      child: SafeArea(
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * .7,
-          ),
-          decoration: BoxDecoration(
-            color: palette.isDark
-                ? const Color(0xF21C1018)
-                : Colors.white.withValues(alpha: .97),
-            borderRadius: BorderRadius.circular(NexusRadius.xl),
-            border: Border.all(
-              color: palette.isDark
-                  ? Colors.white.withValues(alpha: .1)
-                  : Colors.white,
-            ),
-          ),
-          child: builder(sheetContext, palette),
-        ),
-      ),
-    ),
-  );
-}
-
-Widget _handle(NexusPalette p) => Center(
-      child: Container(
-        width: 38,
-        height: 4,
-        decoration: BoxDecoration(
-          color: p.ink3.withValues(alpha: .3),
-          borderRadius: BorderRadius.circular(NexusRadius.xs),
-        ),
-      ),
-    );
-
 /// Grid of more emojis; returns the one picked.
 Future<String?> showMoreReactionsSheet(BuildContext context) {
-  return _showNexusSheet<String>(context, (sheetContext, p) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  return showNexusSheet<String>(
+    context,
+    title: context.l10n.moreReactions,
+    scrollable: false,
+    builder: (sheetContext) => GridView.count(
+      key: const ValueKey('more-reactions-grid'),
+      shrinkWrap: true,
+      padding: EdgeInsets.zero,
+      crossAxisCount: 8,
       children: [
-        _handle(p),
-        const SizedBox(height: 14),
-        Text(context.l10n.moreReactions, style: NexusText.strong(p)),
-        const SizedBox(height: 10),
-        Flexible(
-          child: GridView.count(
-            key: const ValueKey('more-reactions-grid'),
-            shrinkWrap: true,
-            crossAxisCount: 8,
-            children: [
-              for (final emoji in kMoreReactions)
-                InkResponse(
-                  key: ValueKey('more-reaction-$emoji'),
-                  onTap: () => Navigator.pop(sheetContext, emoji),
-                  child: Center(
-                    child: Text(emoji, style: const TextStyle(fontSize: 26)),
-                  ),
-                ),
-            ],
+        for (final emoji in kMoreReactions)
+          InkResponse(
+            key: ValueKey('more-reaction-$emoji'),
+            onTap: () => Navigator.pop(sheetContext, emoji),
+            child: Center(
+              child: Text(emoji, style: const TextStyle(fontSize: 26)),
+            ),
           ),
-        ),
       ],
-    );
-  });
+    ),
+  );
 }
 
 /// WhatsApp's "N reactions" sheet: an All tab and one per emoji, each
@@ -324,9 +269,11 @@ Future<void> showReactionsSheet(
   required ValueChanged<String> onRemoveMine,
   Future<Uint8List?> Function(String userId)? loadPhoto,
 }) {
-  return _showNexusSheet<void>(
+  return showNexusSheet<void>(
     context,
-    (sheetContext, p) => _ReactionsSheet(
+    title: context.l10n.reactionsCount(reactions.length),
+    scrollable: false,
+    builder: (sheetContext) => _ReactionsSheet(
       reactions: reactions,
       currentUserId: currentUserId,
       nameOf: nameOf,
@@ -429,13 +376,6 @@ class _ReactionsSheetState extends State<_ReactionsSheet> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _handle(p),
-        const SizedBox(height: 14),
-        Text(
-          context.l10n.reactionsCount(widget.reactions.length),
-          style: NexusText.strong(p),
-        ),
-        const SizedBox(height: 10),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(

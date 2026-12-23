@@ -31,6 +31,17 @@ Uint8List? directChatPhoto(
   return null;
 }
 
+/// What a conversation's avatar colour is picked from. A direct chat uses the
+/// other person's id, as their messages and member rows do, so a person has
+/// one colour everywhere; a group uses its own id.
+String conversationToneKey(ChatConversation chat) {
+  if (chat.type != ChatType.direct) return chat.id;
+  for (final member in chat.members) {
+    if (!member.isMe && member.userId.isNotEmpty) return member.userId;
+  }
+  return chat.id;
+}
+
 /// The group placeholder: the group icon on the conversation's own tone
 /// (same styling as the group info page). Fills a [size] x [size] square;
 /// the caller supplies the circular clip or frame.
@@ -75,6 +86,8 @@ class ConversationHeaderAvatar extends StatelessWidget {
   final bool isGroup;
   final Uint8List? photo;
   final String name;
+
+  /// Picks the colour: see [conversationToneKey].
   final String id;
   final double size;
 

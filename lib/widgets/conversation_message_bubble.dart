@@ -440,72 +440,38 @@ class ConversationMessageBubble extends StatelessWidget {
     if (bytes == null || bytes.isEmpty) return;
     await StickerStore.instance.warmUp();
     if (!context.mounted) return;
-    final palette = NexusScope.of(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) {
-        final isFavourite = StickerStore.instance.isFavouriteBytes(bytes);
-        return NexusScope(
-          palette: palette,
-          child: SafeArea(
-            child: Container(
-              margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
-              decoration: BoxDecoration(
-                color: palette.isDark
-                    ? const Color(0xF21C1018)
-                    : Colors.white.withValues(alpha: .97),
-                borderRadius: BorderRadius.circular(NexusRadius.xl),
-                border: Border.all(
-                  color: palette.isDark
-                      ? Colors.white.withValues(alpha: .1)
-                      : Colors.white,
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 38,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: palette.ink3.withValues(alpha: .3),
-                      borderRadius: BorderRadius.circular(NexusRadius.xs),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Image.memory(
-                    bytes,
-                    key: const ValueKey('sticker-sheet-image'),
-                    width: 180,
-                    height: 180,
-                    fit: BoxFit.contain,
-                    gaplessPlayback: true,
-                  ),
-                  const SizedBox(height: 20),
-                  NexusButton(
-                    key: const ValueKey('sticker-sheet-favourite'),
-                    label: isFavourite
-                        ? context.l10n.removeFromFavourites
-                        : context.l10n.addToFavourites,
-                    leadingIcon: isFavourite
-                        ? Icons.star_outline_rounded
-                        : Icons.star_rounded,
-                    tone: isFavourite
-                        ? NexusButtonTone.soft
-                        : NexusButtonTone.primary,
-                    onPressed: () {
-                      Navigator.pop(sheetContext);
-                      onToggleFavouriteSticker!.call(message);
-                    },
-                  ),
-                ],
-              ),
-            ),
+    final isFavourite = StickerStore.instance.isFavouriteBytes(bytes);
+    await showNexusSheet<void>(
+      context,
+      title: context.l10n.sticker,
+      builder: (sheetContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.memory(
+            bytes,
+            key: const ValueKey('sticker-sheet-image'),
+            width: 180,
+            height: 180,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
           ),
-        );
-      },
+          const SizedBox(height: 20),
+          NexusButton(
+            key: const ValueKey('sticker-sheet-favourite'),
+            label: isFavourite
+                ? context.l10n.removeFromFavourites
+                : context.l10n.addToFavourites,
+            leadingIcon: isFavourite
+                ? Icons.star_outline_rounded
+                : Icons.star_rounded,
+            tone: isFavourite ? NexusButtonTone.soft : NexusButtonTone.primary,
+            onPressed: () {
+              Navigator.pop(sheetContext);
+              onToggleFavouriteSticker!.call(message);
+            },
+          ),
+        ],
+      ),
     );
   }
 
@@ -538,16 +504,17 @@ class ConversationMessageBubble extends StatelessWidget {
     }
 
     if (message.isMe) {
-      final failed = message.isFailed;
+      // A failed message keeps its full colour (faded, its text was too
+      // pale to read); the icon and the red line under it say it failed.
       // Same colours Profile's "Chat bubble color" swatch shows.
       final base = themeColors != null
           ? [themeColors![1], themeColors!.last]
           : chatBubbleColors(0, dark: p.isDark);
       final alpha = themeColors != null
-          ? (failed ? .6 : .94)
+          ? .94
           : p.isDark
-          ? (failed ? .55 : .88)
-          : (failed ? .6 : .92);
+          ? .88
+          : .92;
       return ShapeDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -627,162 +594,77 @@ class ConversationMessageBubble extends StatelessWidget {
         _canDeleteUnsent || _canDeleteForEveryone || _canDeleteForMe;
     final disabledReason = canDelete ? null : _deleteDisabledReason;
 
-    final palette = NexusScope.of(context);
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
+    final l10n = context.l10n;
+    final canRetry =
+        message.isMe &&
+        message.seqId == null &&
+        message.isEligibleForRetry() &&
+        (message.status == ChatMessageStatus.pending ||
+            message.status == ChatMessageStatus.failed);
+    final isFavourite =
+        _canFavouriteSticker &&
+        StickerStore.instance.isFavouriteBytes(inlineImageBytes!);
+
+    void delete() {
+      if (_canDeleteUnsent) {
+        // Unsent drafts only exist locally: unchanged.
+        onDeleteUnsent!.call();
+      } else if (context.mounted) {
+        showConversationDeleteChoice(
+          context,
+          onDeleteForMe: _canDeleteForMe
+              ? () => onDeleteForMe!.call(message)
+              : null,
+          onDeleteForEveryone: _canDeleteForEveryone
+              ? () => onDeleteMessage!.call(message)
+              : null,
+        );
+      }
+    }
+
+    showNexusSheet<void>(
+      context,
+      title: l10n.message,
       builder: (sheetContext) {
-        return SafeArea(
-          child: Container(
-            margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
-            decoration: BoxDecoration(
-              color: palette.isDark
-                  ? const Color(0xF21C1018)
-                  : Colors.white.withValues(alpha: .96),
-              borderRadius: BorderRadius.circular(NexusRadius.xl),
-              border: Border.all(
-                color: palette.isDark
-                    ? Colors.white.withValues(alpha: .1)
-                    : Colors.white,
+        VoidCallback closing(VoidCallback action) => () {
+          Navigator.pop(sheetContext);
+          action();
+        };
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            if (_canFavouriteSticker)
+              NexusActRow(
+                icon: isFavourite
+                    ? Icons.star_outline_rounded
+                    : Icons.star_rounded,
+                tone: NexusTone.amber,
+                title: isFavourite
+                    ? l10n.removeFromFavourites
+                    : l10n.addToFavourites,
+                onTap: closing(() => onToggleFavouriteSticker!.call(message)),
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.12),
-                  blurRadius: 18,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            // ListTile paints on the nearest Material; without one below the
-            // decorated Container, Flutter flags the tiles as invisible-splash.
-            child: Material(
-              type: MaterialType.transparency,
-              child: ListTileTheme(
-                textColor: palette.ink,
-                iconColor: palette.ink2,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: nexusTrackOnLight,
-                        borderRadius: BorderRadius.circular(NexusRadius.xs),
-                      ),
-                    ),
-                    if (_canFavouriteSticker)
-                      Builder(
-                        builder: (_) {
-                          final isFavourite = StickerStore.instance
-                              .isFavouriteBytes(inlineImageBytes!);
-                          return ListTile(
-                            leading: Icon(
-                              isFavourite
-                                  ? Icons.star_outline_rounded
-                                  : Icons.star_rounded,
-                              color: const Color(0xFFF5B400),
-                            ),
-                            title: Text(
-                              isFavourite
-                                  ? context.l10n.removeFromFavourites
-                                  : context.l10n.addToFavourites,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            onTap: () {
-                              Navigator.pop(sheetContext);
-                              onToggleFavouriteSticker!.call(message);
-                            },
-                          );
-                        },
-                      ),
-                    if (_canMakeSticker)
-                      ListTile(
-                        leading: Icon(Icons.auto_awesome_outlined, color: NexusScope.of(context).accent),
-                        title: Text(
-                          context.l10n.makeSticker,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        onTap: () {
-                          Navigator.pop(sheetContext);
-                          onMakeSticker!.call(message);
-                        },
-                      ),
-                    if (message.isMe &&
-                        message.seqId == null &&
-                        message.isEligibleForRetry() &&
-                        (message.status == ChatMessageStatus.pending ||
-                            message.status == ChatMessageStatus.failed))
-                      ListTile(
-                        leading: Icon(Icons.refresh_rounded, color: NexusScope.of(context).accent),
-                        title: Text(
-                          context.l10n.retrySend2,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        onTap: () {
-                          Navigator.pop(sheetContext);
-                          onRetry.call();
-                        },
-                      ),
-                    ListTile(
-                      enabled: canDelete,
-                      leading: Icon(
-                        Icons.delete_outline_rounded,
-                        color: canDelete ? palette.danger : palette.ink3,
-                      ),
-                      title: Text(
-                        context.l10n.deleteMessage2,
-                        style: TextStyle(
-                          color: canDelete ? palette.ink : palette.ink3,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      subtitle: disabledReason == null
-                          ? null
-                          : Text(
-                              disabledReason,
-                              style: TextStyle(
-                                color: palette.ink2,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                      onTap: canDelete
-                          ? () {
-                              Navigator.pop(sheetContext);
-                              if (_canDeleteUnsent) {
-                                // Unsent drafts only exist locally: unchanged.
-                                onDeleteUnsent!.call();
-                              } else if (context.mounted) {
-                                showConversationDeleteChoice(
-                                  context,
-                                  onDeleteForMe: _canDeleteForMe
-                                      ? () => onDeleteForMe!.call(message)
-                                      : null,
-                                  onDeleteForEveryone: _canDeleteForEveryone
-                                      ? () => onDeleteMessage!.call(message)
-                                      : null,
-                                );
-                              }
-                            }
-                          : null,
-                    ),
-                  ],
-                ),
+            if (_canMakeSticker)
+              NexusActRow(
+                icon: Icons.auto_awesome_outlined,
+                title: l10n.makeSticker,
+                onTap: closing(() => onMakeSticker!.call(message)),
               ),
+            if (canRetry)
+              NexusActRow(
+                icon: Icons.refresh_rounded,
+                title: l10n.retrySend2,
+                onTap: closing(onRetry),
+              ),
+            NexusActRow(
+              icon: Icons.delete_outline_rounded,
+              title: l10n.deleteMessage2,
+              caption: disabledReason,
+              danger: true,
+              onTap: canDelete ? closing(delete) : null,
             ),
-          ),
+          ],
         );
       },
     );
@@ -1086,124 +968,47 @@ void showConversationDeleteChoice(
   VoidCallback? onDeleteForMe,
   VoidCallback? onDeleteForEveryone,
 }) {
-  final forMeAvailable = onDeleteForMe != null;
-  final palette = NexusScope.of(context);
-  showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
+  final l10n = context.l10n;
+  showNexusSheet<void>(
+    context,
+    title: l10n.deleteMessage3,
     builder: (sheetContext) {
-      return SafeArea(
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
-          decoration: BoxDecoration(
-            color: palette.isDark
-                ? const Color(0xF21C1018)
-                : Colors.white.withValues(alpha: .96),
-            borderRadius: BorderRadius.circular(NexusRadius.xl),
-            border: Border.all(
-              color: palette.isDark
-                  ? Colors.white.withValues(alpha: .1)
-                  : Colors.white,
+      VoidCallback? closing(VoidCallback? action) => action == null
+          ? null
+          : () {
+              Navigator.pop(sheetContext);
+              action();
+            };
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 8,
+        children: [
+          if (onDeleteForEveryone != null)
+            NexusActRow(
+              key: const ValueKey('delete-for-everyone'),
+              icon: Icons.delete_forever_outlined,
+              title: l10n.deleteForEveryone,
+              caption: l10n.removesThisMessageForAllParticipants,
+              danger: true,
+              onTap: closing(onDeleteForEveryone),
             ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.12),
-                blurRadius: 18,
-                offset: const Offset(0, 8),
-              ),
-            ],
+          NexusActRow(
+            key: const ValueKey('delete-for-me'),
+            icon: Icons.visibility_off_outlined,
+            title: l10n.deleteForMe,
+            caption: l10n.deleteForMeBody,
+            danger: true,
+            onTap: closing(onDeleteForMe),
           ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: ListTileTheme(
-              textColor: palette.ink,
-              iconColor: palette.ink2,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        20,
-                        6,
-                        20,
-                        8,
-                      ),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Text(
-                          context.l10n.deleteMessage3,
-                          style: TextStyle(
-                            color: palette.ink,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (onDeleteForEveryone != null)
-                      ListTile(
-                        key: const ValueKey('delete-for-everyone'),
-                        leading: Icon(
-                          Icons.delete_forever_outlined,
-                          color: palette.danger,
-                        ),
-                        title: Text(
-                          context.l10n.deleteForEveryone,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        subtitle: Text(
-                          context.l10n.removesThisMessageForAllParticipants,
-                          style: TextStyle(fontSize: 12),
-                        ),
-                        onTap: () {
-                          Navigator.pop(sheetContext);
-                          onDeleteForEveryone();
-                        },
-                      ),
-                    ListTile(
-                      key: const ValueKey('delete-for-me'),
-                      enabled: forMeAvailable,
-                      leading: Icon(
-                        Icons.visibility_off_outlined,
-                        color: forMeAvailable ? palette.danger : palette.ink3,
-                      ),
-                      title: Text(
-                        context.l10n.deleteForMe,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      subtitle: Text(
-                        context.l10n.deleteForMeBody,
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      onTap: forMeAvailable
-                          ? () {
-                              Navigator.pop(sheetContext);
-                              onDeleteForMe();
-                            }
-                          : null,
-                    ),
-                    TextButton(
-                      onPressed: () => Navigator.pop(sheetContext),
-                      style: TextButton.styleFrom(
-                        foregroundColor: palette.accent,
-                      ),
-                      child: Text(context.l10n.cancel),
-                    ),
-                  ],
-                ),
-              ),
+          TextButton(
+            onPressed: () => Navigator.pop(sheetContext),
+            style: TextButton.styleFrom(
+              foregroundColor: NexusScope.of(sheetContext).accent,
+              minimumSize: const Size(96, 48),
             ),
+            child: Text(l10n.cancel),
           ),
-        ),
+        ],
       );
     },
   );

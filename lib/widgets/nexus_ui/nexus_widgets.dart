@@ -946,53 +946,51 @@ class NexusSearchBar extends StatelessWidget {
   }
 }
 
-/// Glass bottom sheet (springs up over a blurred scrim). [builder] gets the
-/// sheet's context so it can `Navigator.pop` it.
+/// The app's bottom sheet: full width, a title with a close button when
+/// [title] is given. [builder] gets the sheet's context so it can
+/// `Navigator.pop` it. With [scrollable] off, the content scrolls itself
+/// (put its list in a Flexible); [padding] goes around the content.
 Future<T?> showNexusSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
+  String? title,
+  bool scrollable = true,
+  EdgeInsets padding = const EdgeInsets.fromLTRB(20, 0, 20, 24),
 }) {
-  final palette = NexusScope.of(context);
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: palette.isDark ? .5 : .2),
-    builder: (sheetContext) => NexusScope(
-      palette: palette,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-          child: GlassSurface(
-            radius: 30,
-            blurSigma: 26,
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
-            tint: palette.isDark
-                ? const Color(0xD91C1018)
-                : Colors.white.withValues(alpha: .78),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: palette.ink3.withValues(alpha: .3),
-                      borderRadius: BorderRadius.circular(NexusRadius.xs),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Builder(builder: builder),
-              ],
-            ),
-          ),
-        ),
-      ),
+    barrierColor: Colors.black.withValues(
+      alpha: NexusScope.of(context).isDark ? .5 : .22,
     ),
+    builder: (sheetContext) {
+      final content = Padding(
+        padding: padding,
+        child: Builder(builder: builder),
+      );
+      return NexusSheetFrame(
+        scrollable: scrollable,
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (title != null) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: NexusSheetHeader(
+                  title: title,
+                  onClose: () => Navigator.pop(sheetContext),
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+            if (scrollable) content else Flexible(child: content),
+          ],
+        ),
+      );
+    },
   );
 }
 
@@ -1253,12 +1251,50 @@ class _NexusTextAreaState extends State<NexusTextArea> {
 /// Shell for a bottom sheet in the design: glass panel with handle,
 /// optional keyboard inset, scrollable content.
 class NexusSheetFrame extends StatelessWidget {
-  const NexusSheetFrame({super.key, required this.child});
+  const NexusSheetFrame({
+    super.key,
+    required this.child,
+    this.scrollable = true,
+    this.padding = const EdgeInsets.fromLTRB(20, 12, 20, 24),
+  });
 
   final Widget child;
 
+  /// Off when [child] has its own list; it then gets a bounded height.
+  final bool scrollable;
+  final EdgeInsets padding;
+
   @override
   Widget build(BuildContext context) {
+    Widget framed(NexusPalette p) {
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 5,
+              decoration: BoxDecoration(
+                color: p.ink3.withValues(alpha: .3),
+                borderRadius: BorderRadius.circular(NexusRadius.xs),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (scrollable) child else Flexible(child: child),
+        ],
+      );
+      return scrollable
+          ? SingleChildScrollView(padding: padding, child: content)
+          : ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .8,
+              ),
+              child: Padding(padding: padding, child: content),
+            );
+    }
+
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return NexusThemeScope(
       builder: (context, p) => Padding(
@@ -1284,26 +1320,9 @@ class NexusSheetFrame extends StatelessWidget {
               ),
               child: SafeArea(
                 top: false,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 40,
-                          height: 5,
-                          decoration: BoxDecoration(
-                            color: p.ink3.withValues(alpha: .3),
-                            borderRadius: BorderRadius.circular(NexusRadius.xs),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      child,
-                    ],
-                  ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: framed(p),
                 ),
               ),
             ),

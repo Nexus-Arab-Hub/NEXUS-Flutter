@@ -14,10 +14,11 @@ import 'package:image_picker/image_picker.dart';
 
 /// Opens the sticker panel. Resolves with the sticker to send (or null).
 Future<StickerItem?> showStickerPicker(BuildContext context) {
-  return showModalBottomSheet<StickerItem>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+  return showNexusSheet<StickerItem>(
+    context,
+    title: context.l10n.stickers,
+    scrollable: false,
+    padding: EdgeInsets.zero,
     builder: (_) => const _StickerPickerSheet(),
   );
 }
@@ -135,60 +136,36 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
 
   /// Long-press menu on a sticker: favourite it, or delete one of yours.
   Future<void> _showStickerActions(StickerItem item) async {
-    final p = NexusScope.of(context);
     final isFavourite = _store.isFavourite(item);
     // Copies saved from a chat live only in Favourites: removing the
     // favourite is their delete.
     final canDelete = item.isFile && !_onFavourites;
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-          child: GlassSurface(
-            radius: 24,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Material(
-              type: MaterialType.transparency,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 84,
-                    height: 84,
-                    child: _StickerImage(item: item),
-                  ),
-                  ListTile(
-                    leading: Icon(
-                      isFavourite
-                          ? Icons.star_outline_rounded
-                          : Icons.star_rounded,
-                      color: const Color(0xFFF5B400),
-                    ),
-                    title: Text(
-                      isFavourite
-                          ? context.l10n.removeFromFavourites
-                          : context.l10n.addToFavourites,
-                      style: NexusText.strong(p),
-                    ),
-                    onTap: () => Navigator.pop(ctx, 'favourite'),
-                  ),
-                  if (canDelete)
-                    ListTile(
-                      leading: Icon(Icons.delete_outline_rounded,
-                          color: p.danger),
-                      title: Text(context.l10n.deleteSticker,
-                          style: NexusText.strong(p)),
-                      onTap: () => Navigator.pop(ctx, 'delete'),
-                    ),
-                ],
-              ),
-            ),
-          ),
+    final l10n = context.l10n;
+    final action = await showNexusActionSheet<String>(
+      context,
+      title: l10n.sticker,
+      banner: Center(
+        child: SizedBox(
+          width: 84,
+          height: 84,
+          child: _StickerImage(item: item),
         ),
       ),
+      actions: [
+        NexusSheetAction(
+          value: 'favourite',
+          icon: isFavourite ? Icons.star_outline_rounded : Icons.star_rounded,
+          tone: NexusTone.amber,
+          label: isFavourite ? l10n.removeFromFavourites : l10n.addToFavourites,
+        ),
+        if (canDelete)
+          NexusSheetAction(
+            value: 'delete',
+            icon: Icons.delete_outline_rounded,
+            label: l10n.deleteSticker,
+            danger: true,
+          ),
+      ],
     );
     if (!mounted || action == null) return;
     if (action == 'favourite') {
@@ -237,162 +214,142 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
             : (pack?.stickers ?? const []);
     final isMine = pack?.id == 'mine';
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-        child: GlassSurface(
-          radius: 28,
-          padding: EdgeInsets.zero,
-          child: SizedBox(
-            height: height,
-            width: double.infinity,
-            child: Column(
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: Column(
+        children: [
+          // Tabs: Recent · packs · actions
+          SizedBox(
+            height: 52,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: p.ink3.withValues(alpha: .4),
-                    borderRadius: BorderRadius.circular(NexusRadius.full),
-                  ),
+                _TabChip(
+                  selected: _onFavourites,
+                  tooltip: context.l10n.favourites,
+                  onTap: () =>
+                      setState(() => _selectedPackId = _favouritesId),
+                  child: const Icon(Icons.star_rounded,
+                      color: Color(0xFFF5B400)),
                 ),
-                const SizedBox(height: 10),
-                // Tabs: Recent · packs · actions
-                SizedBox(
-                  height: 52,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    children: [
-                      _TabChip(
-                        selected: _onFavourites,
-                        tooltip: context.l10n.favourites,
-                        onTap: () =>
-                            setState(() => _selectedPackId = _favouritesId),
-                        child: const Icon(Icons.star_rounded,
-                            color: Color(0xFFF5B400)),
-                      ),
-                      if (_recents.isNotEmpty)
-                        _TabChip(
-                          selected: _selectedPackId == null,
-                          tooltip: context.l10n.recent,
-                          onTap: () => setState(() => _selectedPackId = null),
-                          child: Icon(Icons.history_rounded, color: p.ink2),
-                        ),
-                      for (var i = 0; i < _packs.length; i++)
-                        _TabChip(
-                          selected: _selectedPackId == _packs[i].id,
-                          tooltip: _packs[i].name,
-                          onTap: () =>
-                              setState(() => _selectedPackId = _packs[i].id),
-                          child: _packs[i].id == 'mine'
-                              ? Icon(
-                                  Icons.face_retouching_natural_rounded,
-                                  color: p.ink2,
-                                )
-                              : _packs[i].stickers.isEmpty
-                              ? Icon(Icons.collections_outlined, color: p.ink2)
-                              : _StickerImage(item: _packs[i].stickers.first),
-                        ),
-                      _TabChip(
-                        selected: false,
-                        tooltip: context.l10n.importPack,
-                        onTap: _import,
-                        child: Icon(
-                          Icons.file_download_outlined,
-                          color: p.accent,
-                        ),
-                      ),
-                    ],
+                if (_recents.isNotEmpty)
+                  _TabChip(
+                    selected: _selectedPackId == null,
+                    tooltip: context.l10n.recent,
+                    onTap: () => setState(() => _selectedPackId = null),
+                    child: Icon(Icons.history_rounded, color: p.ink2),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 12, 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _onFavourites
-                              ? context.l10n.favourites
-                              : _selectedPackId == null
-                                  ? context.l10n.recent
-                                  : (pack?.name ?? ''),
-                          style: NexusText.strong(p),
-                        ),
-                      ),
-                      if (pack != null && pack.id.startsWith('pack:'))
-                        IconButton(
-                          tooltip: context.l10n.deletePack,
-                          icon: Icon(
-                            Icons.delete_outline_rounded,
-                            color: p.ink3,
-                          ),
-                          onPressed: () => _store.deletePack(pack),
-                        ),
-                      TextButton.icon(
-                        onPressed: _create,
-                        icon: Icon(Icons.add_rounded, color: p.accent),
-                        label: Text(
-                          context.l10n.create,
-                          style: TextStyle(
-                            color: p.accent,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
+                for (var i = 0; i < _packs.length; i++)
+                  _TabChip(
+                    selected: _selectedPackId == _packs[i].id,
+                    tooltip: _packs[i].name,
+                    onTap: () =>
+                        setState(() => _selectedPackId = _packs[i].id),
+                    child: _packs[i].id == 'mine'
+                        ? Icon(
+                            Icons.face_retouching_natural_rounded,
+                            color: p.ink2,
+                          )
+                        : _packs[i].stickers.isEmpty
+                        ? Icon(Icons.collections_outlined, color: p.ink2)
+                        : _StickerImage(item: _packs[i].stickers.first),
                   ),
-                ),
-                Expanded(
-                  child: _loading
-                      ? const Center(child: NexusLoader())
-                      : items.isEmpty && !isMine
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 32),
-                            child: Text(
-                              _onFavourites
-                                  ? context.l10n.noFavouritesYet
-                                  : context.l10n.noStickersHereYet,
-                              textAlign: TextAlign.center,
-                              style: NexusText.small(p),
-                            ),
-                          ),
-                        )
-                      : GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 4,
-                                mainAxisSpacing: 8,
-                                crossAxisSpacing: 8,
-                              ),
-                          itemCount: items.length + (isMine ? 1 : 0),
-                          itemBuilder: (context, i) {
-                            if (isMine && i == 0) {
-                              return _CreateTile(onTap: _create);
-                            }
-                            final item = items[isMine ? i - 1 : i];
-                            return PressScale(
-                              pressedScale: .88,
-                              child: GestureDetector(
-                                onTap: () => _send(item),
-                                onLongPress: () => _showStickerActions(item),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(4),
-                                  child: _StickerImage(item: item),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                _TabChip(
+                  selected: false,
+                  tooltip: context.l10n.importPack,
+                  onTap: _import,
+                  child: Icon(
+                    Icons.file_download_outlined,
+                    color: p.accent,
+                  ),
                 ),
               ],
             ),
           ),
-        ),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 12, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _onFavourites
+                        ? context.l10n.favourites
+                        : _selectedPackId == null
+                            ? context.l10n.recent
+                            : (pack?.name ?? ''),
+                    style: NexusText.strong(p),
+                  ),
+                ),
+                if (pack != null && pack.id.startsWith('pack:'))
+                  IconButton(
+                    tooltip: context.l10n.deletePack,
+                    icon: Icon(
+                      Icons.delete_outline_rounded,
+                      color: p.ink3,
+                    ),
+                    onPressed: () => _store.deletePack(pack),
+                  ),
+                TextButton.icon(
+                  onPressed: _create,
+                  icon: Icon(Icons.add_rounded, color: p.accent),
+                  label: Text(
+                    context.l10n.create,
+                    style: TextStyle(
+                      color: p.accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: NexusLoader())
+                : items.isEmpty && !isMine
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      child: Text(
+                        _onFavourites
+                            ? context.l10n.noFavouritesYet
+                            : context.l10n.noStickersHereYet,
+                        textAlign: TextAlign.center,
+                        style: NexusText.small(p),
+                      ),
+                    ),
+                  )
+                : GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 4,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                        ),
+                    itemCount: items.length + (isMine ? 1 : 0),
+                    itemBuilder: (context, i) {
+                      if (isMine && i == 0) {
+                        return _CreateTile(onTap: _create);
+                      }
+                      final item = items[isMine ? i - 1 : i];
+                      return PressScale(
+                        pressedScale: .88,
+                        child: GestureDetector(
+                          onTap: () => _send(item),
+                          onLongPress: () => _showStickerActions(item),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: _StickerImage(item: item),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
     );
   }

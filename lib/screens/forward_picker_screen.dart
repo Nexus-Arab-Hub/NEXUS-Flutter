@@ -300,7 +300,7 @@ class _ChatRow extends StatelessWidget {
                         isGroup: chat.isGroup,
                         photo: photo,
                         name: name,
-                        id: chat.id,
+                        id: conversationToneKey(chat),
                         size: 52,
                       ),
                       // WhatsApp's tick on the photo.

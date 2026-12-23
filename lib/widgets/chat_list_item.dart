@@ -124,7 +124,12 @@ class ChatListItem extends StatelessWidget {
                                 name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: NexusText.strong(p),
+                                // Read chats step back; waiting ones stand out.
+                                style: NexusText.strong(p).copyWith(
+                                  fontWeight: unread
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
                               ),
                             ),
                             ChatStreakBadge(
@@ -205,9 +210,9 @@ class ChatListItem extends StatelessWidget {
                                   style: NexusText.small(p).copyWith(
                                     fontSize: 14,
                                     height: 1.35,
-                                    color: unread ? p.ink2 : p.ink3,
+                                    color: unread ? p.ink : p.ink3,
                                     fontWeight: unread
-                                        ? FontWeight.w500
+                                        ? FontWeight.w600
                                         : FontWeight.w400,
                                   ),
                                 ),
@@ -218,14 +223,13 @@ class ChatListItem extends StatelessWidget {
                                   chat.lastMessage.trim().isEmpty
                                       ? context.l10n.noMessagesYet
                                       : chat.lastMessage,
-                                  // Quiet preview: regular weight, a touch
-                                  // larger; unread is darker, not bolder.
+                                  // Read: quiet. Unread: full ink and heavier.
                                   style: NexusText.small(p).copyWith(
                                     fontSize: 14,
                                     height: 1.35,
-                                    color: unread ? p.ink2 : p.ink3,
+                                    color: unread ? p.ink : p.ink3,
                                     fontWeight: unread
-                                        ? FontWeight.w500
+                                        ? FontWeight.w600
                                         : FontWeight.w400,
                                   ),
                                 ),
@@ -249,7 +253,10 @@ class ChatListItem extends StatelessWidget {
                           textAlign: TextAlign.end,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: NexusText.mono(p),
+                          style: NexusText.mono(
+                            p,
+                            color: unread ? p.accent : null,
+                          ).copyWith(fontWeight: unread ? FontWeight.w700 : null),
                         ),
                         const SizedBox(height: 6),
                         if (markedUnread && !chat.hasUnread)
@@ -345,7 +352,7 @@ class ChatListAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final tone = nexusToneFor(chat.id);
+    final tone = nexusToneFor(conversationToneKey(chat));
     final colors = nexusToneColors(tone, p);
 
     Widget face(double size) {

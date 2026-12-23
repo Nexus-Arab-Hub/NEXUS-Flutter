@@ -5750,15 +5750,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 children: [
                   _buildMessagesArea(),
                   Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: _composerHeight + 14,
-                    child: const NexusEdgeFade(
-                      alignment: Alignment.bottomCenter,
-                    ),
-                  ),
-                  Positioned(
                     top: 0,
                     left: 0,
                     right: 0,
@@ -5839,54 +5830,67 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     right: 0,
                     child: NexusChromeSize(
                       onHeightChanged: _setComposerHeight,
-                      child: ExcludeFocus(
-                        excluding: selecting,
-                        child: IgnorePointer(
-                          ignoring: selecting,
-                          child: ExcludeSemantics(
-                            excluding: selecting,
-                            child: Opacity(
-                              opacity: selecting ? .55 : 1,
-                              child: ConversationComposer(
-                                controller: _messageController,
-                                focusNode: _messageFocusNode,
-                                replyingTo: _replyingTo,
-                                editing: _editing != null,
-                                editingText: _editing?.text ?? '',
-                                onCancelEdit: _endEdit,
-                                pendingOfflineCount: _pendingOfflineCount,
-                                isRecording: _isRecording,
-                                recordingDuration:
-                                    _recordingDuration +
-                                    (_voiceDraft?.duration ?? Duration.zero),
-                                voiceDraft: _sendingVoice ? null : _voiceDraft,
-                                voiceDraftPausedByItself: _pausedByItself,
-                                voiceDraftPlaying:
-                                    _isVoicePlaying &&
-                                    _playingVoiceMessageLocalId ==
-                                        _voiceDraftPlayId,
-                                voiceDraftPosition:
-                                    _playingVoiceMessageLocalId ==
-                                        _voiceDraftPlayId
-                                    ? _voicePositionNotifier
-                                    : null,
-                                onPlayVoiceDraft: _toggleVoiceDraft,
-                                onPauseVoiceRecording: _pauseVoiceRecording,
-                                recordingLevels: _recordingLevels,
-                                onSendText: _sendTextMessage,
-                                onCancelReply: _cancelReply,
-                                onOpenReply: () {
-                                  final reply = _replyingTo;
-                                  if (reply != null) {
-                                    unawaited(_jumpToRepliedMessage(reply));
-                                  }
-                                },
-                                onRetryAll: _retryAllPending,
-                                onAttachmentPressed: _pickAndSendAttachment,
-                                onStickerPressed: _openStickers,
-                                onStartVoiceRecording: _startRecording,
-                                onCancelVoiceRecording: _cancelVoiceRecording,
-                                onSendVoiceRecording: _sendVoiceRecording,
+                      // Solid with a hairline, like the header: no faded
+                      // messages behind the message box.
+                      child: DecoratedBox(
+                        key: const ValueKey('chat-composer-bar'),
+                        decoration: BoxDecoration(
+                          color: NexusScope.of(context).ground,
+                          border: Border(
+                            top: BorderSide(
+                              color: NexusScope.of(context).glassBorder,
+                            ),
+                          ),
+                        ),
+                        child: ExcludeFocus(
+                          excluding: selecting,
+                          child: IgnorePointer(
+                            ignoring: selecting,
+                            child: ExcludeSemantics(
+                              excluding: selecting,
+                              child: Opacity(
+                                opacity: selecting ? .55 : 1,
+                                child: ConversationComposer(
+                                  controller: _messageController,
+                                  focusNode: _messageFocusNode,
+                                  replyingTo: _replyingTo,
+                                  editing: _editing != null,
+                                  editingText: _editing?.text ?? '',
+                                  onCancelEdit: _endEdit,
+                                  pendingOfflineCount: _pendingOfflineCount,
+                                  isRecording: _isRecording,
+                                  recordingDuration:
+                                      _recordingDuration +
+                                      (_voiceDraft?.duration ?? Duration.zero),
+                                  voiceDraft: _sendingVoice ? null : _voiceDraft,
+                                  voiceDraftPausedByItself: _pausedByItself,
+                                  voiceDraftPlaying:
+                                      _isVoicePlaying &&
+                                      _playingVoiceMessageLocalId ==
+                                          _voiceDraftPlayId,
+                                  voiceDraftPosition:
+                                      _playingVoiceMessageLocalId ==
+                                          _voiceDraftPlayId
+                                      ? _voicePositionNotifier
+                                      : null,
+                                  onPlayVoiceDraft: _toggleVoiceDraft,
+                                  onPauseVoiceRecording: _pauseVoiceRecording,
+                                  recordingLevels: _recordingLevels,
+                                  onSendText: _sendTextMessage,
+                                  onCancelReply: _cancelReply,
+                                  onOpenReply: () {
+                                    final reply = _replyingTo;
+                                    if (reply != null) {
+                                      unawaited(_jumpToRepliedMessage(reply));
+                                    }
+                                  },
+                                  onRetryAll: _retryAllPending,
+                                  onAttachmentPressed: _pickAndSendAttachment,
+                                  onStickerPressed: _openStickers,
+                                  onStartVoiceRecording: _startRecording,
+                                  onCancelVoiceRecording: _cancelVoiceRecording,
+                                  onSendVoiceRecording: _sendVoiceRecording,
+                                ),
                               ),
                             ),
                           ),
@@ -5932,58 +5936,44 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final buttonStyle = IconButton.styleFrom(
       minimumSize: const Size.square(48),
     );
-    return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(8, 4, 8, 6),
-      child: Row(
-        children: [
-          // In the desktop pane the list stays beside the chat: no Back.
-          if (widget.onClose == null || selecting) ...[
-            NexusFloatingSurface(
-              glass: true,
-              child: IconButton(
-                style: buttonStyle,
-                tooltip: selecting
-                    ? context.l10n.closeSelection
-                    : context.l10n.back,
-                onPressed: selecting
-                    ? _clearMessageSelection
-                    : () => Navigator.maybePop(context),
-                icon: Icon(
-                  selecting ? Icons.close_rounded : Icons.chevron_left_rounded,
-                  size: selecting ? null : 26,
-                  color: p.ink,
+    // One flat bar: frames around each part took room from the name.
+    return Material(
+      type: MaterialType.transparency,
+      child: IconButtonTheme(
+        data: IconButtonThemeData(style: buttonStyle),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+          child: Row(
+            children: [
+              // In the desktop pane the list stays beside the chat: no Back.
+              if (widget.onClose == null || selecting)
+                IconButton(
+                  tooltip: selecting
+                      ? context.l10n.closeSelection
+                      : context.l10n.back,
+                  onPressed: selecting
+                      ? _clearMessageSelection
+                      : () => Navigator.maybePop(context),
+                  icon: Icon(
+                    selecting
+                        ? Icons.close_rounded
+                        : Icons.chevron_left_rounded,
+                    size: selecting ? null : 28,
+                    color: p.ink,
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 6),
-          ],
-          Expanded(
-            child: NexusFloatingSurface(
-              child: selecting
-                  ? ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 6,
-                        ),
+              Expanded(
+                child: selecting
+                    ? ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
                         child: _selectedCountLabel(context, p),
-                      ),
-                    )
-                  : _buildHeaderTitle(),
-            ),
-          ),
-          if (actions.isNotEmpty) ...[
-            const SizedBox(width: 6),
-            NexusFloatingSurface(
-              glass: true,
-              child: IconButtonTheme(
-                data: IconButtonThemeData(style: buttonStyle),
-                child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+                      )
+                    : _buildHeaderTitle(),
               ),
-            ),
-          ],
-        ],
+              ...actions,
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -6749,14 +6739,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         borderRadius: BorderRadius.circular(NexusRadius.lg),
         onTap: _openConversationManagement,
         child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 10, 4),
+          padding: const EdgeInsetsDirectional.fromSTEB(4, 4, 6, 4),
           child: Row(
             children: [
               ConversationHeaderAvatar(
                 isGroup: isGroup,
                 photo: _headerPhoto,
                 name: name,
-                id: _chat.id,
+                id: conversationToneKey(_chat),
               ),
               const SizedBox(width: 8),
               Expanded(

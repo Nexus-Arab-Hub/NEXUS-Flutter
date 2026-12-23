@@ -182,10 +182,10 @@ void main() {
       final calls = await pump(tester, message(), withForMe: false);
       await openDeleteChoice(tester);
 
-      final forMe = tester.widget<ListTile>(
+      final forMe = tester.widget<NexusActRow>(
         find.byKey(const ValueKey('delete-for-me')),
       );
-      expect(forMe.enabled, isFalse);
+      expect(forMe.onTap, isNull);
 
       await tester.tap(find.byKey(const ValueKey('delete-for-everyone')));
       await tester.pumpAndSettle();
@@ -255,10 +255,10 @@ void main() {
       await tester.longPress(find.textContaining('hello', findRichText: true));
       await tester.pumpAndSettle();
 
-      final entry = tester.widget<ListTile>(
-        find.widgetWithText(ListTile, 'Delete Message'),
+      final entry = tester.widget<NexusActRow>(
+        find.widgetWithText(NexusActRow, 'Delete Message'),
       );
-      expect(entry.enabled, isFalse);
+      expect(entry.onTap, isNull);
       expect(calls.forMe, isEmpty);
     });
   });

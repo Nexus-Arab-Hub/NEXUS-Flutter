@@ -6,6 +6,7 @@ import '../core/theme/app_typography.dart';
 import '../models/chat_models.dart';
 import '../services/voice_draft_store.dart';
 import 'nexus_ui/nexus_ui.dart';
+import 'sticker_icon.dart';
 import 'chat_preview_text.dart';
 import '../l10n/l10n.dart';
 import '../utils/text_direction.dart';
@@ -254,7 +255,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 3, 8, 6),
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -331,7 +332,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                     tooltip: context.l10n.stickers,
                     style: actionSize,
                     onPressed: widget.onStickerPressed,
-                    icon: Icon(Icons.emoji_emotions_outlined, color: p.ink2),
+                    icon: StickerIcon(color: p.ink2),
                   ),
                 Expanded(
                   child: TextField(

@@ -2105,7 +2105,9 @@ class NexusActRow extends StatelessWidget {
     return PressScale(
       enabled: onTap != null,
       pressedScale: .96,
-      child: danger
+      child: onTap == null
+          ? Opacity(opacity: .55, child: content)
+          : danger
           ? Material(
               color: p.isDark
                   ? Colors.white.withValues(alpha: .06)

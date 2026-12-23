@@ -345,6 +345,42 @@ void main() {
       expect(hasThemePicker, isFalse);
     });
 
+    testWidgets('shared photos show no file name; files keep theirs', (
+      tester,
+    ) async {
+      await seed(
+        tester,
+        server: Server.offline,
+        messages: 10,
+        attachmentMetadataCached: true,
+      );
+      await tester.runAsync(
+        () => db.update(
+          'asset_cache',
+          {'file_name': 'scaled_41.jpg', 'mime_type': 'image/jpeg'},
+          where: 'asset_id = ?',
+          whereArgs: ['a10'],
+        ),
+      );
+      await open(tester);
+      for (var i = 0; i < 20 && !shows('notes5.pdf'); i++) {
+        await step(tester);
+      }
+      final file = find.ancestor(
+        of: find.text('notes5.pdf'),
+        matching: find.byType(InkWell),
+      );
+      final photo = find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == 'Photo',
+      );
+      final sizes = [tester.getSize(photo), tester.getSize(file.first)];
+      final photoName = shows('scaled_41.jpg');
+      await teardown(tester);
+
+      expect(photoName, isFalse);
+      expect(sizes[0].height, sizes[1].height);
+    });
+
     testWidgets('shared-media card previews actual cached documents',
         (tester) async {
       await seed(tester, server: Server.offline, messages: 5,

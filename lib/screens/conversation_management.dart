@@ -10,6 +10,7 @@ import '../services/chat_list_marks.dart';
 import '../services/chat_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
+import '../widgets/conversation_avatar.dart';
 import '../widgets/add_conversation_member_sheet.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'conversation_media_screen.dart';
@@ -372,7 +373,12 @@ class _ConversationManagementScreenState
         for (final entry in entries.take(3))
           _SharedItemPreview(
             tab: entry.tab,
-            label: entry.label.isNotEmpty ? entry.label : context.l10n.sharedMedia,
+            // A photo speaks for itself; its file name is an internal one.
+            label: entry.tab == ConversationMediaTab.media
+                ? ''
+                : entry.label.isNotEmpty
+                ? entry.label
+                : context.l10n.sharedMedia,
             isVideo: entry.media?.isVideo ?? false,
             thumbnail: entry.media == null
                 ? null
@@ -863,7 +869,12 @@ class _ConversationManagementScreenState
     final name = _headerName;
     final photo = _isGroup ? null : _directOtherPhoto;
     final url = _isGroup ? _chat.avatarUrl.trim() : _directAvatarUrl;
-    final colors = nexusToneColors(nexusToneFor(_chat.id), p);
+    final colors = nexusToneColors(
+      nexusToneFor(
+        conversationToneKey(_chat.copyWith(members: _members)),
+      ),
+      p,
+    );
 
     Widget face() {
       final fallback = Container(
@@ -1314,18 +1325,22 @@ class _MediaLinksDocsSection extends StatelessWidget {
               trailing: NexusToneChip(label: '$count', tone: NexusTone.maroon),
             ),
           ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final preview in previews)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: _tile(context, preview),
+          // Same height for all three: a photo fills the space a file or
+          // link uses for its name.
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final preview in previews)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: _tile(context, preview),
+                    ),
                   ),
-                ),
-              for (var i = previews.length; i < 3; i++) const Spacer(),
-            ],
+                for (var i = previews.length; i < 3; i++) const Spacer(),
+              ],
+            ),
           ),
         ],
       ),
@@ -1341,17 +1356,7 @@ class _MediaLinksDocsSection extends StatelessWidget {
         preview.isVideo ? Icons.play_circle_outline : Icons.image_outlined,
     };
     final fallback = Center(child: Icon(icon, color: p.accent));
-    return Material(
-      color: Color.alphaBlend(p.glassTop, p.ground),
-      borderRadius: BorderRadius.circular(NexusRadius.md),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => onTap(preview.tab),
-        child: Column(
-          children: [
-            AspectRatio(
-              aspectRatio: 1.25,
-              child: preview.thumbnail == null
+    final picture = preview.thumbnail == null
                   ? fallback
                   : FutureBuilder<Uint8List?>(
                       future: preview.thumbnail,
@@ -1379,19 +1384,40 @@ class _MediaLinksDocsSection extends StatelessWidget {
                           ],
                         );
                       },
+                    );
+    return Material(
+      color: Color.alphaBlend(p.glassTop, p.ground),
+      borderRadius: BorderRadius.circular(NexusRadius.md),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => onTap(preview.tab),
+        child: preview.label.isEmpty
+            ? Semantics(
+                button: true,
+                label: preview.isVideo
+                    ? context.l10n.video
+                    : context.l10n.previewPhoto,
+                child: Stack(
+                  children: [
+                    const AspectRatio(aspectRatio: 1.25),
+                    Positioned.fill(child: picture),
+                  ],
+                ),
+              )
+            : Column(
+                children: [
+                  AspectRatio(aspectRatio: 1.25, child: picture),
+                  Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Text(
+                      preview.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: NexusText.cap(p),
                     ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(6),
-              child: Text(
-                preview.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: NexusText.cap(p),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
       ),
     );
   }

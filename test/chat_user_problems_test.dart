@@ -19,6 +19,7 @@ import 'package:nexus/services/workspace_service.dart';
 import 'package:nexus/utils/text_direction.dart';
 import 'package:nexus/widgets/chat_theme.dart';
 import 'package:nexus/widgets/conversation_composer.dart';
+import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -640,6 +641,30 @@ void main() {
       await tester.tap(find.byTooltip('More message actions'));
       await settle(tester, 8);
       expect(find.text('Copy text'), findsOneWidget);
+    });
+
+    chatTest('one flat bar: the name gets the room, nothing shows behind', (
+      tester,
+    ) async {
+      await openWithMessage(tester, 320);
+      final header = find.byKey(const ValueKey('chat-header-bar'));
+      expect(
+        find.descendant(
+          of: header,
+          matching: find.byType(NexusFloatingSurface),
+        ),
+        findsNothing,
+      );
+      for (final tip in ['Back', 'Search conversation']) {
+        final size = tester.getSize(find.byTooltip(tip));
+        expect(size.width, greaterThanOrEqualTo(48));
+        expect(size.height, greaterThanOrEqualTo(48));
+      }
+      expect(find.byType(NexusEdgeFade), findsNothing);
+      final bar = tester.widget<DecoratedBox>(
+        find.byKey(const ValueKey('chat-composer-bar')),
+      );
+      expect((bar.decoration as BoxDecoration).color!.a, 1);
     });
 
     chatTest('search takes its place: one row, one way back', (tester) async {

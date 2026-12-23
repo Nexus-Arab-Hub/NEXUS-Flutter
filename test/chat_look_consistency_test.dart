@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/widgets/conversation_avatar.dart';
+import 'package:nexus/widgets/chat_reactions.dart';
+import 'package:nexus/widgets/chat_list_item.dart';
 import 'package:nexus/core/theme/app_typography.dart';
 import 'package:nexus/l10n/l10n.dart';
 import 'package:nexus/local_storage/daos/message_search.dart';
@@ -132,6 +135,147 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byTooltip('سرعة التشغيل: 1.5×'), findsOneWidget);
     expect(drawn(tester, '1.5×').fontFamily, AppTypography.sansFamily);
+  });
+
+  ChatConversation direct({int unread = 0}) => ChatConversation(
+    id: 'conversation-1',
+    name: 'Huda',
+    avatarUrl: '',
+    lastMessage: 'See you',
+    timestamp: DateTime(2026, 1, 5, 10),
+    unreadCount: unread,
+    isOnline: false,
+    type: ChatType.direct,
+    members: const [
+      ChatMember(
+        userId: 'me',
+        displayName: 'Me',
+        username: 'me',
+        avatarUrl: '',
+        role: ConversationRole.member,
+        isMe: true,
+      ),
+      ChatMember(
+        userId: 'huda-id',
+        displayName: 'Huda',
+        username: 'huda',
+        avatarUrl: '',
+        role: ConversationRole.member,
+      ),
+    ],
+  );
+
+  testWidgets('an unread chat stands out from a read one', (tester) async {
+    for (final p in [NexusPalette.light, NexusPalette.night]) {
+      Future<List<TextStyle>> row(int unread) async {
+        final chat = direct(unread: unread);
+        await tester.pumpWidget(app(ChatListItem(chat: chat, onTap: () {}), p));
+        return [
+          drawn(tester, 'Huda'),
+          drawn(tester, 'See you'),
+          drawn(
+            tester,
+            formatChatListTime(
+              chat.timestamp,
+              lookupAppLocalizations(const Locale('ar')),
+            ),
+          ),
+        ];
+      }
+
+      final read = await row(0);
+      final unread = await row(3);
+      for (var i = 0; i < 3; i++) {
+        expect(
+          unread[i].fontWeight!.value,
+          greaterThan(read[i].fontWeight!.value),
+        );
+      }
+      expect(unread[1].color, p.ink);
+      expect(unread[2].color, p.accent);
+      expect(read[2].color, p.ink3);
+    }
+  });
+
+  test('a person has one avatar colour: their own id, not the chat id', () {
+    expect(conversationToneKey(direct()), 'huda-id');
+    expect(
+      conversationToneKey(direct().copyWith(type: ChatType.group)),
+      'conversation-1',
+    );
+  });
+
+  testWidgets('a message not sent is as readable as a sent one', (
+    tester,
+  ) async {
+    for (final p in [NexusPalette.light, NexusPalette.night]) {
+      await tester.pumpWidget(
+        app(
+          ConversationMessageBubble(
+            message: message(),
+            isHighlighted: false,
+            searchQuery: '',
+            onRetry: () {},
+            isGroup: false,
+          ),
+          p,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fill = tester
+          .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+          .map((b) => b.decoration)
+          .whereType<ShapeDecoration>()
+          .map((d) => d.gradient)
+          .whereType<LinearGradient>()
+          .first;
+      for (final c in fill.colors) {
+        final behind = Color.alphaBlend(c, p.ground).computeLuminance();
+        expect(1.05 / (behind + .05), greaterThanOrEqualTo(4.5));
+      }
+    }
+  });
+
+  testWidgets('chat sheets are one design: full width, title, close', (
+    tester,
+  ) async {
+    for (final open in <void Function(BuildContext)>[
+      (c) => showMoreReactionsSheet(c),
+      (c) => showConversationDeleteChoice(c, onDeleteForMe: () {}),
+      (c) => showReactionsSheet(
+        c,
+        reactions: [
+          ChatReaction(userId: 'a', emoji: '👍', createdAt: DateTime(2026)),
+        ],
+        currentUserId: 'me',
+        nameOf: (_) => 'Huda',
+        onRemoveMine: (_) {},
+      ),
+    ]) {
+      await tester.pumpWidget(
+        app(
+          Builder(
+            builder: (c) => TextButton(
+              onPressed: () => open(c),
+              child: const Text('open'),
+            ),
+          ),
+          NexusPalette.light,
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final frame = find.byType(NexusSheetFrame);
+      expect(frame, findsOneWidget);
+      expect(
+        find.descendant(of: frame, matching: find.byType(NexusSheetHeader)),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('إغلاق'));
+      await tester.pumpAndSettle();
+      expect(frame, findsNothing);
+    }
   });
 
   testWidgets('a message not sent is marked in the error color', (
