@@ -329,7 +329,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
               children: [
                 if (widget.onStickerPressed != null && !widget.editing)
                   IconButton(
-                    tooltip: context.l10n.stickers,
+                    tooltip: context.l10n.stickersAndEmoji,
                     style: actionSize,
                     onPressed: widget.onStickerPressed,
                     icon: StickerIcon(color: p.ink2),
@@ -383,7 +383,13 @@ class _ConversationComposerState extends State<ConversationComposer> {
           key: const ValueKey('composer-mic-hold'),
           // Hold to record; a tap still starts the hands-free recording.
           onLongPressStart: _hasText || widget.editing ? null : _onHoldStart,
+          // The mic is one named button; the IconButton's own nameless one
+          // is left out.
           child: Semantics(
+          button: !_hasText && !widget.editing ? true : null,
+          enabled: !_hasText && !widget.editing ? _mainAction != null : null,
+          onTap: !_hasText && !widget.editing ? _mainAction : null,
+          excludeSemantics: !_hasText && !widget.editing,
           label: !_hasText && !widget.editing
               ? '${context.l10n.recordVoiceMessage}. ${context.l10n.holdToRecord}'
               : null,

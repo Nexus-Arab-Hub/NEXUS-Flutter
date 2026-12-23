@@ -417,10 +417,14 @@ class NexusSearchField extends StatelessWidget {
     this.onChanged,
     this.focusNode,
     this.fieldKey,
+    this.busy = false,
   });
 
   final TextEditingController controller;
   final String hint;
+
+  /// Results are on their way: a small spinner takes the clear button's place.
+  final bool busy;
 
   /// Called with the raw text on every change, and with '' on clear.
   final ValueChanged<String>? onChanged;
@@ -455,7 +459,18 @@ class NexusSearchField extends StatelessWidget {
             prefixIcon: Icon(Icons.search_rounded, color: p.ink3),
             suffixIcon: ValueListenableBuilder<TextEditingValue>(
               valueListenable: controller,
-              builder: (context, value, _) => value.text.isEmpty
+              builder: (context, value, _) => busy
+                  ? Center(
+                      widthFactor: 1,
+                      child: SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: p.accent,
+                        ),
+                      ),
+                    )
+                  : value.text.isEmpty
                   ? const SizedBox.shrink()
                   : IconButton(
                       tooltip: context.l10n.clearSearch,

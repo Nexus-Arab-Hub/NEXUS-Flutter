@@ -684,21 +684,11 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
               ),
               const SizedBox(height: 12),
             ],
-            NexusInput(
+            NexusSearchField(
               controller: _memberSearchController,
-              hintText: l10n.searchUsersByNameOrUsername,
-              icon: Icons.search_rounded,
+              hint: l10n.searchUsersByNameOrUsername,
               onChanged: _onMemberSearchChanged,
-              suffix: _isSearching
-                  ? SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: p.accent,
-                      ),
-                    )
-                  : null,
+              busy: _isSearching,
             ),
             if (_memberValidationMessage != null) ...[
               const SizedBox(height: 8),

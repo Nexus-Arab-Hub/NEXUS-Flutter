@@ -178,7 +178,9 @@ void main() {
       ),
     );
     final label = find.byKey(const ValueKey('chat-list-sender'));
-    String text() => tester.widget<Text>(label).data!;
+    // The name is the start of the preview's own line.
+    String text() =>
+        '${tester.widget<Text>(label).textSpan!.toPlainText().split(':').first}:';
     final ar = lookupAppLocalizations(const Locale('ar'));
 
     await row('a');

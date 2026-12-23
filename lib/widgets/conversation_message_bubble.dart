@@ -86,6 +86,10 @@ class ConversationMessageBubble extends StatelessWidget {
 
   /// Tap on the sender's photo in a group (view profile / message them).
   final ValueChanged<ChatMessage>? onSenderTap;
+
+  /// Empty room at the start edge (the list's own margin). It is part of the
+  /// sender avatar's touch area, which is wider than the small photo.
+  final double startInset;
   final ValueChanged<ChatMessage>? onPlayVoice;
   final ValueChanged<ChatReplyPreview>? onReplyPreviewTap;
   final bool isPlayingVoice;
@@ -158,6 +162,7 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onMakeSticker,
     this.onToggleFavouriteSticker,
     this.onSenderTap,
+    this.startInset = 0,
     this.onPlayVoice,
     this.onReplyPreviewTap,
     this.isPlayingVoice = false,
@@ -216,9 +221,10 @@ class ConversationMessageBubble extends StatelessWidget {
               ? radius.copyWith(bottomRight: Radius.zero)
               : radius.copyWith(bottomLeft: Radius.zero))
         : radius;
-    // Photos and videos fill the bubble to its top and side edges (as in the
-    // new WhatsApp), with a thin strip of the bubble below.
-    const mediaBottom = 3.0;
+    // Photos and videos fill the bubble on every side (as in the new
+    // WhatsApp): no strip of its colour under them. Only a caption keeps a
+    // little room below.
+    final mediaBottom = caption == null ? 0.0 : 3.0;
     final innerRadius = BorderRadius.only(
       topLeft: shapedRadius.topLeft,
       topRight: shapedRadius.topRight,
@@ -238,6 +244,38 @@ class ConversationMessageBubble extends StatelessWidget {
     );
     final incomingGroup = !isMe && isGroup && !_isDeletedMessage;
     final senderName = _senderDisplayName(message);
+    final avatarShown = incomingGroup && showSenderAvatar && !_isVoiceMessage;
+    // The selection tint starts at the bubble, not at the screen's edge.
+    final inset = EdgeInsetsDirectional.only(start: startInset);
+    Widget withAvatarTap(Widget row) {
+      final padded = selectionMode ? row : Padding(padding: inset, child: row);
+      if (!avatarShown) return padded;
+      // The photo is 28 wide; the touch area takes the empty room around it
+      // too (the margin, the gap before the bubble, the row's height).
+      return Stack(
+        children: [
+          padded,
+          PositionedDirectional(
+            start: 0,
+            top: 0,
+            bottom: 0,
+            width: (selectionMode ? 0 : startInset) + 36,
+            child: Semantics(
+              button: onSenderTap != null,
+              label: senderName,
+              child: GestureDetector(
+                key: const ValueKey('message-sender-avatar'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onSenderTap == null || selectionMode
+                    ? null
+                    : () => onSenderTap!(message),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     Widget bubble = SwipeToReply(
       enabled: !_isDeletedMessage && !selectionMode,
       onReply: onReply,
@@ -247,7 +285,8 @@ class ConversationMessageBubble extends StatelessWidget {
           top: groupedWithPrevious ? 1 : 5,
           bottom: groupedWithNext ? 1 : 5,
         ),
-        child: Row(
+        child: withAvatarTap(
+          Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           mainAxisAlignment: isMe
               ? MainAxisAlignment.end
@@ -259,22 +298,13 @@ class ConversationMessageBubble extends StatelessWidget {
               else
                 Padding(
                   padding: const EdgeInsets.only(bottom: 2),
-                  child: Semantics(
-                    button: onSenderTap != null,
-                    label: senderName,
-                    child: GestureDetector(
-                      key: const ValueKey('message-sender-avatar'),
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onSenderTap == null || selectionMode
-                          ? null
-                          : () => onSenderTap!(message),
-                      child: _MessageAvatar(
-                        path: message.senderAvatar,
-                        photo: photo,
-                        hidePhoto: hideAvatar,
-                        name: senderName,
-                        seed: message.senderId,
-                      ),
+                  child: ExcludeSemantics(
+                    child: _MessageAvatar(
+                      path: message.senderAvatar,
+                      photo: photo,
+                      hidePhoto: hideAvatar,
+                      name: senderName,
+                      seed: message.senderId,
                     ),
                   ),
                 ),
@@ -330,7 +360,7 @@ class ConversationMessageBubble extends StatelessWidget {
                                   (_isSticker
                                       ? EdgeInsets.zero
                                       : media
-                                      ? const EdgeInsets.only(
+                                      ? EdgeInsets.only(
                                           bottom: mediaBottom,
                                         )
                                       : EdgeInsets.symmetric(
@@ -351,9 +381,10 @@ class ConversationMessageBubble extends StatelessWidget {
                         ),
                       ),
                       if (message.reactions.isNotEmpty && !_isDeletedMessage)
-                        // Overlaps the bubble's lower edge, like WhatsApp.
+                        // Overlaps the bubble's lower edge, like WhatsApp,
+                        // but stays clear of its last line of text.
                         Transform.translate(
-                          offset: const Offset(0, -9),
+                          offset: const Offset(0, -5),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 10),
                             child: MessageReactionChips(
@@ -378,6 +409,7 @@ class ConversationMessageBubble extends StatelessWidget {
               ),
             ),
           ],
+          ),
         ),
       ),
     );
@@ -390,7 +422,9 @@ class ConversationMessageBubble extends StatelessWidget {
     }
     if (!selectionMode) return bubble;
 
-    return Semantics(
+    return Padding(
+      padding: inset,
+      child: Semantics(
       selected: selectable ? isSelected : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -402,6 +436,7 @@ class ConversationMessageBubble extends StatelessWidget {
           ),
           child: IgnorePointer(child: bubble),
         ),
+      ),
       ),
     );
   }
@@ -1452,7 +1487,7 @@ class _BubbleReplyPreview extends StatelessWidget {
         // Start edge, so the bar sits on the reading side in Arabic too.
         border: BorderDirectional(
           start: BorderSide(
-            color: isMe ? const Color(0xFFFF7A59) : p.accent,
+            color: isMe ? NexusPalette.night.accent : p.accent,
             width: 3,
           ),
         ),
@@ -1479,7 +1514,7 @@ class _BubbleReplyPreview extends StatelessWidget {
             reply.previewText,
             maxLines: 2,
             style: TextStyle(
-              color: isMe ? const Color(0xFFF6DCDF) : p.ink2,
+              color: isMe ? NexusPalette.night.softInk : p.ink2,
               fontSize: 12,
               height: 1.22,
               fontWeight: FontWeight.w500,

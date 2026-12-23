@@ -15,7 +15,6 @@ import '../services/chat_media_preview.dart';
 import '../services/sticker_store.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
-import '../utils/text_direction.dart';
 
 // URL regex matching web links
 final RegExp _urlRegex = RegExp(
@@ -651,7 +650,6 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
         child: SafeArea(
           bottom: false,
           child: Builder(builder: (context) {
-            final p = NexusScope.of(context);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -671,51 +669,11 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                 const SizedBox(height: 14),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: GlassSurface(
-                    radius: 18,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    blurSigma: 12,
-                    child: SizedBox(
-                      height: 50,
-                      child: Row(
-                        children: [
-                          Icon(Icons.search_rounded, size: 20, color: p.ink3),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TypingDirection(
-                              controller: _searchController,
-                              builder: (_, typingDirection) => TextField(
-                                textDirection: typingDirection,
-                              controller: _searchController,
-                              cursorColor: p.focusBorder,
-                              style: TextStyle(fontSize: 14, color: p.ink),
-                              decoration: InputDecoration(
-                                hintText: context.l10n.searchSharedContent,
-                                hintStyle:
-                                    TextStyle(fontSize: 14, color: p.ink3),
-                                border: InputBorder.none,
-                                isDense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                              onChanged: (val) =>
-                                  setState(() => _searchQuery = val.trim()),
-                            )),
-                          ),
-                          if (_searchQuery.isNotEmpty)
-                            GestureDetector(
-                              onTap: () => setState(() {
-                                _searchController.clear();
-                                _searchQuery = '';
-                              }),
-                              child: Icon(
-                                Icons.close_rounded,
-                                size: 18,
-                                color: p.ink3,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+                  child: NexusSearchField(
+                    controller: _searchController,
+                    hint: context.l10n.searchSharedContent,
+                    onChanged: (val) =>
+                        setState(() => _searchQuery = val.trim()),
                   ),
                 ),
                 const SizedBox(height: 12),

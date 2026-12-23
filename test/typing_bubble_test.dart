@@ -39,7 +39,7 @@ void main() {
 
   testWidgets('in Arabic too', (tester) async {
     final t = await words(tester, locale: const Locale('ar'));
-    expect(t(true, ['سارة', 'علي']), 'سارة وعلي بيكتبوا…');
+    expect(t(true, ['سارة', 'علي']), 'سارة وعلي يكتبان…');
   });
 
   testWidgets('a direct chat: just the bubble with the dots', (tester) async {

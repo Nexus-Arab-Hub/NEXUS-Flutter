@@ -3200,7 +3200,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get reactionTapToRemove => 'اضغط للإزالة';
 
   @override
-  String get editingMessage => 'بتعدّل الرسالة';
+  String get editingMessage => 'تعديل الرسالة';
 
   @override
   String get cancelEdit => 'إلغاء التعديل';
@@ -3212,14 +3212,14 @@ class AppLocalizationsAr extends AppLocalizations {
   String get editedLabel => 'معدّلة';
 
   @override
-  String get editFailed => 'معرفناش نحفظ تعديلك.';
+  String get editFailed => 'تعذّر حفظ تعديلك.';
 
   @override
-  String get editOffline =>
-      'مفيش اتصال بالإنترنت. جرّب تعدّل تاني لما الاتصال يرجع.';
+  String get editOffline => 'أنت غير متصل. حاول التعديل مرة أخرى عند الاتصال.';
 
   @override
-  String get messageTooLong => 'الرسالة طويلة أوي. قصّرها أو ابعتها على أجزاء.';
+  String get messageTooLong =>
+      'الرسالة طويلة جدًا. اختصرها أو أرسلها على أجزاء.';
 
   @override
   String get reactionFailed => 'تعذّر حفظ تفاعلك.';
@@ -3304,16 +3304,16 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pause => 'إيقاف مؤقت';
 
   @override
-  String get savedToGallery => 'اتحفظت في الاستوديو';
+  String get savedToGallery => 'تم الحفظ في معرض الصور';
 
   @override
-  String get savedToDownloads => 'اتحفظت في التنزيلات';
+  String get savedToDownloads => 'تم الحفظ في التنزيلات';
 
   @override
-  String get allowPhotosToSave => 'اسمح بالوصول للصور من الإعدادات عشان تحفظ';
+  String get allowPhotosToSave => 'اسمح بالوصول إلى الصور من الإعدادات للحفظ';
 
   @override
-  String get couldNotSaveMedia => 'معرفناش نحفظها. جرّب تاني.';
+  String get couldNotSaveMedia => 'تعذّر الحفظ. حاول مرة أخرى.';
 
   @override
   String get saveToPhone => 'حفظ';
@@ -3333,7 +3333,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get editText => 'تعديل النص';
 
   @override
-  String get typeSomething => 'اكتب حاجة';
+  String get typeSomething => 'اكتب شيئًا';
 
   @override
   String get undo => 'تراجع';
@@ -3357,10 +3357,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get penSize => 'حجم القلم';
 
   @override
-  String get editPhotoHint => 'قص أو ارسم أو أضف نص، وبعدين ابعت';
+  String get editPhotoHint => 'قص أو ارسم أو أضف نصًا، ثم أرسل';
 
   @override
-  String get couldNotSaveEdits => 'معرفناش نطبّق التعديلات. جرّب تاني.';
+  String get couldNotSaveEdits => 'تعذّر تطبيق التعديلات. حاول مرة أخرى.';
 
   @override
   String get shareMedia => 'مشاركة';
@@ -3395,17 +3395,17 @@ class AppLocalizationsAr extends AppLocalizations {
   String get messageInfoDelivered => 'تم التوصيل';
 
   @override
-  String get messageInfoYesterday => 'امبارح';
+  String get messageInfoYesterday => 'أمس';
 
   @override
-  String get messageInfoEveryoneRead => 'الكل قرأها';
+  String get messageInfoEveryoneRead => 'قرأها الجميع';
 
   @override
   String get messageInfoReceiptsOff =>
-      'إيصالات القراءة عندك مقفولة، فمش هتقدر تشوف مين قرأ رسايلك.';
+      'إيصالات القراءة لديك مغلقة، لذلك لا يمكنك معرفة من قرأ رسائلك.';
 
   @override
-  String get messageInfoWaiting => 'لسه';
+  String get messageInfoWaiting => 'ليس بعد';
 
   @override
   String unreadMessagesDivider(int count) {
@@ -3414,14 +3414,14 @@ class AppLocalizationsAr extends AppLocalizations {
       locale: localeName,
       other: '$count رسالة غير مقروءة',
       few: '$count رسائل غير مقروءة',
-      two: 'رسالتين غير مقروءتين',
+      two: 'رسالتان غير مقروءتان',
       one: 'رسالة واحدة غير مقروءة',
     );
     return '$_temp0';
   }
 
   @override
-  String get couldNotShareMedia => 'معرفناش نفتح المشاركة. جرّب تاني.';
+  String get couldNotShareMedia => 'تعذّر فتح المشاركة. حاول مرة أخرى.';
 
   @override
   String submittedAndReviewed(String score) {
@@ -3470,7 +3470,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get removeProfilePhotoMessage =>
-      'هيظهر للناس الحروف الأولى من اسمك بدل الصورة. تقدر تضيف صورة تاني في أي وقت.';
+      'ستظهر الحروف الأولى من اسمك بدلًا من الصورة. يمكنك إضافة صورة مرة أخرى في أي وقت.';
 
   @override
   String get profilePhotoRemoved => 'تم حذف صورة الملف الشخصي.';
@@ -3484,17 +3484,17 @@ class AppLocalizationsAr extends AppLocalizations {
       'اضغط على الصورة لتغييرها أو حذفها';
 
   @override
-  String get subTabNotYet => 'لسه';
+  String get subTabNotYet => 'ليس بعد';
 
   @override
   String get subTabNotYetChip => 'لم يسلّم بعد';
 
   @override
   String get subNotYetHint =>
-      'الموعد النهائي لسه ما جاش، والأعضاء دول لسه يقدروا يسلّموا. هيتحسبوا مش مسلّمين بعد الموعد بس.';
+      'لم يحن الموعد النهائي بعد، ولا يزال بإمكان هؤلاء الأعضاء التسليم. لن يُحسبوا ضمن من لم يسلّم إلا بعد الموعد.';
 
   @override
-  String get addMemberSearchLabel => 'الاسم أو اسم المستخدم أو الإيميل';
+  String get addMemberSearchLabel => 'الاسم أو اسم المستخدم أو البريد';
 
   @override
   String get addMemberSearchHint => 'مثلاً: سارة أو ‎@sara أو sara@company.com';
@@ -3504,28 +3504,28 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String noUserMatches(String query) {
-    return 'مفيش حد بالاسم «$query». اتأكد من الكتابة؛ اللي قافلين إمكانية إيجادهم باسم المستخدم مش بيظهروا.';
+    return 'لا يوجد أحد باسم «$query». تأكد من الكتابة؛ لن يظهر من أوقف إمكانية العثور عليه باسم المستخدم.';
   }
 
   @override
   String everyoneFoundIsMember(String query) {
-    return 'كل اللي ظهروا لـ «$query» أعضاء في مساحة العمل دي بالفعل.';
+    return 'كل من ظهر في البحث عن «$query» عضو في مساحة العمل هذه بالفعل.';
   }
 
   @override
   String candidatesMatch(int count, String query) {
-    return '$count أشخاص مطابقين لـ «$query». اختار مين تضيفه:';
+    return '$count أشخاص يطابقون «$query». اختر من تريد إضافته:';
   }
 
   @override
-  String get searchingPeople => 'جاري البحث…';
+  String get searchingPeople => 'جارٍ البحث…';
 
   @override
-  String get addMemberPickHint => 'اضغط على الشخص لاختياره، وبعدين إضافة.';
+  String get addMemberPickHint => 'اضغط على الشخص لاختياره، ثم اضغط «إضافة».';
 
   @override
   String keptFirstN(int max) {
-    return 'الحد $max في المرة: اتاخد أول $max بس.';
+    return 'الحد $max في المرة الواحدة: احتُفظ بأول $max فقط.';
   }
 
   @override
@@ -3542,7 +3542,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get videoCannotBeEdited => 'الفيديو بيتبعت زي ما هو.';
+  String get videoCannotBeEdited => 'يُرسل الفيديو كما هو.';
 
   @override
   String get addACaption => 'إضافة تعليق…';
@@ -3554,10 +3554,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get slideToCancel => 'اسحب للإلغاء';
 
   @override
-  String get holdToRecord => 'اضغط مطوّلًا للتسجيل، وسيب عشان تبعت';
+  String get holdToRecord => 'اضغط مطوّلًا للتسجيل، ثم ارفع إصبعك للإرسال';
 
   @override
-  String get slideUpToLock => 'اسحب لفوق للقفل';
+  String get slideUpToLock => 'اسحب لأعلى للقفل';
 
   @override
   String albumPhotos(int count) {
@@ -3566,16 +3566,16 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String twoAreTyping(String first, String second) {
-    return '$first و$second بيكتبوا…';
+    return '$first و$second يكتبان…';
   }
 
   @override
   String manyAreTyping(String first, String second, int others) {
-    return '$first و$second و$others كمان بيكتبوا…';
+    return '$first و$second و$others غيرهما يكتبون…';
   }
 
   @override
-  String get someoneIsTyping => 'حد بيكتب';
+  String get someoneIsTyping => 'شخص ما يكتب';
 
   @override
   String get noLongerInWorkspace => 'لم تعد عضوًا في مساحة العمل هذه.';
@@ -3792,7 +3792,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get starterHi => '👋 مرحبًا!';
 
   @override
-  String get starterNotes => 'ممكن ترسل الملاحظات؟';
+  String get starterNotes => 'هل يمكنك إرسال الملاحظات؟';
 
   @override
   String get starterDeadline => 'متى الموعد النهائي؟';
@@ -3852,11 +3852,11 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get messageInfoTimeUnknown => 'الوقت مش معروف';
+  String get messageInfoTimeUnknown => 'الوقت غير معروف';
 
   @override
   String messageInfoPeerMayHide(String name) {
-    return 'لو إيصالات القراءة مقفولة عند $name، هتفضل «لسه» حتى بعد ما الرسالة تتقري.';
+    return 'إذا كانت إيصالات القراءة مغلقة لدى $name، فستبقى «ليس بعد» حتى بعد قراءة الرسالة.';
   }
 
   @override
@@ -3907,4 +3907,40 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get infoUnpin => 'إلغاء التثبيت';
+
+  @override
+  String get stickersAndEmoji => 'الملصقات والإيموجي';
+
+  @override
+  String get emojiTab => 'الإيموجي';
+
+  @override
+  String get emojiRecent => 'المستخدمة مؤخرًا';
+
+  @override
+  String get emojiSmileys => 'الوجوه';
+
+  @override
+  String get emojiPeople => 'الأشخاص';
+
+  @override
+  String get emojiNature => 'الطبيعة';
+
+  @override
+  String get emojiFood => 'الطعام';
+
+  @override
+  String get emojiActivities => 'الأنشطة';
+
+  @override
+  String get emojiTravel => 'السفر';
+
+  @override
+  String get emojiObjects => 'الأشياء';
+
+  @override
+  String get emojiSymbols => 'الرموز';
+
+  @override
+  String get emojiBackspace => 'حذف آخر حرف';
 }

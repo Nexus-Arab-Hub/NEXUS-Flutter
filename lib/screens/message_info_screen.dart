@@ -29,12 +29,16 @@ class MessageInfoScreen extends StatefulWidget {
     this.photos = const {},
     this.changes,
     this.readReceiptsEnabled = true,
+    this.previewPlays = false,
   });
 
   final ChatMessage message;
 
   /// The message as it looks in the chat.
   final Widget preview;
+
+  /// The preview is a voice note that can be played here.
+  final bool previewPlays;
   final bool isGroup;
 
   /// The OTHER members of the chat (not the current user).
@@ -137,24 +141,33 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
 
     return Scaffold(
       backgroundColor: p.ground,
-      appBar: AppBar(
-        title: Text(l10n.messageInfo),
-        centerTitle: true,
-        backgroundColor: p.ground,
-      ),
-      body: receipts == null
-          ? const Center(child: CircularProgressIndicator(strokeWidth: 2.5))
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
               children: [
+                // The same header as the conversation's own info page.
+                NexusTopRow(
+                  title: l10n.messageInfo,
+                  onBack: () => Navigator.maybePop(context),
+                ),
+                const SizedBox(height: 18),
                 // The message, as in the chat.
-                IgnorePointer(child: widget.preview),
+                IgnorePointer(
+                  ignoring: !widget.previewPlays,
+                  child: widget.preview,
+                ),
                 const SizedBox(height: 20),
-                if (widget.isGroup)
+                if (receipts == null)
+                  const Center(
+                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                  )
+                else if (widget.isGroup)
                   ..._groupSections(context, p, receipts)
                 else
                   _directSection(context, p, receipts),
-                if (_note(context, receipts) case final note?) ...[
+                if (receipts != null)
+                  if (_note(context, receipts) case final note?) ...[
                   const SizedBox(height: 12),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -167,7 +180,8 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
                   ),
                 ],
               ],
-            ),
+        ),
+      ),
     );
   }
 
@@ -436,8 +450,8 @@ class _PersonRow extends StatelessWidget {
         children: [
           NexusPersonAvatar(
             initials: initials,
-            tone:
-                NexusTone.values[name.hashCode.abs() % NexusTone.values.length],
+            // The person's colour everywhere else in the chat.
+            tone: nexusToneFor(member.userId),
             size: 40,
             image: bytes == null || bytes.isEmpty
                 ? null

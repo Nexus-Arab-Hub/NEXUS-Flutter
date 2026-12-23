@@ -50,6 +50,7 @@ import '../widgets/conversation_avatar.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
 import '../widgets/conversation_search_bar.dart';
+import '../widgets/message_entrance.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../widgets/sticker_picker_sheet.dart';
 import 'chat_image_editor.dart';
@@ -238,6 +239,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   String? _playingVoiceMessageLocalId;
   bool _isVoicePlaying = false;
+  /// What plays now, for the message info page: it shows a voice note above
+  /// this screen, so this screen's own rebuilds don't reach it.
+  final ValueNotifier<(String?, bool, double)> _voiceState = ValueNotifier((
+    null,
+    false,
+    1.0,
+  ));
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _voiceState.value = (
+      _playingVoiceMessageLocalId,
+      _isVoicePlaying,
+      _voiceSpeed,
+    );
+  }
+
   final ValueNotifier<Duration> _voicePositionNotifier =
       ValueNotifier<Duration>(Duration.zero);
   StreamSubscription<Duration>? _playerPositionSubscription;
@@ -441,6 +460,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _playerCompleteSubscription?.cancel();
     _playerPositionSubscription?.cancel();
     _voicePositionNotifier.dispose();
+    _voiceState.dispose();
     _frameSubscription?.cancel();
 
     VoiceDraftStore.drafts.removeListener(_voiceDraftChanged);
@@ -2784,7 +2804,25 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   int _autoScrolls = 0;
   final Map<String, String> _deferredInlineImages = {};
 
+  /// Messages just sent from here whose row has not been built yet: that
+  /// first build plays the entrance (see [MessageEntrance]).
+  final Set<String> _entering = {};
+  DateTime? _lastSendTick;
+
+  /// The small tick in the hand that says the tap was received. Many photos
+  /// sent together are one send: one tick.
+  void _tickOnSend() {
+    final now = DateTime.now();
+    final last = _lastSendTick;
+    _lastSendTick = now;
+    if (last != null && now.difference(last) < const Duration(seconds: 1)) {
+      return;
+    }
+    unawaited(HapticFeedback.lightImpact());
+  }
+
   void _scrollAfterSend() {
+    _tickOnSend();
     if (_hasNewer) {
       // The optimistic send is already on screen. Reconnect it to the
       // latest local page without dropping it while its INSERT is pending.
@@ -3313,6 +3351,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       createdAt: DateTime.now(),
     );
 
+    _entering.add(newMessage.localId);
     setState(() {
       _messages = _prepareMessages([..._messages, newMessage]);
       _messageController.clear();
@@ -3370,7 +3409,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   Future<void> _openStickers() async {
     if (_isRecording) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    final item = await showStickerPicker(context);
+    final item = await showStickerPicker(
+      context,
+      composer: _messageController,
+    );
     if (item == null || !mounted) return;
     await _sendSticker(item);
   }
@@ -4057,6 +4099,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       createdAt: DateTime.now(),
     );
 
+    _entering.add(localId);
     setState(() {
       _messages = _prepareMessages([..._messages, pending]);
       if (identical(_replyingTo, reply)) _replyingTo = null;
@@ -4197,6 +4240,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     ];
     final assetId = message.attachment?.assetId.trim() ?? '';
     final themeColors = chatBubbleThemeColors(ChatThemeStore.selected.value);
+    final voice = !message.isDeleted &&
+        (message.kind == ChatMessageKind.voice ||
+            (message.attachment?.isVoice ?? false));
     await Navigator.of(context).push(
       ChatRoute(
         builder: (_) => MessageInfoScreen(
@@ -4217,7 +4263,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                         conversationId;
               })
               .map((_) {}),
-          preview: ConversationMessageBubble(
+          previewPlays: voice,
+          preview: ValueListenableBuilder(
+            valueListenable: _voiceState,
+            builder: (context, playing, _) => ConversationMessageBubble(
             message: message,
             isHighlighted: false,
             searchQuery: '',
@@ -4231,6 +4280,20 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             voiceWaveform: _cachedVoiceWaveform(message),
             videoThumbnail: _videoThumbnails[message.localId],
             currentUserId: _currentUserId,
+            // Plays as in the chat; a long press opens nothing here.
+            onSelect: () {},
+            onPlayVoice: voice ? _toggleVoicePlayback : null,
+            isPlayingVoice: playing.$1 == message.localId && playing.$2,
+            isVoicePaused: playing.$1 == message.localId && !playing.$2,
+            voicePositionNotifier: playing.$1 == message.localId
+                ? _voicePositionNotifier
+                : null,
+            onSeekVoice: playing.$1 == message.localId ? _seekVoice : null,
+            voiceSpeed: playing.$3,
+            onVoiceSpeed: playing.$1 == message.localId
+                ? _cycleVoiceSpeed
+                : null,
+          ),
           ),
         ),
       ),
@@ -6320,6 +6383,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   onMakeSticker: _makeStickerFrom,
                   onToggleFavouriteSticker: _toggleFavouriteSticker,
                   onSenderTap: _openSenderOptions,
+                  startInset: 14,
                   onPlayVoice: _toggleVoicePlayback,
                   isPlayingVoice:
                       _playingVoiceMessageLocalId == message.localId &&
@@ -6365,6 +6429,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 );
               }
 
+              bubble = MessageEntrance(
+                play: _entering.remove(message.localId),
+                child: bubble,
+              );
+
               final unreadDivider =
                   _unreadAnchorLocalId == message.localId && _unreadAtOpen > 0;
               if (!showLeadingDay && !showTrailingDay && !unreadDivider) {
@@ -6377,14 +6446,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 padding: const EdgeInsets.symmetric(vertical: 10),
                 child: Center(child: _dayPill(p, _dayLabel(day))),
               );
+              // The bubble takes the start margin itself: it belongs to
+              // the sender avatar's touch area.
+              Widget inset(Widget child) => Padding(
+                padding: const EdgeInsetsDirectional.only(start: 14),
+                child: child,
+              );
+
               return Column(
                 key: ValueKey(message.localId),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (showLeadingDay) pill(message.createdAt),
-                  if (unreadDivider) _unreadDividerBar(p, _unreadAtOpen),
+                  if (showLeadingDay) inset(pill(message.createdAt)),
+                  if (unreadDivider)
+                    inset(_unreadDividerBar(p, _unreadAtOpen)),
                   bubble,
-                  if (showTrailingDay) pill(next.createdAt),
+                  if (showTrailingDay) inset(pill(next.createdAt)),
                 ],
               );
             }
@@ -6423,7 +6500,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   ),
                 ),
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
+                  padding: const EdgeInsetsDirectional.only(end: 14),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, i) =>
@@ -6471,8 +6548,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         ),
         // jump to the newest message
         Positioned(
-          right: 14,
-          bottom: _composerHeight + 12,
+          // The 44 circle sits in the middle of its 48 touch area.
+          right: 12,
+          bottom: _composerHeight + 10,
           child: AnimatedScale(
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOutCubic,
@@ -6517,8 +6595,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       child: PressScale(
         pressedScale: .9,
         child: GestureDetector(
+          key: const ValueKey('jump-to-latest'),
+          behavior: HitTestBehavior.opaque,
           onTap: _jumpToLatest,
-          child: Stack(
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Stack(
             clipBehavior: Clip.none,
             children: [
               SizedBox(
@@ -6555,7 +6637,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       ),
                       border: Border.all(
                         color: p.isDark
-                            ? const Color(0xFF120A10)
+                            ? ChatColors.canvas(p)
                             : Colors.white,
                         width: 1.5,
                       ),
@@ -6571,6 +6653,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   ),
                 ),
             ],
+          ),
           ),
         ),
       ),

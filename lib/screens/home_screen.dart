@@ -540,11 +540,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(width: 8),
-          const NexusAvatarRing(
-            size: 48,
-            ringWidth: 2,
-            child: CurrentUserAvatar(radius: 21),
-          ),
+          const CurrentUserAvatar(radius: 22),
         ],
       );
     });

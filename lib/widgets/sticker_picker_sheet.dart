@@ -7,20 +7,71 @@ import 'package:flutter/material.dart';
 import '../screens/sticker_creator_screen.dart';
 import '../screens/sticker_pack_import_screen.dart';
 import '../services/sticker_store.dart';
+import 'emoji_picker.dart';
 import 'nexus_ui/nexus_ui.dart';
 import '../l10n/l10n.dart';
 import '../utils/attachment_picker.dart' show maxPickedAtOnce;
 import 'package:image_picker/image_picker.dart';
 
 /// Opens the sticker panel. Resolves with the sticker to send (or null).
-Future<StickerItem?> showStickerPicker(BuildContext context) {
+///
+/// With a [composer] it also has an emoji tab, which types into that field.
+Future<StickerItem?> showStickerPicker(
+  BuildContext context, {
+  TextEditingController? composer,
+}) {
   return showNexusSheet<StickerItem>(
     context,
-    title: context.l10n.stickers,
+    title: composer == null
+        ? context.l10n.stickers
+        : context.l10n.stickersAndEmoji,
     scrollable: false,
     padding: EdgeInsets.zero,
-    builder: (_) => const _StickerPickerSheet(),
+    builder: (_) => composer == null
+        ? const _StickerPickerSheet()
+        : _StickerAndEmojiTabs(composer: composer),
   );
+}
+
+class _StickerAndEmojiTabs extends StatefulWidget {
+  const _StickerAndEmojiTabs({required this.composer});
+
+  final TextEditingController composer;
+
+  @override
+  State<_StickerAndEmojiTabs> createState() => _StickerAndEmojiTabsState();
+}
+
+class _StickerAndEmojiTabsState extends State<_StickerAndEmojiTabs> {
+  /// The panel opens on the tab used last.
+  static int _lastTab = 0;
+  int _tab = _lastTab;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: NexusSegmentedTabs(
+            key: const ValueKey('sticker-emoji-tabs'),
+            labels: [context.l10n.stickers, context.l10n.emojiTab],
+            selected: _tab,
+            onChanged: (i) => setState(() => _lastTab = _tab = i),
+          ),
+        ),
+        Flexible(
+          child: _tab == 0
+              ? const _StickerPickerSheet()
+              : SizedBox(
+                  height: MediaQuery.sizeOf(context).height * .56,
+                  child: EmojiPicker(controller: widget.composer),
+                ),
+        ),
+      ],
+    );
+  }
 }
 
 class _StickerPickerSheet extends StatefulWidget {

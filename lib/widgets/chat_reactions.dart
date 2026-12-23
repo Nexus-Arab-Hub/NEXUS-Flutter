@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../l10n/l10n.dart';
 import '../models/chat_models.dart';
 import '../services/user_avatar_cache.dart';
+import 'chat_theme.dart';
 import 'nexus_ui/nexus_ui.dart';
 import '../utils/text_direction.dart';
 
@@ -78,12 +79,11 @@ class MessageReactionChips extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 30),
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
-                color: p.isDark ? const Color(0xFF2A1F27) : Colors.white,
+                color: ChatColors.received(p),
                 borderRadius: BorderRadius.circular(NexusRadius.full),
                 border: Border.all(
-                  color: p.isDark
-                      ? const Color(0xFF120A10)
-                      : const Color(0xFFEDE8EB),
+                  // The chat's own background: a gap around the chip.
+                  color: ChatColors.canvas(p),
                   width: 2,
                 ),
                 boxShadow: [
@@ -153,7 +153,7 @@ class ReactionPickerBar extends StatelessWidget {
       ),
       child: Material(
         key: const ValueKey('reaction-picker'),
-        color: p.isDark ? const Color(0xFF2A1F27) : Colors.white,
+        color: ChatColors.received(p),
         elevation: 8,
         shadowColor: Colors.black.withValues(alpha: .25),
         borderRadius: BorderRadius.circular(NexusRadius.full),

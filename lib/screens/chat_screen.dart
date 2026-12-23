@@ -1265,11 +1265,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         const SizedBox(width: 10),
         // Same avatar as the Home and Workspaces headers.
-        const NexusAvatarRing(
-          size: 46,
-          ringWidth: 2.5,
-          child: CurrentUserAvatar(radius: 20),
-        ),
+        const CurrentUserAvatar(radius: 22),
       ],
     );
   }
@@ -1295,7 +1291,8 @@ class _ChatScreenState extends State<ChatScreen> {
         key: const ValueKey('chat-filters'),
         labels: _filterLabels(context),
         counts: [
-          all.length,
+          // How many chats there are in all helps nobody: no number.
+          0,
           all.where(_isUnread).length,
           all.where((c) => c.type == ChatType.group).length,
         ],

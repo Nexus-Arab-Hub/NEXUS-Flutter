@@ -181,11 +181,9 @@ class _ForwardPickerScreenState extends State<ForwardPickerScreen> {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
-                  child: NexusInput(
+                  child: NexusSearchField(
                     controller: _search,
-                    hintText: context.l10n.forwardSearchChats,
-                    icon: Icons.search_rounded,
-                    textInputAction: TextInputAction.search,
+                    hint: context.l10n.forwardSearchChats,
                     onChanged: (value) =>
                         setState(() => _query = value.trim()),
                   ),
@@ -320,7 +318,7 @@ class _ChatRow extends StatelessWidget {
                               shape: BoxShape.circle,
                               border: Border.all(
                                 color: p.isDark
-                                    ? const Color(0xFF120A10)
+                                    ? p.ground
                                     : Colors.white,
                                 width: 2,
                               ),

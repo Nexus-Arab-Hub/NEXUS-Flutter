@@ -76,7 +76,17 @@ class ChatPreviewText extends StatelessWidget {
     super.key,
     required this.style,
     this.maxLines = 1,
+    this.sender,
+    this.textKey,
   });
+
+  /// Who wrote it, shown before the message in the same line of text, so the
+  /// name comes first in the message's own direction ("سارة: ..." reads from
+  /// the right in the English app too).
+  final String? sender;
+
+  /// Key of the [Text] that holds [sender] and the message.
+  final Key? textKey;
 
   final String raw;
   final TextStyle style;
@@ -86,6 +96,8 @@ class ChatPreviewText extends StatelessWidget {
   Widget build(BuildContext context) {
     final parts = ChatPreviewParts.parse(raw);
     final label = parts.label(context);
+    final sender = this.sender;
+    if (sender != null) return _withSender(context, sender, parts.icon, label);
     final text = ContentText(
       label,
       maxLines: maxLines,
@@ -104,6 +116,48 @@ class ChatPreviewText extends StatelessWidget {
         const SizedBox(width: 4),
         Flexible(child: text),
       ],
+    );
+  }
+
+  Widget _withSender(
+    BuildContext context,
+    String sender,
+    IconData? icon,
+    String label,
+  ) {
+    final direction = contentDirection(context, label);
+    // A name in the other direction is kept apart (isolated), so its colon
+    // and a number after it stay where they belong.
+    final name = (textDirectionOf(sender) ?? direction) == direction
+        ? sender
+        : '\u2068$sender\u2069';
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: '$name: '),
+          if (icon != null)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: ExcludeSemantics(
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 4),
+                  child: Icon(
+                    icon,
+                    size: (style.fontSize ?? 14) + 2,
+                    color: style.color,
+                  ),
+                ),
+              ),
+            ),
+          TextSpan(text: label),
+        ],
+      ),
+      key: textKey,
+      style: style,
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+      textDirection: direction,
+      textAlign: appStartAlign(context),
     );
   }
 }

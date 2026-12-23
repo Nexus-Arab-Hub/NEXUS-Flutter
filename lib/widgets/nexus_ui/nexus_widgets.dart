@@ -699,7 +699,7 @@ class NexusSegmentedTabs extends StatelessWidget {
         borderRadius: BorderRadius.circular(NexusRadius.full),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(4),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final w = constraints.maxWidth / labels.length;
@@ -746,16 +746,16 @@ class NexusSegmentedTabs extends StatelessWidget {
               ),
             );
             return SizedBox(
-              // 44 inside the 4 px track padding: each tab's touch area is the
-              // control's full 52 px height.
-              height: 44,
+              // The thumb is 44 inside the 4 px track; each tab's touch area
+              // is the control's full 52 px height.
+              height: 52,
               child: Stack(
                 children: [
                   if (followsViewport)
                     PositionedDirectional(
                       start: w * indicatorPosition!.clamp(0, labels.length - 1),
-                      top: 0,
-                      bottom: 0,
+                      top: 4,
+                      bottom: 4,
                       width: w,
                       child: indicator,
                     )
@@ -764,8 +764,8 @@ class NexusSegmentedTabs extends StatelessWidget {
                       duration: const Duration(milliseconds: 220),
                       curve: Curves.easeOutCubic,
                       start: w * selected,
-                      top: 0,
-                      bottom: 0,
+                      top: 4,
+                      bottom: 4,
                       width: w,
                       child: indicator,
                     ),
@@ -1309,7 +1309,10 @@ class NexusSheetFrame extends StatelessWidget {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: p.isDark
-                      ? const [Color(0xF21C1018), Color(0xF2140B12)]
+                      ? [
+                          p.glassTop.withValues(alpha: .95),
+                          p.ground.withValues(alpha: .95),
+                        ]
                       : [
                           Colors.white.withValues(alpha: .94),
                           Colors.white.withValues(alpha: .88),

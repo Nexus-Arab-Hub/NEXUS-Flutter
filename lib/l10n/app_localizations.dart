@@ -6571,6 +6571,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unpin'**
   String get infoUnpin;
+
+  /// No description provided for @stickersAndEmoji.
+  ///
+  /// In en, this message translates to:
+  /// **'Stickers and emoji'**
+  String get stickersAndEmoji;
+
+  /// No description provided for @emojiTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Emoji'**
+  String get emojiTab;
+
+  /// No description provided for @emojiRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently used'**
+  String get emojiRecent;
+
+  /// No description provided for @emojiSmileys.
+  ///
+  /// In en, this message translates to:
+  /// **'Smileys'**
+  String get emojiSmileys;
+
+  /// No description provided for @emojiPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'People'**
+  String get emojiPeople;
+
+  /// No description provided for @emojiNature.
+  ///
+  /// In en, this message translates to:
+  /// **'Nature'**
+  String get emojiNature;
+
+  /// No description provided for @emojiFood.
+  ///
+  /// In en, this message translates to:
+  /// **'Food'**
+  String get emojiFood;
+
+  /// No description provided for @emojiActivities.
+  ///
+  /// In en, this message translates to:
+  /// **'Activities'**
+  String get emojiActivities;
+
+  /// No description provided for @emojiTravel.
+  ///
+  /// In en, this message translates to:
+  /// **'Travel'**
+  String get emojiTravel;
+
+  /// No description provided for @emojiObjects.
+  ///
+  /// In en, this message translates to:
+  /// **'Objects'**
+  String get emojiObjects;
+
+  /// No description provided for @emojiSymbols.
+  ///
+  /// In en, this message translates to:
+  /// **'Symbols'**
+  String get emojiSymbols;
+
+  /// No description provided for @emojiBackspace.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete the last character'**
+  String get emojiBackspace;
 }
 
 class _AppLocalizationsDelegate

@@ -202,27 +202,15 @@ class ChatListItem extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 3),
                               ],
-                              if (sender != null) ...[
-                                Text(
-                                  '$sender:',
-                                  key: const ValueKey('chat-list-sender'),
-                                  maxLines: 1,
-                                  style: NexusText.small(p).copyWith(
-                                    fontSize: 14,
-                                    height: 1.35,
-                                    color: unread ? p.ink : p.ink3,
-                                    fontWeight: unread
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                              ],
                               Expanded(
                                 child: ChatPreviewText(
                                   chat.lastMessage.trim().isEmpty
                                       ? context.l10n.noMessagesYet
                                       : chat.lastMessage,
+                                  sender: sender,
+                                  textKey: sender == null
+                                      ? null
+                                      : const ValueKey('chat-list-sender'),
                                   // Read: quiet. Unread: full ink and heavier.
                                   style: NexusText.small(p).copyWith(
                                     fontSize: 14,
@@ -358,7 +346,11 @@ class ChatListAvatar extends StatelessWidget {
     Widget face(double size) {
       // A group never shows a member's photo (see conversation_avatar.dart).
       if (chat.type == ChatType.group) {
-        return GroupConversationAvatar(conversationId: chat.id, size: size);
+        return GroupConversationAvatar(
+          conversationId: chat.id,
+          size: size,
+          name: name,
+        );
       }
 
       Widget fallback() => Container(
@@ -417,7 +409,7 @@ class ChatListAvatar extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               border: Border.all(
-                color: p.isDark ? const Color(0xFF120A10) : Colors.white,
+                color: p.isDark ? p.ground : Colors.white,
                 width: 2,
               ),
             ),

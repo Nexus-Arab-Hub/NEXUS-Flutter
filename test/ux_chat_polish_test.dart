@@ -256,7 +256,7 @@ void main() {
       );
 
       for (final tooltip in [
-        'Stickers',
+        'Stickers and emoji',
         'Attach file',
         'Record voice message',
       ]) {

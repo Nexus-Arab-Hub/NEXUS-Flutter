@@ -42,18 +42,46 @@ String conversationToneKey(ChatConversation chat) {
   return chat.id;
 }
 
-/// The group placeholder: the group icon on the conversation's own tone
-/// (same styling as the group info page). Fills a [size] x [size] square;
-/// the caller supplies the circular clip or frame.
+/// Up to two letters that stand for a group: the first letters of its first
+/// two words ("مشروع التخرج" → م ت, without the article "ال"), or the first two
+/// of a single word. Empty when the name has no letters or digits.
+String groupInitials(String name) {
+  final words = [
+    for (final m in RegExp(
+      r'[\p{L}\p{N}][\p{L}\p{N}\p{M}]*',
+      unicode: true,
+    ).allMatches(name))
+      _withoutArticle(m.group(0)!),
+  ];
+  if (words.isEmpty) return '';
+  // Marks (tashkeel) stay with their letter.
+  final letters = words.length == 1
+      ? words.first.characters.take(2)
+      : words.take(2).map((w) => w.characters.first);
+  // A zero-width non-joiner keeps two Arabic initials apart: joined, they
+  // look like a word of their own.
+  return letters.map((c) => c.toUpperCase()).join('\u200c');
+}
+
+String _withoutArticle(String word) =>
+    word.startsWith('ال') && word.characters.length > 3
+    ? word.substring(2)
+    : word;
+
+/// The group placeholder: a small group icon (it is not a person) over the
+/// initials of the group's [name], on the conversation's own tone. Fills a
+/// [size] x [size] square; the caller supplies the circular clip or frame.
 class GroupConversationAvatar extends StatelessWidget {
   const GroupConversationAvatar({
     super.key,
     required this.conversationId,
     required this.size,
+    required this.name,
   });
 
   final String conversationId;
   final double size;
+  final String name;
 
   @override
   Widget build(BuildContext context) {
@@ -61,12 +89,39 @@ class GroupConversationAvatar extends StatelessWidget {
       nexusToneFor(conversationId),
       NexusScope.of(context),
     );
+    final initials = groupInitials(name);
     return Container(
       width: size,
       height: size,
       alignment: Alignment.center,
       color: colors.bg,
-      child: Icon(Icons.groups_rounded, size: size * 0.5, color: colors.fg),
+      child: initials.isEmpty
+          ? Icon(Icons.groups_rounded, size: size * 0.5, color: colors.fg)
+          // The name is beside it, and a circle can't grow with the text.
+          : ExcludeSemantics(
+              child: MediaQuery.withNoTextScaling(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.groups_rounded,
+                      size: size * .3,
+                      color: colors.fg,
+                    ),
+                    Text(
+                      initials,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: size * .3,
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                        color: colors.fg,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }
@@ -98,7 +153,11 @@ class ConversationHeaderAvatar extends StatelessWidget {
         initials: '',
         tone: nexusToneFor(id),
         size: size,
-        image: GroupConversationAvatar(conversationId: id, size: size),
+        image: GroupConversationAvatar(
+          conversationId: id,
+          size: size,
+          name: name,
+        ),
       );
     }
 

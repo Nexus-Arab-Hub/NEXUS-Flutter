@@ -881,7 +881,11 @@ class _ConversationManagementScreenState
         color: colors.bg,
         alignment: Alignment.center,
         child: _isGroup
-            ? Icon(Icons.groups_rounded, size: 38, color: colors.fg)
+            ? GroupConversationAvatar(
+                conversationId: _chat.id,
+                size: 84,
+                name: name,
+              )
             : Text(
                 nexusInitials(name),
                 style: AppTypography.asSerif(TextStyle(
@@ -1500,10 +1504,9 @@ class _MembersSectionState extends State<_MembersSection> {
         ),
         const SizedBox(height: 8),
         if (widget.members.length >= _MembersSection.searchFrom) ...[
-          NexusInput(
+          NexusSearchField(
             controller: _search,
-            hintText: context.l10n.searchInMembers,
-            icon: Icons.search_rounded,
+            hint: context.l10n.searchInMembers,
             onChanged: (v) => setState(() => _query = v),
           ),
           const SizedBox(height: 10),

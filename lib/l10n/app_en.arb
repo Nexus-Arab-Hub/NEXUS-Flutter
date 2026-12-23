@@ -1755,5 +1755,17 @@
   },
   "infoSearch": "Search",
   "infoPin": "Pin",
-  "infoUnpin": "Unpin"
+  "infoUnpin": "Unpin",
+  "stickersAndEmoji": "Stickers and emoji",
+  "emojiTab": "Emoji",
+  "emojiRecent": "Recently used",
+  "emojiSmileys": "Smileys",
+  "emojiPeople": "People",
+  "emojiNature": "Nature",
+  "emojiFood": "Food",
+  "emojiActivities": "Activities",
+  "emojiTravel": "Travel",
+  "emojiObjects": "Objects",
+  "emojiSymbols": "Symbols",
+  "emojiBackspace": "Delete the last character"
 }

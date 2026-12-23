@@ -19,6 +19,7 @@ import 'package:nexus/services/chat_list_marks.dart';
 import 'package:nexus/services/chat_service.dart';
 import 'package:nexus/services/workspace_service.dart';
 import 'package:nexus/utils/date_formatting.dart';
+import 'package:nexus/widgets/message_entrance.dart';
 import 'package:nexus/widgets/chat_list_item.dart';
 import 'package:nexus/widgets/chat_theme.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
@@ -627,6 +628,45 @@ void main() {
       await settle(tester);
       expect(frames.where((f) => f['type'] == 'SEND_MESSAGE'), hasLength(1));
       expect(ChatDraftStore.of('c1'), '');
+    });
+
+    screenTest('each sent message ticks in the hand and grows into place', (
+      tester,
+    ) async {
+      final ticks = <Object?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') ticks.add(call.arguments);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.runAsync(start);
+      await open(tester);
+      // Not only the first of a day, whose row also holds the day pill.
+      for (final text in ['one', 'two']) {
+        await tester.enterText(find.byType(TextField).last, text);
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        double height() => tester
+            .getSize(
+              find
+                  .ancestor(
+                    of: find.textContaining(text, findRichText: true).last,
+                    matching: find.byType(MessageEntrance),
+                  )
+                  .first,
+            )
+            .height;
+        await tester.pump(const Duration(milliseconds: 40));
+        final early = height();
+        await settle(tester);
+        expect(early, lessThan(height()), reason: text);
+      }
+      expect(ticks, isNotEmpty);
+      expect(ticks.toSet(), {'HapticFeedbackType.lightImpact'});
     });
 
     screenTest('says why messages wait, and nothing once connected', (

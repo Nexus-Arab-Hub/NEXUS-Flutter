@@ -3848,4 +3848,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get infoUnpin => 'Unpin';
+
+  @override
+  String get stickersAndEmoji => 'Stickers and emoji';
+
+  @override
+  String get emojiTab => 'Emoji';
+
+  @override
+  String get emojiRecent => 'Recently used';
+
+  @override
+  String get emojiSmileys => 'Smileys';
+
+  @override
+  String get emojiPeople => 'People';
+
+  @override
+  String get emojiNature => 'Nature';
+
+  @override
+  String get emojiFood => 'Food';
+
+  @override
+  String get emojiActivities => 'Activities';
+
+  @override
+  String get emojiTravel => 'Travel';
+
+  @override
+  String get emojiObjects => 'Objects';
+
+  @override
+  String get emojiSymbols => 'Symbols';
+
+  @override
+  String get emojiBackspace => 'Delete the last character';
 }
