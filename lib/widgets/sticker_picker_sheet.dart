@@ -15,10 +15,12 @@ import 'package:image_picker/image_picker.dart';
 
 /// Opens the sticker panel. Resolves with the sticker to send (or null).
 ///
-/// With a [composer] it also has an emoji tab, which types into that field.
+/// With a [composer] it also has an emoji tab, which types into that field;
+/// its send button closes the panel and calls [onSendText].
 Future<StickerItem?> showStickerPicker(
   BuildContext context, {
   TextEditingController? composer,
+  VoidCallback? onSendText,
 }) {
   return showNexusSheet<StickerItem>(
     context,
@@ -29,14 +31,15 @@ Future<StickerItem?> showStickerPicker(
     padding: EdgeInsets.zero,
     builder: (_) => composer == null
         ? const _StickerPickerSheet()
-        : _StickerAndEmojiTabs(composer: composer),
+        : _StickerAndEmojiTabs(composer: composer, onSendText: onSendText),
   );
 }
 
 class _StickerAndEmojiTabs extends StatefulWidget {
-  const _StickerAndEmojiTabs({required this.composer});
+  const _StickerAndEmojiTabs({required this.composer, this.onSendText});
 
   final TextEditingController composer;
+  final VoidCallback? onSendText;
 
   @override
   State<_StickerAndEmojiTabs> createState() => _StickerAndEmojiTabsState();
@@ -46,6 +49,12 @@ class _StickerAndEmojiTabsState extends State<_StickerAndEmojiTabs> {
   /// The panel opens on the tab used last.
   static int _lastTab = 0;
   int _tab = _lastTab;
+
+  /// Closed first, so the sent message (or why it was refused) is in view.
+  void _send() {
+    Navigator.of(context).pop();
+    widget.onSendText!();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -66,7 +75,10 @@ class _StickerAndEmojiTabsState extends State<_StickerAndEmojiTabs> {
               ? const _StickerPickerSheet()
               : SizedBox(
                   height: MediaQuery.sizeOf(context).height * .56,
-                  child: EmojiPicker(controller: widget.composer),
+                  child: EmojiPicker(
+                    controller: widget.composer,
+                    onSend: widget.onSendText == null ? null : _send,
+                  ),
                 ),
         ),
       ],

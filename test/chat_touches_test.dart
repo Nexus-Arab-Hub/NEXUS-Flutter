@@ -156,6 +156,50 @@ void main() {
     });
   });
 
+  testWidgets('the emoji tab sends the message and closes the panel', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final message = TextEditingController();
+    final sent = <String>[];
+    late BuildContext page;
+    await tester.pumpWidget(
+      app(
+        Builder(
+          builder: (context) {
+            page = context;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    showStickerPicker(
+      page,
+      composer: message,
+      onSendText: () {
+        sent.add(message.text);
+        message.clear();
+      },
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Emoji'));
+    await tester.pumpAndSettle();
+
+    final send = find.byKey(const ValueKey('emoji-send'));
+    VoidCallback? action() => tester.widget<IconButton>(send).onPressed;
+    expect(action(), isNull, reason: 'nothing to send yet');
+    expect(tester.getSize(send).shortestSide, greaterThanOrEqualTo(48));
+
+    await tester.tap(find.byKey(const ValueKey('emoji-group-smileys')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('emoji-😀')));
+    await tester.pumpAndSettle();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(sent, ['😀']);
+    expect(find.byType(EmojiPicker), findsNothing, reason: 'closed');
+  });
+
   group('group initials', () {
     const apart = '\u200c';
     test('first letters of two words, without the article', () {

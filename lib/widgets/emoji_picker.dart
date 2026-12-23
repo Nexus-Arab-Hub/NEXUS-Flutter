@@ -76,9 +76,12 @@ void deleteBeforeCursor(TextEditingController controller) {
 /// A grid of emojis by subject. A tap types into [controller]; the panel
 /// stays open, so several can be picked, with the message so far on top.
 class EmojiPicker extends StatefulWidget {
-  const EmojiPicker({super.key, required this.controller});
+  const EmojiPicker({super.key, required this.controller, this.onSend});
 
   final TextEditingController controller;
+
+  /// Sends the message typed so far; null leaves the send button out.
+  final VoidCallback? onSend;
 
   static const recentsKey = 'recent_emojis';
   static const maxRecents = 32;
@@ -235,7 +238,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
     );
   }
 
-  /// The message field is behind the panel: its text, and a delete key.
+  /// The message field is behind the panel: its text, a delete key and send.
   Widget _typedSoFar(NexusPalette p) {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: widget.controller,
@@ -243,50 +246,74 @@ class _EmojiPickerState extends State<EmojiPicker> {
         final empty = value.text.isEmpty;
         // One line, its end in view: that is where typing goes on.
         final line = value.text.replaceAll('\n', ' ');
-        return Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(20, 0, 20, 8),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: p.inputFill,
-              borderRadius: BorderRadius.circular(NexusRadius.full),
-            ),
-            child: SizedBox(
-              height: 48,
-              child: Row(
-                children: [
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        reverse: contentDirection(context, line) ==
-                            Directionality.of(context),
-                        child: Text(
-                          empty ? context.l10n.message : line,
-                          key: const ValueKey('emoji-typed'),
-                          maxLines: 1,
-                          textDirection: contentDirection(context, line),
-                          style: NexusText.bodyL(p).copyWith(
-                            color: empty ? p.ink3 : p.ink,
-                          ),
+        final field = DecoratedBox(
+          decoration: BoxDecoration(
+            color: p.inputFill,
+            borderRadius: BorderRadius.circular(NexusRadius.full),
+          ),
+          child: SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      reverse: contentDirection(context, line) ==
+                          Directionality.of(context),
+                      child: Text(
+                        empty ? context.l10n.message : line,
+                        key: const ValueKey('emoji-typed'),
+                        maxLines: 1,
+                        textDirection: contentDirection(context, line),
+                        style: NexusText.bodyL(p).copyWith(
+                          color: empty ? p.ink3 : p.ink,
                         ),
                       ),
                     ),
                   ),
-                  IconButton(
-                    key: const ValueKey('emoji-backspace'),
-                    tooltip: context.l10n.emojiBackspace,
-                    onPressed: empty
-                        ? null
-                        : () => deleteBeforeCursor(widget.controller),
-                    icon: const Icon(Icons.backspace_outlined, size: 20),
-                    color: p.ink2,
-                  ),
-                ],
-              ),
+                ),
+                IconButton(
+                  key: const ValueKey('emoji-backspace'),
+                  tooltip: context.l10n.emojiBackspace,
+                  onPressed: empty
+                      ? null
+                      : () => deleteBeforeCursor(widget.controller),
+                  icon: const Icon(Icons.backspace_outlined, size: 20),
+                  color: p.ink2,
+                ),
+              ],
             ),
           ),
+        );
+        return Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(20, 0, 20, 8),
+          child: widget.onSend == null
+              ? field
+              : Row(
+                  children: [
+                    Expanded(child: field),
+                    const SizedBox(width: 6),
+                    // The composer's own send button, which is covered.
+                    IconButton.filled(
+                      key: const ValueKey('emoji-send'),
+                      tooltip: context.l10n.sendMessage,
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size.square(48),
+                        backgroundColor: p.primary,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: p.inputFill,
+                        disabledForegroundColor: p.ink3,
+                      ),
+                      onPressed: value.text.trim().isEmpty
+                          ? null
+                          : widget.onSend,
+                      icon: const Icon(Icons.send_rounded),
+                    ),
+                  ],
+                ),
         );
       },
     );

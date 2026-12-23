@@ -3412,6 +3412,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final item = await showStickerPicker(
       context,
       composer: _messageController,
+      onSendText: _sendTextMessage,
     );
     if (item == null || !mounted) return;
     await _sendSticker(item);
