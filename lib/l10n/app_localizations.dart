@@ -728,6 +728,18 @@ abstract class AppLocalizations {
   /// **'No matches in downloaded messages'**
   String get searchLocalEmpty;
 
+  /// No description provided for @searchNothingFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No results for “{query}”'**
+  String searchNothingFound(String query);
+
+  /// No description provided for @searchNothingFoundBody.
+  ///
+  /// In en, this message translates to:
+  /// **'We looked in your chats and in the messages saved on this phone.'**
+  String get searchNothingFoundBody;
+
   /// No description provided for @searchUnavailable.
   ///
   /// In en, this message translates to:

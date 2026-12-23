@@ -1210,29 +1210,13 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     DateTime Function(T) getDate,
   ) {
     final map = <String, List<T>>{};
-    final now = DateTime.now();
-
     for (final item in items) {
-      final dt = getDate(item);
-      final diffDays = now.difference(dt).inDays;
-
-      String key;
-      if (diffDays <= 7 && now.month == dt.month && now.year == dt.year) {
-        key = context.l10n.recent;
-      } else if (now.month == dt.month && now.year == dt.year) {
-        key = context.l10n.thisMonth;
-      } else {
-        key = _monthYearLabel(dt);
-      }
-
+      final key = mediaDateSection(getDate(item), context.l10n);
       map.putIfAbsent(key, () => []).add(item);
     }
 
     return map;
   }
-
-  String _monthYearLabel(DateTime dt) =>
-      formatMonthYear(dt, context.l10n.localeName);
 
   String _formatItemDate(DateTime dt) => formatMediaDate(dt, context.l10n);
 }

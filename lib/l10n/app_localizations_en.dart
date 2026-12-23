@@ -475,6 +475,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchLocalEmpty => 'No matches in downloaded messages';
 
   @override
+  String searchNothingFound(String query) {
+    return 'No results for “$query”';
+  }
+
+  @override
+  String get searchNothingFoundBody =>
+      'We looked in your chats and in the messages saved on this phone.';
+
+  @override
   String get searchUnavailable => 'Message no longer available';
 
   @override

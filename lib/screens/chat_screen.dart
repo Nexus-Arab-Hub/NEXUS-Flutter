@@ -1009,6 +1009,15 @@ class _ChatScreenState extends State<ChatScreen> {
               final hits = _results.hits
                   .where((h) => chats.containsKey(h.conversationId))
                   .toList();
+              // Not when a chat has the name but the filter hides it.
+              final nothingFound =
+                  searching &&
+                  hits.isEmpty &&
+                  !_results.loading &&
+                  !_results.failed &&
+                  !_results.hasMore &&
+                  !all.any((c) => containsSearchMatch(c.name, _searchText)) &&
+                  _peopleMatches(filtered).isEmpty;
               final unreadTotal = all.fold<int>(
                 0,
                 (sum, c) => sum + c.unreadCount,
@@ -1171,7 +1180,9 @@ class _ChatScreenState extends State<ChatScreen> {
                             child: _peopleResults(p, people),
                           ),
                         ),
-                      if (searching && !loading && !failed) ...[
+                      if (nothingFound && !loading && !failed)
+                        SliverToBoxAdapter(child: _nothingFound(p))
+                      else if (searching && !loading && !failed) ...[
                         SliverToBoxAdapter(
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
@@ -1456,6 +1467,32 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Empty list: a first-time user is invited to start a chat; a filter
   /// or search with no match offers the way back to everything.
+  /// One answer for the whole search: no chat, person or message matched.
+  Widget _nothingFound(NexusPalette p) => Padding(
+    key: const ValueKey('search-nothing-found'),
+    padding: const EdgeInsets.fromLTRB(20, 40, 20, 0),
+    child: Column(
+      children: [
+        Icon(Icons.search_off_rounded, size: 32, color: p.ink3),
+        const SizedBox(height: 10),
+        Text(
+          // Isolated: a word of the other direction leaves the quotes alone.
+          context.l10n.searchNothingFound('\u2068$_searchText\u2069'),
+          textAlign: TextAlign.center,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: NexusText.title(p),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          context.l10n.searchNothingFoundBody,
+          textAlign: TextAlign.center,
+          style: NexusText.small(p),
+        ),
+      ],
+    ),
+  );
+
   Widget _emptyState(NexusPalette p, {required bool hasAny}) {
     final l10n = context.l10n;
     final filtered = _selectedFilter != 0 || _searchText.isNotEmpty;

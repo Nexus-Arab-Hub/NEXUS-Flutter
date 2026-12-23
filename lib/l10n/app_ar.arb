@@ -105,6 +105,8 @@
   "searchMatchPosition": "{index} من {count, plural, =1{نتيجة واحدة} =2{نتيجتين} few{{count} نتائج} many{{count} نتيجة} other{{count} نتيجة}}",
   "searchMessages": "الرسائل",
   "searchLocalEmpty": "لا توجد نتائج في الرسائل المُنزّلة",
+  "searchNothingFound": "لا توجد نتائج لـ «{query}»",
+  "searchNothingFoundBody": "بحثنا في محادثاتك وفي الرسائل المحفوظة على هذا الهاتف.",
   "searchUnavailable": "لم تعد الرسالة متاحة",
   "searchUnknownSender": "مرسل غير معروف",
   "searchNoMatches": "لا توجد رسائل مطابقة",

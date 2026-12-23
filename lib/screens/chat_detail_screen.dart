@@ -5548,6 +5548,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   final LayerLink _reactionLink = LayerLink();
   bool _reactionBarBelow = false;
 
+  /// The list's margin on the end side, where my messages are.
+  static const double _listEnd = 14;
+
   /// WhatsApp's emoji bar, pinned to the long-pressed message on its side
   /// (mine on the end side) and moving with it while the list scrolls.
   Widget _anchoredReactionBar(BuildContext context, ChatMessage target) {
@@ -5563,7 +5566,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           // indent, then shrinks.
           const edge = 8.0;
           final room = box.maxWidth - ReactionPickerBar.width - edge;
-          final shift = max(edge, min(inset, room));
+          // The message it hangs on may itself start inside the screen.
+          final start = target.isMe ? _listEnd : 0.0;
+          final shift = max(edge, min(start + inset, room)) - start;
           return Align(
             alignment: Alignment.topLeft,
             child: CompositedTransformFollower(
@@ -6637,7 +6642,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   ),
                 ),
                 SliverPadding(
-                  padding: const EdgeInsetsDirectional.only(end: 14),
+                  padding: const EdgeInsetsDirectional.only(end: _listEnd),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, i) =>

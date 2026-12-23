@@ -512,6 +512,15 @@ class AppLocalizationsAr extends AppLocalizations {
   String get searchLocalEmpty => 'لا توجد نتائج في الرسائل المُنزّلة';
 
   @override
+  String searchNothingFound(String query) {
+    return 'لا توجد نتائج لـ «$query»';
+  }
+
+  @override
+  String get searchNothingFoundBody =>
+      'بحثنا في محادثاتك وفي الرسائل المحفوظة على هذا الهاتف.';
+
+  @override
   String get searchUnavailable => 'لم تعد الرسالة متاحة';
 
   @override

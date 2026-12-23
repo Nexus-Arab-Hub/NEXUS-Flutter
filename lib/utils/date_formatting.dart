@@ -273,6 +273,16 @@ String formatChatDay(DateTime date, AppLocalizations l10n, {DateTime? now}) {
 String formatMonthYear(DateTime date, String locale) =>
     _format((l) => DateFormat.yMMMM(l), locale, date);
 
+/// Section of a chat's shared media: "Recent" for the last 7 days, even
+/// when the month has just changed, then "This month", then the month.
+String mediaDateSection(DateTime date, AppLocalizations l10n, {DateTime? now}) {
+  final at = now ?? DateTime.now();
+  final local = date.toLocal();
+  if (calendarDaysBetween(local, at) <= 7) return l10n.recent;
+  if (local.year == at.year && local.month == at.month) return l10n.thisMonth;
+  return formatMonthYear(local, l10n.localeName);
+}
+
 /// A shared file's date: "Today · 4:12 PM", "Yesterday", "Dec 1, 2026".
 String formatMediaDate(DateTime date, AppLocalizations l10n, {DateTime? now}) {
   final at = now ?? DateTime.now();

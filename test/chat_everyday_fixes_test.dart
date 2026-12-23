@@ -58,6 +58,25 @@ double contrast(Color a, Color b) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('shared media: the last week stays "Recent" over a new month', () {
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final now = DateTime(2027, 1, 1, 9);
+    String section(DateTime date) => mediaDateSection(date, l10n, now: now);
+    expect(section(DateTime(2027, 1, 1, 8)), l10n.recent);
+    expect(section(DateTime(2026, 12, 31, 23)), l10n.recent);
+    expect(section(DateTime(2026, 12, 25)), l10n.recent);
+    expect(section(DateTime(2026, 12, 24, 23)), 'December 2026');
+    final late = DateTime(2026, 12, 23);
+    expect(
+      mediaDateSection(DateTime(2026, 12, 2), l10n, now: late),
+      l10n.thisMonth,
+    );
+    expect(
+      mediaDateSection(DateTime(2025, 12, 2), l10n, now: late),
+      'December 2025',
+    );
+  });
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 
@@ -749,6 +768,58 @@ void main() {
         expect(find.byType(BottomSheet), findsOneWidget, reason: '$width');
         await tester.pumpWidget(const SizedBox());
       }
+    });
+
+    screenTest('over my own message the emoji bar stays on screen too', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() => start(mine: true));
+      for (final width in [360.0, 340.0, 320.0, 280.0]) {
+        tester.view.physicalSize = Size(width, 740);
+        await open(tester);
+        await tester.longPress(
+          find.textContaining('message 3', findRichText: true).last,
+        );
+        await settle(tester, 10);
+        final bar = tester.getRect(
+          find.byKey(const ValueKey('reaction-picker')),
+        );
+        expect(bar.left, greaterThanOrEqualTo(7.9), reason: '$width');
+        expect(bar.right, lessThanOrEqualTo(width - 7.9), reason: '$width');
+        // Where there is room it keeps its place by the message.
+        if (width == 360) expect(bar.right, moreOrLessEquals(334, epsilon: 2));
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    screenTest('a search that finds nothing says so once, with the word', (
+      tester,
+    ) async {
+      await tester.runAsync(start);
+      await openList(tester);
+      final card = find.byKey(const ValueKey('search-nothing-found'));
+      final field = find.byType(TextField).first;
+
+      await tester.enterText(field, 'zzqq');
+      await tester.pump();
+      expect(card, findsNothing); // still looking
+      await settle(tester, 30);
+      expect(card, findsOneWidget);
+      expect(find.textContaining('zzqq\u2069”'), findsOneWidget);
+      expect(find.text(en.searchMessages), findsNothing);
+      expect(find.text(en.searchLocalEmpty), findsNothing);
+
+      // Messages found: the results, not the card.
+      await tester.enterText(field, 'message 3');
+      await settle(tester, 30);
+      expect(card, findsNothing);
+      expect(find.text(en.searchMessages), findsOneWidget);
+
+      await tester.enterText(field, '');
+      await settle(tester, 10);
+      expect(card, findsNothing);
     });
 
     screenTest('each sent message ticks in the hand and grows into place', (

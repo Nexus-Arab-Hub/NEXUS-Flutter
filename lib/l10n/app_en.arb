@@ -283,6 +283,15 @@
   },
   "searchMessages": "Messages",
   "searchLocalEmpty": "No matches in downloaded messages",
+  "searchNothingFound": "No results for “{query}”",
+  "@searchNothingFound": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "searchNothingFoundBody": "We looked in your chats and in the messages saved on this phone.",
   "searchUnavailable": "Message no longer available",
   "searchUnknownSender": "Unknown sender",
   "searchNoMatches": "No matching messages",
