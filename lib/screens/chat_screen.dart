@@ -12,6 +12,7 @@ import '../local_storage/daos/message_search.dart';
 import '../services/message_search_controller.dart';
 import '../widgets/message_search_row.dart';
 import '../services/chat_draft_store.dart';
+import '../services/voice_draft_store.dart';
 import '../services/chat_list_marks.dart';
 import '../services/notification_service.dart';
 import '../services/chat_service.dart';
@@ -199,10 +200,23 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isUnread(ChatConversation chat) =>
       chat.hasUnread || ChatListMarks.isMarkedUnread(chat.id);
 
+  /// "🎤 Voice message · 0:05" for a paused one that was not sent.
+  String? _voiceDraftLabel(String conversationId) {
+    final draft = VoiceDraftStore.of(conversationId);
+    return draft == null
+        ? null
+        : chatMediaPreviewLabel(
+            null,
+            forceVoice: true,
+            duration: draft.duration,
+          );
+  }
+
   /// What every row redraws for: the read-receipt setting and drafts.
   final Listenable _rowSettings = Listenable.merge([
     PrivacySettingsStore.notifier,
     ChatDraftStore.drafts,
+    VoiceDraftStore.drafts,
   ]);
 
   @override
@@ -213,6 +227,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (!mounted || id == null) return;
         setState(() => _currentUserId = id);
         unawaited(ChatDraftStore.ensureLoaded(id));
+        unawaited(VoiceDraftStore.ensureLoaded(id));
         unawaited(ChatListMarks.ensureLoaded(id));
       }),
     );
@@ -1082,8 +1097,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                                               chat.id
                                                       ? null
                                                       : ChatDraftStore
-                                                            .drafts
-                                                            .value[chat.id],
+                                                                .drafts
+                                                                .value[chat
+                                                                .id] ??
+                                                            _voiceDraftLabel(
+                                                              chat.id,
+                                                            ),
                                                   currentUserId: _currentUserId,
                                                   pinned:
                                                       ChatListMarks.isPinned(

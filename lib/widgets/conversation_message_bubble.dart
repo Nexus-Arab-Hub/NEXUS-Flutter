@@ -1525,8 +1525,8 @@ class _FailureActionLine extends StatelessWidget {
     final canRetry = message.isEligibleForRetry();
     final canDelete = message.canDeleteUnsentMessage && onDelete != null;
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
           failureText,
@@ -1536,51 +1536,58 @@ class _FailureActionLine extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
-        if (canRetry) ...[
-          const SizedBox(width: 7),
-          InkWell(
-            onTap: onRetry,
-            borderRadius: BorderRadius.circular(NexusRadius.md),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF7DDE2),
-                borderRadius: BorderRadius.circular(NexusRadius.md),
-              ),
-              child: Text(
-                context.l10n.retry,
-                style: TextStyle(
-                  color: kChatAccentColor,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-        ],
-        if (canDelete) ...[
-          const SizedBox(width: 7),
-          InkWell(
-            onTap: onDelete,
-            borderRadius: BorderRadius.circular(NexusRadius.md),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF7DDE2),
-                borderRadius: BorderRadius.circular(NexusRadius.md),
-              ),
-              child: Text(
-                context.l10n.delete,
-                style: TextStyle(
-                  color: kChatAccentColor,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-        ],
+        if (canRetry)
+          _FailureAction(label: context.l10n.retry, onTap: onRetry),
+        if (canDelete)
+          _FailureAction(label: context.l10n.delete, onTap: onDelete!),
       ],
+    );
+  }
+}
+
+/// A small pill with a finger-sized (48 px) touch area around it.
+class _FailureAction extends StatelessWidget {
+  const _FailureAction({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(NexusRadius.md),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF7DDE2),
+                  borderRadius: BorderRadius.circular(NexusRadius.md),
+                ),
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: kChatAccentColor,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

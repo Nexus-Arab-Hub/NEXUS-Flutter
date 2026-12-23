@@ -38,6 +38,7 @@ import 'notification_service.dart';
 import 'token_storage.dart';
 import 'user_avatar_cache.dart';
 import 'user_service.dart' show PrivacySettingsStore;
+import 'voice_draft_store.dart';
 import 'workspace_service.dart';
 import '../l10n/l10n.dart';
 import '../utils/log_redaction.dart';
@@ -2420,6 +2421,7 @@ class ChatService {
           'pruning the stale local copy',
         );
         await _conversationsDao.deleteConversation(id);
+        unawaited(VoiceDraftStore.forget(id));
         rethrow;
       }
 
@@ -2619,6 +2621,7 @@ class ChatService {
     // admin/owner may delete, contract §3). ConversationsDao cascades
     // members + messages.
     await _conversationsDao.deleteConversation(id);
+    unawaited(VoiceDraftStore.forget(id));
     await refreshUnreadIndicator();
   }
 
@@ -3884,6 +3887,7 @@ class ChatService {
     }
 
     await _conversationsDao.deleteConversation(convId);
+    unawaited(VoiceDraftStore.forget(convId));
     await refreshUnreadIndicator();
 
     debugPrint('CHAT_DIAG: CONVERSATION_DELETED applied conv=$convId');

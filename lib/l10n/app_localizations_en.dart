@@ -1002,6 +1002,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sendVoiceMessage => 'Send voice message';
 
   @override
+  String get pauseRecording => 'Pause recording';
+
+  @override
+  String get continueRecording => 'Continue recording';
+
+  @override
+  String get recordingPausedAndSaved => 'The recording was paused and saved.';
+
+  @override
+  String get cannotRecordDuringCall => 'You can’t record during a call.';
+
+  @override
   String get cancelReply => 'Cancel reply';
 
   @override
@@ -2050,6 +2062,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get theMessageCouldNotBeDeleted => 'The message could not be deleted.';
+
+  @override
+  String get sendRefusedNotMember =>
+      'You can’t send messages in this chat. You may no longer be a member.';
+
+  @override
+  String get sendRefusedChatGone => 'Not sent. This chat no longer exists.';
 
   @override
   String get couldNotSendTheMessage => 'Could not send the message.';
@@ -3217,11 +3236,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deselectAll => 'Deselect all';
-
-  @override
-  String recordingInterruptedSendPart(String duration) {
-    return 'Recording stopped by your phone. Only the first $duration can be sent.';
-  }
 
   @override
   String get showMessagePreviews => 'Show message previews';

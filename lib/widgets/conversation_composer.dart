@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../core/theme/app_typography.dart';
 import '../models/chat_models.dart';
+import '../services/voice_draft_store.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'chat_preview_text.dart';
 import '../l10n/l10n.dart';
@@ -23,9 +24,17 @@ class ConversationComposer extends StatefulWidget {
   final bool isRecording;
   final Duration recordingDuration;
 
-  /// The system stopped the microphone: the timer is frozen and only the
-  /// audio captured so far can be sent.
-  final bool recordingInterrupted;
+  /// A paused voice message: shown in place of the field, to listen to,
+  /// continue, delete or send.
+  final VoiceDraft? voiceDraft;
+
+  /// A call, or leaving the chat, paused it (not the pause button).
+  final bool voiceDraftPausedByItself;
+  final bool voiceDraftPlaying;
+
+  /// Null while it was not started.
+  final ValueListenable<Duration>? voiceDraftPosition;
+  final VoidCallback? onPlayVoiceDraft;
   final ValueListenable<List<double>>? recordingLevels;
   final VoidCallback onSendText;
   final VoidCallback onCancelReply;
@@ -36,6 +45,7 @@ class ConversationComposer extends StatefulWidget {
   /// Opens the sticker panel (smiley button inside the text field).
   final VoidCallback? onStickerPressed;
   final Future<void> Function()? onStartVoiceRecording;
+  final Future<void> Function()? onPauseVoiceRecording;
   final Future<void> Function()? onCancelVoiceRecording;
   final Future<void> Function()? onSendVoiceRecording;
 
@@ -50,7 +60,11 @@ class ConversationComposer extends StatefulWidget {
     required this.pendingOfflineCount,
     required this.isRecording,
     this.recordingDuration = Duration.zero,
-    this.recordingInterrupted = false,
+    this.voiceDraft,
+    this.voiceDraftPausedByItself = false,
+    this.voiceDraftPlaying = false,
+    this.voiceDraftPosition,
+    this.onPlayVoiceDraft,
     this.recordingLevels,
     required this.onSendText,
     required this.onCancelReply,
@@ -59,6 +73,7 @@ class ConversationComposer extends StatefulWidget {
     this.onAttachmentPressed,
     this.onStickerPressed,
     this.onStartVoiceRecording,
+    this.onPauseVoiceRecording,
     this.onCancelVoiceRecording,
     this.onSendVoiceRecording,
   });
@@ -141,7 +156,12 @@ class _ConversationComposerState extends State<ConversationComposer> {
   void _onPointerCancel(PointerEvent _) {
     if (!_holding) return;
     setState(() => _holding = false);
-    widget.onCancelVoiceRecording?.call();
+    // The phone took the touch away (a call covering the screen): keep it.
+    if (widget.isRecording) {
+      widget.onPauseVoiceRecording?.call();
+    } else {
+      _releasedBeforeStart = true;
+    }
   }
 
   void _showHoldHint() {
@@ -274,14 +294,13 @@ class _ConversationComposerState extends State<ConversationComposer> {
                       slide: _towardsStart / cancelDistance,
                       lift: _upwards / lockDistance,
                     )
-                  : widget.isRecording
+                  // A sent message being edited needs the field; the draft
+                  // is back after it.
+                  : widget.isRecording ||
+                        (widget.voiceDraft != null && !widget.editing)
                   ? _RecordingControlsBar(
                       key: const ValueKey('recording-controls'),
-                      duration: widget.recordingDuration,
-                      interrupted: widget.recordingInterrupted,
-                      levels: widget.recordingLevels,
-                      onCancel: widget.onCancelVoiceRecording,
-                      onSend: widget.onSendVoiceRecording,
+                      composer: widget,
                     )
                   : _buildNormalComposer(context),
             ),
@@ -532,23 +551,14 @@ class _HoldRecordingBar extends StatelessWidget {
   }
 }
 
+/// A voice message being recorded hands-free, or paused. Above: its time and
+/// waveform (paused: with play). Below: delete, pause / continue, send.
 class _RecordingControlsBar extends StatelessWidget {
-  final Duration duration;
-  final bool interrupted;
-  final ValueListenable<List<double>>? levels;
-  final Future<void> Function()? onCancel;
-  final Future<void> Function()? onSend;
+  const _RecordingControlsBar({super.key, required this.composer});
 
-  const _RecordingControlsBar({
-    super.key,
-    required this.duration,
-    this.interrupted = false,
-    required this.levels,
-    required this.onCancel,
-    required this.onSend,
-  });
+  final ConversationComposer composer;
 
-  String get _durationLabel {
+  static String _label(Duration duration) {
     final minutes = duration.inMinutes.toString().padLeft(2, '0');
     final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
     return '$minutes:$seconds';
@@ -557,98 +567,192 @@ class _RecordingControlsBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
+    final l10n = context.l10n;
     final danger = nexusToneColors(NexusTone.danger, p);
+    final draft = composer.isRecording ? null : composer.voiceDraft;
+    final timeStyle = TextStyle(
+      color: p.ink,
+      fontSize: 15,
+      fontWeight: FontWeight.w700,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (draft != null && composer.voiceDraftPausedByItself)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                l10n.recordingPausedAndSaved,
+                key: const ValueKey('recording-paused-note'),
+                textAlign: TextAlign.center,
+                style: NexusText.cap(p),
+              ),
+            ),
+          ),
         GlassSurface(
           radius: 26,
           padding: const EdgeInsets.all(8),
           blurSigma: 24,
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Tooltip(
-                message: context.l10n.cancelRecording,
-                child: Material(
-                  color: danger.bg,
-                  borderRadius: BorderRadius.circular(NexusRadius.lg),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(NexusRadius.lg),
-                    onTap: onCancel == null
-                        ? null
-                        : () {
-                            onCancel!.call();
-                          },
-                    child: SizedBox(
-                      width: 44,
-                      height: 44,
-                      child: Icon(
-                        Icons.delete_outline_rounded,
-                        color: danger.fg,
-                        size: 21,
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: draft != null
+                    ? _draftRow(context, draft, timeStyle)
+                    : Row(
+                        children: [
+                          const SizedBox(width: 10),
+                          const _PulseDot(),
+                          const SizedBox(width: 8),
+                          Semantics(
+                            label: l10n.recordingVoiceMessage,
+                            child: Text(
+                              _label(composer.recordingDuration),
+                              style: timeStyle,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: composer.recordingLevels == null
+                                ? const SizedBox(height: 28)
+                                : ValueListenableBuilder<List<double>>(
+                                    valueListenable: composer.recordingLevels!,
+                                    builder: (context, samples, _) =>
+                                        _LiveWave(samples: samples),
+                                  ),
+                          ),
+                          const SizedBox(width: 10),
+                        ],
                       ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    tooltip: l10n.cancelRecording,
+                    onPressed: composer.onCancelVoiceRecording,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size.square(48),
+                    ),
+                    icon: Icon(Icons.delete_outline_rounded, color: danger.fg),
+                  ),
+                  IconButton(
+                    key: const ValueKey('pause-or-continue-recording'),
+                    tooltip: draft != null
+                        ? l10n.continueRecording
+                        : l10n.pauseRecording,
+                    onPressed: draft != null
+                        ? composer.onStartVoiceRecording
+                        : composer.onPauseVoiceRecording,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size.square(48),
+                      side: BorderSide(color: danger.fg, width: 1.5),
+                    ),
+                    icon: Icon(
+                      draft != null ? Icons.mic_rounded : Icons.pause_rounded,
+                      color: danger.fg,
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              // Stopped: a still pause mark instead of the live red dot.
-              if (interrupted)
-                Icon(
-                  Icons.pause_circle_filled_rounded,
-                  key: const ValueKey('recording-interrupted-icon'),
-                  size: 16,
-                  color: p.ink3,
-                )
-              else
-                const _PulseDot(),
-              const SizedBox(width: 8),
-              Text(
-                _durationLabel,
-                style: TextStyle(
-                  color: p.ink,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: levels == null
-                    ? const SizedBox(height: 28)
-                    : ValueListenableBuilder<List<double>>(
-                        valueListenable: levels!,
-                        builder: (context, samples, _) => _LiveWave(samples: samples),
-                      ),
-              ),
-              const SizedBox(width: 10),
-              NexusBrandIconButton(
-                icon: Icons.send_rounded,
-                tooltip: context.l10n.sendVoiceMessage,
-                size: 48,
-                onPressed: onSend == null
-                    ? null
-                    : () {
-                        onSend!.call();
-                      },
+                  NexusBrandIconButton(
+                    icon: Icons.send_rounded,
+                    tooltip: l10n.sendVoiceMessage,
+                    size: 48,
+                    onPressed: composer.onSendVoiceRecording == null
+                        ? null
+                        : () => composer.onSendVoiceRecording!(),
+                  ),
+                ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: 6),
-        if (interrupted)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              context.l10n.recordingInterruptedSendPart(_durationLabel),
-              key: const ValueKey('recording-interrupted-note'),
-              textAlign: TextAlign.center,
-              style: NexusText.cap(p).copyWith(color: p.dangerInk),
-            ),
-          )
-        else
-          Text(context.l10n.recordingVoiceMessage, style: NexusText.cap(p)),
       ],
+    );
+  }
+
+  Widget _draftRow(BuildContext context, VoiceDraft draft, TextStyle time) {
+    final p = NexusScope.of(context);
+    final playing = composer.voiceDraftPlaying;
+    return ValueListenableBuilder<Duration>(
+      valueListenable:
+          composer.voiceDraftPosition ??
+          const AlwaysStoppedAnimation(Duration.zero),
+      builder: (context, position, _) => Row(
+        // Play, then the wave from left to right, as in the messages.
+        textDirection: TextDirection.ltr,
+        children: [
+          IconButton(
+            tooltip: playing
+                ? context.l10n.pauseVoiceMessage
+                : context.l10n.playVoiceMessage,
+            onPressed: composer.onPlayVoiceDraft,
+            style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+            icon: Icon(
+              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              color: p.isDark ? p.softInk : p.primary,
+              size: 28,
+            ),
+          ),
+          Expanded(
+            child: _DraftWave(
+              bars: draft.waveform ?? const [],
+              played: draft.duration == Duration.zero
+                  ? 0
+                  : position.inMilliseconds / draft.duration.inMilliseconds,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            _label(position > Duration.zero ? position : draft.duration),
+            style: time,
+          ),
+          const SizedBox(width: 10),
+        ],
+      ),
+    );
+  }
+}
+
+/// The whole recording's waveform; the played part is stronger.
+class _DraftWave extends StatelessWidget {
+  const _DraftWave({required this.bars, required this.played});
+
+  final List<double> bars;
+  final double played;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
+    final color = p.isDark ? p.softInk : p.primary;
+    // A steady line when the microphone gave no levels.
+    final shown = bars.isEmpty ? List.filled(24, 0.0) : bars;
+    return SizedBox(
+      key: const ValueKey('voice-draft-waveform'),
+      height: 28,
+      child: Row(
+        textDirection: TextDirection.ltr,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (var i = 0; i < shown.length; i++)
+            Flexible(
+              child: Container(
+                width: 3,
+                height: 3 + 23 * shown[i].clamp(0.0, 1.0),
+                decoration: BoxDecoration(
+                  color: color.withValues(
+                    alpha: (i + .5) / shown.length <= played ? 1 : .4,
+                  ),
+                  borderRadius: BorderRadius.circular(NexusRadius.xs),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -744,8 +848,9 @@ class _PendingOfflineBanner extends StatelessWidget {
     final p = NexusScope.of(context);
     final c = nexusToneColors(NexusTone.amber, p);
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsetsDirectional.fromSTEB(14, 4, 8, 4),
+      key: const ValueKey('pending-offline-banner'),
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 4, 0),
       decoration: BoxDecoration(
         color: c.bg,
         borderRadius: BorderRadius.circular(NexusRadius.lg),
@@ -755,6 +860,7 @@ class _PendingOfflineBanner extends StatelessWidget {
           Icon(Icons.cloud_off_outlined, color: c.fg, size: 18),
           const SizedBox(width: 10),
           Expanded(
+            flex: 3,
             child: Text(
               context.l10n.pendingOfflineCount(pendingCount),
               style: TextStyle(
@@ -764,16 +870,22 @@ class _PendingOfflineBanner extends StatelessWidget {
               ),
             ),
           ),
-          TextButton(
-            onPressed: onRetryAll,
-            style: TextButton.styleFrom(
-              foregroundColor: p.accent,
-              textStyle: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
+          Flexible(
+            flex: 2,
+            child: TextButton(
+              onPressed: onRetryAll,
+              style: TextButton.styleFrom(
+                foregroundColor: p.accent,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                textStyle: AppTypography.asSans(
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+              ),
+              child: Text(
+                context.l10n.retryAll,
+                textAlign: TextAlign.center,
               ),
             ),
-            child: Text(context.l10n.retryAll),
           ),
         ],
       ),

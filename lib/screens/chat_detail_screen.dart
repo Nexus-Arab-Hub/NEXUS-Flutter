@@ -6,7 +6,8 @@ import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, HapticFeedback;
@@ -37,6 +38,8 @@ import '../services/sticker_store.dart';
 import '../services/notification_service.dart';
 import '../services/user_avatar_cache.dart';
 import '../services/user_service.dart';
+import '../services/voice_draft_store.dart';
+import '../services/phone_call_state.dart';
 import '../services/workspace_service.dart';
 import '../services/media_auto_download.dart';
 import '../utils/bounded_concurrency.dart';
@@ -108,10 +111,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   StreamSubscription<Amplitude>? _recordingAmplitude;
   StreamSubscription<RecordState>? _recordingState;
 
-  /// The recorder stopped by itself (the OS took the microphone): the
-  /// timer is frozen and only what was captured before can be sent.
-  bool _recordingInterrupted = false;
   bool _finishingRecording = false;
+
+  /// The recording was paused by a call or by leaving, not by its button.
+  bool _pausedByItself = false;
+  bool _sendingVoice = false;
+
+  /// This conversation was deleted: a running recording is not kept.
+  bool _chatDeleted = false;
   final AudioPlayer _audioPlayer = AudioPlayer();
 
   StreamSubscription<void>? _playerCompleteSubscription;
@@ -283,6 +290,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     )..addListener(_resultsChanged);
     _messageController.addListener(_onComposerTextChanged);
     unawaited(_restoreDraft());
+    VoiceDraftStore.drafts.addListener(_voiceDraftChanged);
     ActiveConversationTracker.instance.pushConversation(_chat.id);
     unawaited(NotificationService.instance.cancelNotification(_chat.id));
 
@@ -336,6 +344,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       if (mounted) setState(() {});
     } else {
       _saveDraft(); // the app may be closed from here
+      // Not for "inactive" (the notification shade over the chat). Android
+      // silences the microphone of an app that is not on screen.
+      if (state != AppLifecycleState.inactive) _pauseForLeaving();
     }
   }
 
@@ -346,7 +357,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _screenOnTop =
         (ModalRoute.isCurrentOf(context) ?? true) &&
         TickerMode.valuesOf(context).enabled;
-    if (_screenOnTop) _scheduleReadAck();
+    if (_screenOnTop) {
+      _scheduleReadAck();
+    } else {
+      _pauseForLeaving();
+    }
   }
 
   void _rescheduleRetryTimer() {
@@ -416,10 +431,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _voicePositionNotifier.dispose();
     _frameSubscription?.cancel();
 
+    VoiceDraftStore.drafts.removeListener(_voiceDraftChanged);
+    // The recorder runs these in order, the last one after the file is done.
     if (_isRecording && !_finishingRecording) {
-      unawaited(_audioRecorder.stop());
+      if (_chatDeleted) {
+        unawaited(_audioRecorder.cancel().catchError((Object _) {}));
+      } else {
+        // Found in the chat when it is opened again.
+        unawaited(_keepRecording().catchError((Object _) => false));
+      }
     }
-
     ActiveConversationTracker.instance.popConversation(_chat.id);
     _audioRecorder.dispose();
     _audioPlayer.dispose();
@@ -2095,7 +2116,17 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         // (_handleConversationDeleted) with the event's own conversation
         // id. This screen only leaves the now-deleted conversation — a
         // second ack from here would duplicate the service's.
-        if (mounted) _leave();
+        final payload = _service.framePayload(frame);
+        final deletedId =
+            (frame['conversation_id'] ??
+                    frame['conversationId'] ??
+                    payload['conversation_id'] ??
+                    payload['conversationId'] ??
+                    '')
+                .toString()
+                .trim();
+        // Every deleted chat is announced here, not only this one.
+        if (mounted && deletedId == _chat.id) _leaveDeletedChat();
         break;
       case 'MESSAGE_REACTION':
         unawaited(_onReactionFrame(frame));
@@ -2249,9 +2280,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               .toString();
 
       _showSnackBar(
-        code.trim().isEmpty
-            ? currentL10n().couldNotSendTheMessage
-            : 'Could not send the message ($code).',
+        // The code itself is for the log above, not for the user.
+        switch (code.trim().toUpperCase()) {
+          'UNAUTHORIZED' => currentL10n().sendRefusedNotMember,
+          'INVALID_CONVERSATION' => currentL10n().sendRefusedChatGone,
+          _ => currentL10n().couldNotSendTheMessage,
+        },
       );
     } else if (failed) {
       debugPrint(
@@ -2712,13 +2746,19 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   int get _pendingOfflineCount {
     final now = DateTime.now();
-    return _messages.where((message) {
+    final unsent = _messages.where((message) {
       return (message.status == ChatMessageStatus.pending ||
               message.status == ChatMessageStatus.failed) &&
           message.isMe &&
           message.seqId == null &&
           message.isEligibleForRetry(now: now);
-    }).length;
+    }).toList();
+    // One failed message already has its own Retry under it.
+    if (unsent.length == 1 &&
+        unsent.single.status == ChatMessageStatus.failed) {
+      return 0;
+    }
+    return unsent.length;
   }
 
   String _newClientLabel(String prefix) {
@@ -4337,6 +4377,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     if (_isRecording ||
         _startingRecording ||
         _finishingRecording ||
+        _sendingVoice ||
         _selectedMessageIds.isNotEmpty) {
       return;
     }
@@ -4350,15 +4391,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         return;
       }
 
-      final dir = await getApplicationDocumentsDirectory();
-      final mediaDir = Directory('${dir.path}/chat_assets');
-      await mediaDir.create(recursive: true);
-      final path =
-          '${mediaDir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      if (await phoneCallActive()) {
+        if (mounted) _showSnackBar(context.l10n.cannotRecordDuringCall);
+        return;
+      }
+
+      // A playing note (or the preview) would be recorded too.
+      await _stopVoicePlayback();
+      final path = await VoiceDraftStore.newRecordingPath();
       if (!mounted) return;
 
       await _audioRecorder.start(
-        const RecordConfig(
+        RecordConfig(
           encoder: AudioEncoder.aacLc,
           bitRate: 128000,
           sampleRate: 44100,
@@ -4366,8 +4410,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           // the recorder when another app starts playing (e.g. a song from
           // the notification shade), while our timer kept counting: the
           // sent message stopped at that point. Media playback must not
-          // end a voice message; a real stop is caught below.
-          audioInterruption: AudioInterruptionMode.none,
+          // end a voice message; calls are watched below. On iOS only a
+          // call (or an alarm) interrupts, and the recorder reports it.
+          audioInterruption: defaultTargetPlatform == TargetPlatform.iOS
+              ? AudioInterruptionMode.pause
+              : AudioInterruptionMode.none,
         ),
         path: path,
       );
@@ -4399,20 +4446,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               state,
               recording: _isRecording,
               finishing: _finishingRecording,
-              alreadyInterrupted: _recordingInterrupted,
             )) {
           return;
         }
         debugPrint('CHAT: Voice recording interrupted ($state)');
-        _recordingTimer?.cancel();
-        setState(() => _recordingInterrupted = true);
+        unawaited(_pauseVoiceRecording(byItself: true));
       });
 
       _recordingTimer?.cancel();
       setState(() {
         _recordingPath = path;
         _recordingDuration = Duration.zero;
-        _recordingInterrupted = false;
+        _pausedByItself = false;
         _isRecording = true;
       });
 
@@ -4422,7 +4467,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted) return;
         setState(() => _recordingDuration += const Duration(seconds: 1));
+        unawaited(_pauseForCall());
       });
+      // Left while the microphone was starting.
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (!_screenOnTop ||
+          state == AppLifecycleState.hidden ||
+          state == AppLifecycleState.paused) {
+        _pauseForLeaving();
+      }
     } catch (e) {
       debugPrint('CHAT_DIAG: start recording failed: $e');
       _showSnackBar(context.l10n.couldNotStartVoiceRecording);
@@ -4431,104 +4484,137 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
-  Future<({String? path, Duration duration, VoiceWaveformCapture? capture})?>
-  _finishVoiceRecording({required bool send}) async {
-    if (!_isRecording || _finishingRecording) return null;
-    _finishingRecording = true;
-    _recordingClock.stop();
-    final counted = _recordingClock.elapsed;
-    final duration = counted > _recordingDuration
-        ? counted
-        : _recordingDuration;
-    try {
-      final String? path;
-      if (send) {
-        path = await _audioRecorder.stop() ?? _recordingPath;
-      } else {
-        await _audioRecorder.cancel();
-        path = null;
-      }
-      if (!mounted) return null;
-      final capture = _recordingWaveform;
-      _recordingWaveform = null;
-      final amplitude = _recordingAmplitude;
-      _recordingAmplitude = null;
-      unawaited(amplitude?.cancel());
-      final stateSub = _recordingState;
-      _recordingState = null;
-      unawaited(stateSub?.cancel());
-      _recordingTimer?.cancel();
-      setState(() {
-        _isRecording = false;
-        _recordingInterrupted = false;
-        _recordingDuration = Duration.zero;
-        _recordingPath = null;
-      });
-      return (path: path, duration: duration, capture: capture);
-    } catch (error) {
-      debugPrint('CHAT: Could not stop the recorder: ${error.runtimeType}');
-      if (mounted) _showSnackBar(context.l10n.couldNotFinishVoiceRecording);
-      return null;
-    } finally {
-      _finishingRecording = false;
-    }
+  // Pausing finishes the file and keeps it as the chat's voice draft
+  // (VoiceDraftStore); continuing records another part, joined to it at the
+  // next pause. So a paused message can always be played, and is still there
+  // after leaving the chat, a call, or closing the app.
+
+  static const _voiceDraftPlayId = 'voice-draft';
+
+  VoiceDraft? get _voiceDraft => VoiceDraftStore.of(_chat.id);
+
+  void _voiceDraftChanged() {
+    if (mounted) setState(() {});
   }
 
-  Future<void> _cancelVoiceRecording() async {
-    final result = await _finishVoiceRecording(send: false);
-    if (mounted && result != null) {
-      _showSnackBar(context.l10n.voiceRecordingDiscarded);
+  /// Ends the running recording and adds it to the draft. Uses nothing of
+  /// the screen after its first await: it also runs when the chat closes.
+  Future<bool> _keepRecording() async {
+    _recordingClock.stop();
+    _recordingTimer?.cancel();
+    final counted = _recordingClock.elapsed;
+    final recorded = counted > _recordingDuration
+        ? counted
+        : _recordingDuration;
+    final capture = _recordingWaveform;
+    _recordingWaveform = null;
+    unawaited(_recordingAmplitude?.cancel());
+    unawaited(_recordingState?.cancel());
+    final started = _recordingPath;
+    final conversationId = _chat.id;
+    final service = _service;
+
+    final path = await _audioRecorder.stop() ?? started;
+    if (path == null) return false;
+    final waveform =
+        decodeVoiceWaveform(capture?.finish()) ??
+        await localChatVoiceWaveform(path) ??
+        decodeVoiceWaveform(capture?.finish(minimumSamples: 1));
+    return VoiceDraftStore.add(
+      await service.getCurrentUserId() ?? '',
+      conversationId,
+      path: path,
+      recorded: recorded,
+      waveform: waveform,
+    );
+  }
+
+  /// False when nothing was recording, or the part could not be kept.
+  Future<bool> _pauseVoiceRecording({bool byItself = false}) async {
+    if (!_isRecording || _finishingRecording) return false;
+    _finishingRecording = true;
+    var kept = false;
+    var failure = currentL10n().theVoiceRecordingIsEmptyIf;
+    try {
+      kept = await _keepRecording();
+    } catch (error) {
+      debugPrint('CHAT: Could not stop the recorder: ${error.runtimeType}');
+      failure = currentL10n().couldNotFinishVoiceRecording;
+    } finally {
+      _finishingRecording = false;
+      _recordingEnded();
     }
+    if (mounted) {
+      setState(() => _pausedByItself = byItself);
+      if (!kept) _showSnackBar(failure);
+    }
+    return kept;
+  }
+
+  void _recordingEnded() {
+    _recordingAmplitude = null;
+    _recordingState = null;
+    _recordingPath = null;
+    if (!mounted) return;
+    setState(() {
+      _isRecording = false;
+      _recordingDuration = Duration.zero;
+    });
+  }
+
+  /// The chat is no longer on screen: another page, tab or app.
+  void _pauseForLeaving() =>
+      unawaited(_pauseVoiceRecording(byItself: true));
+
+  Future<void> _pauseForCall() async {
+    if (await phoneCallActive()) await _pauseVoiceRecording(byItself: true);
+  }
+
+  /// Deletes the whole voice message: what is being recorded and the draft.
+  Future<void> _cancelVoiceRecording() async {
+    if (_finishingRecording || _sendingVoice) return;
+    if (_isRecording) {
+      _finishingRecording = true;
+      _recordingClock.stop();
+      _recordingTimer?.cancel();
+      _recordingWaveform = null;
+      unawaited(_recordingAmplitude?.cancel());
+      unawaited(_recordingState?.cancel());
+      try {
+        await _audioRecorder.cancel(); // also deletes the file
+      } catch (error) {
+        debugPrint('CHAT: Could not cancel recording: ${error.runtimeType}');
+      } finally {
+        _finishingRecording = false;
+        _recordingEnded();
+      }
+    }
+    if (_playingVoiceMessageLocalId == _voiceDraftPlayId) {
+      await _stopVoicePlayback();
+    }
+    await VoiceDraftStore.forget(_chat.id);
+    if (mounted) _showSnackBar(context.l10n.voiceRecordingDiscarded);
   }
 
   Future<void> _sendVoiceRecording() async {
+    if (_sendingVoice) return;
     final reply = _replyingTo;
-    final recording = await _finishVoiceRecording(send: true);
-    if (recording == null) return;
-    final finalPath = recording.path;
-    if (finalPath == null || finalPath.trim().isEmpty) {
-      _showSnackBar(currentL10n().noVoiceFileWasCreated);
-      return;
-    }
-
-    final voiceFile = File(finalPath);
-
-    if (!await voiceFile.exists()) {
-      _showSnackBar(currentL10n().noVoiceFileWasCreated);
-      return;
-    }
-
-    final length = await voiceFile.length();
-
-    if (length <= 0) {
-      _showSnackBar(currentL10n().theVoiceRecordingIsEmptyIf);
-      return;
-    }
-
+    setState(() => _sendingVoice = true);
     try {
-      // Some recorders finish writing the file (its header with the length)
-      // a moment after stop() returns: read it again briefly until it is.
-      var bytes = await voiceFile.readAsBytes();
-      for (var i = 0; i < 6 && parseM4aDuration(bytes) == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 80));
-        bytes = await voiceFile.readAsBytes();
+      if (_isRecording && !await _pauseVoiceRecording()) return;
+      if (_playingVoiceMessageLocalId == _voiceDraftPlayId) {
+        await _stopVoicePlayback();
       }
+      final draft = _voiceDraft;
+      if (draft == null || !mounted) return;
 
-      if (bytes.isEmpty) {
-        _showSnackBar(currentL10n().theVoiceRecordingIsEmptyIf);
-        return;
-      }
-
-      final waveform =
-          recording.capture?.finish() ??
-          encodeVoiceWaveform(await localChatVoiceWaveform(finalPath)) ??
-          recording.capture?.finish(minimumSamples: 1);
+      final bytes = await File(draft.path).readAsBytes();
       final duration = voiceNoteDuration(
         fromFile: parseM4aDuration(bytes),
-        recorded: recording.duration,
+        recorded: draft.duration,
       );
-
-      await _sendAssetMessage(
+      final waveform = encodeVoiceWaveform(draft.waveform);
+      final sent = await _sendAssetMessage(
         bytes: bytes,
         reply: reply,
         // The length travels in the name: the other phone shows it at once.
@@ -4541,12 +4627,57 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         kind: ChatMessageKind.voice,
         duration: duration,
         voiceWaveform: waveform,
-        localPreviewPath: finalPath,
       );
+      // It is a message now, with its own copy of the file.
+      if (sent != null) await VoiceDraftStore.forget(_chat.id);
     } catch (e) {
       _showSnackBar(
         userMessageFor(e, fallback: currentL10n().couldNotSendTheVoiceMessage),
       );
+    } finally {
+      _sendingVoice = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _stopVoicePlayback() async {
+    if (_playingVoiceMessageLocalId == null) return;
+    await _audioPlayer.stop();
+    if (!mounted) return;
+    _voicePositionNotifier.value = Duration.zero;
+    setState(() {
+      _playingVoiceMessageLocalId = null;
+      _isVoicePlaying = false;
+    });
+  }
+
+  /// Listening to the draft before sending it.
+  Future<void> _toggleVoiceDraft() async {
+    final draft = _voiceDraft;
+    if (draft == null) return;
+    final started = _playingVoiceMessageLocalId == _voiceDraftPlayId;
+    final play = !(started && _isVoicePlaying);
+    try {
+      if (!started) await _stopVoicePlayback();
+      if (!mounted) return;
+      setState(() {
+        _playingVoiceMessageLocalId = _voiceDraftPlayId;
+        _isVoicePlaying = play;
+      });
+      if (!play) {
+        await _audioPlayer.pause();
+      } else if (started) {
+        await _audioPlayer.resume();
+      } else {
+        await _audioPlayer.play(DeviceFileSource(draft.path));
+        // The preview has no speed button.
+        if (_audioPlayer.playbackRate != 1) {
+          await _audioPlayer.setPlaybackRate(1);
+        }
+      }
+    } catch (e) {
+      _showVoicePlaybackFailure(e);
+      if (mounted) await _stopVoicePlayback();
     }
   }
 
@@ -5095,7 +5226,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       if (!mounted) return;
 
       if (deleted == true) {
-        _leave();
+        _leaveDeletedChat();
         return;
       }
 
@@ -5116,13 +5247,25 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
-  /// Leaves this conversation: pops the page, or closes the side pane.
-  void _leave() {
+  /// This conversation no longer exists: closes the side pane or removes the
+  /// page, even with a selection or search open (Back closes those first).
+  void _leaveDeletedChat() {
+    _chatDeleted = true;
     final close = widget.onClose;
     if (close != null) {
       close();
+      return;
+    }
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive || route.isFirst) return;
+    final navigator = Navigator.of(context);
+    // Menus and dialogs opened over the chat go with it.
+    navigator.popUntil((r) => r is! PopupRoute);
+    if (route.isCurrent) {
+      navigator.pop();
     } else {
-      Navigator.maybePop(context);
+      // Its info page is on top and closes itself.
+      navigator.removeRoute(route);
     }
   }
 
@@ -5149,6 +5292,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   Future<void> _restoreDraft() async {
     _draftAccount = await _service.getCurrentUserId() ?? '';
+    unawaited(VoiceDraftStore.ensureLoaded(_draftAccount));
     await ChatDraftStore.ensureLoaded(_draftAccount);
     final draft = ChatDraftStore.of(_chat.id);
     if (!mounted || draft.isEmpty || _draftTouched) return;
@@ -5699,8 +5843,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                                 onCancelEdit: _endEdit,
                                 pendingOfflineCount: _pendingOfflineCount,
                                 isRecording: _isRecording,
-                                recordingDuration: _recordingDuration,
-                                recordingInterrupted: _recordingInterrupted,
+                                recordingDuration:
+                                    _recordingDuration +
+                                    (_voiceDraft?.duration ?? Duration.zero),
+                                voiceDraft: _sendingVoice ? null : _voiceDraft,
+                                voiceDraftPausedByItself: _pausedByItself,
+                                voiceDraftPlaying:
+                                    _isVoicePlaying &&
+                                    _playingVoiceMessageLocalId ==
+                                        _voiceDraftPlayId,
+                                voiceDraftPosition:
+                                    _playingVoiceMessageLocalId ==
+                                        _voiceDraftPlayId
+                                    ? _voicePositionNotifier
+                                    : null,
+                                onPlayVoiceDraft: _toggleVoiceDraft,
+                                onPauseVoiceRecording: _pauseVoiceRecording,
                                 recordingLevels: _recordingLevels,
                                 onSendText: _sendTextMessage,
                                 onCancelReply: _cancelReply,
@@ -6674,15 +6832,14 @@ String _extensionOf(String fileName) {
 enum AttachmentSource { camera, gallery, document }
 
 /// Whether a recorder [state] change means the recording was cut short by
-/// the system (not by our own send / cancel): the recorder paused or
+/// the system (not by our own pause / send / cancel): the recorder paused or
 /// stopped while the composer still shows it as recording.
 @visibleForTesting
 bool isRecordingInterruption(
   RecordState state, {
   required bool recording,
   required bool finishing,
-  required bool alreadyInterrupted,
 }) {
-  if (!recording || finishing || alreadyInterrupted) return false;
+  if (!recording || finishing) return false;
   return state == RecordState.pause || state == RecordState.stop;
 }

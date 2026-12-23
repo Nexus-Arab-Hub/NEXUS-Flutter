@@ -1,0 +1,545 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/l10n/l10n.dart';
+import 'package:nexus/local_storage/app_database.dart';
+import 'package:nexus/models/chat_models.dart';
+import 'package:nexus/screens/chat_detail_screen.dart';
+import 'package:nexus/screens/conversation_management.dart';
+import 'package:nexus/services/auth_session.dart';
+import 'package:nexus/services/chat_draft_store.dart';
+import 'package:nexus/services/chat_service.dart';
+import 'package:nexus/services/voice_draft_store.dart';
+import 'package:nexus/services/workspace_service.dart';
+import 'package:nexus/widgets/conversation_composer.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'attachment_outbox_test.dart' show FakeBackend, jwtFor;
+import 'chat_everyday_fixes_test.dart' show Network, ServerSocket;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  late Database db;
+  late ChatService chat;
+  late ServerSocket socket;
+  late List<Map<String, dynamic>> frames;
+  late List<String> recorderCalls;
+  late List<String> playerCalls;
+  MockStreamHandlerEventSink? playerEvents;
+  late Directory files;
+  var callActive = false;
+  final navigator = GlobalKey<NavigatorState>();
+
+  Future<void> settle(WidgetTester tester, [int steps = 25]) async {
+    for (var i = 0; i < steps; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 12)),
+      );
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+  }
+
+  void openChat() {
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => ChatDetailScreen(
+          service: chat,
+          chat: ChatConversation(
+            id: 'c1',
+            name: 'Class',
+            avatarUrl: '',
+            lastMessage: '',
+            timestamp: DateTime(2026, 10, 16),
+            unreadCount: 0,
+            isOnline: false,
+            type: ChatType.group,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Real file work takes a varying number of turns: waits for [done].
+  Future<void> until(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 40 && !done(); i++) {
+      await settle(tester, 4);
+    }
+    expect(done(), isTrue);
+    await settle(tester, 6);
+  }
+
+  /// The chat "c1" opened from a list page, with [failed] unsent messages.
+  Future<void> open(
+    WidgetTester tester, {
+    int failed = 0,
+    Locale locale = const Locale('en'),
+    double textScale = 1,
+  }) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    recorderCalls = [];
+    playerCalls = [];
+    callActive = false;
+    files = Directory.systemTemp.createTempSync('voice_test');
+    addTearDown(() => files.deleteSync(recursive: true));
+    String? recordingTo;
+    playerEvents = null;
+    // Also the language of messages built without a context.
+    AppLocaleController.locale.value = locale;
+    addTearDown(() => AppLocaleController.locale.value = null);
+    for (final name in [
+      'xyz.luan/audioplayers',
+      'xyz.luan/audioplayers.global',
+      'dexterous.com/flutter/local_notifications',
+    ]) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (call) async {
+        playerCalls.add(call.method);
+        final id = call.arguments is Map
+            ? (call.arguments as Map)['playerId']
+            : null;
+        if (call.method == 'create') {
+          messenger.setMockStreamHandler(
+            EventChannel('xyz.luan/audioplayers/events/$id'),
+            MockStreamHandler.inline(
+              onListen: (_, events) {
+                playerEvents = events;
+              },
+            ),
+          );
+        } else if (call.method == 'setSourceUrl') {
+          playerEvents?.success({'event': 'audio.onPrepared', 'value': true});
+        }
+        return null;
+      });
+    }
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.llfbandit.record/messages'),
+      (call) async {
+        recorderCalls.add(call.method);
+        final path = recordingTo;
+        if (call.method == 'start') {
+          recordingTo = (call.arguments as Map)['path'] as String;
+          File('test/fixtures/voice_2s.m4a').copySync(recordingTo!);
+        } else if (call.method == 'stop') {
+          recordingTo = null;
+          return path;
+        } else if (call.method == 'cancel' && path != null) {
+          File(path).deleteSync();
+          recordingTo = null;
+        }
+        return null;
+      },
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('nexus/phone'),
+      (_) async => callActive,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('flutter.baseflow.com/permissions/methods'),
+      (call) async => {for (final p in call.arguments as List) p: 1},
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => files.path,
+    );
+    SharedPreferences.setMockInitialValues({});
+    ChatDraftStore.clearMemory();
+    VoiceDraftStore.clearMemory();
+    FlutterSecureStorage.setMockInitialValues({'access_token': jwtFor('me')});
+    await tester.runAsync(() async {
+      db = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: AppDatabase.schemaVersion,
+          singleInstance: false,
+          onConfigure: AppDatabase.configureConnection,
+          onCreate: (db, v) => AppDatabase.createSchema(db),
+        ),
+      );
+      AppDatabase.instance.attachDatabaseForTesting(db, 'me');
+      for (final id in ['c1', 'c2']) {
+        await db.insert('conversations', {
+          'id': id,
+          'type': 'GROUP',
+          'title': id,
+          'created_at': '2026-10-16T09:00:00Z',
+        });
+        for (final user in ['me', 'sara']) {
+          await db.insert('conversation_members', {
+            'conversation_id': id,
+            'user_id': user,
+            'role': 'MEMBER',
+            'joined_at': '2026-10-16T09:00:00Z',
+          });
+        }
+      }
+      for (var i = 0; i < failed; i++) {
+        final at = DateTime.now()
+            .toUtc()
+            .subtract(Duration(minutes: 10 - i))
+            .toIso8601String();
+        await db.insert('messages', {
+          'local_id': 'f$i',
+          'conversation_id': 'c1',
+          'sender_id': 'me',
+          'text': 'unsent $i',
+          'status': 'FAILED',
+          'created_at': at,
+          'updated_at': at,
+        });
+      }
+      frames = [];
+      final backend = FakeBackend();
+      chat = ChatService(
+        client: backend.client,
+        workspace: WorkspaceService(client: backend.client),
+        authSession: AuthSession(() async {}),
+        connectivityFactory: () => Network(true),
+        webSocketConnector: (_, _) async => socket = ServerSocket(frames),
+      );
+    });
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(340, 700) * 2;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: const Scaffold(body: Text('THE LIST')),
+      ),
+    );
+    openChat();
+    await settle(tester);
+  }
+
+  /// Runs [body] with the noise of missing plugins filtered out.
+  void chatTest(String name, Future<void> Function(WidgetTester) body) {
+    testWidgets(name, (tester) async {
+      final original = FlutterError.onError;
+      FlutterError.onError = (details) {
+        if (details.exception is! MissingPluginException) {
+          original?.call(details);
+        }
+      };
+      try {
+        await body(tester);
+        await tester.pumpWidget(const SizedBox());
+        await settle(tester, 12); // let pending writes finish first
+        await tester.runAsync(() async {
+          await chat.dispose();
+          await db.close();
+        });
+        await settle(tester, 4);
+      } finally {
+        FlutterError.onError = original;
+      }
+    });
+  }
+
+  final screen = find.byType(ChatDetailScreen);
+  void deleted(String id) =>
+      socket.receive({'type': 'CONVERSATION_DELETED', 'conversation_id': id});
+
+  // First: the player plugin only starts in a file's first test, and the
+  // first one here listens to the recording.
+  group('a voice message', () {
+    ConversationComposer composer(WidgetTester tester) =>
+        tester.widget(find.byType(ConversationComposer));
+    final pauseOrContinue = find.byKey(
+      const ValueKey('pause-or-continue-recording'),
+    );
+    final note = find.byKey(const ValueKey('recording-paused-note'));
+    final field = find.byType(TextField);
+    List<FileSystemEntity> saved() =>
+        Directory('${files.path}/voice_drafts').listSync();
+
+    Future<void> record(WidgetTester tester) async {
+      await tester.tap(find.byIcon(Icons.mic_rounded));
+      await until(tester, () => composer(tester).isRecording);
+    }
+
+    Future<void> pause(WidgetTester tester) async {
+      await tester.tap(pauseOrContinue);
+      await until(tester, () => !composer(tester).isRecording);
+    }
+
+    Future<void> expectSentOnce(WidgetTester tester, String length) async {
+      await tester.tap(find.byTooltip('Send voice message'));
+      await until(tester, () => field.evaluate().isNotEmpty);
+      await until(tester, () => saved().isEmpty);
+      final rows = await tester.runAsync(() => db.query('messages'));
+      expect(rows, hasLength(1));
+      expect(rows!.single.toString(), contains(length));
+      expect(VoiceDraftStore.of('c1'), isNull);
+      expect(saved(), isEmpty);
+      expect(field, findsOneWidget);
+    }
+
+    chatTest('pauses, plays and continues as one message', (tester) async {
+      await open(tester);
+      await record(tester);
+      await pause(tester);
+      expect(VoiceDraftStore.of('c1')!.duration.inSeconds, 2);
+      expect(note, findsNothing); // they paused it themselves
+      expect(field, findsNothing);
+      await tester.tap(find.byTooltip('Play voice message'));
+      await until(tester, () => playerCalls.contains('resume'));
+      expect(find.byTooltip('Pause voice message'), findsOneWidget);
+      await tester.tap(find.byTooltip('Pause voice message'));
+      await until(tester, () => playerCalls.contains('pause'));
+      await tester.tap(find.byTooltip('Play voice message'));
+      await settle(tester, 6);
+
+      await tester.tap(pauseOrContinue);
+      await until(tester, () => composer(tester).isRecording);
+      expect(composer(tester).recordingDuration.inSeconds, greaterThan(1));
+      await pause(tester);
+      expect(VoiceDraftStore.of('c1')!.duration.inSeconds, 4);
+      expect(saved(), hasLength(1));
+      await expectSentOnce(tester, '_4');
+    });
+
+    chatTest('is still in the chat after leaving, and can be sent', (
+      tester,
+    ) async {
+      await open(tester);
+      await record(tester);
+      await navigator.currentState!.maybePop();
+      await until(tester, () => VoiceDraftStore.of('c1') != null);
+      expect(screen, findsNothing);
+      expect(recorderCalls, isNot(contains('cancel')));
+      expect(await tester.runAsync(() => db.query('messages')), isEmpty);
+
+      VoiceDraftStore.clearMemory(); // as after closing the app
+      openChat();
+      await until(tester, () => VoiceDraftStore.of('c1') != null);
+      expect(field, findsNothing);
+      expect(find.text('00:02'), findsOneWidget);
+      await expectSentOnce(tester, '_2');
+    });
+
+    chatTest('or deleted, with its file', (tester) async {
+      await open(tester);
+      await record(tester);
+      await pause(tester);
+      await tester.tap(find.byTooltip('Cancel recording'));
+      await until(tester, () => saved().isEmpty);
+      expect(VoiceDraftStore.of('c1'), isNull);
+      expect(saved(), isEmpty);
+      expect(field, findsOneWidget);
+    });
+
+    chatTest('sent while recording goes out at once', (tester) async {
+      await open(tester);
+      await record(tester);
+      await expectSentOnce(tester, '_2');
+    });
+
+    chatTest('a call pauses and keeps it; it continues after', (tester) async {
+      await open(tester);
+      await record(tester);
+      callActive = true;
+      await until(tester, () => !composer(tester).isRecording);
+      expect(note, findsOneWidget);
+      expect(await tester.runAsync(() => db.query('messages')), isEmpty);
+
+      // During the call it does not start again.
+      await tester.tap(pauseOrContinue);
+      await settle(tester, 12);
+      expect(composer(tester).isRecording, isFalse);
+      expect(find.text('You can’t record during a call.'), findsOneWidget);
+
+      callActive = false;
+      await tester.tap(pauseOrContinue);
+      await until(tester, () => composer(tester).isRecording);
+      expect(note, findsNothing);
+    });
+
+    chatTest('a call while holding the mic does not send it', (tester) async {
+      await open(tester);
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byIcon(Icons.mic_rounded)),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await until(tester, () => composer(tester).isRecording);
+      callActive = true;
+      await until(tester, () => !composer(tester).isRecording);
+      await finger.up();
+      await settle(tester, 12);
+      expect(await tester.runAsync(() => db.query('messages')), isEmpty);
+      expect(VoiceDraftStore.of('c1'), isNotNull);
+    });
+
+    chatTest('leaving the app pauses it; the notification shade does not', (
+      tester,
+    ) async {
+      await open(tester);
+      await record(tester);
+      final binding = tester.binding;
+      addTearDown(
+        () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+      );
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await settle(tester, 6);
+      expect(composer(tester).isRecording, isTrue);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      // Nothing is drawn while hidden: look at what was saved.
+      await until(tester, () => VoiceDraftStore.of('c1') != null);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester, 6);
+      expect(note, findsOneWidget);
+    });
+
+    chatTest('goes with a deleted conversation', (tester) async {
+      await open(tester);
+      await record(tester);
+      deleted('c1');
+      await settle(tester);
+      await until(tester, () => saved().isEmpty);
+      expect(screen, findsNothing);
+      expect(VoiceDraftStore.of('c1'), isNull);
+      expect(saved(), isEmpty);
+    });
+
+    chatTest('fits large Arabic text', (tester) async {
+      await open(tester, locale: const Locale('ar'), textScale: 1.6);
+      await record(tester);
+      expect(tester.takeException(), isNull);
+      await pause(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byTooltip('متابعة التسجيل'), findsOneWidget);
+    });
+  });
+
+  group('a deleted conversation', () {
+    chatTest('another one leaves the open chat alone', (tester) async {
+      await open(tester);
+      deleted('c2');
+      await settle(tester);
+      expect(screen, findsOneWidget);
+    });
+
+    chatTest('the open one closes, back to the list', (tester) async {
+      await open(tester);
+      deleted('c1');
+      await settle(tester);
+      expect(screen, findsNothing);
+      expect(find.text('THE LIST'), findsOneWidget);
+    });
+
+    chatTest('it closes at once with search open', (tester) async {
+      await open(tester);
+      await tester.tap(find.byIcon(Icons.search_rounded).first);
+      await settle(tester, 8);
+      deleted('c1');
+      await settle(tester);
+      expect(screen, findsNothing);
+      expect(find.text('THE LIST'), findsOneWidget);
+    });
+
+    chatTest('under its info page: Back then goes to the list', (tester) async {
+      await open(tester);
+      await tester.tap(find.byKey(const ValueKey('chat-info-button')));
+      await settle(tester);
+      deleted('c1');
+      await settle(tester);
+      expect(find.byType(ConversationManagementScreen), findsOneWidget);
+      navigator.currentState!.pop();
+      await settle(tester);
+      expect(screen, findsNothing);
+      expect(find.text('THE LIST'), findsOneWidget);
+    });
+  });
+
+  group('a refused message', () {
+    for (final (code, english, arabic) in [
+      (
+        'UNAUTHORIZED',
+        'You can’t send messages in this chat. You may no longer be a member.',
+        'لا يمكنك إرسال رسائل في هذه المحادثة. ربما لم تعد عضوًا فيها.',
+      ),
+      (
+        'STORAGE_FAILED',
+        'Could not send the message.',
+        'تعذّر إرسال الرسالة.',
+      ),
+    ]) {
+      for (final ar in [false, true]) {
+        chatTest('$code is explained in ${ar ? 'Arabic' : 'English'}', (
+          tester,
+        ) async {
+          await open(tester, locale: Locale(ar ? 'ar' : 'en'));
+          await tester.enterText(find.byType(TextField).first, 'hello');
+          await settle(tester, 4);
+          await tester.tap(find.byIcon(Icons.send_rounded).first);
+          await settle(tester, 12);
+          final sent = frames.lastWhere((f) => f['type'] == 'SEND_MESSAGE');
+          socket.receive({
+            'type': 'SEND_ACK',
+            'local_id': sent['local_id'],
+            'status': 'FAILED',
+            'error_code': code,
+          });
+          await settle(tester, 12);
+          expect(find.text(ar ? arabic : english), findsOneWidget);
+          expect(find.textContaining(code), findsNothing);
+        });
+      }
+    }
+  });
+
+  group('unsent messages', () {
+    final banner = find.byKey(const ValueKey('pending-offline-banner'));
+
+    chatTest('one failed message: only its own buttons, finger-sized', (
+      tester,
+    ) async {
+      await open(tester, failed: 1);
+      expect(banner, findsNothing);
+      for (final label in ['Retry', 'Delete']) {
+        final target = find.ancestor(
+          of: find.text(label),
+          matching: find.byType(InkWell),
+        );
+        final size = tester.getSize(target.first);
+        expect(size.height, greaterThanOrEqualTo(48), reason: label);
+        expect(size.width, greaterThanOrEqualTo(48), reason: label);
+      }
+    });
+
+    chatTest('two: a small bar resends both', (tester) async {
+      await open(tester, failed: 2);
+      expect(banner, findsOneWidget);
+      expect(find.text('2 messages waiting to send'), findsOneWidget);
+      expect(tester.getSize(banner).height, lessThanOrEqualTo(64));
+    });
+
+    chatTest('large Arabic text does not take over the chat', (tester) async {
+      await open(
+        tester,
+        failed: 2,
+        locale: const Locale('ar'),
+        textScale: 1.6,
+      );
+      expect(banner, findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(banner).height, lessThan(200));
+    });
+  });
+}

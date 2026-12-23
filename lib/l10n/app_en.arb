@@ -536,6 +536,10 @@
   "message": "Message",
   "cancelRecording": "Cancel recording",
   "sendVoiceMessage": "Send voice message",
+  "pauseRecording": "Pause recording",
+  "continueRecording": "Continue recording",
+  "recordingPausedAndSaved": "The recording was paused and saved.",
+  "cannotRecordDuringCall": "You can’t record during a call.",
   "cancelReply": "Cancel reply",
   "couldNotOpenTheCoverImage": "Could not open the cover image.",
   "createWorkspace": "Create workspace",
@@ -876,6 +880,8 @@
   "failedToLoadConversationMessages": "Couldn’t load the messages.",
   "chatError": "Chat error",
   "theMessageCouldNotBeDeleted": "The message could not be deleted.",
+  "sendRefusedNotMember": "You can’t send messages in this chat. You may no longer be a member.",
+  "sendRefusedChatGone": "Not sent. This chat no longer exists.",
   "couldNotSendTheMessage": "Could not send the message.",
   "addedToFavourites": "Added to favourites.",
   "removedFromFavourites": "Removed from favourites.",
@@ -1491,15 +1497,6 @@
   "deselectAll": "Deselect all",
   "@deselectAll": {
     "description": "Group picker: unticks every person in the list"
-  },
-  "recordingInterruptedSendPart": "Recording stopped by your phone. Only the first {duration} can be sent.",
-  "@recordingInterruptedSendPart": {
-    "description": "Voice recorder: the system stopped the microphone; duration like 00:07",
-    "placeholders": {
-      "duration": {
-        "type": "String"
-      }
-    }
   },
   "showMessagePreviews": "Show message previews",
   "@showMessagePreviews": {

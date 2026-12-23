@@ -63,3 +63,24 @@ List<double>? decodeVoiceWaveform(Uint8List? bytes) {
   if (bytes == null || bytes.isEmpty || bytes.length > 64) return null;
   return [for (final level in bytes) level / 255];
 }
+
+/// The bars of two recordings joined into one, each taking the share of the
+/// width that its length has. Null when neither has bars.
+List<double>? joinVoiceWaveforms(
+  List<double>? first,
+  Duration firstLength,
+  List<double>? second,
+  Duration secondLength,
+) {
+  final total = firstLength.inMicroseconds + secondLength.inMicroseconds;
+  if ((first == null && second == null) || total <= 0) return first ?? second;
+  final split = firstLength.inMicroseconds / total;
+  double at(List<double>? bars, double position) => bars == null || bars.isEmpty
+      ? 0
+      : bars[(position * bars.length).floor().clamp(0, bars.length - 1)];
+  return [
+    for (var i = 0; i < _waveformBars; i++)
+      if ((i + .5) / _waveformBars case final x)
+        x < split ? at(first, x / split) : at(second, (x - split) / (1 - split)),
+  ];
+}

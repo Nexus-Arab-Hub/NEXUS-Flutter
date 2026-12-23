@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -38,6 +39,18 @@ class MainActivity : FlutterActivity() {
             } else {
                 setLaunchTheme(call.arguments as? String)
                 result.success(null)
+            }
+        }
+        MethodChannel(messenger, "nexus/phone").setMethodCallHandler { call, result ->
+            if (call.method != "callActive") {
+                result.notImplemented()
+            } else {
+                // Ringing, in a phone call, or in a call of another app.
+                val mode = getSystemService(AudioManager::class.java)?.mode
+                result.success(
+                    mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL ||
+                        mode == AudioManager.MODE_IN_COMMUNICATION
+                )
             }
         }
         otpClipboardChannel = MethodChannel(messenger, "nexus/otp_clipboard").also { channel ->

@@ -1604,6 +1604,30 @@ abstract class AppLocalizations {
   /// **'Send voice message'**
   String get sendVoiceMessage;
 
+  /// No description provided for @pauseRecording.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause recording'**
+  String get pauseRecording;
+
+  /// No description provided for @continueRecording.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue recording'**
+  String get continueRecording;
+
+  /// No description provided for @recordingPausedAndSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'The recording was paused and saved.'**
+  String get recordingPausedAndSaved;
+
+  /// No description provided for @cannotRecordDuringCall.
+  ///
+  /// In en, this message translates to:
+  /// **'You can’t record during a call.'**
+  String get cannotRecordDuringCall;
+
   /// No description provided for @cancelReply.
   ///
   /// In en, this message translates to:
@@ -3560,6 +3584,18 @@ abstract class AppLocalizations {
   /// **'The message could not be deleted.'**
   String get theMessageCouldNotBeDeleted;
 
+  /// No description provided for @sendRefusedNotMember.
+  ///
+  /// In en, this message translates to:
+  /// **'You can’t send messages in this chat. You may no longer be a member.'**
+  String get sendRefusedNotMember;
+
+  /// No description provided for @sendRefusedChatGone.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent. This chat no longer exists.'**
+  String get sendRefusedChatGone;
+
   /// No description provided for @couldNotSendTheMessage.
   ///
   /// In en, this message translates to:
@@ -5503,12 +5539,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Deselect all'**
   String get deselectAll;
-
-  /// Voice recorder: the system stopped the microphone; duration like 00:07
-  ///
-  /// In en, this message translates to:
-  /// **'Recording stopped by your phone. Only the first {duration} can be sent.'**
-  String recordingInterruptedSendPart(String duration);
 
   /// Profile switch: sender and excerpt in closed-app chat pushes
   ///

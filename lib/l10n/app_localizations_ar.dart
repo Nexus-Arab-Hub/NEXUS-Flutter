@@ -1054,6 +1054,18 @@ class AppLocalizationsAr extends AppLocalizations {
   String get sendVoiceMessage => 'إرسال الرسالة الصوتية';
 
   @override
+  String get pauseRecording => 'إيقاف التسجيل مؤقتًا';
+
+  @override
+  String get continueRecording => 'متابعة التسجيل';
+
+  @override
+  String get recordingPausedAndSaved => 'توقف التسجيل مؤقتًا وتم حفظه.';
+
+  @override
+  String get cannotRecordDuringCall => 'لا يمكن التسجيل أثناء مكالمة.';
+
+  @override
   String get cancelReply => 'إلغاء الرد';
 
   @override
@@ -2097,6 +2109,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get theMessageCouldNotBeDeleted => 'تعذّر حذف الرسالة.';
+
+  @override
+  String get sendRefusedNotMember =>
+      'لا يمكنك إرسال رسائل في هذه المحادثة. ربما لم تعد عضوًا فيها.';
+
+  @override
+  String get sendRefusedChatGone => 'لم تُرسل. هذه المحادثة لم تعد موجودة.';
 
   @override
   String get couldNotSendTheMessage => 'تعذّر إرسال الرسالة.';
@@ -3276,11 +3295,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get deselectAll => 'إلغاء تحديد الكل';
-
-  @override
-  String recordingInterruptedSendPart(String duration) {
-    return 'الموبايل أوقف التسجيل. يمكن إرسال أول $duration فقط.';
-  }
 
   @override
   String get showMessagePreviews => 'عرض معاينة الرسائل';
