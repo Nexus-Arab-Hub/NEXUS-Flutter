@@ -245,8 +245,12 @@ extension _Attachments on _ChatDetailScreenState {
           }
         } catch (e) {
           debugPrint('CHAT: picker failed: ${e.runtimeType}');
-          if (mounted && source == AttachmentSource.camera) {
-            _showSnackBar(context.l10n.couldNotOpenCamera);
+          if (mounted) {
+            _showSnackBar(
+              source == AttachmentSource.camera
+                  ? context.l10n.couldNotOpenCamera
+                  : context.l10n.couldNotReadFile,
+            );
           }
           return const [];
         }

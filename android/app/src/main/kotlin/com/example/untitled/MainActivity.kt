@@ -1,8 +1,10 @@
 package com.example.untitled
 
 import android.app.UiModeManager
+import android.content.ActivityNotFoundException
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaCodec
@@ -10,6 +12,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -89,6 +92,36 @@ class MainActivity : FlutterActivity() {
                 runOnUiThread { result.success(preview) }
             }
         }
+    }
+
+    /** The request the gallery app is answering, if any. */
+    private var galleryRequest: Int? = null
+
+    // Every "Gallery" button passes here, whichever screen it is on.
+    @Deprecated("Deprecated in Java")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        val gallery = GalleryFallback.galleryIntent(intent)
+        if (gallery != null) {
+            try {
+                super.startActivityForResult(gallery, requestCode, options)
+                galleryRequest = requestCode
+                return
+            } catch (_: ActivityNotFoundException) {
+                // No gallery app: the Files screen, as asked.
+            }
+        }
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val fromGallery = requestCode == galleryRequest
+        if (fromGallery) galleryRequest = null
+        super.onActivityResult(
+            requestCode,
+            resultCode,
+            if (fromGallery) data?.let(GalleryFallback::allChosen) else data
+        )
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
