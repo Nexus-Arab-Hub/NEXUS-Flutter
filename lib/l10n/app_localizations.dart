@@ -6446,6 +6446,30 @@ abstract class AppLocalizations {
   /// **'Waiting for network…'**
   String get chatWaitingForNetwork;
 
+  /// No description provided for @swipePin.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin'**
+  String get swipePin;
+
+  /// No description provided for @swipeUnpin.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin'**
+  String get swipeUnpin;
+
+  /// No description provided for @swipeRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Read'**
+  String get swipeRead;
+
+  /// No description provided for @swipeUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Unread'**
+  String get swipeUnread;
+
   /// No description provided for @chatPin.
   ///
   /// In en, this message translates to:

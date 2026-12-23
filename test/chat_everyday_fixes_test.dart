@@ -553,8 +553,32 @@ void main() {
       await choose('c2', en.chatUnpin);
       expect(top('c1'), lessThan(top('c2')));
 
+      // The same by swiping the row.
+      Future<void> swipe(String id, String button) async {
+        await tester.timedDrag(
+          find.byKey(ValueKey(id)),
+          const Offset(-130, 0),
+          const Duration(milliseconds: 500),
+        );
+        await settle(tester, 10);
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(ValueKey(id)),
+            matching: find.text(button),
+          ),
+        );
+        await settle(tester);
+      }
+
+      await swipe('c2', en.swipePin);
+      expect(top('c2'), lessThan(top('c1')));
+      await swipe('c2', en.swipeUnread);
+      expect(row(tester, 'c2').markedUnread, isTrue);
+      await swipe('c2', en.swipeUnpin);
+      expect(top('c1'), lessThan(top('c2')));
+
       expect(row(tester, 'c1').chat.unreadCount, 2);
-      await choose('c1', en.chatMarkRead);
+      await swipe('c1', en.swipeRead);
       expect(row(tester, 'c1').chat.unreadCount, 0);
       expect(read(), 3);
     });
@@ -802,6 +826,7 @@ void main() {
       final card = find.byKey(const ValueKey('search-nothing-found'));
       final field = find.byType(TextField).first;
 
+      expect(find.byType(NexusFab), findsOneWidget);
       await tester.enterText(field, 'zzqq');
       await tester.pump();
       expect(card, findsNothing); // still looking
@@ -810,6 +835,7 @@ void main() {
       expect(find.textContaining('zzqq\u2069”'), findsOneWidget);
       expect(find.text(en.searchMessages), findsNothing);
       expect(find.text(en.searchLocalEmpty), findsNothing);
+      expect(find.byType(NexusFab), findsNothing); // clear of the results
 
       // Messages found: the results, not the card.
       await tester.enterText(field, 'message 3');
@@ -820,6 +846,7 @@ void main() {
       await tester.enterText(field, '');
       await settle(tester, 10);
       expect(card, findsNothing);
+      expect(find.byType(NexusFab), findsOneWidget);
     });
 
     screenTest('each sent message ticks in the hand and grows into place', (

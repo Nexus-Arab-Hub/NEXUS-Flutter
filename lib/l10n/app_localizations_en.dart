@@ -3782,6 +3782,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatWaitingForNetwork => 'Waiting for network…';
 
   @override
+  String get swipePin => 'Pin';
+
+  @override
+  String get swipeUnpin => 'Unpin';
+
+  @override
+  String get swipeRead => 'Read';
+
+  @override
+  String get swipeUnread => 'Unread';
+
+  @override
   String get chatPin => 'Pin chat';
 
   @override

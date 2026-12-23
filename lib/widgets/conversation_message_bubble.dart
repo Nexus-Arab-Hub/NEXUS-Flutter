@@ -2758,7 +2758,6 @@ List<InlineSpan> _buildMessageSpans({
       decorationColor: baseStyle.color == Colors.white
           ? Colors.white
           : linkColor,
-      fontWeight: FontWeight.w600,
     );
 
     spans.addAll(

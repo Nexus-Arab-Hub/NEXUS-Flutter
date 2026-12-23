@@ -3841,6 +3841,18 @@ class AppLocalizationsAr extends AppLocalizations {
   String get chatWaitingForNetwork => 'في انتظار الشبكة…';
 
   @override
+  String get swipePin => 'تثبيت';
+
+  @override
+  String get swipeUnpin => 'فك التثبيت';
+
+  @override
+  String get swipeRead => 'مقروءة';
+
+  @override
+  String get swipeUnread => 'غير مقروءة';
+
+  @override
   String get chatPin => 'تثبيت المحادثة';
 
   @override

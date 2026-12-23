@@ -10,6 +10,7 @@ import '../models/chat_models.dart';
 import '../models/text_match.dart';
 import '../local_storage/daos/message_search.dart';
 import '../services/message_search_controller.dart';
+import '../widgets/swipe_actions.dart';
 import '../widgets/message_search_row.dart';
 import '../services/chat_draft_store.dart';
 import '../services/voice_draft_store.dart';
@@ -113,6 +114,9 @@ class _ChatScreenState extends State<ChatScreen> {
   /// The "New chat" button shows its label until the list scrolls down.
   /// A notifier, so scrolling rebuilds the button only, never the list.
   final NexusFabScroll _fabExtended = NexusFabScroll();
+
+  /// The chat whose swipe buttons are open.
+  final ValueNotifier<String?> _openRow = ValueNotifier(null);
 
   /// The conversation open next to the list (two-pane layout only).
   ChatConversation? _openChat;
@@ -261,6 +265,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _searchController.dispose();
     _searchFocus.dispose();
     _fabExtended.dispose();
+    _openRow.dispose();
     for (final notifier in _rowPhotos.values) {
       notifier.dispose();
     }
@@ -716,6 +721,32 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) await action?.call();
   }
 
+  /// A swiped row's buttons: the first two actions of the long press.
+  List<SwipeAction> _swipeActions(ChatConversation chat) {
+    final l10n = context.l10n;
+    final pinned = ChatListMarks.isPinned(chat.id);
+    final unread = _isUnread(chat);
+    return [
+      SwipeAction(
+        icon: unread
+            ? Icons.mark_chat_read_outlined
+            : Icons.mark_chat_unread_outlined,
+        label: unread ? l10n.swipeRead : l10n.swipeUnread,
+        semanticLabel: unread ? l10n.chatMarkRead : l10n.chatMarkUnread,
+        onTap: () => unawaited(
+          unread ? _markRead(chat) : ChatListMarks.setUnread(chat.id, true),
+        ),
+      ),
+      SwipeAction(
+        icon: pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+        label: pinned ? l10n.swipeUnpin : l10n.swipePin,
+        semanticLabel: pinned ? l10n.chatUnpin : l10n.chatPin,
+        primary: true,
+        onTap: () => unawaited(ChatListMarks.setPinned(chat.id, !pinned)),
+      ),
+    ];
+  }
+
   Future<void> _markRead(ChatConversation chat) async {
     unawaited(ChatListMarks.setUnread(chat.id, false));
     if (!chat.hasUnread) return;
@@ -866,7 +897,12 @@ class _ChatScreenState extends State<ChatScreen> {
           builder: (context) {
             final wide = _wide;
             final list = NotificationListener<ScrollNotification>(
-              onNotification: _fabExtended.onScroll,
+              onNotification: (notification) {
+                if (notification is ScrollStartNotification) {
+                  _openRow.value = null;
+                }
+                return _fabExtended.onScroll(notification);
+              },
               child: _buildListPane(context, tabBarInset),
             );
             if (!wide) return list;
@@ -910,7 +946,8 @@ class _ChatScreenState extends State<ChatScreen> {
           },
         ),
       ),
-      floatingActionButton: _wide
+      // Out of the way of the results while searching.
+      floatingActionButton: _wide || _searchText.isNotEmpty
           ? null
           : Padding(
               padding: EdgeInsets.only(bottom: 4 + tabBarInset),
@@ -1125,47 +1162,52 @@ class _ChatScreenState extends State<ChatScreen> {
                                             valueListenable:
                                                 _service.typingTracker.typing,
                                             builder: (context, typing, _) =>
-                                                ChatListItem(
-                                                  chat: chat,
-                                                  photo: photo,
-                                                  readReceiptsEnabled:
-                                                      PrivacySettingsStore
-                                                          .readReceiptsEnabled,
-                                                  selected:
-                                                      _wide &&
-                                                      _openChat?.id == chat.id,
-                                                  typingLabel: _typingLabelFor(
-                                                    chat,
-                                                    typing[chat.id] ?? const [],
-                                                  ),
-                                                  // Not for the chat being
-                                                  // written in beside it.
-                                                  draft:
-                                                      _wide &&
-                                                          _openChat?.id ==
-                                                              chat.id
-                                                      ? null
-                                                      : ChatDraftStore
-                                                                .drafts
-                                                                .value[chat
-                                                                .id] ??
-                                                            _voiceDraftLabel(
+                                                SwipeActions(
+                                                  id: chat.id,
+                                                  openId: _openRow,
+                                                  actions: _swipeActions(chat),
+                                                  child: ChatListItem(
+                                                    chat: chat,
+                                                    photo: photo,
+                                                    readReceiptsEnabled:
+                                                        PrivacySettingsStore
+                                                            .readReceiptsEnabled,
+                                                    selected:
+                                                        _wide &&
+                                                        _openChat?.id == chat.id,
+                                                    typingLabel: _typingLabelFor(
+                                                      chat,
+                                                      typing[chat.id] ?? const [],
+                                                    ),
+                                                    // Not for the chat being
+                                                    // written in beside it.
+                                                    draft:
+                                                        _wide &&
+                                                            _openChat?.id ==
+                                                                chat.id
+                                                        ? null
+                                                        : ChatDraftStore
+                                                                  .drafts
+                                                                  .value[chat
+                                                                  .id] ??
+                                                              _voiceDraftLabel(
+                                                                chat.id,
+                                                              ),
+                                                    currentUserId: _currentUserId,
+                                                    pinned:
+                                                        ChatListMarks.isPinned(
+                                                          chat.id,
+                                                        ),
+                                                    markedUnread:
+                                                        ChatListMarks
+                                                            .isMarkedUnread(
                                                               chat.id,
                                                             ),
-                                                  currentUserId: _currentUserId,
-                                                  pinned:
-                                                      ChatListMarks.isPinned(
-                                                        chat.id,
-                                                      ),
-                                                  markedUnread:
-                                                      ChatListMarks
-                                                          .isMarkedUnread(
-                                                            chat.id,
-                                                          ),
-                                                  onTap: () =>
-                                                      _openChatDetails(chat),
-                                                  onLongPress: () =>
-                                                      _showChatActions(chat),
+                                                    onTap: () =>
+                                                        _openChatDetails(chat),
+                                                    onLongPress: () =>
+                                                        _showChatActions(chat),
+                                                  ),
                                                 ),
                                           ),
                                     ),
