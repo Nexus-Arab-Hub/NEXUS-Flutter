@@ -63,6 +63,7 @@ import '../widgets/chat_reactions.dart';
 import 'forward_picker_screen.dart';
 import '../utils/text_direction.dart';
 import '../utils/open_file.dart';
+import '../utils/video_details.dart';
 import '../utils/attachment_picker.dart' show maxPickedAtOnce;
 import 'chat_photo_review_screen.dart';
 import '../widgets/typing_indicator.dart';

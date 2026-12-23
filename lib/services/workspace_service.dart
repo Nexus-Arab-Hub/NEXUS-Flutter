@@ -53,8 +53,13 @@ class WorkspaceAssetDownload {
   final int sizeBytes;
 
   /// A voice note's length and waveform, from the asset's metadata.
+  /// A video's length comes in [duration] too.
   final Duration? duration;
   final Uint8List? waveform;
+
+  /// A photo's or video's size, when its sender's app gave it.
+  final int? pixelWidth;
+  final int? pixelHeight;
 
   const WorkspaceAssetDownload({
     required this.assetId,
@@ -64,6 +69,8 @@ class WorkspaceAssetDownload {
     this.sizeBytes = 0,
     this.duration,
     this.waveform,
+    this.pixelWidth,
+    this.pixelHeight,
   });
 }
 

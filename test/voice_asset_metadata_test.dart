@@ -216,6 +216,33 @@ void main() {
       expect(body!['mime_type'], 'audio/mp4');
     });
 
+    test('a photo upload carries its size, whatever the file is called',
+        () async {
+      Map<String, dynamic>? body;
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/api/v1/conversations/upload')) {
+          body = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({'asset_id': 'asset-1', 'upload_url': storageUrl}),
+            200,
+          );
+        }
+        return http.Response('', 200);
+      });
+      await serviceWith(client).uploadConversationAsset(
+        conversationId: 'c1',
+        ownerId: 'me',
+        fileName: 'IMG_1.png',
+        mimeType: 'image/jpeg',
+        bytes: List<int>.filled(100, 1),
+        pixelWidth: 300,
+        pixelHeight: 400,
+      );
+      expect(body!['metadata'], {
+        'image': {'extension': 'jpg', 'width': 300, 'height': 400},
+      });
+    });
+
     test('the asset read returns the length and waveform', () async {
       final client = MockClient((request) async {
         if (request.url.path.endsWith('/api/v1/conversations/download')) {

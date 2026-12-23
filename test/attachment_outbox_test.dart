@@ -239,6 +239,25 @@ void main() {
     setUp(start);
     tearDown(stop);
 
+    test('tells the server a photo\'s size, and a video\'s size and length',
+        () async {
+      await saved('p1');
+      await chat.attachments.send('p1');
+      expect(backend.asked.single['metadata'], {
+        'image': {'extension': 'png', 'width': 1, 'height': 1},
+      });
+
+      final video = await saved('v1', name: 'clip.mov', details: false);
+      await video.writeAsBytes(
+        await File('test/fixtures/video_turned.mov').readAsBytes(),
+      );
+      await chat.attachments.send('v1');
+      final sentVideo = (backend.asked.last['metadata'] as Map)['video'] as Map;
+      expect(sentVideo['extension'], 'mov');
+      expect((sentVideo['width'], sentVideo['height']), (48, 64));
+      expect(sentVideo['duration_ms'], closeTo(2000, 50));
+    });
+
     test('uploads, then sends with its caption and reply', () async {
       final file = await saved('p1');
       final news = <Map<String, dynamic>>[];

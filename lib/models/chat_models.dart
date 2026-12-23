@@ -1886,6 +1886,52 @@ Duration? parseM4aDuration(List<int> bytes) {
   return (duration: duration, waveform: waveform);
 }
 
+/// The longest side, and the longest video, the assets service accepts.
+const _maxPictureSide = 16384;
+const maxVideoLength = Duration(hours: 4);
+
+bool isPictureSize(int? width, int? height) =>
+    width != null &&
+    height != null &&
+    width > 0 &&
+    height > 0 &&
+    width <= _maxPictureSide &&
+    height <= _maxPictureSide;
+
+/// A photo's or video's size, and a video's length, from an asset's
+/// `metadata` (`{source, image: {...}}` or `{source, video: {...}}`).
+/// Missing or invalid parts come back null.
+({int? width, int? height, Duration? duration}) parsePictureAssetMetadata(
+  dynamic metadata,
+) {
+  const nothing = (width: null, height: null, duration: null);
+  var map = metadata;
+  if (map is String) {
+    try {
+      map = jsonDecode(map);
+    } catch (_) {
+      return nothing;
+    }
+  }
+  if (map is! Map) return nothing;
+  final video = map['video'];
+  final picture = video ?? map['image'];
+  if (picture is! Map) return nothing;
+  int? number(String key) => num.tryParse('${picture[key] ?? ''}')?.round();
+
+  final width = number('width');
+  final height = number('height');
+  final sized = isPictureSize(width, height);
+  final ms = video == null ? null : number('duration_ms');
+  return (
+    width: sized ? width : null,
+    height: sized ? height : null,
+    duration: ms != null && ms > 0 && ms <= maxVideoLength.inMilliseconds
+        ? Duration(milliseconds: ms)
+        : null,
+  );
+}
+
 /// [incoming] (a live push, which knows little) merged over [current]
 /// (what this phone already had): nothing known is lost, such as a voice
 /// note's length or the real file name and type.

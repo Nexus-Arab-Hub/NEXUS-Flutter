@@ -438,6 +438,13 @@ extension _Attachments on _ChatDetailScreenState {
         ? fileName.trim()
         : currentL10n().attachment;
 
+    // A video's length shows on its card at once.
+    final length =
+        duration ??
+        (mime.startsWith('video/')
+            ? (await readVideoDetails(persistentFile))?.duration
+            : null);
+
     // Persist to SQLite as PENDING before upload
     final pendingRow = MessageRow(
       localId: localId,
@@ -446,7 +453,7 @@ extension _Attachments on _ChatDetailScreenState {
       text: textContent,
       assetId: localMarker,
       replyToSeqId: reply?.seqId,
-      durationMs: duration?.inMilliseconds,
+      durationMs: length?.inMilliseconds,
       voiceWaveform: voiceWaveform,
       status: 'PENDING',
       createdAt: DateTime.now().toUtc().toIso8601String(),
@@ -479,7 +486,7 @@ extension _Attachments on _ChatDetailScreenState {
       sizeBytes: sizeBytes,
       uploadProgress: 0,
       uploadState: ChatUploadState.uploading,
-      duration: duration,
+      duration: length,
     );
 
     if (bytes != null && _attachmentLooksImage(pendingAttachment)) {

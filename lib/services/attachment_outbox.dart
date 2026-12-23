@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../utils/video_details.dart';
 import '../l10n/l10n.dart';
 import '../local_storage/models/asset_cache_row.dart';
 import '../local_storage/models/message_row.dart';
@@ -199,7 +200,7 @@ class AttachmentOutbox {
     final mimeType = savedMime.isNotEmpty
         ? savedMime
         : _mimeFromName(fileName);
-    final duration = row.durationMs == null
+    var duration = row.durationMs == null
         ? null
         : Duration(milliseconds: row.durationMs!);
 
@@ -209,6 +210,20 @@ class AttachmentOutbox {
         ChatService.sendsFromFile(mimeType: mimeType, sizeBytes: size)
         ? null
         : await file.readAsBytes();
+    // Sent with the upload: the others' phones show the right frame, and a
+    // video's length, before downloading it.
+    int? width;
+    int? height;
+    if (mimeType.startsWith('video/')) {
+      final video = await readVideoDetails(file);
+      width = video?.width;
+      height = video?.height;
+      duration ??= video?.duration;
+    } else if (bytes != null && mimeType.startsWith('image/')) {
+      final photo = await readImageDimensions(bytes);
+      width = photo?.width;
+      height = photo?.height;
+    }
     final uploaded = bytes == null
         ? await _service.uploadConversationAssetFile(
             conversationId: row.conversationId,
@@ -218,6 +233,8 @@ class AttachmentOutbox {
             file: file,
             voiceDuration: duration,
             voiceWaveform: row.voiceWaveform,
+            pixelWidth: width,
+            pixelHeight: height,
           )
         : await _service.uploadConversationAsset(
             conversationId: row.conversationId,
@@ -227,14 +244,13 @@ class AttachmentOutbox {
             bytes: bytes,
             voiceDuration: duration,
             voiceWaveform: row.voiceWaveform,
+            pixelWidth: width,
+            pixelHeight: height,
           );
 
-    final dimensions = bytes != null && mimeType.startsWith('image/')
-        ? await readImageDimensions(bytes)
-        : null;
     final attachment = uploaded.copyWith(
-      pixelWidth: dimensions?.width,
-      pixelHeight: dimensions?.height,
+      pixelWidth: width,
+      pixelHeight: height,
       fileName: fileName,
       mimeType: mimeType,
       sizeBytes: size,

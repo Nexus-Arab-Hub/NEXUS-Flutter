@@ -1074,6 +1074,8 @@ class ChatService {
     String fileName = '',
     String mimeType = '',
     int sizeBytes = 0,
+    int? pixelWidth,
+    int? pixelHeight,
   }) async {
     final id = assetId.trim();
     if (id.isEmpty) return;
@@ -1085,6 +1087,8 @@ class ChatService {
           fileName: fileName.trim().isEmpty ? null : fileName.trim(),
           mimeType: mimeType.trim().isEmpty ? null : mimeType.trim(),
           sizeBytes: sizeBytes > 0 ? sizeBytes : null,
+          pixelWidth: pixelWidth,
+          pixelHeight: pixelHeight,
           fetchedAt: DateTime.now().toUtc().toIso8601String(),
         ),
       );
@@ -1176,6 +1180,8 @@ class ChatService {
 
     Duration? serverDuration;
     Uint8List? serverWaveform;
+    int? serverWidth;
+    int? serverHeight;
     if (resolveMissingMetadata &&
         (missingMetadata || missingVoice) &&
         message.seqId != null) {
@@ -1199,6 +1205,8 @@ class ChatService {
         }
         serverDuration = info.duration;
         serverWaveform = info.waveform;
+        serverWidth = info.pixelWidth;
+        serverHeight = info.pixelHeight;
       } catch (e) {
         debugPrint('HYDRATE CHAT ASSET METADATA ERROR: $e');
       }
@@ -1212,8 +1220,9 @@ class ChatService {
     }
 
     final hydratedAttachment = attachment.copyWith(
-      pixelWidth: cached?.pixelWidth,
-      pixelHeight: cached?.pixelHeight,      fileName: fileName,
+      pixelWidth: cached?.pixelWidth ?? serverWidth,
+      pixelHeight: cached?.pixelHeight ?? serverHeight,
+      fileName: fileName,
       mimeType: mimeType,
       sizeBytes: sizeBytes,
       uploadState: attachment.uploadState == ChatUploadState.uploading
@@ -1318,6 +1327,8 @@ class ChatService {
     required List<int> bytes,
     Duration? voiceDuration,
     Uint8List? voiceWaveform,
+    int? pixelWidth,
+    int? pixelHeight,
   }) {
     return _uploadConversationAsset(
       conversationId: conversationId,
@@ -1327,6 +1338,8 @@ class ChatService {
       sizeBytes: bytes.length,
       voiceDuration: voiceDuration,
       voiceWaveform: voiceWaveform,
+      pixelWidth: pixelWidth,
+      pixelHeight: pixelHeight,
       put: (uploadUrl, mime) => _workspace.putPresignedBytes(
         uploadUrl: uploadUrl,
         mimeType: mime,
@@ -1346,6 +1359,8 @@ class ChatService {
     required File file,
     Duration? voiceDuration,
     Uint8List? voiceWaveform,
+    int? pixelWidth,
+    int? pixelHeight,
   }) async {
     final int size;
     try {
@@ -1361,6 +1376,8 @@ class ChatService {
       sizeBytes: size,
       voiceDuration: voiceDuration,
       voiceWaveform: voiceWaveform,
+      pixelWidth: pixelWidth,
+      pixelHeight: pixelHeight,
       put: (uploadUrl, mime) => _workspace.putPresignedFile(
         uploadUrl: uploadUrl,
         mimeType: mime,
@@ -1378,6 +1395,8 @@ class ChatService {
     required Future<void> Function(String uploadUrl, String mime) put,
     Duration? voiceDuration,
     Uint8List? voiceWaveform,
+    int? pixelWidth,
+    int? pixelHeight,
   }) async {
     if (conversationId.trim().isEmpty) {
       throw ChatServiceException(currentL10n().somethingWentWrongTryAgain);
@@ -1420,6 +1439,12 @@ class ChatService {
                   mimeType: mime,
                   duration: voiceDuration,
                   waveform: voiceWaveform,
+                ),
+                ...pictureUploadFields(
+                  mimeType: mime,
+                  width: pixelWidth,
+                  height: pixelHeight,
+                  duration: voiceDuration,
                 ),
               }),
             )
@@ -1530,13 +1555,15 @@ class ChatService {
 
       // A voice note's length and waveform, when the sender's phone sent
       // them with the upload (assets.metadata).
-      final voice = parseVoiceAssetMetadata(
-        nestedMap['metadata_json'] ??
-            nestedMap['metadataJson'] ??
-            nestedMap['metadata'] ??
-            decoded['metadata_json'] ??
-            decoded['metadata'],
-      );
+      final metadata =
+          nestedMap['metadata_json'] ??
+          nestedMap['metadataJson'] ??
+          nestedMap['metadata'] ??
+          decoded['metadata_json'] ??
+          decoded['metadata'];
+      final voice = parseVoiceAssetMetadata(metadata);
+      // Likewise a photo's or video's size, and a video's length.
+      final picture = parsePictureAssetMetadata(metadata);
 
       final url = (decoded['download_url'] ??
               decoded['downloadUrl'] ??
@@ -1575,8 +1602,10 @@ class ChatService {
               decoded['sizeBytes'] ??
               nestedMap['size_bytes'],
         ),
-        duration: voice.duration,
+        duration: voice.duration ?? picture.duration,
         waveform: voice.waveform,
+        pixelWidth: picture.width,
+        pixelHeight: picture.height,
       );
 
       await _cacheAssetMetadata(
@@ -1584,6 +1613,8 @@ class ChatService {
         fileName: info.fileName,
         mimeType: info.fileType,
         sizeBytes: info.sizeBytes,
+        pixelWidth: info.pixelWidth,
+        pixelHeight: info.pixelHeight,
       );
 
       return info;
@@ -5703,6 +5734,52 @@ Map<String, Object> voiceUploadFields({
   return {
     'metadata': {
       'audio': {...audio, 'is_voice_note': true},
+    },
+  };
+}
+
+/// What each photo and video type is called in `metadata`. Sent along: left
+/// out, the backend takes it from the file's name and rejects the upload
+/// (400) when a JPEG is called ".png".
+const _pictureExtensions = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'video/x-msvideo': 'avi',
+};
+
+/// The extra upload field for a photo or video: its size, and a video's
+/// length, so receivers give it the right frame before downloading it.
+/// Nothing for other files, or for values outside what the backend accepts
+/// (it would reject the whole upload).
+Map<String, Object> pictureUploadFields({
+  required String mimeType,
+  int? width,
+  int? height,
+  Duration? duration,
+}) {
+  final extension = _pictureExtensions[mimeType];
+  if (extension == null) return const {};
+  final isVideo = mimeType.startsWith('video/');
+  final sized = isPictureSize(width, height);
+  final timed =
+      isVideo &&
+      duration != null &&
+      duration.inMilliseconds > 0 &&
+      duration <= maxVideoLength;
+  if (!sized && !timed) return const {};
+  return {
+    'metadata': {
+      isVideo ? 'video' : 'image': {
+        'extension': extension,
+        if (sized) 'width': width!,
+        if (sized) 'height': height!,
+        if (timed) 'duration_ms': duration.inMilliseconds,
+      },
     },
   };
 }

@@ -104,7 +104,18 @@ extension _MediaPreviews on _ChatDetailScreenState {
           fileName: resolvedName,
           mimeType: resolvedMime,
           sizeBytes: resolvedSize,
+          pixelWidth: info.pixelWidth,
+          pixelHeight: info.pixelHeight,
         );
+        // Its length, for a video: kept, as the server is asked once.
+        final length = info.duration;
+        if (length != null && attachment.duration == null) {
+          attachment = attachment.copyWith(duration: length);
+          await _service.messagesDao.updateMessageDuration(
+            message.localId,
+            length.inMilliseconds,
+          );
+        }
 
         await _cacheAttachmentMetadata(attachment);
       } catch (e) {
@@ -286,7 +297,7 @@ extension _MediaPreviews on _ChatDetailScreenState {
       dimensions.width,
       dimensions.height,
     );
-    // Current placeholders retain their frame; saved dimensions apply on reopen.
+    // A photo already on screen keeps its frame; these apply on reopen.
   }
 
   void _keepInlineImage(String assetId, Uint8List bytes) {

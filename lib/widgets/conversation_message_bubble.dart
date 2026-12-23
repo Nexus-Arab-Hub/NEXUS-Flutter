@@ -1889,8 +1889,19 @@ class _ImageAttachmentContent extends StatefulWidget {
 }
 
 class _ImageAttachmentContentState extends State<_ImageAttachmentContent> {
-  late final int? _width = widget.attachment.pixelWidth;
-  late final int? _height = widget.attachment.pixelHeight;
+  late int? _width = widget.attachment.pixelWidth;
+  late int? _height = widget.attachment.pixelHeight;
+
+  /// A photo on screen never changes its frame; one still waiting takes its
+  /// size when the server tells it, before the picture itself arrives.
+  @override
+  void didUpdateWidget(_ImageAttachmentContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.imageBytes == null && (_width ?? 0) <= 0) {
+      _width = widget.attachment.pixelWidth;
+      _height = widget.attachment.pixelHeight;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

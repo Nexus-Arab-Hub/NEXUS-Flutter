@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -7,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:nexus/utils/open_file.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:nexus/l10n/l10n.dart';
@@ -291,6 +294,7 @@ void main() {
       bool online = true,
       bool mine = false,
       bool daily = false,
+      http.Client? server,
     }) async {
       SharedPreferences.setMockInitialValues({});
       ChatDraftStore.clearMemory();
@@ -349,10 +353,10 @@ void main() {
         });
       }
       frames = [];
-      final backend = FakeBackend();
+      final client = server ?? FakeBackend().client;
       chat = ChatService(
-        client: backend.client,
-        workspace: WorkspaceService(client: backend.client),
+        client: client,
+        workspace: WorkspaceService(client: client),
         authSession: AuthSession(() async {}),
         connectivityFactory: () => Network(online),
         webSocketConnector: (_, _) async => online
@@ -531,6 +535,80 @@ void main() {
       expect(find.text(en.couldNotLoadChats), findsOneWidget);
       expect(find.text(en.errorServer), findsOneWidget);
       expect(find.textContaining('503'), findsNothing);
+    });
+
+    screenTest('chat: a photo has its shape, and a video its length, before '
+        'they download', (tester) async {
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(400, 1400) * 2;
+      addTearDown(tester.view.reset);
+      final never = Completer<http.Response>();
+      Map<String, Object> asset(String id) => switch (id) {
+        'upright' => {
+          'original_filename': 'a.jpg',
+          'mime_type': 'image/jpeg',
+          'metadata': {
+            'image': {'width': 300, 'height': 400},
+          },
+        },
+        'old' => {'original_filename': 'b.jpg', 'mime_type': 'image/jpeg'},
+        _ => {
+          'original_filename': 'c.mp4',
+          'mime_type': 'video/mp4',
+          'metadata': {
+            'video': {'width': 1080, 'height': 1920, 'duration_ms': '75000'},
+          },
+        },
+      };
+      final server = MockClient((request) async {
+        if (request.url.path.endsWith('/conversations/download')) {
+          final id = (jsonDecode(request.body) as Map)['asset_id'] as String;
+          return http.Response(
+            jsonEncode({
+              'asset': {'id': id, 'size_bytes': '900', ...asset(id)},
+              'download_url': 'https://files.example.test/$id',
+            }),
+            200,
+          );
+        }
+        if (request.url.host == 'files.example.test') return never.future;
+        return http.Response('{}', 503);
+      });
+      await tester.runAsync(
+        () => start(messages: 2, readUpTo: 2, server: server),
+      );
+      await open(tester);
+      for (final (seq, id) in [(3, 'old'), (4, 'upright'), (5, 'video')]) {
+        socket.receive({
+          'type': 'PUSH_MESSAGE',
+          'message': {
+            'local_id': 'm$seq',
+            'conversation_id': 'c1',
+            'sender_id': 'sara',
+            'seq_id': seq,
+            'text': '',
+            'asset_id': id,
+          },
+        });
+        await settle(tester);
+      }
+      double height(int seq) => tester
+          .getSize(
+            find.byWidgetPredicate(
+              (w) => w is ConversationMessageBubble && w.message.seqId == seq,
+            ),
+          )
+          .height;
+      expect(height(4), greaterThan(height(3) + 100));
+      expect(find.textContaining('1:15'), findsOneWidget);
+      expect(
+        (await tester.runAsync(
+          () => db.query('messages', where: 'seq_id = 5'),
+        ))!.single['duration_ms'],
+        75000,
+      );
+      never.complete(http.Response('', 404));
+      await settle(tester, 6);
     });
 
     screenTest('chat: tapping a file no app can open says so', (tester) async {

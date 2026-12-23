@@ -295,11 +295,27 @@ extension _History on _ChatDetailScreenState {
     return prepared;
   }
 
+  /// A photo waiting to load learnt its size, so its frame will change.
+  bool _photoFramesChange(List<ChatMessage> next) {
+    final unknown = {
+      for (final m in _messages)
+        if (m.attachment != null && (m.attachment!.pixelWidth ?? 0) <= 0)
+          m.localId,
+    };
+    return unknown.isNotEmpty &&
+        next.any(
+          (m) =>
+              (m.attachment?.pixelWidth ?? 0) > 0 &&
+              unknown.contains(m.localId),
+        );
+  }
+
   void _preserveReadingPosition(List<ChatMessage> next) {
     if ((_isNearBottom && !_hasNewer) ||
         _messages.isEmpty ||
         next.isEmpty ||
-        next.last.localId == _messages.last.localId) {
+        (next.last.localId == _messages.last.localId &&
+            !_photoFramesChange(next))) {
       return;
     }
     final viewport = _listAreaKey.currentContext?.findRenderObject();
