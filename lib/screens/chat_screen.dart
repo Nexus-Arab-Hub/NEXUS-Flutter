@@ -1257,15 +1257,22 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  context.l10n.tabChats,
-                  style: AppTypography.asSerif(
-                    TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -.56,
-                      height: 1.15,
-                      color: p.ink,
+                // One word: with large text it shrinks to its line rather
+                // than breaking in the middle.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    context.l10n.tabChats,
+                    maxLines: 1,
+                    style: AppTypography.asSerif(
+                      TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.56,
+                        height: 1.15,
+                        color: p.ink,
+                      ),
                     ),
                   ),
                 ),
@@ -1278,6 +1285,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
         ),
+        const SizedBox(width: 8),
         if (_wide) ...[
           IconButton(
             key: const ValueKey('chat-new-header'),

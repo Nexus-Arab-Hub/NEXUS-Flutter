@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -468,6 +469,24 @@ void main() {
     }
 
     await real();
+    // The title is one word: large text must not break it into two lines.
+    final title = find.text('Chats').first;
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pump();
+    final large = tester.getRect(title);
+    final titleLines = tester
+        .renderObject<RenderParagraph>(
+          find.descendant(of: title, matching: find.byType(RichText)),
+        )
+        .getBoxesForSelection(
+          const TextSelection(baseOffset: 0, extentOffset: 5),
+        )
+        .length;
+    final beside = tester.getRect(find.byTooltip('Notifications'));
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await tester.pump();
+
     final placeholder = find.text('Pick a conversation').evaluate().length;
     double? bubbleRoom;
     double? composerBottom;
@@ -493,6 +512,8 @@ void main() {
     });
     await tester.pump(const Duration(minutes: 2));
 
+    expect(titleLines, 1);
+    expect(large.right, lessThanOrEqualTo(beside.left));
     expect(placeholder, panes - 1);
     if (panes == 2) {
       expect(bubbleRoom, 0, reason: 'bubbles are sized by the pane');

@@ -41,17 +41,27 @@ double singleLineWidth(BuildContext context, String text, TextStyle style) {
 
 final RegExp _digitBeforeExtension = RegExp(r'\d(?=\.[A-Za-z0-9]+$)', unicode: true);
 
-/// [name] as shown on screen: in an Arabic name ending with a number, the
-/// number and the extension stay together ("محاضرة 3.pdf", not
-/// "محاضرة pdf.3"). Adds an invisible mark, so never save or send the
-/// result. Show it with [ContentText].
+/// "(2).docx", as phones name a second download: brackets with no Arabic
+/// letters in them, then the extension.
+final RegExp _bracketsAndExtension = RegExp(
+  r'\([^()\u0621-\u064A]*\)\.[A-Za-z0-9]+$',
+  unicode: true,
+);
+
+/// [name] as shown on screen: in an Arabic name ending with a number, plain
+/// or in brackets, the number and the extension stay together
+/// ("محاضرة 3.pdf", not "محاضرة pdf.3"). Adds invisible marks, so never
+/// save or send the result. Show it with [ContentText].
 String fileNameForDisplay(String name) =>
     textDirectionOf(name) != TextDirection.rtl
     ? name
-    : name.replaceFirstMapped(
-        _digitBeforeExtension,
-        (m) => '${m[0]}\u200E',
-      );
+    : name
+          .replaceFirstMapped(_digitBeforeExtension, (m) => '${m[0]}\u200E')
+          // An isolate: a mark alone would leave the brackets right to left.
+          .replaceFirstMapped(
+            _bracketsAndExtension,
+            (m) => '\u2066${m[0]}\u2069',
+          );
 
 /// Aligns a single-line label (name, preview) with the app's start edge
 /// while its words keep their own order: an Arabic preview in the English

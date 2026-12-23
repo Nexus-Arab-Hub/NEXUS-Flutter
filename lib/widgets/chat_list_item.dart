@@ -91,6 +91,10 @@ class ChatListItem extends StatelessWidget {
     final name = chat.name.isEmpty ? context.l10n.conversation : chat.name;
     final unread = chat.hasUnread || markedUnread;
     final sender = _lastSender(context);
+    // Read chats step back; waiting ones stand out.
+    final nameStyle = NexusText.strong(p).copyWith(
+      fontWeight: unread ? FontWeight.w700 : FontWeight.w500,
+    );
 
     // A flat row with a hairline under the text, as in WhatsApp: twice as
     // many chats fit on screen as with one card per chat.
@@ -117,36 +121,50 @@ class ChatListItem extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: ContentText(
-                                name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                // Read chats step back; waiting ones stand out.
-                                style: NexusText.strong(p).copyWith(
-                                  fontWeight: unread
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                            ChatStreakBadge(
-                              conversationId: chat.id,
-                              compact: true,
-                            ),
-                            if (pinned) ...[
-                              const SizedBox(width: 4),
-                              Icon(
-                                Icons.push_pin_rounded,
-                                key: const ValueKey('chat-list-pinned'),
-                                size: 14,
-                                color: p.ink3,
-                                semanticLabel: context.l10n.pinned,
-                              ),
-                            ],
-                          ],
+                        ValueListenableBuilder<int>(
+                          valueListenable: ChatStreakStore.version,
+                          builder: (context, _, _) => LayoutBuilder(
+                            builder: (context, box) {
+                              // The name comes first: the streak is beside it
+                              // only when both fit whole. It is always in the
+                              // chat's own header.
+                              final streakFits =
+                                  singleLineWidth(context, name, nameStyle) +
+                                      ChatStreakBadge.compactWidth(
+                                        context,
+                                        chat.id,
+                                      ) +
+                                      (pinned ? 18 : 0) <=
+                                  box.maxWidth;
+                              return Row(
+                                children: [
+                                  Flexible(
+                                    child: ContentText(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: nameStyle,
+                                    ),
+                                  ),
+                                  if (streakFits)
+                                    ChatStreakBadge(
+                                      conversationId: chat.id,
+                                      compact: true,
+                                    ),
+                                  if (pinned) ...[
+                                    const SizedBox(width: 4),
+                                    Icon(
+                                      Icons.push_pin_rounded,
+                                      key: const ValueKey('chat-list-pinned'),
+                                      size: 14,
+                                      color: p.ink3,
+                                      semanticLabel: context.l10n.pinned,
+                                    ),
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
                         ),
                         const SizedBox(height: 4),
                         Row(

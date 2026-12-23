@@ -8,10 +8,13 @@ import 'package:nexus/l10n/l10n.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/screens/message_info_screen.dart';
 import 'package:nexus/utils/text_direction.dart';
+import 'package:nexus/widgets/chat_list_item.dart';
 import 'package:nexus/widgets/chat_preview_text.dart';
+import 'package:nexus/widgets/chat_theme.dart';
 import 'package:nexus/widgets/conversation_composer.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
 import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Small details of the chat: photo edges, reactions, one search field,
 /// reading order, touch areas and names for screen readers.
@@ -385,6 +388,79 @@ void main() {
       expect(fileNameForDisplay('محاضرة.pdf'), 'محاضرة.pdf');
       expect(fileNameForDisplay('Lecture 3.pdf'), 'Lecture 3.pdf');
       expect(fileNameForDisplay('محاضرة 3.5'), 'محاضرة 3$mark.5');
+      expect(
+        fileNameForDisplay('محاضرة (2).docx'),
+        'محاضرة \u2066(2).docx\u2069',
+      );
+      expect(fileNameForDisplay('Lecture (2).docx'), 'Lecture (2).docx');
+      expect(fileNameForDisplay('محاضرة (نهائي).pdf'), 'محاضرة (نهائي).pdf');
+    });
+
+    testWidgets('a second download is drawn as "(2).docx"', (tester) async {
+      for (final locale in ['ar', 'en']) {
+        final shown = fileNameForDisplay('درس (2).docx');
+        await tester.pumpWidget(app(ContentText(shown), locale: locale));
+        final text = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(shown),
+            matching: find.byType(RichText),
+          ),
+        );
+        double left(String part) {
+          final at = shown.indexOf(part);
+          return text
+              .getBoxesForSelection(
+                TextSelection(baseOffset: at, extentOffset: at + part.length),
+              )
+              .first
+              .left;
+        }
+
+        final order = [for (final s in ['(', '2', ')', '.', 'docx', 'درس']) left(s)];
+        expect(order, [...order]..sort(), reason: locale);
+      }
+    });
+
+    testWidgets('chat list: the streak shows only beside a whole name', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      ChatStreakStore.update('c1', [
+        DateTime.now(),
+        DateTime.now().subtract(const Duration(days: 1)),
+      ]);
+      Future<void> row(double scale) => tester.pumpWidget(
+        app(
+          MediaQuery(
+            data: MediaQueryData(
+              size: const Size(320, 700),
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: SizedBox(
+              width: 320,
+              child: ChatListItem(
+                chat: ChatConversation(
+                  id: 'c1',
+                  name: 'مشروع',
+                  avatarUrl: '',
+                  lastMessage: 'تمام',
+                  timestamp: DateTime(2026, 12, 1),
+                  unreadCount: 0,
+                  isOnline: false,
+                  type: ChatType.direct,
+                ),
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final streak = find.textContaining('🔥');
+      await row(1);
+      expect(streak, findsOneWidget);
+      await row(2.4);
+      expect(streak, findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('a file is drawn in reading order, in both languages', (
