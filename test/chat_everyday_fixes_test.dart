@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:nexus/l10n/l10n.dart';
 import 'package:nexus/local_storage/app_database.dart';
+import 'package:nexus/local_storage/daos/messages_dao.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/screens/chat_detail_screen.dart';
 import 'package:nexus/screens/chat_screen.dart';
@@ -628,6 +629,75 @@ void main() {
       await settle(tester);
       expect(frames.where((f) => f['type'] == 'SEND_MESSAGE'), hasLength(1));
       expect(ChatDraftStore.of('c1'), '');
+    });
+
+    screenTest('a message deleted before it arrived stays in its day', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 740);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.runAsync(() async {
+        await start();
+        await db.update('messages', {'seq_id': 5}, where: "local_id = 'm3'");
+        await const MessagesDao().deleteMessagesBySeqIds('c1', [3]);
+        // One stored by an older version, under the day it was noticed.
+        final now = DateTime.now().toUtc().toIso8601String();
+        await db.insert('messages', {
+          'local_id': '${kUnseenDeletionPrefix}c1_4',
+          'conversation_id': 'c1',
+          'sender_id': '',
+          'seq_id': 4,
+          'text': '',
+          'status': 'DELETED',
+          'created_at': now,
+          'updated_at': now,
+        });
+      });
+      final stored = await tester.runAsync(
+        () => db.query('messages', where: 'seq_id = 3'),
+      );
+      expect('${stored!.single['created_at']}', startsWith('2026-10-16'));
+
+      await open(tester);
+      expect(find.text(en.thisMessageWasDeleted), findsNWidgets(2));
+      expect(find.text('Today'), findsNothing);
+      expect(find.textContaining('Oct 16'), findsOneWidget);
+      // The whole sentence is inside the screen, on two lines if need be.
+      for (final e in find.text(en.thisMessageWasDeleted).evaluate()) {
+        final box = e.renderObject! as RenderBox;
+        final right = box.localToGlobal(Offset(box.size.width, 0)).dx;
+        expect(right, lessThan(320));
+      }
+    });
+
+    screenTest('the emoji bar stays on a narrow screen, and works', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(start);
+      for (final width in [360.0, 320.0, 280.0]) {
+        tester.view.physicalSize = Size(width, 740);
+        await open(tester);
+        await tester.longPress(
+          find.textContaining('message 3', findRichText: true).last,
+        );
+        await settle(tester, 10);
+        final bar = tester.getRect(
+          find.byKey(const ValueKey('reaction-picker')),
+        );
+        expect(bar.left, greaterThanOrEqualTo(7.9), reason: '$width');
+        expect(bar.right, lessThanOrEqualTo(width - 7.9), reason: '$width');
+        // Where there is room it still lines up with the message.
+        if (width == 360) expect(bar.left, moreOrLessEquals(46, epsilon: 2));
+        await tester.tap(find.byKey(const ValueKey('reaction-more')));
+        await settle(tester, 10);
+        expect(find.byType(BottomSheet), findsOneWidget, reason: '$width');
+        await tester.pumpWidget(const SizedBox());
+      }
     });
 
     screenTest('each sent message ticks in the hand and grows into place', (

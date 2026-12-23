@@ -743,6 +743,32 @@ extension ChatMessageStatusX on ChatMessageStatus {
 
 enum ChatMessageKind { text, attachment, voice, deleted }
 
+/// Local ids of messages deleted before this phone ever received them: only
+/// their place in the chat is known, not who sent them or when.
+const String kUnseenDeletionPrefix = 'stub_del_';
+
+/// Gives each never-received deleted message the time of the message before
+/// it (else the next one), so it stays inside its neighbours' day.
+/// [sorted] is in chat order.
+List<ChatMessage> placeUnseenDeletions(List<ChatMessage> sorted) {
+  if (!sorted.any((m) => m.isUnseenDeletion)) return sorted;
+  DateTime? near = sorted
+      .where((m) => !m.isUnseenDeletion)
+      .firstOrNull
+      ?.createdAt;
+  if (near == null) return sorted;
+  return [
+    for (final m in sorted)
+      if (m.isUnseenDeletion)
+        m.copyWith(createdAt: near)
+      else
+        () {
+          near = m.createdAt;
+          return m;
+        }(),
+  ];
+}
+
 ChatMessageKind parseChatMessageKind(
   String? raw, {
   bool isDeleted = false,
@@ -1139,6 +1165,10 @@ class ChatMessage {
     this.isEdited = false,
     this.reactions = const [],
   });
+
+  /// Deleted before this phone ever received it: see [kUnseenDeletionPrefix].
+  bool get isUnseenDeletion =>
+      isDeleted && localId.startsWith(kUnseenDeletionPrefix);
 
   /// Reactions can be added to sent, not deleted messages.
   bool get canReact =>

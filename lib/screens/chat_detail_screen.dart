@@ -797,7 +797,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _locallyDeletedSeqIds,
     );
     final sorted = List<ChatMessage>.from(visible)..sort(_compareMessages);
-    final prepared = _withResolvedReplyPreviews(sorted);
+    final prepared = _withResolvedReplyPreviews(placeUnseenDeletions(sorted));
     _preserveReadingPosition(prepared);
     _syncMessageKeys(prepared);
     if (prepared.isNotEmpty) {
@@ -5451,28 +5451,44 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final below = _reactionBarBelow;
     // Incoming group messages are indented by the sender's photo.
     final inset = 12.0 + (_chat.isGroup && !target.isMe ? 36 : 0);
-    return Positioned(
-      left: 0,
-      top: 0,
-      child: CompositedTransformFollower(
-        link: _reactionLink,
-        showWhenUnlinked: false,
-        targetAnchor: below
-            ? (right ? Alignment.bottomRight : Alignment.bottomLeft)
-            : (right ? Alignment.topRight : Alignment.topLeft),
-        followerAnchor: below
-            ? (right ? Alignment.topRight : Alignment.topLeft)
-            : (right ? Alignment.bottomRight : Alignment.bottomLeft),
-        offset: Offset(right ? -inset : inset, below ? 2 : -2),
-        child: ReactionPickerBar(
-          key: ValueKey('reaction-bar-${target.localId}'),
-          mine: {
-            for (final r in target.reactions)
-              if (r.userId == _currentUserId) r.emoji,
-          },
-          onPick: (emoji) => _reactFromSelection(target, emoji),
-          onMore: () => _pickMoreReaction(target),
-        ),
+    return Positioned.fill(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // The whole bar stays on screen: on a narrow one it gives up the
+          // indent, then shrinks.
+          const edge = 8.0;
+          final room = box.maxWidth - ReactionPickerBar.width - edge;
+          final shift = max(edge, min(inset, room));
+          return Align(
+            alignment: Alignment.topLeft,
+            child: CompositedTransformFollower(
+              link: _reactionLink,
+              showWhenUnlinked: false,
+              targetAnchor: below
+                  ? (right ? Alignment.bottomRight : Alignment.bottomLeft)
+                  : (right ? Alignment.topRight : Alignment.topLeft),
+              followerAnchor: below
+                  ? (right ? Alignment.topRight : Alignment.topLeft)
+                  : (right ? Alignment.bottomRight : Alignment.bottomLeft),
+              offset: Offset(right ? -shift : shift, below ? 2 : -2),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: box.maxWidth - 2 * edge),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: ReactionPickerBar(
+                    key: ValueKey('reaction-bar-${target.localId}'),
+                    mine: {
+                      for (final r in target.reactions)
+                        if (r.userId == _currentUserId) r.emoji,
+                    },
+                    onPick: (emoji) => _reactFromSelection(target, emoji),
+                    onMore: () => _pickMoreReaction(target),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

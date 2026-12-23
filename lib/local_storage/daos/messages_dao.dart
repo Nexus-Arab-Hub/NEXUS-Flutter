@@ -1226,16 +1226,26 @@ class MessagesDao {
         limit: 1,
       );
       if (existing.isEmpty) {
+        // Its real time is unknown: take the message before it (else the one
+        // after), so an old deletion is not filed under today.
+        final near = await txn.rawQuery(
+          'SELECT created_at FROM messages '
+          'WHERE conversation_id = ? AND seq_id IS NOT NULL '
+          "AND local_id NOT LIKE '$kUnseenDeletionPrefix%' "
+          'ORDER BY seq_id > ?, ABS(seq_id - ?) LIMIT 1',
+          [conversationId, seqId, seqId],
+        );
+        final when = near.firstOrNull?['created_at'] ?? now;
         await txn.insert(
           'messages',
           {
-            'local_id': 'stub_del_${conversationId}_$seqId',
+            'local_id': '$kUnseenDeletionPrefix${conversationId}_$seqId',
             'conversation_id': conversationId,
             'sender_id': '',
             'seq_id': seqId,
             'text': '',
             'status': 'DELETED',
-            'created_at': now,
+            'created_at': when,
             'updated_at': now,
           },
           conflictAlgorithm: ConflictAlgorithm.ignore,

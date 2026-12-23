@@ -135,6 +135,9 @@ class ReactionPickerBar extends StatelessWidget {
     required this.onMore,
   });
 
+  /// Its fixed width: 42 for each emoji and the "+", 6 at each end.
+  static final double width = (kQuickReactions.length + 1) * 42 + 12;
+
   /// Emojis this user already put on the message (tapping one removes it).
   final Set<String> mine;
   final ValueChanged<String> onPick;
@@ -227,7 +230,12 @@ class _EmojiButton extends StatelessWidget {
             shape: BoxShape.circle,
             color: selected ? p.ink3.withValues(alpha: .22) : null,
           ),
-          child: Text(emoji, style: const TextStyle(fontSize: 26)),
+          // The circle has one size, so large text must not outgrow it.
+          child: Text(
+            emoji,
+            textScaler: TextScaler.noScaling,
+            style: const TextStyle(fontSize: 26),
+          ),
         ),
       ),
     );

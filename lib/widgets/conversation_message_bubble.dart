@@ -774,8 +774,11 @@ class ConversationMessageBubble extends StatelessWidget {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       children.addAll([
         const _DeletedMessageContent(),
-        const SizedBox(height: 3),
-        Align(alignment: AlignmentDirectional.centerEnd, child: footer),
+        // One this phone never received has no known time to show.
+        if (!message.isUnseenDeletion) ...[
+          const SizedBox(height: 3),
+          Align(alignment: AlignmentDirectional.centerEnd, child: footer),
+        ],
       ]);
 
       return Column(
@@ -1444,13 +1447,15 @@ class _DeletedMessageContent extends StatelessWidget {
       children: [
         Icon(Icons.block_rounded, color: p.ink3, size: 15),
         const SizedBox(width: 6),
-        Text(
-          context.l10n.thisMessageWasDeleted,
-          style: TextStyle(
-            color: p.ink3,
-            fontSize: 13,
-            fontStyle: FontStyle.italic,
-            fontWeight: FontWeight.w600,
+        Flexible(
+          child: Text(
+            context.l10n.thisMessageWasDeleted,
+            style: TextStyle(
+              color: p.ink3,
+              fontSize: 13,
+              fontStyle: FontStyle.italic,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ],
