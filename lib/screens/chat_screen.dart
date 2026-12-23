@@ -978,7 +978,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   : _peopleMatches(filtered);
 
               return RefreshIndicator(
-                color: p.primary,
+                color: p.accent,
                 onRefresh: _pullToRefresh,
                 child: BackdropGroup(
                   child: CustomScrollView(
@@ -1391,7 +1391,7 @@ class _ChatScreenState extends State<ChatScreen> {
                               child: Icon(
                                 Icons.chat_bubble_outline_rounded,
                                 size: 20,
-                                color: p.primary,
+                                color: p.accent,
                               ),
                             ),
                           ],

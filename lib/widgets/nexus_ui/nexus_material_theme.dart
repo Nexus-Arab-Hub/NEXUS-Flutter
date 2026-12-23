@@ -215,9 +215,18 @@ abstract final class NexusMaterialTheme {
         shadowColor: const Color(0x293C141C),
         shape: rounded(16, hairline),
         menuPadding: const EdgeInsets.symmetric(vertical: 6),
-        textStyle: TextStyle(fontSize: 15, color: p.ink),
+        textStyle: TextStyle(
+          fontFamily: AppTypography.sansFamily,
+          fontSize: 15,
+          color: p.ink,
+        ),
         labelTextStyle: WidgetStatePropertyAll(
-          TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: p.ink),
+          TextStyle(
+            fontFamily: AppTypography.sansFamily,
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            color: p.ink,
+          ),
         ),
       ),
       menuTheme: MenuThemeData(

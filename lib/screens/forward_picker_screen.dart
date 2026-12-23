@@ -349,7 +349,7 @@ class _ChatRow extends StatelessWidget {
                         style: NexusText.strong(p),
                       ),
                       if (subtitle != null)
-                        Text(
+                        ContentText(
                           subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

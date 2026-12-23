@@ -1441,10 +1441,10 @@ class _BubbleFooter extends StatelessWidget {
       isGroup: isGroup,
       readReceiptsEnabled: readReceiptsEnabled,
     );
-    // Read is the Chat List's blue: on the maroon bubble (and the dark pill
-    // over media) it stands apart from the white Sent / Delivered ticks.
+    // Read is blue here: on the maroon bubble (and the dark pill over media)
+    // the app's red would not show, and blue stands apart from the white Sent / Delivered ticks.
     // The pale amber used before was hard to tell from white.
-    final statusInk = tick.isRead ? kChatListReadTickColor : ink;
+    final statusInk = tick.isRead ? kReadTickOnMaroon : ink;
 
     final content = Row(
       mainAxisSize: MainAxisSize.min,
@@ -1554,6 +1554,7 @@ class _FailureAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
     return Semantics(
       button: true,
       child: InkWell(
@@ -1572,13 +1573,13 @@ class _FailureAction extends StatelessWidget {
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF7DDE2),
+                  color: p.soft,
                   borderRadius: BorderRadius.circular(NexusRadius.md),
                 ),
                 child: Text(
                   label,
-                  style: const TextStyle(
-                    color: kChatAccentColor,
+                  style: TextStyle(
+                    color: p.softInk,
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),
@@ -2284,7 +2285,7 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
   Widget _speedButton(bool outgoing) {
     final palette = NexusScope.of(context);
     return Tooltip(
-      message: 'Playback speed: $_speedLabel',
+      message: context.l10n.playbackSpeed(_speedLabel),
       child: TextButton(
         onPressed: widget.onSpeed,
         style: TextButton.styleFrom(
@@ -2293,7 +2294,9 @@ class _VoiceMessageContentState extends State<_VoiceMessageContent> {
               ? Colors.white.withValues(alpha: .20)
               : palette.accent.withValues(alpha: .13),
           padding: const EdgeInsets.symmetric(horizontal: 3),
-          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          textStyle: AppTypography.asSans(
+            const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
         ),
         child: FittedBox(fit: BoxFit.scaleDown, child: Text(_speedLabel)),
       ),

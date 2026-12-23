@@ -210,7 +210,7 @@ void main() {
       final icon = tester.widget<Icon>(iconFinder);
       // The read receipt stays distinct on the outgoing bubble.
       // C21: the Chat List's blue, clearly apart from white Delivered.
-      expect(icon.color, equals(kChatListReadTickColor));
+      expect(icon.color, equals(kReadTickOnMaroon));
     });
 
     testWidgets('Direct chat read receipt renders blue read ticks when enabled', (tester) async {
@@ -251,7 +251,7 @@ void main() {
       final icon = tester.widget<Icon>(iconFinder);
       // The read receipt stays distinct on the outgoing bubble.
       // C21: the Chat List's blue, clearly apart from white Delivered.
-      expect(icon.color, equals(kChatListReadTickColor));
+      expect(icon.color, equals(kReadTickOnMaroon));
     });
 
     testWidgets('Direct chat read receipt renders white delivered ticks when disabled or unknown', (tester) async {

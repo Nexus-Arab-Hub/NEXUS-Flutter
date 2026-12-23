@@ -302,7 +302,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                         onTap: _import,
                         child: Icon(
                           Icons.file_download_outlined,
-                          color: p.primary,
+                          color: p.accent,
                         ),
                       ),
                     ],
@@ -333,11 +333,11 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                         ),
                       TextButton.icon(
                         onPressed: _create,
-                        icon: Icon(Icons.add_rounded, color: p.primary),
+                        icon: Icon(Icons.add_rounded, color: p.accent),
                         label: Text(
                           context.l10n.create,
                           style: TextStyle(
-                            color: p.primary,
+                            color: p.accent,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -466,12 +466,12 @@ class _CreateTile extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.add_photo_alternate_outlined, color: p.primary),
+            Icon(Icons.add_photo_alternate_outlined, color: p.accent),
             const SizedBox(height: 4),
             Text(
               context.l10n.create,
               style: TextStyle(
-                color: p.primary,
+                color: p.accent,
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
               ),

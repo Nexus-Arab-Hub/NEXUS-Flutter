@@ -536,6 +536,14 @@
   "message": "Message",
   "cancelRecording": "Cancel recording",
   "sendVoiceMessage": "Send voice message",
+  "playbackSpeed": "Playback speed: {speed}",
+  "@playbackSpeed": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
   "pauseRecording": "Pause recording",
   "continueRecording": "Continue recording",
   "recordingPausedAndSaved": "The recording was paused and saved.",

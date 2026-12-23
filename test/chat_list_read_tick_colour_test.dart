@@ -27,7 +27,7 @@ void main() {
     expect(light.color, NexusPalette.light.primary);
     final dark = await tick(tester, NexusPalette.night, ChatMessageStatus.read);
     expect(dark.color, NexusPalette.night.accent);
-    expect(light.color, isNot(kChatListReadTickColor));
+    expect(light.color, isNot(kReadTickOnMaroon));
   });
 
   testWidgets('delivered ticks stay grey', (tester) async {

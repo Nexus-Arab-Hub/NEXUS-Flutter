@@ -1002,6 +1002,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sendVoiceMessage => 'Send voice message';
 
   @override
+  String playbackSpeed(String speed) {
+    return 'Playback speed: $speed';
+  }
+
+  @override
   String get pauseRecording => 'Pause recording';
 
   @override

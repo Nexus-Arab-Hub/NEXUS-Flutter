@@ -13,7 +13,9 @@ import '../utils/date_formatting.dart';
 import '../models/chat_models.dart';
 import '../models/download_progress.dart';
 import '../services/media_saver.dart';
+import '../services/user_service.dart' show PrivacySettingsStore;
 import '../widgets/conversation_message_bubble.dart';
+import '../widgets/message_status_tick.dart';
 import '../widgets/nexus_ui/nexus_tokens.dart';
 
 /// Gets the local file for a media message (cache first, then the same
@@ -54,6 +56,7 @@ Future<void> openChatMediaViewer(
   Uint8List? Function(ChatMessage message)? previewBytes,
   ChatMediaActions actions = const ChatMediaActions(),
   ChatDownloadProgress? downloadProgress,
+  bool isGroup = false,
 }) {
   final index = items.indexWhere((m) => m.localId == initial.localId);
   return Navigator.of(context).push(
@@ -69,6 +72,7 @@ Future<void> openChatMediaViewer(
         previewBytes: previewBytes,
         actions: actions,
         downloadProgress: downloadProgress,
+        isGroup: isGroup,
       ),
       transitionsBuilder: (_, animation, _, child) => FadeTransition(
         opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
@@ -87,8 +91,11 @@ class ChatMediaViewer extends StatefulWidget {
     this.previewBytes,
     this.actions = const ChatMediaActions(),
     this.downloadProgress,
+    this.isGroup = false,
   });
 
+  /// For the ticks, which follow the same rule as in the chat.
+  final bool isGroup;
   final List<ChatMessage> items;
   final int initialIndex;
   final ChatMediaFileResolver resolveFile;
@@ -468,7 +475,10 @@ class _ChatMediaViewerState extends State<ChatMediaViewer> {
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                         child: Align(
                           alignment: AlignmentDirectional.centerEnd,
-                          child: _TimeAndTicks(message: m),
+                          child: _TimeAndTicks(
+                            message: m,
+                            isGroup: widget.isGroup,
+                          ),
                         ),
                       ),
                       if (widget.items.length > 1)
@@ -967,8 +977,9 @@ class _GlassIcon extends StatelessWidget {
 }
 
 class _TimeAndTicks extends StatelessWidget {
-  const _TimeAndTicks({required this.message});
+  const _TimeAndTicks({required this.message, required this.isGroup});
   final ChatMessage message;
+  final bool isGroup;
 
   @override
   Widget build(BuildContext context) {
@@ -977,24 +988,13 @@ class _TimeAndTicks extends StatelessWidget {
       Localizations.localeOf(context).toString(),
     ).format(message.createdAt.toLocal()));
     const shadow = [Shadow(color: Color(0x99000000), blurRadius: 6)];
-    IconData? tick;
-    var tickColor = Colors.white;
-    if (message.isMe) {
-      switch (message.status) {
-        case ChatMessageStatus.pending:
-          tick = Icons.schedule_rounded;
-        case ChatMessageStatus.sent:
-          tick = Icons.done_rounded;
-        case ChatMessageStatus.delivered:
-          tick = Icons.done_all_rounded;
-        case ChatMessageStatus.read:
-          tick = Icons.done_all_rounded;
-          tickColor = const Color(0xFF53BDEB);
-        case ChatMessageStatus.failed:
-          tick = Icons.error_outline_rounded;
-          tickColor = const Color(0xFFFF8A80);
-      }
-    }
+    final tick = message.isMe
+        ? messageTickFor(
+            message.status,
+            isGroup: isGroup,
+            readReceiptsEnabled: PrivacySettingsStore.readReceiptsEnabled,
+          )
+        : null;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1008,7 +1008,17 @@ class _TimeAndTicks extends StatelessWidget {
         ),
         if (tick != null) ...[
           const SizedBox(width: 6),
-          Icon(tick, size: 17, color: tickColor, shadows: shadow),
+          Icon(
+            tick.icon,
+            size: 17,
+            semanticLabel: tick.label,
+            color: tick.isRead
+                ? kReadTickOnMaroon
+                : message.status == ChatMessageStatus.failed
+                ? const Color(0xFFFF8A80)
+                : Colors.white,
+            shadows: shadow,
+          ),
         ],
       ],
     );

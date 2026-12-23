@@ -8,6 +8,7 @@ import '../l10n/l10n.dart';
 import '../utils/date_formatting.dart';
 import '../local_storage/models/message_receipt_row.dart';
 import '../models/chat_models.dart';
+import '../widgets/message_status_tick.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 
 /// Loads the receipts of the message, keyed by member id.
@@ -339,7 +340,7 @@ class _TickIcon extends StatelessWidget {
     return Icon(
       Icons.done_all_rounded,
       size: 18,
-      color: ticks == _Ticks.read ? const Color(0xFF34B7F1) : p.ink3,
+      color: ticks == _Ticks.read ? readTickOnSurface(p) : p.ink3,
     );
   }
 }

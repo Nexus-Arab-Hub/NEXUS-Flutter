@@ -4160,6 +4160,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       context,
       items: items,
       initial: message,
+      isGroup: _chat.isGroup,
       downloadProgress: _downloadProgress,
       resolveFile: _resolveMediaFile,
       previewBytes: _inlineImageFor,

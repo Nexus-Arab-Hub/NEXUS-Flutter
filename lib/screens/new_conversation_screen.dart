@@ -695,7 +695,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                       height: 16,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: p.primary,
+                        color: p.accent,
                       ),
                     )
                   : null,
@@ -1115,7 +1115,7 @@ class _PersonRow extends StatelessWidget {
                         style: NexusText.strong(p),
                       ),
                       if (sub.isNotEmpty)
-                        Text(
+                        ContentText(
                           sub,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1150,7 +1150,7 @@ class _PersonRow extends StatelessWidget {
                   Icon(
                     Icons.chat_bubble_outline_rounded,
                     size: 20,
-                    color: p.primary,
+                    color: p.accent,
                   ),
               ],
             ),

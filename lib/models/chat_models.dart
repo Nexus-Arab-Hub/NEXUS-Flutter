@@ -103,7 +103,8 @@ DateTime? parseServerDateTime(String? value) {
 }
 
 /// Frontend-only accent color for unread badges / active chat indicators.
-const Color kChatAccentColor = Color(0xFF7D0418);
+/// The app's one maroon (NexusPalette.light.primary).
+const Color kChatAccentColor = Color(0xFF7A1426);
 
 /// Shared bottom-navigation unread indicator.
 ///
@@ -532,16 +533,14 @@ extension ConversationRoleX on ConversationRole {
     }
   }
 
-  String get label {
-    switch (this) {
-      case ConversationRole.owner:
-        return currentL10n().roleOwner;
-      case ConversationRole.admin:
-        return currentL10n().admin;
-      case ConversationRole.member:
-        return currentL10n().member;
-    }
-  }
+  String get label => labelIn(currentL10n());
+
+  /// On a screen: in the screen's own language.
+  String labelIn(AppLocalizations l10n) => switch (this) {
+    ConversationRole.owner => l10n.roleOwner,
+    ConversationRole.admin => l10n.admin,
+    ConversationRole.member => l10n.member,
+  };
 
   String get badgeLabel => label.toLowerCase();
 

@@ -364,9 +364,9 @@ void main() {
   }
 
   bool isGrey((IconData, String, Color)? tick) =>
-      tick != null && tick.$3 != chatListReadTickColor(NexusPalette.light);
+      tick != null && tick.$3 != readTickOnSurface(NexusPalette.light);
   bool isRed((IconData, String, Color)? tick) =>
-      tick != null && tick.$3 == chatListReadTickColor(NexusPalette.light);
+      tick != null && tick.$3 == readTickOnSurface(NexusPalette.light);
 
   testWidgets('1-4: Sent one grey check, Delivered two grey, Read two blue; '
       'an incoming last message has none', (tester) async {

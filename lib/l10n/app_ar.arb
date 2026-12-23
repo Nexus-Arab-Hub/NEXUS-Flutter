@@ -251,6 +251,14 @@
   "message": "رسالة",
   "cancelRecording": "إلغاء التسجيل",
   "sendVoiceMessage": "إرسال الرسالة الصوتية",
+  "playbackSpeed": "سرعة التشغيل: {speed}",
+  "@playbackSpeed": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
   "pauseRecording": "إيقاف التسجيل مؤقتًا",
   "continueRecording": "متابعة التسجيل",
   "recordingPausedAndSaved": "توقف التسجيل مؤقتًا وتم حفظه.",

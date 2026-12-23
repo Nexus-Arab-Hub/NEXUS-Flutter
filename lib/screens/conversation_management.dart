@@ -462,7 +462,7 @@ class _ConversationManagementScreenState
     final choice = await showNexusActionSheet<String>(
       context,
       title: name,
-      subtitle: member.role.isAdminLike ? member.role.label : null,
+      subtitle: member.role.isAdminLike ? member.role.labelIn(l10n) : null,
       actions: [
         NexusSheetAction(
           value: 'message',
@@ -1106,9 +1106,9 @@ class _QuickAction extends StatelessWidget {
                           width: 22,
                           height: 22,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2, color: p.primary),
+                              strokeWidth: 2, color: p.accent),
                         ))
-                      : Icon(icon, size: 22, color: p.primary),
+                      : Icon(icon, size: 22, color: p.accent),
                   const SizedBox(height: 6),
                   Text(
                     label,
@@ -1553,7 +1553,7 @@ class _MemberTile extends StatelessWidget {
                         ],
                       ),
                       if (handle.isNotEmpty)
-                        Text(
+                        ContentText(
                           handle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1567,7 +1567,7 @@ class _MemberTile extends StatelessWidget {
                 if (member.role.isAdminLike) ...[
                   const SizedBox(width: 8),
                   NexusToneChip(
-                    label: member.role.label,
+                    label: member.role.labelIn(context.l10n),
                     tone: member.role == ConversationRole.owner
                         ? NexusTone.solid
                         : NexusTone.maroon,
@@ -1579,7 +1579,7 @@ class _MemberTile extends StatelessWidget {
                     tooltip: context.l10n.messagePerson(name),
                     onPressed: onMessage,
                     icon: Icon(Icons.chat_bubble_outline_rounded,
-                        size: 20, color: p.primary),
+                        size: 20, color: p.accent),
                   )
                 else
                   const SizedBox(width: 12),

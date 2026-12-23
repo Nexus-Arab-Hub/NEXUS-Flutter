@@ -1604,6 +1604,12 @@ abstract class AppLocalizations {
   /// **'Send voice message'**
   String get sendVoiceMessage;
 
+  /// No description provided for @playbackSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback speed: {speed}'**
+  String playbackSpeed(String speed);
+
   /// No description provided for @pauseRecording.
   ///
   /// In en, this message translates to:

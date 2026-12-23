@@ -1054,6 +1054,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get sendVoiceMessage => 'إرسال الرسالة الصوتية';
 
   @override
+  String playbackSpeed(String speed) {
+    return 'سرعة التشغيل: $speed';
+  }
+
+  @override
   String get pauseRecording => 'إيقاف التسجيل مؤقتًا';
 
   @override

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../l10n/l10n.dart';
 import '../local_storage/daos/message_search.dart';
 import '../models/chat_models.dart';
+import '../utils/date_formatting.dart';
 import '../utils/text_direction.dart';
 import 'chat_list_item.dart';
 import 'nexus_ui/nexus_ui.dart';
@@ -39,7 +40,7 @@ class MessageSearchRow extends StatelessWidget {
     final date = DateTime.tryParse(hit.createdAt)?.toLocal();
     final stamp = date == null
         ? ''
-        : MaterialLocalizations.of(context).formatCompactDate(date);
+        : formatChatListTime(date, context.l10n);
     final spans = <TextSpan>[];
     var offset = 0;
     for (final range in hit.ranges) {
