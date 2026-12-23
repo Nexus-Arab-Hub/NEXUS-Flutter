@@ -358,13 +358,21 @@ class ChatStreakStore {
 
   static final ValueNotifier<int> version = ValueNotifier(0);
 
-  static int _dayKey(DateTime d) {
+  static int _dayKey(DateTime d) => _keyOf(_dayOf(d));
+
+  static int _keyOf(DateTime day) =>
+      day.year * 10000 + day.month * 100 + day.day;
+
+  /// The local calendar day of [d], held as a UTC date: every step between
+  /// those is exactly 24 hours, while a local day has 23 or 25 when the
+  /// clocks change and stepping back from it skips or repeats a day.
+  static DateTime _dayOf(DateTime d) {
     final l = d.toLocal();
-    return l.year * 10000 + l.month * 100 + l.day;
+    return DateTime.utc(l.year, l.month, l.day);
   }
 
   static DateTime _fromKey(int k) =>
-      DateTime(k ~/ 10000, (k ~/ 100) % 100, k % 100);
+      DateTime.utc(k ~/ 10000, (k ~/ 100) % 100, k % 100);
 
   static Future<void> ensureLoaded() {
     if (_loaded) return Future.value();
@@ -389,35 +397,40 @@ class ChatStreakStore {
   }
 
   /// Current streak (0 when it has expired: no message today or yesterday).
-  static int streakFor(String conversationId) {
+  static int streakFor(
+    String conversationId, {
+    @visibleForTesting DateTime? now,
+  }) {
     if (!_loaded) unawaited(ensureLoaded());
     final s = _streaks[conversationId];
     if (s == null) return 0;
-    final today = DateTime.now();
-    final todayDay = DateTime(today.year, today.month, today.day);
-    final gap = todayDay.difference(_fromKey(s.$2)).inDays;
+    final today = _dayOf(now ?? DateTime.now());
+    final gap = today.difference(_fromKey(s.$2)).inDays;
     return gap <= 1 ? s.$1 : 0;
   }
 
   /// Recomputes the streak from the message dates of a conversation.
   /// Keeps a longer remembered streak when older messages aren't loaded.
-  static void update(String conversationId, Iterable<DateTime> messageDates) {
+  static void update(
+    String conversationId,
+    Iterable<DateTime> messageDates, {
+    @visibleForTesting DateTime? now,
+  }) {
     final days = <int>{for (final d in messageDates) _dayKey(d)};
     if (days.isEmpty) return;
 
-    final now = DateTime.now();
-    var cursor = DateTime(now.year, now.month, now.day);
-    if (!days.contains(_dayKey(cursor))) {
+    var cursor = _dayOf(now ?? DateTime.now());
+    if (!days.contains(_keyOf(cursor))) {
       cursor = cursor.subtract(const Duration(days: 1));
-      if (!days.contains(_dayKey(cursor))) {
-        _store(conversationId, 0, _dayKey(cursor));
+      if (!days.contains(_keyOf(cursor))) {
+        _store(conversationId, 0, _keyOf(cursor));
         return;
       }
     }
-    final lastDay = _dayKey(cursor);
+    final lastDay = _keyOf(cursor);
     var count = 0;
     var oldestCounted = cursor;
-    while (days.contains(_dayKey(cursor))) {
+    while (days.contains(_keyOf(cursor))) {
       count++;
       oldestCounted = cursor;
       cursor = cursor.subtract(const Duration(days: 1));

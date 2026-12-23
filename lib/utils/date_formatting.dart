@@ -127,6 +127,14 @@ String latinDigits(String text) {
   return out.toString();
 }
 
+/// Calendar days from [from] to [to], both local. Counted in UTC, so a clock
+/// change does not make a day 23 or 25 hours long.
+int calendarDaysBetween(DateTime from, DateTime to) => DateTime.utc(
+  to.year,
+  to.month,
+  to.day,
+).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+
 /// The chat list's time column: today's time ("4:12 PM" / "4:12 م"),
 /// "Yesterday", the weekday within a week ("Fri" / "الجمعة"), then the
 /// date ("Dec 1", with the year when it isn't this one). Localized; the
@@ -138,9 +146,7 @@ String formatChatListTime(
 }) {
   final at = now ?? DateTime.now();
   final local = time.toLocal();
-  final today = DateTime(at.year, at.month, at.day);
-  final day = DateTime(local.year, local.month, local.day);
-  final days = today.difference(day).inDays;
+  final days = calendarDaysBetween(local, at);
   final locale = l10n.localeName;
   if (days <= 0) return formatTimeOfDay(local, locale);
   if (days == 1) return l10n.timeYesterday;
@@ -215,9 +221,7 @@ enum DueDay { earlier, yesterday, today, tomorrow, thisWeek, later }
 DueDay dueDay(DateTime deadline, {DateTime? now}) {
   final at = now ?? DateTime.now();
   final local = deadline.toLocal();
-  final days = DateTime(local.year, local.month, local.day)
-      .difference(DateTime(at.year, at.month, at.day))
-      .inDays;
+  final days = calendarDaysBetween(at, local);
   if (days < -1) return DueDay.earlier;
   if (days == -1) return DueDay.yesterday;
   if (days == 0) return DueDay.today;
@@ -253,12 +257,7 @@ String formatRelativeDeadline(
 String formatChatDay(DateTime date, AppLocalizations l10n, {DateTime? now}) {
   final at = now ?? DateTime.now();
   final local = date.toLocal();
-  // In UTC, so a clock change does not make a day 23 or 25 hours long.
-  final days = DateTime.utc(
-    at.year,
-    at.month,
-    at.day,
-  ).difference(DateTime.utc(local.year, local.month, local.day)).inDays;
+  final days = calendarDaysBetween(local, at);
   final locale = l10n.localeName;
   if (days == 0) return l10n.today;
   if (days == 1) return l10n.timeYesterday;

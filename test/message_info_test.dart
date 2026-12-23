@@ -4,12 +4,14 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:nexus/l10n/app_localizations.dart';
 import 'package:nexus/local_storage/app_database.dart';
 import 'package:nexus/local_storage/daos/message_receipts_dao.dart';
 import 'package:nexus/local_storage/models/message_receipt_row.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/screens/message_info_screen.dart';
+import 'package:nexus/utils/date_formatting.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
 import 'package:nexus/widgets/swipe_to_reply.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -48,6 +50,35 @@ String _jwtFor(String sub) {
 }
 
 void main() {
+  test('yesterday is yesterday when the clocks change', () async {
+    await initializeDateFormatting();
+    // Egypt: 24 April 2026 has 23 hours, 29 October 25. Elsewhere these are
+    // plain days, and the words are the same.
+    for (final (month, day) in [(4, 23), (4, 24), (4, 25), (10, 29), (10, 30)]) {
+      final now = DateTime(2026, month, day, 1, 30);
+      for (final hour in [1, 12, 23]) {
+        final before = DateTime(2026, month, day - 1, hour, 30);
+        final next = DateTime(2026, month, day + 1, hour, 30);
+        final at = '$month/$day, $hour:30';
+        for (final code in ['en', 'ar']) {
+          final l10n = lookupAppLocalizations(Locale(code));
+          expect(
+            messageInfoTime(before.toUtc(), l10n, now: now),
+            startsWith('${l10n.messageInfoYesterday}, '),
+            reason: at,
+          );
+          expect(
+            formatChatListTime(before, l10n, now: now),
+            l10n.timeYesterday,
+            reason: at,
+          );
+        }
+        expect(dueDay(before, now: now), DueDay.yesterday, reason: at);
+        expect(dueDay(next, now: now), DueDay.tomorrow, reason: at);
+      }
+    }
+  });
+
   group('receipts lookup', () {
     late Database db;
     setUp(() async {

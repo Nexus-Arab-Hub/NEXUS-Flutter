@@ -166,6 +166,50 @@ void main() {
     });
   }
 
+  group('the streak over a clock change', () {
+    // Egypt: 24 April 2026 has 23 hours, 29 October 25. Elsewhere these are
+    // plain days, and the counts are the same.
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    for (final (name, month, day) in [
+      ('April', 4, 27),
+      ('October', 10, 31),
+    ]) {
+      final today = DateTime(2026, month, day, 9);
+      List<DateTime> last(int days, {int skip = 0}) => [
+        for (var i = skip; i < days; i++) DateTime(2026, month, day - i, 23, 30),
+      ];
+
+      test('$name: every day counts once', () {
+        ChatStreakStore.update('dst-$name', last(10), now: today);
+        expect(ChatStreakStore.streakFor('dst-$name', now: today), 10);
+        // Only the newest days are loaded: the remembered ones still count.
+        final next = DateTime(2026, month, day + 1, 9);
+        ChatStreakStore.update('dst-$name', [
+          next,
+          ...last(6),
+        ], now: next);
+        expect(ChatStreakStore.streakFor('dst-$name', now: next), 11);
+      });
+
+      test('$name: a missed day ends it', () {
+        final id = 'missed-$name';
+        for (var d = day - 5; d <= day; d++) {
+          final now = DateTime(2026, month, d, 0, 30);
+          ChatStreakStore.update(id, [
+            for (var i = 0; i < 3; i++) DateTime(2026, month, d - i, 12),
+          ], now: now);
+          int on(int days) => ChatStreakStore.streakFor(
+            id,
+            now: DateTime(2026, month, d + days, 1, 30),
+          );
+          expect(on(1), greaterThan(0), reason: 'day $d, the day after');
+          expect(on(2), 0, reason: 'day $d, two days after');
+        }
+      });
+    }
+  });
+
   testWidgets('the list shows a draft instead of the last message', (
     tester,
   ) async {
@@ -230,6 +274,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       ChatDraftStore.clearMemory();
       FlutterSecureStorage.setMockInitialValues({'access_token': jwtFor('me')});
+      final today = DateTime.now();
       db = await databaseFactoryFfi.openDatabase(
         inMemoryDatabasePath,
         options: OpenDatabaseOptions(
@@ -260,9 +305,15 @@ void main() {
       for (var seq = 1; seq <= messages; seq++) {
         final at =
             (daily
-                    ? DateTime.now().toUtc().subtract(
-                        Duration(days: messages - seq),
-                      )
+                    // Calendar days: 24-hour steps put two messages on one
+                    // day when the clocks changed in between.
+                    ? DateTime(
+                        today.year,
+                        today.month,
+                        today.day - (messages - seq),
+                        0,
+                        1,
+                      ).toUtc()
                     : DateTime.utc(2026, 10, 16, 9, 0, seq))
                 .toIso8601String();
         await db.insert('messages', {

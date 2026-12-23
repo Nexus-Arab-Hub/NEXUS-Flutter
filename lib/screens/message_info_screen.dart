@@ -15,6 +15,24 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 typedef MessageReceiptsLoader =
     Future<Map<String, MessageReceiptTimes>> Function();
 
+/// "Today, 4:12 PM", "Yesterday, 4:12 PM", then the date and time.
+@visibleForTesting
+String messageInfoTime(DateTime utc, AppLocalizations l10n, {DateTime? now}) {
+  final locale = l10n.localeName;
+  final t = utc.toLocal();
+  final at = now ?? DateTime.now();
+  final days = calendarDaysBetween(t, at);
+  final time = latinDigits(DateFormat.jm(locale).format(t));
+  if (days == 0) return '${l10n.today}, $time';
+  if (days == 1) {
+    return '${l10n.messageInfoYesterday}, $time';
+  }
+  final date = latinDigits(t.year == at.year
+      ? DateFormat.MMMd(locale).format(t)
+      : DateFormat.yMMMd(locale).format(t));
+  return '$date, $time';
+}
+
 /// WhatsApp-style "Message info" for one of your own messages: the message
 /// itself, then who read it and when, who it was delivered to, and (in a
 /// group) who has neither yet. Updates live while open.
@@ -115,23 +133,8 @@ class _MessageInfoScreenState extends State<MessageInfoScreen> {
     return inferred ? context.l10n.messageInfoBefore(when) : when;
   }
 
-  String _clock(BuildContext context, DateTime utc) {
-    final l10n = context.l10n;
-    final locale = Localizations.localeOf(context).toString();
-    final t = utc.toLocal();
-    final now = DateTime.now();
-    final day = DateTime(t.year, t.month, t.day);
-    final today = DateTime(now.year, now.month, now.day);
-    final time = latinDigits(DateFormat.jm(locale).format(t));
-    if (day == today) return '${l10n.today}, $time';
-    if (day == today.subtract(const Duration(days: 1))) {
-      return '${l10n.messageInfoYesterday}, $time';
-    }
-    final date = latinDigits(t.year == now.year
-        ? DateFormat.MMMd(locale).format(t)
-        : DateFormat.yMMMd(locale).format(t));
-    return '$date, $time';
-  }
+  String _clock(BuildContext context, DateTime utc) =>
+      messageInfoTime(utc, context.l10n);
 
   @override
   Widget build(BuildContext context) {
