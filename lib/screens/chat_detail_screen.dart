@@ -262,6 +262,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   StreamSubscription<Duration>? _playerPositionSubscription;
   int? _replyJumpHighlightedSeqId;
 
+  /// Long messages opened with "Read more", by local id.
+  final Set<String> _expandedMessages = {};
+
   int _localMessageCounter = 0;
 
   // ---- UI-only state (no effect on messaging logic) ----
@@ -3086,6 +3089,57 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
+  /// In a message taller than the screen the word found may still be out of
+  /// sight: scrolls on to it.
+  void _showMatchIn(String localId) {
+    final item = _messageKeys[localId]?.currentContext;
+    final list = context.findRenderObject();
+    if (item == null || list is! RenderBox) return;
+    final match = searchMatchRect(item);
+    if (match == null || !_scrollController.hasClients) return;
+    final screen = list.localToGlobal(Offset.zero) & list.size;
+    final top = screen.top + _headerHeight + 8;
+    final bottom = screen.bottom - _composerHeight - 8;
+    if (match.top >= top && match.bottom <= bottom) return;
+    final position = _scrollController.position;
+    // The list is reversed: a larger offset moves the messages down.
+    final target = position.pixels + top + (bottom - top) * .35 - match.top;
+    unawaited(
+      position.animateTo(
+        target.clamp(position.minScrollExtent, position.maxScrollExtent),
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  /// "Read more": the message opens downwards, and the lines being read stay
+  /// where they are. [growth] is null when the text opened by itself.
+  void _expandMessage(ChatMessage message, double? growth) {
+    final id = message.localId;
+    if (!_expandedMessages.add(id) || growth == null) return;
+    double? topOf() {
+      final box = _messageKeys[id]?.currentContext?.findRenderObject();
+      return box is RenderBox && box.attached && box.hasSize
+          ? box.localToGlobal(Offset.zero).dy
+          : null;
+    }
+
+    final before = topOf();
+    setState(() {});
+    if (before == null || !_scrollController.hasClients) return;
+    // The list is reversed, so it would grow upwards: scroll by as much in
+    // the same frame, then settle what the estimate missed.
+    final position = _scrollController.position;
+    position.jumpTo(position.pixels + growth);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final after = mounted ? topOf() : null;
+      if (after == null || !_scrollController.hasClients) return;
+      final missed = before - after;
+      if (missed.abs() > .5) position.jumpTo(position.pixels + missed);
+    });
+  }
+
   void _ensureCurrentSearchMatchVisible() {
     final request = ++_searchRevealSeq;
 
@@ -3110,7 +3164,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               : null,
           alignment: _messageRevealAlignment(.35),
           isCurrent: () => mounted && request == _searchRevealSeq,
-        ),
+        ).then((_) {
+          if (mounted && request == _searchRevealSeq) _showMatchIn(localId);
+        }),
       );
     });
   }
@@ -6426,6 +6482,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       ? _search.query
                       : _externalHit?.query ?? '',
                   isActiveSearchMatch: highlightedLocalId == message.localId,
+                  isExpanded: _expandedMessages.contains(message.localId),
+                  onExpand: (growth) => _expandMessage(message, growth),
                   // Double tap: ❤️ (again to remove), on text only, so a
                   // tap on media or a voice note is never held back.
                   onDoubleTap:

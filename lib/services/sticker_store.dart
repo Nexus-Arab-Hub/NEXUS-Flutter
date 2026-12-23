@@ -345,8 +345,11 @@ class StickerStore {
         flush: true,
       );
       final draftName = draft.uri.pathSegments.where((part) => part.isNotEmpty).last;
+      // The separator [Directory.list] uses, so the id is the one
+      // [loadPacks] gives this pack on Windows too.
       final directory = await draft.rename(
-        '${packs.path}/${DateTime.now().microsecondsSinceEpoch}-$draftName',
+        '${packs.path}${Platform.pathSeparator}'
+        '${DateTime.now().microsecondsSinceEpoch}-$draftName',
       );
       version.value++;
       return 'pack:${directory.path}';

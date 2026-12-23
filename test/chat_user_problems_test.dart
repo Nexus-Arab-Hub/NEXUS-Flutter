@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -871,6 +872,177 @@ void main() {
         tester.getRect(find.text('إعادة إرسال الكل')).top,
         greaterThanOrEqualTo(tester.getRect(sentence).bottom),
       );
+    });
+  });
+
+  group('a very long message', () {
+    String lines(int n, {int? wordAt}) => [
+      for (var i = 1; i <= n; i++) i == wordAt ? 'line $i needle' : 'line $i',
+    ].join('\n');
+    final bubbleText = find.textContaining('line 1\n', findRichText: true);
+    final more = find.textRange.ofSubstring('Read more');
+    String shown(WidgetTester tester) =>
+        tester.widget<RichText>(bubbleText).text.toPlainText();
+
+    Future<void> openWith(
+      WidgetTester tester,
+      String text, {
+      int after = 2,
+      Locale locale = const Locale('en'),
+      double textScale = 1,
+    }) async {
+      await open(tester, locale: locale, textScale: textScale);
+      navigator.currentState!.pop();
+      await settle(tester, 8);
+      tester.view.physicalSize = const Size(360, 740) * 2;
+      await tester.runAsync(() async {
+        for (var i = 0; i < 12 + 1 + after; i++) {
+          final at = DateTime.now()
+              .toUtc()
+              .subtract(Duration(minutes: 60 - i))
+              .toIso8601String();
+          await db.insert('messages', {
+            'local_id': 'm$i',
+            'conversation_id': 'c1',
+            'sender_id': 'me',
+            'seq_id': i + 1,
+            'text': i == 12 ? text : 'short $i',
+            'status': 'SENT',
+            'created_at': at,
+            'updated_at': at,
+          });
+        }
+      });
+      openChat();
+      await settle(tester);
+    }
+
+    chatTest('shows its start; Read more opens it in place', (tester) async {
+      await openWith(tester, lines(60));
+      expect(shown(tester), contains('line 15…'));
+      expect(shown(tester), isNot(contains('line 16')));
+
+      final before = tester.getTopLeft(bubbleText).dy;
+      await tester.tapOnText(more);
+      await tester.pump();
+      // Not even one frame with the lines somewhere else.
+      expect(tester.getTopLeft(bubbleText).dy, closeTo(before, 30));
+      await settle(tester, 10);
+      expect(tester.getTopLeft(bubbleText).dy, closeTo(before, 1));
+      expect(shown(tester), contains('line 60'));
+      expect(more, findsNothing);
+
+      // It stays open after scrolling away and back.
+      final list = find.byType(CustomScrollView).last;
+      await tester.drag(list, const Offset(0, -3000));
+      await settle(tester, 8);
+      await tester.drag(list, const Offset(0, 700));
+      await settle(tester, 8);
+      expect(shown(tester), contains('line 60'));
+    });
+
+    chatTest('one a little over the limit is shown whole', (tester) async {
+      await openWith(tester, lines(20));
+      expect(shown(tester), contains('line 20'));
+      expect(more, findsNothing);
+    });
+
+    chatTest('a wrapped Arabic one collapses too, large text', (tester) async {
+      await openWith(
+        tester,
+        'line 1\n${'ملخص المحاضرة كلام طويل للتجربة ' * 40}',
+        locale: const Locale('ar'),
+        textScale: 1.6,
+      );
+      expect(shown(tester), endsWith('…\nقراءة المزيد'));
+      expect(tester.takeException(), isNull);
+      await tester.drag(
+        find.byType(CustomScrollView).last,
+        const Offset(0, 250),
+      );
+      await settle(tester, 6);
+      final before = tester.getTopLeft(bubbleText).dy;
+      await tester.tapOnText(find.textRange.ofSubstring('قراءة المزيد'));
+      await settle(tester, 10);
+      expect(tester.getTopLeft(bubbleText).dy, closeTo(before, 1));
+      expect(shown(tester), isNot(contains('قراءة المزيد')));
+    });
+
+    chatTest('a link cut by the end still opens whole', (tester) async {
+      await openWith(tester, '${lines(14)}\nhttps://e.com/${'abcdef/' * 60}');
+      final links = <String>[];
+      tester.widget<RichText>(bubbleText).text.visitChildren((span) {
+        if (span is TextSpan && (span.text ?? '').startsWith('https')) {
+          links.add(span.text!);
+        }
+        return true;
+      });
+      expect(links, hasLength(1));
+      expect(more, findsOne);
+    });
+
+    chatTest('Copy takes all of it; selecting does not open it', (
+      tester,
+    ) async {
+      String? copied;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          });
+      await openWith(tester, lines(60));
+      await tester.longPress(find.text('short 14', findRichText: true));
+      await settle(tester, 6);
+      // The last line on the left is "Read more".
+      final text = tester.getRect(bubbleText);
+      await tester.tapAt(text.bottomLeft + const Offset(20, -8));
+      await settle(tester, 6);
+      expect(shown(tester), isNot(contains('line 16')));
+      await tester.tap(
+        find.text('short 14', findRichText: true),
+        warnIfMissed: false, // the row takes the taps while selecting
+      );
+      await settle(tester, 6);
+      await tester.tap(find.byKey(const ValueKey('selection-copy')));
+      await settle(tester, 6);
+      expect(copied, lines(60));
+    });
+
+    chatTest('search opens it when the word is hidden, and goes to the word', (
+      tester,
+    ) async {
+      await openWith(tester, lines(60, wordAt: 40));
+      await tester.tap(find.byIcon(Icons.search_rounded).first);
+      await settle(tester, 6);
+      await tester.enterText(find.byType(TextField).first, 'needle');
+      await settle(tester, 40);
+      final text = tester.renderObject<RenderParagraph>(bubbleText);
+      final at = text.text.toPlainText().indexOf('needle');
+      final rect = text
+          .getBoxesForSelection(
+            TextSelection(baseOffset: at, extentOffset: at + 6),
+          )
+          .first
+          .toRect()
+          .shift(text.localToGlobal(Offset.zero));
+      expect(rect.top, greaterThan(100));
+      expect(rect.bottom, lessThan(660));
+      await tester.tap(find.byTooltip('Close search'));
+      await settle(tester, 10);
+      expect(shown(tester), contains('line 60'));
+    });
+
+    chatTest('search leaves it closed when the word is in sight', (
+      tester,
+    ) async {
+      await openWith(tester, lines(60, wordAt: 3));
+      await tester.tap(find.byIcon(Icons.search_rounded).first);
+      await settle(tester, 6);
+      await tester.enterText(find.byType(TextField).first, 'needle');
+      await settle(tester, 40);
+      expect(shown(tester), isNot(contains('line 16')));
     });
   });
 }

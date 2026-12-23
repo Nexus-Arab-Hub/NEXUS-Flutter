@@ -1856,6 +1856,12 @@ abstract class AppLocalizations {
   /// **'Copy text'**
   String get copyText;
 
+  /// No description provided for @readMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Read more'**
+  String get readMore;
+
   /// No description provided for @openAttachment.
   ///
   /// In en, this message translates to:

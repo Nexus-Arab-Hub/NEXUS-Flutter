@@ -1133,6 +1133,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get copyText => 'Copy text';
 
   @override
+  String get readMore => 'Read more';
+
+  @override
   String get openAttachment => 'Open attachment';
 
   @override

@@ -1183,6 +1183,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get copyText => 'نسخ النص';
 
   @override
+  String get readMore => 'قراءة المزيد';
+
+  @override
   String get openAttachment => 'فتح المرفق';
 
   @override

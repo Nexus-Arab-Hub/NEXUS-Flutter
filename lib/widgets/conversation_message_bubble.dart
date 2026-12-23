@@ -137,6 +137,13 @@ class ConversationMessageBubble extends StatelessWidget {
   /// Tap on the reaction chips: who reacted, remove mine.
   final ValueChanged<ChatMessage>? onReactionsTap;
 
+  /// A very long text shows its first lines and "Read more" until the
+  /// screen, told by [onExpand], sets [isExpanded]. [onExpand] gets how much
+  /// taller the text becomes, or null when it opened by itself for the
+  /// current search result. Without [onExpand] the text is always whole.
+  final bool isExpanded;
+  final ValueChanged<double?>? onExpand;
+
   const ConversationMessageBubble({
     super.key,
     required this.message,
@@ -188,17 +195,15 @@ class ConversationMessageBubble extends StatelessWidget {
     this.onVoiceSpeed,
     this.currentUserId = '',
     this.onReactionsTap,
+    this.isExpanded = false,
+    this.onExpand,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     final isMe = message.isMe;
-    final screenWidth = MediaQuery.of(context).size.width;
-
-    final maxBubbleWidth = screenWidth >= 900
-        ? (isMe ? 560.0 : screenWidth * 0.78)
-        : screenWidth * 0.74;
+    final maxBubbleWidth = _maxWidth(context);
 
     final selectable = !_isDeletedMessage && onSelect != null;
     final attachment = message.attachment;
@@ -745,6 +750,13 @@ class ConversationMessageBubble extends StatelessWidget {
     bottomRight: const Radius.circular(NexusRadius.xs),
   );
 
+  double _maxWidth(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    return screenWidth >= 900
+        ? (message.isMe ? 560.0 : screenWidth * 0.78)
+        : screenWidth * 0.74;
+  }
+
   /// The caption under a photo or video, with the time ending its last
   /// line. It wraps to the photo's width instead of widening the bubble.
   Widget _captionBlock(BuildContext context, String caption, Widget footer) {
@@ -758,6 +770,9 @@ class ConversationMessageBubble extends StatelessWidget {
           fill: false,
           searchQuery: searchQuery,
           isActiveMatch: isActiveSearchMatch,
+          expanded: isExpanded,
+          onExpand: onExpand,
+          collapseWidth: _maxWidth(context) - 32,
           style: AppTypography.message(
             message.isMe ? Colors.white : NexusScope.of(context).ink,
           ),
@@ -948,6 +963,9 @@ class ConversationMessageBubble extends StatelessWidget {
           fill: message.replyTo != null,
           searchQuery: searchQuery,
           isActiveMatch: isActiveSearchMatch,
+          expanded: isExpanded,
+          onExpand: onExpand,
+          collapseWidth: _maxWidth(context) - 32,
           style: AppTypography.message(
             message.isMe ? Colors.white : NexusScope.of(context).ink,
           ),
@@ -1558,6 +1576,26 @@ class _BubbleReplyPreview extends StatelessWidget {
   }
 }
 
+/// Where the first search match of the message built under [context] is on
+/// the screen, or null.
+Rect? searchMatchRect(BuildContext context) {
+  Rect? found;
+  void visit(Element element) {
+    if (found != null) return;
+    if (element is StatefulElement) {
+      final state = element.state;
+      if (state is _HighlightedMessageTextState) {
+        found = state._firstMatchRect();
+        return;
+      }
+    }
+    element.visitChildren(visit);
+  }
+
+  context.visitChildElements(visit);
+  return found;
+}
+
 class _HighlightedMessageText extends StatefulWidget {
   final String text;
   final String searchQuery;
@@ -1571,7 +1609,17 @@ class _HighlightedMessageText extends StatefulWidget {
     this.isActiveMatch = false,
     this.meta,
     this.fill = false,
+    this.expanded = false,
+    this.onExpand,
+    this.collapseWidth = 0,
   });
+
+  /// See [ConversationMessageBubble.isExpanded].
+  final bool expanded;
+  final ValueChanged<double?>? onExpand;
+
+  /// About the width the text gets, to find where its first lines end.
+  final double collapseWidth;
 
   /// Time and ticks, placed at the end of the last line when there is room.
   final Widget? meta;
@@ -1588,6 +1636,101 @@ class _HighlightedMessageText extends StatefulWidget {
 class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   final List<TapGestureRecognizer> _recognizers = [];
 
+  /// A text of more lines than [_linesBeforeCollapse] shows the first
+  /// [_linesShown]: never a "Read more" that hides only a line or two.
+  static const _linesBeforeCollapse = 20;
+  static const _linesShown = 15;
+
+  Object? _cutFor;
+  int? _cut;
+
+  /// Where the shown part of a collapsed text ends; null when it is shown
+  /// whole.
+  int? _collapsedEnd(TextDirection direction) {
+    final text = widget.text;
+    if (widget.expanded || widget.onExpand == null || text.length < 40) {
+      return null;
+    }
+    final scaler = MediaQuery.textScalerOf(context);
+    final key = (text, widget.collapseWidth, scaler, widget.style);
+    if (key != _cutFor) {
+      _cutFor = key;
+      _cut = null;
+      // Enough for the lines counted; the rest need not be laid out.
+      final start = text.length > 4000 ? text.substring(0, 4000) : text;
+      final painter = _painter(start, direction, widget.collapseWidth);
+      final lines = painter.computeLineMetrics();
+      if (lines.length > _linesBeforeCollapse) {
+        final last = painter.getPositionForOffset(
+          Offset(0, lines[_linesShown - 1].baseline),
+        );
+        final end = painter.getLineBoundary(last).end;
+        _cut = text.substring(0, end).trimRight().length;
+      }
+      painter.dispose();
+    }
+    final cut = _cut;
+    if (cut == null || !widget.isActiveMatch) return cut;
+    // The current search result is never hidden.
+    final hidden = findSearchMatches(
+      text,
+      widget.searchQuery,
+    ).any((m) => m.end > cut);
+    if (!hidden) return cut;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onExpand?.call(null);
+    });
+    return null;
+  }
+
+  TextPainter _painter(String text, TextDirection direction, double width) =>
+      TextPainter(
+        text: TextSpan(style: widget.style, text: text),
+        textDirection: direction,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: math.max(1, width));
+
+  RenderParagraph? get _paragraph {
+    final box = context.findRenderObject();
+    if (box is RenderParagraph) return box;
+    final first = box is RenderTextWithMeta ? box.firstChild : null;
+    return first is RenderParagraph ? first : null;
+  }
+
+  void _expand() {
+    final shown = _paragraph;
+    if (shown == null || !shown.hasSize) return;
+    final whole = _painter(
+      widget.text,
+      shown.textDirection,
+      shown.constraints.maxWidth,
+    );
+    final growth = whole.height - shown.size.height;
+    whole.dispose();
+    widget.onExpand?.call(growth);
+  }
+
+  /// Where the first search match is on the screen.
+  Rect? _firstMatchRect() {
+    final paragraph = _paragraph;
+    final match = findSearchMatches(
+      widget.text,
+      widget.searchQuery,
+    ).firstOrNull;
+    if (paragraph == null || !paragraph.hasSize || match == null) return null;
+    final box = paragraph
+        .getBoxesForSelection(
+          TextSelection(baseOffset: match.start, extentOffset: match.end),
+        )
+        .firstOrNull;
+    if (box == null) return null;
+    return MatrixUtils.transformRect(
+      paragraph.getTransformTo(null),
+      box.toRect(),
+    );
+  }
+
+  (int?, String, Color)? _builtForMore;
   String? _builtForText;
   String? _builtForQuery;
   bool? _builtForActive;
@@ -1601,8 +1744,12 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
     super.dispose();
   }
 
-  List<InlineSpan> _spans() {
+  List<InlineSpan> _spans(int? end) {
+    // Theme accent: the fixed dark maroon was unreadable in dark mode.
+    final linkColor = NexusScope.of(context).accent;
+    final more = (end, context.l10n.readMore, linkColor);
     if (_cachedSpans != null &&
+        _builtForMore == more &&
         _builtForText == widget.text &&
         _builtForQuery == widget.searchQuery &&
         _builtForActive == widget.isActiveMatch) {
@@ -1621,10 +1768,28 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
       baseStyle: widget.style,
       onTapUrl: _launchUrl,
       recognizers: _recognizers,
-      // Theme accent: the fixed dark maroon was unreadable in dark mode.
-      linkColor: NexusScope.of(context).accent,
+      linkColor: linkColor,
+      end: end,
     );
+    if (end != null) {
+      final open = TapGestureRecognizer()..onTap = _expand;
+      _recognizers.add(open);
+      spans.addAll([
+        const TextSpan(text: '…\n'),
+        TextSpan(
+          text: more.$2,
+          style: TextStyle(
+            color: widget.style.color == Colors.white
+                ? Colors.white
+                : linkColor,
+            fontWeight: FontWeight.w700,
+          ),
+          recognizer: open,
+        ),
+      ]);
+    }
 
+    _builtForMore = more;
     _builtForText = widget.text;
     _builtForQuery = widget.searchQuery;
     _builtForActive = widget.isActiveMatch;
@@ -1662,7 +1827,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
     // Each message keeps its own direction: Arabic with English words
     // reads right-to-left even in the English app (and the reverse).
     final direction = contentDirection(context, widget.text);
-    final span = TextSpan(style: widget.style, children: _spans());
+    final span = TextSpan(style: widget.style, children: _spans(_collapsedEnd(direction)));
     final meta = widget.meta;
     if (meta != null) {
       return TextWithMeta(
@@ -2541,19 +2706,25 @@ List<InlineSpan> _buildMessageSpans({
   required List<TapGestureRecognizer> recognizers,
   bool isActiveMatch = false,
   Color linkColor = kChatAccentColor,
+  int? end,
 }) {
+  // Only text[0, end) is shown; links and matches come from the whole text.
+  final shown = end ?? text.length;
   // Matches are found once over the whole message (the same rule as the
   // search count), then applied to every segment, links included — so what
   // is highlighted is exactly what was counted, even across a link.
   final matches = findSearchMatches(text, searchQuery);
   final highlight = _searchHighlightStyle(isActiveMatch);
-  final urlMatches = _findUrlMatches(text);
+  final urlMatches = [
+    for (final m in _findUrlMatches(text))
+      if (m.start < shown) m,
+  ];
 
   if (urlMatches.isEmpty) {
     return _highlightedRange(
       text,
       0,
-      text.length,
+      shown,
       matches,
       baseStyle,
       highlight,
@@ -2594,7 +2765,7 @@ List<InlineSpan> _buildMessageSpans({
       _highlightedRange(
         text,
         match.start,
-        match.end,
+        math.min(match.end, shown),
         matches,
         linkStyle,
         highlight,
@@ -2605,12 +2776,12 @@ List<InlineSpan> _buildMessageSpans({
     cursor = match.end;
   }
 
-  if (cursor < text.length) {
+  if (cursor < shown) {
     spans.addAll(
       _highlightedRange(
         text,
         cursor,
-        text.length,
+        shown,
         matches,
         baseStyle,
         highlight,

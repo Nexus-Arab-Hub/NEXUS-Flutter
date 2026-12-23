@@ -145,11 +145,43 @@ void main() {
   test('upgrading a version 10 database adds the cache table', () async {
     final old = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath,
         options: OpenDatabaseOptions(singleInstance: false));
+    Future<Set<Object?>> names() async => {
+      for (final row in await old.rawQuery('SELECT name FROM sqlite_master'))
+        row['name'],
+    };
+    // As version 10 left it: today's tables without what came later.
+    await AppDatabase.createSchema(old);
+    const later = {
+      'api_cache',
+      'idx_messages_search_time',
+      'idx_messages_search_chat_time',
+    };
+    await old.execute('DROP TABLE api_cache');
+    await old.execute('DROP INDEX idx_messages_search_time');
+    await old.execute('DROP INDEX idx_messages_search_chat_time');
+    for (final column in ['delivered_inferred', 'read_inferred']) {
+      await old.execute('ALTER TABLE message_receipts DROP COLUMN $column');
+    }
+    await old.insert('messages', {
+      'local_id': 'm1',
+      'conversation_id': 'c1',
+      'sender_id': 'me',
+      'text': 'kept',
+      'status': 'SENT',
+      'created_at': '2026-10-01T09:00:00Z',
+      'updated_at': '2026-10-01T09:00:00Z',
+    });
+    expect((await names()).intersection(later), isEmpty);
+
     await AppDatabase.upgradeSchema(old, 10);
-    final tables = await old.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='api_cache'",
+
+    expect(await names(), containsAll(later));
+    final receipts = await old.rawQuery('PRAGMA table_info(message_receipts)');
+    expect(
+      receipts.map((column) => column['name']),
+      containsAll(['delivered_inferred', 'read_inferred']),
     );
-    expect(tables, hasLength(1));
+    expect((await old.query('messages')).single['text'], 'kept');
     await old.close();
   });
 
