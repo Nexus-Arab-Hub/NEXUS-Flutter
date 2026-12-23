@@ -422,21 +422,25 @@ class ConversationMessageBubble extends StatelessWidget {
     }
     if (!selectionMode) return bubble;
 
+    // One item for a screen reader: what the message says, whether it is
+    // selected, and the tap that selects it.
     return Padding(
       padding: inset,
-      child: Semantics(
-      selected: selectable ? isSelected : null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: selectable ? onSelect : null,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: isSelected ? p.accent.withValues(alpha: .14) : null,
-            borderRadius: BorderRadius.circular(NexusRadius.md),
+      child: MergeSemantics(
+        child: Semantics(
+          selected: selectable ? isSelected : null,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: selectable ? onSelect : null,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: isSelected ? p.accent.withValues(alpha: .14) : null,
+                borderRadius: BorderRadius.circular(NexusRadius.md),
+              ),
+              child: IgnorePointer(child: bubble),
+            ),
           ),
-          child: IgnorePointer(child: bubble),
         ),
-      ),
       ),
     );
   }
@@ -1754,6 +1758,9 @@ class _ImageAttachmentContentState extends State<_ImageAttachmentContent> {
           child: Stack(
             fit: StackFit.expand,
             children: [
+              // Read out with the time and the tap. No image flag: the picture
+              // has it, and twice would split them into separate items.
+              Semantics(label: context.l10n.previewPhoto),
               if (imageBytes != null && imageBytes.isNotEmpty)
                 Image.memory(
                   imageBytes,
@@ -1847,11 +1854,10 @@ class _DocumentAttachmentCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        _displayAttachmentName(attachment),
+                      ContentText(
+                        fileNameForDisplay(_displayAttachmentName(attachment)),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        semanticsLabel: _displayAttachmentName(attachment),
                         style: TextStyle(
                           color: ink,
                           fontSize: 13,
@@ -1861,7 +1867,7 @@ class _DocumentAttachmentCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        _documentMetaLabel(attachment),
+                        _documentMetaLabel(context, attachment),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1986,8 +1992,8 @@ class _AttachmentCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    _displayAttachmentName(attachment),
+                  child: ContentText(
+                    fileNameForDisplay(_displayAttachmentName(attachment)),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -2019,7 +2025,7 @@ class _AttachmentCard extends StatelessWidget {
                 isFailed: isFailed,
                 progress: attachment.uploadProgress,
                 failedLabel: context.l10n.uploadFailed,
-                uploadingLabel: 'Uploading...',
+                uploadingLabel: context.l10n.uploadingEllipsis,
               ),
           ],
         ),
@@ -2781,13 +2787,13 @@ String _displayAttachmentName(ChatAttachment attachment) {
   return currentL10n().attachment;
 }
 
-String _documentMetaLabel(ChatAttachment attachment) {
+String _documentMetaLabel(BuildContext context, ChatAttachment attachment) {
   final parts = <String>[];
 
   if (_isPdfAttachment(attachment)) {
     parts.add('PDF');
   } else {
-    parts.add('Document');
+    parts.add(context.l10n.attachDocument);
   }
 
   if (attachment.readableSize.isNotEmpty) {
@@ -2885,6 +2891,11 @@ class _VideoAttachmentCard extends StatelessWidget {
                   ),
                   child: Stack(
                     children: [
+                      // The chip below says it when there is nothing else.
+                      if (meta.isNotEmpty)
+                        Positioned.fill(
+                          child: Semantics(label: context.l10n.video),
+                        ),
                       if (thumbnail != null)
                         Positioned.fill(
                           child: Image.memory(
@@ -3063,6 +3074,9 @@ class _StickerContent extends StatelessWidget {
         child: Stack(
           alignment: Alignment.center,
           children: [
+            Positioned.fill(
+              child: Semantics(label: context.l10n.sticker),
+            ),
             Opacity(opacity: uploading || failed ? .6 : 1, child: body),
             if (uploading)
               const SizedBox(
@@ -3464,6 +3478,9 @@ class _PhotoAlbumGrid extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
+              // Each one opens on its own; the album says how many there are.
+              if (onOpen != null)
+                Semantics(label: context.l10n.previewPhoto),
               image,
               if (i == 3 && more > 0)
                 ColoredBox(

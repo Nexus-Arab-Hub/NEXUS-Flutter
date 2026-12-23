@@ -2018,7 +2018,7 @@ class NexusSheetHeader extends StatelessWidget {
               ),
               if (subtitle != null) ...[
                 const SizedBox(height: 2),
-                Text(subtitle!, style: NexusText.small(p)),
+                ContentText(subtitle!, style: NexusText.small(p)),
               ],
               if (below != null) ...[const SizedBox(height: 6), below!],
             ],

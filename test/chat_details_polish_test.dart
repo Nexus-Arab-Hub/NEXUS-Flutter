@@ -1,9 +1,14 @@
+import 'dart:convert';
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/l10n/l10n.dart';
 import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/screens/message_info_screen.dart';
+import 'package:nexus/utils/text_direction.dart';
 import 'package:nexus/widgets/chat_preview_text.dart';
 import 'package:nexus/widgets/conversation_composer.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
@@ -329,5 +334,200 @@ void main() {
     ]) {
       expect(text, isNot(matches(colloquial)));
     }
+  });
+
+  group('names', () {
+    test('a number stays with its extension in an Arabic file name', () {
+      const mark = '\u200E';
+      expect(fileNameForDisplay('محاضرة 3.pdf'), 'محاضرة 3$mark.pdf');
+      expect(fileNameForDisplay('محاضرة.pdf'), 'محاضرة.pdf');
+      expect(fileNameForDisplay('Lecture 3.pdf'), 'Lecture 3.pdf');
+      expect(fileNameForDisplay('محاضرة 3.5'), 'محاضرة 3$mark.5');
+    });
+
+    testWidgets('a file is drawn in reading order, in both languages', (
+      tester,
+    ) async {
+      for (final locale in ['ar', 'en']) {
+        await tester.pumpWidget(
+          app(
+            bubble(
+              message(
+                isMe: false,
+                text: null,
+                attachment: const ChatAttachment(
+                  assetId: 'd',
+                  fileName: 'درس 3.pdf',
+                  mimeType: 'application/pdf',
+                  sizeBytes: 9000,
+                ),
+              ),
+            ),
+            locale: locale,
+          ),
+        );
+        final shown = fileNameForDisplay('درس 3.pdf');
+        final text = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(shown),
+            matching: find.byType(RichText),
+          ),
+        );
+        double left(String part) {
+          final at = shown.indexOf(part);
+          return text
+              .getBoxesForSelection(
+                TextSelection(baseOffset: at, extentOffset: at + part.length),
+              )
+              .first
+              .left;
+        }
+
+        // Right to left: the word, then "3.pdf" read left to right.
+        expect(left('3'), lessThan(left('.')), reason: locale);
+        expect(left('.'), lessThan(left('pdf')), reason: locale);
+        expect(left('pdf'), lessThan(left('درس')), reason: locale);
+      }
+    });
+  });
+
+  testWidgets('a file that is not a PDF says what it is in Arabic', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      app(
+        bubble(
+          message(
+            text: null,
+            attachment: const ChatAttachment(
+              assetId: 'd',
+              sizeBytes: 9000,
+              fileName: 'notes.docx',
+              mimeType:
+                  'application/vnd.openxmlformats-officedocument.'
+                  'wordprocessingml.document',
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('مستند'), findsOneWidget);
+    expect(find.textContaining('Document'), findsNothing);
+  });
+
+  group('screen reader', () {
+    setUp(() => AppLocaleController.locale.value = const Locale('ar'));
+    tearDown(() => AppLocaleController.locale.value = null);
+
+    ChatAttachment media(String name, String mime) => ChatAttachment(
+      assetId: name,
+      fileName: name,
+      mimeType: mime,
+      sizeBytes: 9000,
+    );
+
+    testWidgets('a photo, a video and a sticker say what they are, and the '
+        'tick is in Arabic', (tester) async {
+      final semantics = tester.ensureSemantics();
+      for (final (attachment, name) in [
+        (media('p.jpg', 'image/jpeg'), 'صورة'),
+        (media('v.mp4', 'video/mp4'), 'فيديو'),
+        (media('sticker_1.webp', 'image/webp'), 'ملصق'),
+      ]) {
+        await tester.pumpWidget(
+          app(bubble(message(text: null, attachment: attachment))),
+        );
+        expect(
+          find.bySemanticsLabel(RegExp('(^|\n)$name(\n|\$)')),
+          findsOneWidget,
+          reason: name,
+        );
+        expect(find.bySemanticsLabel(RegExp('أُرسلت')), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp('Sent')), findsNothing);
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('a loaded photo is one item: its name, time and tap', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGA'
+        'WjR9awAAAABJRU5ErkJggg==',
+      );
+      ChatMessage photo(String id) =>
+          message(text: null, attachment: media(id, 'image/jpeg'));
+      Future<void> show({List<ChatMessage>? album}) => tester.pumpWidget(
+        app(
+          ConversationMessageBubble(
+            message: photo('p.jpg'),
+            isHighlighted: false,
+            searchQuery: '',
+            onRetry: () {},
+            inlineImageBytes: png,
+            onDownloadAttachment: () {},
+            album: album,
+            albumImageBytes: album == null ? null : [for (final _ in album) png],
+            onOpenAlbumPhoto: (_) {},
+          ),
+        ),
+      );
+
+      await show();
+      final one = tester
+          .getSemantics(find.bySemanticsLabel(RegExp('صورة')))
+          .getSemanticsData();
+      expect(one.label, contains('أُرسلت'));
+      expect(one.hasAction(SemanticsAction.tap), isTrue);
+
+      // An album: every photo has its name on the part that opens it.
+      await show(album: [photo('a.jpg'), photo('b.jpg'), photo('c.jpg')]);
+      for (var i = 0; i < 3; i++) {
+        final tile = tester
+            .getSemantics(find.byKey(ValueKey('album-photo-$i')))
+            .getSemanticsData();
+        expect(tile.label, 'صورة', reason: '$i');
+        expect(tile.hasAction(SemanticsAction.tap), isTrue);
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('while selecting, a message is one named item', (tester) async {
+      final semantics = tester.ensureSemantics();
+      var picked = 0;
+      for (final m in [
+        message(isMe: false, text: 'hello'),
+        message(
+          isMe: false,
+          text: null,
+          attachment: media('p.jpg', 'image/jpeg'),
+        ),
+      ]) {
+        await tester.pumpWidget(
+          app(
+            ConversationMessageBubble(
+              message: m,
+              isHighlighted: false,
+              searchQuery: '',
+              onRetry: () {},
+              isGroup: true,
+              selectionMode: true,
+              isSelected: true,
+              onSelect: () => picked++,
+            ),
+          ),
+        );
+        final words = m.text ?? 'صورة';
+        final node = find.bySemanticsLabel(RegExp(words));
+        expect(node, findsOneWidget);
+        final data = tester.getSemantics(node).getSemanticsData();
+        expect(data.label, contains('Sara'));
+        expect(data.flagsCollection.isSelected, Tristate.isTrue);
+        expect(data.hasAction(SemanticsAction.tap), isTrue);
+      }
+      expect(picked, 0);
+      semantics.dispose();
+    });
   });
 }

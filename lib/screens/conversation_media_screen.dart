@@ -8,6 +8,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../utils/date_formatting.dart';
+import '../utils/text_direction.dart';
 import '../utils/user_messages.dart';
 import '../models/chat_models.dart';
 import '../services/chat_service.dart';
@@ -987,8 +988,8 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        item.fileName,
+                      ContentText(
+                        fileNameForDisplay(item.fileName),
                         style: NexusText.strong(p),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
@@ -1453,8 +1454,8 @@ class _FullScreenMediaViewerState extends State<_FullScreenMediaViewer> {
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  widget.item.fileName,
+                child: ContentText(
+                  fileNameForDisplay(widget.item.fileName),
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 13,

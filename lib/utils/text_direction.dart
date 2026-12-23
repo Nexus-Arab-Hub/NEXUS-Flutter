@@ -23,6 +23,20 @@ TextDirection? textDirectionOf(String text) {
 TextDirection contentDirection(BuildContext context, String text) =>
     textDirectionOf(text) ?? Directionality.of(context);
 
+final RegExp _digitBeforeExtension = RegExp(r'\d(?=\.[A-Za-z0-9]+$)', unicode: true);
+
+/// [name] as shown on screen: in an Arabic name ending with a number, the
+/// number and the extension stay together ("محاضرة 3.pdf", not
+/// "محاضرة pdf.3"). Adds an invisible mark, so never save or send the
+/// result. Show it with [ContentText].
+String fileNameForDisplay(String name) =>
+    textDirectionOf(name) != TextDirection.rtl
+    ? name
+    : name.replaceFirstMapped(
+        _digitBeforeExtension,
+        (m) => '${m[0]}\u200E',
+      );
+
 /// Aligns a single-line label (name, preview) with the app's start edge
 /// while its words keep their own order: an Arabic preview in the English
 /// list reads correctly but still lines up with the English ones.

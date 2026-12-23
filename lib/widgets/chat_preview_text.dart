@@ -61,7 +61,7 @@ class ChatPreviewParts {
       ChatPreviewKind.voice => '${l10n.previewVoiceMessage}$extra',
       ChatPreviewKind.sticker => l10n.sticker,
       ChatPreviewKind.attachment => l10n.attachment,
-      ChatPreviewKind.file => extra,
+      ChatPreviewKind.file => fileNameForDisplay(extra),
       ChatPreviewKind.deleted => l10n.thisMessageWasDeleted,
       ChatPreviewKind.text => extra,
     };

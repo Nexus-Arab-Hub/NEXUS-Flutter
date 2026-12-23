@@ -3576,7 +3576,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             ),
             if (username.isNotEmpty) ...[
               const SizedBox(height: 2),
-              Text('@$username', style: NexusText.small(p)),
+              ContentText(
+                '@$username',
+                textAlign: TextAlign.center,
+                style: NexusText.small(p),
+              ),
             ],
             const SizedBox(height: 8),
             FutureBuilder<ChatMember>(

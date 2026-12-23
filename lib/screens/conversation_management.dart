@@ -928,7 +928,11 @@ class _ConversationManagementScreenState
         ),
         if (!_isGroup && _directUsername.isNotEmpty) ...[
           const SizedBox(height: 2),
-          Text(_directUsername, style: NexusText.small(p)),
+          ContentText(
+            _directUsername,
+            textAlign: TextAlign.center,
+            style: NexusText.small(p),
+          ),
         ],
         if (_isGroup) ...[
           const SizedBox(height: 2),
@@ -1413,8 +1417,9 @@ class _MediaLinksDocsSection extends StatelessWidget {
                   AspectRatio(aspectRatio: 1.25, child: picture),
                   Padding(
                     padding: const EdgeInsets.all(6),
-                    child: Text(
-                      preview.label,
+                    child: ContentText(
+                      fileNameForDisplay(preview.label),
+                      textAlign: TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: NexusText.cap(p),
