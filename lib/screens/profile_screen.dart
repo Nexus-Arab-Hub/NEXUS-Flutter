@@ -273,7 +273,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           child: SizedBox(
             width: 26,
             height: 26,
-            child: CircularProgressIndicator(strokeWidth: 2, color: p.primary),
+            child: CircularProgressIndicator(strokeWidth: 2, color: p.accent),
           ),
         ),
       );
@@ -423,7 +423,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
 
     return RefreshIndicator(
-      color: p.primary,
+      color: p.accent,
       onRefresh: _loadProfile,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),

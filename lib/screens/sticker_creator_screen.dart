@@ -264,7 +264,11 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                             Text(context.l10n.shape, style: NexusText.strong(p)),
                             const SizedBox(height: 10),
                             NexusSegmentedTabs(
-                              labels: const ['Rounded', 'Circle', 'Full'],
+                              labels: [
+                                context.l10n.stickerShapeRounded,
+                                context.l10n.stickerShapeCircle,
+                                context.l10n.stickerShapeFull,
+                              ],
                               selected: _shape.index,
                               onChanged: (i) => setState(
                                 () => _shape = _StickerShape.values[i],
@@ -325,7 +329,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                                         color: _captionColors[i].$1,
                                         border: Border.all(
                                           color: i == _colorIndex
-                                              ? p.primary
+                                              ? p.accent
                                               : p.ink3,
                                           width: i == _colorIndex ? 3 : 1.5,
                                         ),
@@ -340,11 +344,11 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                                     _captionTop
                                         ? Icons.vertical_align_top_rounded
                                         : Icons.vertical_align_bottom_rounded,
-                                    color: p.primary,
+                                    color: p.accent,
                                   ),
                                   label: Text(
                                     _captionTop ? context.l10n.top : context.l10n.bottom,
-                                    style: TextStyle(color: p.primary),
+                                    style: TextStyle(color: p.accent),
                                   ),
                                 ),
                               ],
@@ -381,7 +385,10 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                       const SizedBox(height: 10),
                       Row(
                         children: [
+                          // The longer label gets the wider half, so it is not cut
+                          // on a small phone.
                           Expanded(
+                            flex: 3,
                             child: NexusButton(
                               label: context.l10n.save,
                               tone: NexusButtonTone.soft,
@@ -392,6 +399,7 @@ class _StickerCreatorScreenState extends State<StickerCreatorScreen> {
                           ),
                           const SizedBox(width: 10),
                           Expanded(
+                            flex: 5,
                             child: NexusButton(
                               label: context.l10n.saveSend,
                               leadingIcon: Icons.send_rounded,

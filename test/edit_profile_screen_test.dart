@@ -153,6 +153,23 @@ void main() {
     }
   }
 
+  for (final dark in [false, true]) {
+    testWidgets('the chosen birth day can be read (dark: $dark)', (
+      tester,
+    ) async {
+      await open(tester, dark: dark);
+      await tester.ensureVisible(find.text('05/15/2002'));
+      await settle(tester);
+      await tester.tap(find.text('05/15/2002'));
+      await settle(tester);
+      final day = find.descendant(
+        of: find.byType(CalendarDatePicker),
+        matching: find.text('15'),
+      );
+      expect(tester.widget<Text>(day).style!.color, Colors.white);
+    });
+  }
+
   testWidgets('a photo can be removed: confirmed, sent as the nil id, and '
       'the placeholder returns', (tester) async {
     backend.user['profile_image_id'] = '11111111-2222-3333-4444-555555555555';

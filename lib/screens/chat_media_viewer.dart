@@ -291,10 +291,12 @@ class _ChatMediaViewerState extends State<ChatMediaViewer> {
     final who = m.isMe
         ? l10n.you
         : (m.senderName.trim().isEmpty ? l10n.conversation : m.senderName);
-    final when = latinDigits(DateFormat(
-      'dd/MM/yyyy, h:mm a',
-      Localizations.localeOf(context).toString(),
-    ).format(m.createdAt.toLocal()));
+    final when = latinDigits(
+      DateFormat(
+        'dd/MM/yyyy, h:mm a',
+        Localizations.localeOf(context).toString(),
+      ).format(m.createdAt.toLocal()),
+    );
     final video = hasVideoMessageAttachment(m);
     final canEdit = !video && widget.actions.onEdit != null;
     final canForward = m.canForward && widget.actions.onForward != null;
@@ -396,67 +398,71 @@ class _ChatMediaViewerState extends State<ChatMediaViewer> {
             // Top: back, who sent it and when, edit + more.
             _Fade(
               visible: _chrome && _drag == 0,
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  child: Row(
-                    children: [
-                      _GlassCircle(
-                        tooltip: l10n.back,
-                        icon: Icons.arrow_back_ios_new_rounded,
-                        onPressed: () => Navigator.of(context).maybePop(),
-                      ),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                who,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
+              child: CustomPaint(
+                key: const ValueKey('media-top-shade'),
+                painter: const _ShadePainter(fromTop: true),
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, _shadeFade),
+                    child: Row(
+                      children: [
+                        _GlassCircle(
+                          tooltip: l10n.back,
+                          icon: Icons.arrow_back_ios_new_rounded,
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  who,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                when,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Color(0xD9FFFFFF),
-                                  fontSize: 13,
+                                const SizedBox(height: 2),
+                                Text(
+                                  when,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xD9FFFFFF),
+                                    fontSize: 13,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      _GlassGroup(
-                        children: [
-                          if (canEdit)
-                            _GlassIcon(
-                              key: const ValueKey('media-edit'),
-                              tooltip: l10n.editAndSendPhoto,
-                              icon: Icons.edit_rounded,
-                              onPressed: _edit,
+                        _GlassGroup(
+                          children: [
+                            if (canEdit)
+                              _GlassIcon(
+                                key: const ValueKey('media-edit'),
+                                tooltip: l10n.editAndSendPhoto,
+                                icon: Icons.edit_rounded,
+                                onPressed: _edit,
+                              ),
+                            Builder(
+                              builder: (buttonContext) => _GlassIcon(
+                                key: const ValueKey('media-more'),
+                                tooltip: l10n.moreMediaOptions,
+                                icon: Icons.more_horiz_rounded,
+                                onPressed: () => _more(buttonContext),
+                              ),
                             ),
-                          Builder(
-                            builder: (buttonContext) => _GlassIcon(
-                              key: const ValueKey('media-more'),
-                              tooltip: l10n.moreMediaOptions,
-                              icon: Icons.more_horiz_rounded,
-                              onPressed: () => _more(buttonContext),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -470,75 +476,85 @@ class _ChatMediaViewerState extends State<ChatMediaViewer> {
               bottom: 0,
               child: _Fade(
                 visible: _chrome && _drag == 0,
-                child: SafeArea(
-                  top: false,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                        child: Align(
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: _TimeAndTicks(
-                            message: m,
-                            isGroup: widget.isGroup,
+                child: CustomPaint(
+                  key: const ValueKey('media-bottom-shade'),
+                  // A video brings its own, which also covers its time bar.
+                  painter: video ? null : const _ShadePainter(fromTop: false),
+                  child: SafeArea(
+                    top: false,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            16,
+                            _shadeFade,
+                            16,
+                            8,
+                          ),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: _TimeAndTicks(
+                              message: m,
+                              isGroup: widget.isGroup,
+                            ),
                           ),
                         ),
-                      ),
-                      if (widget.items.length > 1)
-                        _Strip(
-                          items: widget.items,
-                          index: _index,
-                          previewBytes: widget.previewBytes,
-                          onTap: _jumpTo,
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
-                        child: Row(
-                          children: [
-                            Builder(
-                              builder: (buttonContext) => _GlassCircle(
-                                key: const ValueKey('media-share'),
-                                tooltip: l10n.shareMedia,
-                                icon: Icons.ios_share_rounded,
-                                onPressed: () => _share(buttonContext),
-                              ),
-                            ),
-                            const Spacer(),
-                            _GlassGroup(
-                              children: [
-                                if (canForward)
-                                  _GlassIcon(
-                                    key: const ValueKey('media-forward'),
-                                    tooltip: l10n.forwardMedia,
-                                    icon: Icons.reply_rounded,
-                                    mirror: true,
-                                    onPressed: _forward,
-                                  ),
-                                _GlassIcon(
-                                  key: const ValueKey('media-save'),
-                                  tooltip: l10n.saveToPhone,
-                                  icon: Icons.download_rounded,
-                                  busy: _saving,
-                                  onPressed: _saving ? null : _save,
+                        if (widget.items.length > 1)
+                          _Strip(
+                            items: widget.items,
+                            index: _index,
+                            previewBytes: widget.previewBytes,
+                            onTap: _jumpTo,
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+                          child: Row(
+                            children: [
+                              Builder(
+                                builder: (buttonContext) => _GlassCircle(
+                                  key: const ValueKey('media-share'),
+                                  tooltip: l10n.shareMedia,
+                                  icon: Icons.ios_share_rounded,
+                                  onPressed: () => _share(buttonContext),
                                 ),
-                              ],
-                            ),
-                            const Spacer(),
-                            if (canDelete)
-                              _GlassCircle(
-                                key: const ValueKey('media-delete'),
-                                tooltip: l10n.delete,
-                                icon: Icons.delete_outline_rounded,
-                                onPressed: _delete,
-                              )
-                            else
-                              const SizedBox(width: 52),
-                          ],
+                              ),
+                              const Spacer(),
+                              _GlassGroup(
+                                children: [
+                                  if (canForward)
+                                    _GlassIcon(
+                                      key: const ValueKey('media-forward'),
+                                      tooltip: l10n.forwardMedia,
+                                      icon: Icons.reply_rounded,
+                                      mirror: true,
+                                      onPressed: _forward,
+                                    ),
+                                  _GlassIcon(
+                                    key: const ValueKey('media-save'),
+                                    tooltip: l10n.saveToPhone,
+                                    icon: Icons.download_rounded,
+                                    busy: _saving,
+                                    onPressed: _saving ? null : _save,
+                                  ),
+                                ],
+                              ),
+                              const Spacer(),
+                              if (canDelete)
+                                _GlassCircle(
+                                  key: const ValueKey('media-delete'),
+                                  tooltip: l10n.delete,
+                                  icon: Icons.delete_outline_rounded,
+                                  onPressed: _delete,
+                                )
+                              else
+                                const SizedBox(width: 52),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -817,21 +833,15 @@ class _VideoPageState extends State<_VideoPage> {
             duration: const Duration(milliseconds: 160),
             child: IgnorePointer(
               ignoring: !controls,
-              child: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.bottomCenter,
-                    end: Alignment.topCenter,
-                    colors: [Color(0xB3000000), Color(0x00000000)],
-                  ),
-                ),
+              child: CustomPaint(
+                painter: const _ShadePainter(fromTop: false),
                 child: SafeArea(
                   top: false,
                   child: Padding(
                     // Sits above the viewer's own bottom bar.
                     padding: EdgeInsets.fromLTRB(
                       16,
-                      16,
+                      _shadeFade,
                       16,
                       widget.bottomInset,
                     ),
@@ -889,6 +899,43 @@ class _Fade extends StatelessWidget {
     duration: const Duration(milliseconds: 160),
     child: IgnorePointer(ignoring: !visible, child: child),
   );
+}
+
+/// How far the shade behind the bars takes to fade into the photo.
+const double _shadeFade = 28;
+
+/// The dark shade behind the white words of the top and bottom bars, so they
+/// can be read over a white photo too: even behind the words, then fading
+/// out over [_shadeFade].
+class _ShadePainter extends CustomPainter {
+  const _ShadePainter({required this.fromTop});
+  final bool fromTop;
+
+  static const _dark = Color(0xA8000000);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final even = (1 - _shadeFade / size.height).clamp(0.0, 1.0);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: fromTop ? Alignment.topCenter : Alignment.bottomCenter,
+          end: fromTop ? Alignment.bottomCenter : Alignment.topCenter,
+          colors: const [_dark, _dark, Color(0x00000000)],
+          stops: [0, even, 1],
+        ).createShader(rect),
+    );
+  }
+
+  /// Taps and drags on the shade still reach the photo under it.
+  @override
+  bool hitTest(Offset position) => false;
+
+  @override
+  bool shouldRepaint(_ShadePainter old) => old.fromTop != fromTop;
 }
 
 /// The dark frosted look of the buttons (as on iOS / WhatsApp).
@@ -988,10 +1035,12 @@ class _TimeAndTicks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final time = latinDigits(DateFormat(
-      'h:mm a',
-      Localizations.localeOf(context).toString(),
-    ).format(message.createdAt.toLocal()));
+    final time = latinDigits(
+      DateFormat(
+        'h:mm a',
+        Localizations.localeOf(context).toString(),
+      ).format(message.createdAt.toLocal()),
+    );
     const shadow = [Shadow(color: Color(0x99000000), blurRadius: 6)];
     final tick = message.isMe
         ? messageTickFor(
@@ -1100,6 +1149,9 @@ class _StripState extends State<_Strip> {
                     horizontal: _gap / 2,
                     vertical: on ? 0 : 6,
                   ),
+                  // A dark line between the frame and the photo: a white
+                  // photo shows it is the open one too.
+                  padding: EdgeInsets.all(on ? 2 : 0),
                   decoration: BoxDecoration(
                     color: const Color(0xFF2A2A2A),
                     borderRadius: BorderRadius.circular(on ? 6 : 3),
@@ -1121,13 +1173,16 @@ class _StripState extends State<_Strip> {
                         ),
                       if (video)
                         const Center(
-                          child: Icon(
-                            Icons.play_arrow_rounded,
-                            color: Colors.white,
-                            size: 18,
-                            shadows: [
-                              Shadow(color: Colors.black54, blurRadius: 4),
-                            ],
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 18,
+                            ),
                           ),
                         ),
                     ],

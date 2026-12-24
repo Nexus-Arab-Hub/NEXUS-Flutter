@@ -611,7 +611,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
       final wide = width >= _wideBreakpoint;
 
       return RefreshIndicator(
-        color: p.primary,
+        color: p.accent,
         onRefresh: _loadWorkspaces,
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),

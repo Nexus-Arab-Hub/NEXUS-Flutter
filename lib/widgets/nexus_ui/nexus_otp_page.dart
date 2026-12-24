@@ -233,7 +233,7 @@ class _ResendRow extends StatelessWidget {
     final waiting = remainingSeconds > 0;
     return Column(
       children: [
-        Text("Didn't receive the code?", style: NexusText.small(p)),
+        Text(context.l10n.didNotReceiveCode, style: NexusText.small(p)),
         const SizedBox(height: 8),
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 300),

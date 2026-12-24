@@ -340,7 +340,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
 
     if (_isLoading) {
       return Center(
-        child: CircularProgressIndicator(color: p.primary),
+        child: CircularProgressIndicator(color: p.accent),
       );
     }
 
@@ -641,7 +641,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                             height: 22,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: p.primary,
+                              color: p.accent,
                             ),
                           )
                         : PressScale(
@@ -813,7 +813,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                           height: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: p.primary,
+                            color: p.accent,
                           ),
                         ),
                       ),

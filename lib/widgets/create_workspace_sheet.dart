@@ -216,7 +216,7 @@ class _CreateWorkspaceSheetState extends State<CreateWorkspaceSheet> {
                                       height: 22,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        color: p.primary,
+                                        color: p.accent,
                                       ),
                                     )
                                   : NexusIconTile(

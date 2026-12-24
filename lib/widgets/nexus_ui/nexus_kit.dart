@@ -823,7 +823,7 @@ class NexusGlassButton extends StatelessWidget {
                         height: 20,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: p.primary,
+                          color: p.accent,
                         ),
                       )
                     : Row(
@@ -892,7 +892,7 @@ class NexusWhiteButton extends StatelessWidget {
                       height: 20,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: p.primary,
+                        color: p.accent,
                       ),
                     )
                   : Row(
@@ -1202,7 +1202,7 @@ class NexusLoader extends StatelessWidget {
       child: SizedBox(
         width: size,
         height: size,
-        child: CircularProgressIndicator(strokeWidth: 2.6, color: p.primary),
+        child: CircularProgressIndicator(strokeWidth: 2.6, color: p.accent),
       ),
     );
   }
@@ -1592,7 +1592,7 @@ class _NexusInputState extends State<NexusInput> {
                 hintStyle: TextStyle(
                   fontSize: widget.big ? 18 : 15,
                   fontWeight: FontWeight.w500,
-                  color: p.ink3.withValues(alpha: .8),
+                  color: p.ink3,
                 ),
                 border: InputBorder.none,
                 isDense: true,
@@ -1693,7 +1693,7 @@ class _NexusAreaState extends State<NexusArea> {
           hintStyle: TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w500,
-            color: p.ink3.withValues(alpha: .8),
+            color: p.ink3,
           ),
           border: InputBorder.none,
           isDense: true,
@@ -1753,7 +1753,7 @@ class NexusPickerField extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w500,
-                    color: placeholder ? p.ink3.withValues(alpha: .8) : p.ink,
+                    color: placeholder ? p.ink3 : p.ink,
                   ),
                 ),
               ),
@@ -1878,7 +1878,7 @@ class NexusBar extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(NexusRadius.full),
-                    color: onHero ? Colors.white : p.primary,
+                    color: onHero ? Colors.white : p.accent,
                   ),
                 ),
               ),
@@ -2567,7 +2567,7 @@ class NexusComposer extends StatelessWidget {
               hintText: hintText,
               hintStyle: TextStyle(
                 fontSize: 15,
-                color: p.ink3.withValues(alpha: .85),
+                color: p.ink3,
               ),
               border: InputBorder.none,
               isDense: true,

@@ -400,7 +400,7 @@ class _NexusSplash extends StatelessWidget {
                     height: 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: p.primary,
+                      color: p.accent,
                     ),
                   ),
                   const SizedBox(width: 10),

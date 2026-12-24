@@ -811,7 +811,7 @@ class _TasksScreenState extends State<TasksScreen> {
   Widget _buildEmbedded(BuildContext context) {
     final p = NexusScope.of(context);
     return RefreshIndicator(
-      color: p.primary,
+      color: p.accent,
       onRefresh: _load,
       child: ListView(
         controller: _scrollController,
@@ -857,7 +857,7 @@ class _TasksScreenState extends State<TasksScreen> {
           child: Builder(builder: (context) {
             final p = NexusScope.of(context);
             return RefreshIndicator(
-              color: p.primary,
+              color: p.accent,
               onRefresh: _load,
               child: ListView(
                 controller: _scrollController,

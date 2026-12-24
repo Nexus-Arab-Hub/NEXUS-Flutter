@@ -754,7 +754,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     );
 
     return RefreshIndicator(
-      color: p.primary,
+      color: p.accent,
       onRefresh: _reloadFromCache,
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
@@ -906,7 +906,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     );
 
     return RefreshIndicator(
-      color: p.primary,
+      color: p.accent,
       onRefresh: _reloadFromCache,
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
@@ -1011,7 +1011,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
                     height: 22,
                     child: CircularProgressIndicator(
                       strokeWidth: 2.2,
-                      color: p.primary,
+                      color: p.accent,
                     ),
                   )
                 else
@@ -1071,7 +1071,7 @@ class _ConversationMediaScreenState extends State<ConversationMediaScreen>
     );
 
     return RefreshIndicator(
-      color: p.primary,
+      color: p.accent,
       onRefresh: _reloadFromCache,
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),

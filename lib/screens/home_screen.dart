@@ -1068,7 +1068,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         padding: const EdgeInsets.all(3),
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: p.primary,
+                          color: p.accent,
                         ),
                       )
                     : deadline.canOpen
@@ -1169,7 +1169,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             height: 18,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: p.primary,
+                              color: p.accent,
                             ),
                           )
                         : Icon(

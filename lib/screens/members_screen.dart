@@ -364,7 +364,7 @@ class _MembersScreenState extends State<MembersScreen> {
             builder: (context) {
               final p = NexusScope.of(context);
               return RefreshIndicator(
-                color: p.primary,
+                color: p.accent,
                 onRefresh: _load,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
@@ -440,7 +440,7 @@ class _MembersScreenState extends State<MembersScreen> {
   Widget _buildEmbedded(BuildContext context) {
     final p = NexusScope.of(context);
     return RefreshIndicator(
-      color: p.primary,
+      color: p.accent,
       onRefresh: _load,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -1036,7 +1036,7 @@ class _AddMemberDialogState extends State<AddMemberDialog> {
           SizedBox(
             width: 14,
             height: 14,
-            child: CircularProgressIndicator(strokeWidth: 2, color: p.primary),
+            child: CircularProgressIndicator(strokeWidth: 2, color: p.accent),
           ),
           const SizedBox(width: 8),
           Text(context.l10n.searchingPeople, style: NexusText.cap(p)),

@@ -280,11 +280,14 @@ class _ChatPhotoReviewScreenState extends State<ChatPhotoReviewScreen> {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 160),
                     width: 52,
+                    // Black between the frame and the photo: a white photo
+                    // shows it is the chosen one too.
+                    padding: EdgeInsets.all(i == _index ? 2 : 0),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(NexusRadius.sm),
                       border: Border.all(
                         color: i == _index
-                            ? NexusPalette.light.primary
+                            ? Colors.white
                             : Colors.transparent,
                         width: 2,
                       ),

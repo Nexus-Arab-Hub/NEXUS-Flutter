@@ -275,7 +275,7 @@ class ChatListItem extends StatelessWidget {
                               margin: const EdgeInsets.all(4),
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: p.primary,
+                                color: p.accent,
                               ),
                             ),
                           )

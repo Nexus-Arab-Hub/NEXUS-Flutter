@@ -306,7 +306,8 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
     final focused = widget.focused && !widget.readOnly;
     final filled = widget.filled;
 
-    // No borders: the fill tells the state apart.
+    // The fill tells the state apart; the thin border below shows where an
+    // empty box is (its fill alone is the colour of the card).
     final Color fill;
     if (success) {
       fill = p.successSoft;
@@ -358,6 +359,9 @@ class _OtpBoxState extends State<_OtpBox> with TickerProviderStateMixin {
           decoration: BoxDecoration(
             color: fill,
             borderRadius: BorderRadius.circular(NexusRadius.lg),
+            border: Border.all(
+              color: focused || success || error ? accent : p.inputBorder,
+            ),
             boxShadow: [
               if (focused && !success && !error)
                 BoxShadow(

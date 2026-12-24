@@ -819,7 +819,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                     child: _isRefreshing || _savingEdit
                         ? LinearProgressIndicator(
                             minHeight: 2,
-                            color: p.primary,
+                            color: p.accent,
                             backgroundColor: Colors.transparent,
                           )
                         : null,
@@ -1028,7 +1028,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
   Widget _buildOverview(NexusPalette p) {
     return RefreshIndicator(
-      color: p.primary,
+      color: p.accent,
       onRefresh: _loadFromApi,
       child: NotificationListener<ScrollUpdateNotification>(
         onNotification: (n) {
@@ -1281,12 +1281,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                         Row(
                           children: [
                             Icon(Icons.push_pin_rounded,
-                                size: 14, color: p.primary),
+                                size: 14, color: p.accent),
                             const SizedBox(width: 4),
                             Text(
                               l10n.pinned,
                               style: NexusText.small(p).copyWith(
-                                color: p.primary,
+                                color: p.accent,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -1407,7 +1407,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
           if (!m.isYou && m.userId.trim().isNotEmpty)
             IconButton(
               tooltip: l10n.messagePerson(name),
-              icon: Icon(Icons.chat_bubble_outline_rounded, color: p.primary),
+              icon: Icon(Icons.chat_bubble_outline_rounded, color: p.accent),
               onPressed: () =>
                   openDirectChat(context, userId: m.userId, name: name),
             ),

@@ -521,6 +521,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             colorScheme: ColorScheme.fromSeed(
               seedColor: p.primary,
               primary: p.primary,
+              // The seed picks a dark ink in dark mode: the chosen day could
+              // not be read on the burgundy.
+              onPrimary: Colors.white,
               brightness: p.isDark ? Brightness.dark : Brightness.light,
             ),
           ),
@@ -691,7 +694,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             padding: const EdgeInsets.all(8),
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: p.primary,
+                              color: p.accent,
                             ),
                           )
                         : Icon(
@@ -753,7 +756,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             height: 24,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: p.primary,
+              color: p.accent,
             ),
           ),
         ),

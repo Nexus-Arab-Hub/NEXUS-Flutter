@@ -22,6 +22,14 @@ import '../l10n/l10n.dart';
 import 'chat_reactions.dart';
 import '../utils/text_direction.dart';
 
+/// Behind a quote or a link card inside my bubble. Darker than the bubble,
+/// not lighter: the small text on it stays readable in every chat colour.
+const Color kMyBubbleInset = Color(0x29000000);
+
+/// Second-line text in my bubble (file size, "Forwarded", a link's site):
+/// quieter than white, still 4.5:1 on the lightest end of every chat colour.
+const Color kMyBubbleInk2 = Color(0xF2FFFFFF);
+
 /// Fill of other people's bubbles: a raised surface above the chat ground.
 Color receivedBubbleFill(NexusPalette p) =>
     p.isDark ? ChatColors.received(p) : p.glassTop;
@@ -1307,7 +1315,7 @@ class _ForwardedLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final color = isMe ? Colors.white.withValues(alpha: .92) : p.ink3;
+    final color = isMe ? kMyBubbleInk2 : p.ink3;
     return Row(
       key: const ValueKey('forwarded-label'),
       mainAxisSize: MainAxisSize.min,
@@ -1372,7 +1380,7 @@ class _BubbleFooter extends StatelessWidget {
     // The pale amber used before was hard to tell from white.
     final statusInk = !tick.isRead
         ? ink
-        : themed && !onMedia
+        : (themed || p.isDark) && !onMedia
         ? kReadTickOnTheme
         : kReadTickOnMaroon;
 
@@ -1580,7 +1588,7 @@ class _BubbleReplyPreview extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
       decoration: BoxDecoration(
         color: isMe
-            ? Colors.white.withValues(alpha: 0.14)
+            ? kMyBubbleInset
             : (p.isDark
                   ? Colors.white.withValues(alpha: 0.06)
                   : p.soft.withValues(alpha: 0.7)),
@@ -2071,7 +2079,7 @@ class _DocumentAttachmentCard extends StatelessWidget {
     final isPdf = _isPdfAttachment(attachment);
     final p = NexusScope.of(context);
     final ink = isMe ? Colors.white : p.ink;
-    final muted = isMe ? Colors.white.withValues(alpha: .9) : p.ink2;
+    final muted = isMe ? kMyBubbleInk2 : p.ink2;
 
     return InkWell(
       onTap: onOpen,
@@ -3521,7 +3529,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
     if (preview == null) return const SizedBox.shrink();
     final p = NexusScope.of(context);
     final ink = widget.isMe ? Colors.white : p.ink;
-    final soft = widget.isMe ? Colors.white70 : p.ink2;
+    final soft = widget.isMe ? kMyBubbleInk2 : p.ink2;
     final width = math.min(250.0, MediaQuery.sizeOf(context).width * .74 - 34);
     final image = preview.imageUrl;
     final site = preview.siteName.isNotEmpty ? preview.siteName : preview.host;
@@ -3529,7 +3537,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
         color: widget.isMe
-            ? Colors.black.withValues(alpha: .16)
+            ? kMyBubbleInset
             : (p.isDark
                   ? Colors.white.withValues(alpha: .06)
                   : Colors.black.withValues(alpha: .045)),

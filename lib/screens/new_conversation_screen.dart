@@ -737,7 +737,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                   child: TextButton(
                     key: const ValueKey('show-more-users'),
                     onPressed: _showMoreResults,
-                    style: TextButton.styleFrom(foregroundColor: p.primary),
+                    style: TextButton.styleFrom(foregroundColor: p.accent),
                     child: Text(
                       l10n.showMoreCount(
                         _filteredUsers.length - _visibleUsers.length,

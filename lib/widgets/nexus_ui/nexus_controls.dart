@@ -378,7 +378,7 @@ class _NexusTextFieldState extends State<NexusTextField> {
                           hintStyle: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w500,
-                            color: p.ink3.withValues(alpha: .8),
+                            color: p.ink3,
                           ),
                           border: InputBorder.none,
                           isDense: true,

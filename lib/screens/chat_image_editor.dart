@@ -795,7 +795,7 @@ class _ChatImageEditorState extends State<ChatImageEditor> {
                             border: Border.all(
                               color: _color == c
                                   ? Colors.white
-                                  : Colors.white30,
+                                  : Colors.white54,
                               width: _color == c ? 3 : 1,
                             ),
                           ),

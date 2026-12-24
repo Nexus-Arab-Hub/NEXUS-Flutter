@@ -116,7 +116,6 @@ class _ProfilePhotoCropScreenState extends State<ProfilePhotoCropScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final p = NexusScope.of(context);
     final controlStyle = TextButton.styleFrom(
       foregroundColor: Colors.white,
       textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
@@ -187,7 +186,8 @@ class _ProfilePhotoCropScreenState extends State<ProfilePhotoCropScreen> {
                         child: Text(
                           _error!,
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: p.danger),
+                          // This screen is dark in light mode too.
+                          style: TextStyle(color: NexusPalette.night.danger),
                         ),
                       )
                     : Text(

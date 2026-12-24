@@ -740,6 +740,9 @@
   "couldNotCreateTheSticker": "Could not create the sticker.",
   "pinchToZoomAndDragTo": "Pinch to zoom and drag to move the photo.",
   "shape": "Shape",
+  "stickerShapeRounded": "Rounded",
+  "stickerShapeCircle": "Circle",
+  "stickerShapeFull": "Full",
   "whiteOutline": "White outline",
   "caption": "Caption",
   "createSticker": "Create sticker",
@@ -1178,6 +1181,7 @@
   "nothingDueHere": "Nothing due here right now",
   "openTasksSection": "Open tasks",
   "noOpenTasksStaff": "No published tasks are open. Create one from Tasks.",
+  "didNotReceiveCode": "Didn't receive the code?",
   "resendCodeIn": "Resend code in {time}",
   "@resendCodeIn": {
     "placeholders": {

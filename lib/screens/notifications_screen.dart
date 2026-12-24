@@ -134,7 +134,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 : data.announcements.take(15).toList();
 
             return RefreshIndicator(
-              color: p.primary,
+              color: p.accent,
               onRefresh: _load,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),

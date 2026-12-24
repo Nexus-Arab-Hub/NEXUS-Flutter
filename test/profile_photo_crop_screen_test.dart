@@ -301,6 +301,12 @@ void main() {
     expect(find.byType(ProfilePhotoCropScreen), findsOneWidget);
     expect(find.text('Could not save the photo. Please try again.'),
         findsOneWidget);
+    // The screen is dark in light mode too, so the error needs a light red.
+    final red = tester
+        .widget<Text>(find.text('Could not save the photo. Please try again.'))
+        .style!
+        .color!;
+    expect((red.computeLuminance() + .05) / .055, greaterThanOrEqualTo(4.5));
     expect(h.result, 'not popped');
   });
 

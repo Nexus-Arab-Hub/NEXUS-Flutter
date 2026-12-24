@@ -272,7 +272,7 @@ class _AddConversationMemberSheetState
                     borderRadius: BorderRadius.circular(NexusRadius.xs),
                     child: LinearProgressIndicator(
                       minHeight: 2,
-                      color: p.primary,
+                      color: p.accent,
                       backgroundColor: Colors.transparent,
                     ),
                   )

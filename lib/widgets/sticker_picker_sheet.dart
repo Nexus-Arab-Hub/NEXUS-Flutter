@@ -275,10 +275,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                   selected: _onFavourites,
                   tooltip: context.l10n.favourites,
                   onTap: () => setState(() => _selectedPackId = _favouritesId),
-                  child: const Icon(
-                    Icons.star_rounded,
-                    color: Color(0xFFF5B400),
-                  ),
+                  child: Icon(Icons.star_rounded, color: p.gold),
                 ),
                 if (_recents.isNotEmpty)
                   _TabChip(

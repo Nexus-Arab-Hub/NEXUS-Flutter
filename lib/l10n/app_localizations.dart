@@ -2744,6 +2744,24 @@ abstract class AppLocalizations {
   /// **'Shape'**
   String get shape;
 
+  /// No description provided for @stickerShapeRounded.
+  ///
+  /// In en, this message translates to:
+  /// **'Rounded'**
+  String get stickerShapeRounded;
+
+  /// No description provided for @stickerShapeCircle.
+  ///
+  /// In en, this message translates to:
+  /// **'Circle'**
+  String get stickerShapeCircle;
+
+  /// No description provided for @stickerShapeFull.
+  ///
+  /// In en, this message translates to:
+  /// **'Full'**
+  String get stickerShapeFull;
+
   /// No description provided for @whiteOutline.
   ///
   /// In en, this message translates to:
@@ -4993,6 +5011,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No published tasks are open. Create one from Tasks.'**
   String get noOpenTasksStaff;
+
+  /// No description provided for @didNotReceiveCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Didn\'t receive the code?'**
+  String get didNotReceiveCode;
 
   /// No description provided for @resendCodeIn.
   ///

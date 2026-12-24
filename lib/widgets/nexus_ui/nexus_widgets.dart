@@ -398,7 +398,7 @@ class NexusActionRow extends StatelessWidget {
                       height: 18,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: danger ? p.danger : p.primary,
+                        color: danger ? p.danger : p.accent,
                       ),
                     )
                   else
@@ -1237,7 +1237,7 @@ class _NexusTextAreaState extends State<NexusTextArea> {
           hintStyle: TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w500,
-            color: p.ink3.withValues(alpha: .8),
+            color: p.ink3,
           ),
           border: InputBorder.none,
           isDense: true,

@@ -335,9 +335,10 @@ class _ShakeOnChangeState extends State<ShakeOnChange>
   }
 
   static double _wave(double t) {
-    // 4 back-and-forth swings that die out.
+    // 4 back-and-forth swings that die out. Starts from the middle (0), so
+    // the child sits in its own place until it shakes.
     const swings = 4;
-    final x = (t * swings * 2) % 2;
+    final x = (t * swings * 2 + .5) % 2;
     return x < 1 ? (x * 2 - 1) : (3 - x * 2);
   }
 }

@@ -107,7 +107,7 @@ class _MessagePreviewsRowState extends State<MessagePreviewsRow> {
                           height: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: p.primary,
+                            color: p.accent,
                           ),
                         )
                       : NexusSwitch(

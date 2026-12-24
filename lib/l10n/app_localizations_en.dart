@@ -1610,6 +1610,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get shape => 'Shape';
 
   @override
+  String get stickerShapeRounded => 'Rounded';
+
+  @override
+  String get stickerShapeCircle => 'Circle';
+
+  @override
+  String get stickerShapeFull => 'Full';
+
+  @override
   String get whiteOutline => 'White outline';
 
   @override
@@ -2826,6 +2835,9 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get noOpenTasksStaff =>
       'No published tasks are open. Create one from Tasks.';
+
+  @override
+  String get didNotReceiveCode => 'Didn\'t receive the code?';
 
   @override
   String resendCodeIn(String time) {

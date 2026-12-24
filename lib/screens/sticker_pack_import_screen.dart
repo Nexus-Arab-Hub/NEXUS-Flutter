@@ -197,7 +197,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                         enabled: !_saving,
                         maxLength: 30,
                         style: TextStyle(color: p.ink),
-                        cursorColor: p.primary,
+                        cursorColor: p.accent,
                         decoration: InputDecoration(
                           labelText: context.l10n.packName,
                           labelStyle: TextStyle(color: p.ink2),
@@ -206,7 +206,7 @@ class _StickerPackImportScreenState extends State<StickerPackImportScreen> {
                             borderSide: BorderSide(color: p.ink3),
                           ),
                           focusedBorder: OutlineInputBorder(
-                            borderSide: BorderSide(color: p.primary, width: 2),
+                            borderSide: BorderSide(color: p.accent, width: 2),
                           ),
                         ),
                       )),

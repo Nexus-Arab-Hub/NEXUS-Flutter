@@ -577,7 +577,7 @@ class _SubmissionManagementScreenState
 
             final submissions = _filteredSubmissions;
             return RefreshIndicator(
-              color: p.primary,
+              color: p.accent,
               onRefresh: _load,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),

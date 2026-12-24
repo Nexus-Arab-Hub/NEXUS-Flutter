@@ -1653,6 +1653,15 @@ class AppLocalizationsAr extends AppLocalizations {
   String get shape => 'الشكل';
 
   @override
+  String get stickerShapeRounded => 'مستدير';
+
+  @override
+  String get stickerShapeCircle => 'دائرة';
+
+  @override
+  String get stickerShapeFull => 'كامل';
+
+  @override
   String get whiteOutline => 'حدّ أبيض';
 
   @override
@@ -2862,6 +2871,9 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get noOpenTasksStaff =>
       'لا توجد مهام منشورة مفتوحة. أنشئ مهمة من صفحة المهام.';
+
+  @override
+  String get didNotReceiveCode => 'لم يصلك الرمز؟';
 
   @override
   String resendCodeIn(String time) {

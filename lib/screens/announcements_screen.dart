@@ -609,7 +609,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     return Stack(
       children: [
         RefreshIndicator(
-          color: p.primary,
+          color: p.accent,
           onRefresh: _load,
           child: ListView(
             controller: _scroll,
@@ -658,7 +658,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
               return Stack(
                 children: [
                   RefreshIndicator(
-                    color: p.primary,
+                    color: p.accent,
                     onRefresh: _load,
                     child: ListView(
                       controller: _scroll,
