@@ -414,6 +414,23 @@ class AppLocalizationsAr extends AppLocalizations {
   String get errorNoChangesToSave => 'لا توجد تغييرات لحفظها.';
 
   @override
+  String get notificationNewMessage => 'رسالة جديدة';
+
+  @override
+  String notificationNewMessages(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count رسالة جديدة',
+      many: '$count رسالة جديدة',
+      few: '$count رسائل جديدة',
+      two: 'رسالتان جديدتان',
+      one: 'رسالة جديدة',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get errorNetwork =>
       'تعذّر الوصول إلى الخادم. تحقّق من اتصالك وحاول مرة أخرى.';
 

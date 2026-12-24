@@ -60,4 +60,10 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+
+    // Only to compile NexusMessagingService; the firebase_messaging plugin
+    // brings the library itself, in the version named by firebase_core.
+    val firebaseBom = rootProject.project(":firebase_core").property("FirebaseSDKVersion")
+    compileOnly(platform("com.google.firebase:firebase-bom:$firebaseBom"))
+    compileOnly("com.google.firebase:firebase-messaging")
 }

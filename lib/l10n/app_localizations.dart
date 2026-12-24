@@ -566,6 +566,18 @@ abstract class AppLocalizations {
   /// **'There are no changes to save.'**
   String get errorNoChangesToSave;
 
+  /// No description provided for @notificationNewMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'New message'**
+  String get notificationNewMessage;
+
+  /// No description provided for @notificationNewMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{New message} other{{count} new messages}}'**
+  String notificationNewMessages(int count);
+
   /// No description provided for @errorNetwork.
   ///
   /// In en, this message translates to:

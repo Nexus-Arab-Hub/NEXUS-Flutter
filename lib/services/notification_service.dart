@@ -1,22 +1,26 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../navigation/chat_route.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../local_storage/daos/conversation_members_dao.dart';
+import '../local_storage/daos/conversations_dao.dart';
+import '../local_storage/daos/messages_dao.dart';
 import '../local_storage/daos/users_dao.dart';
 import '../models/chat_models.dart';
 import '../screens/chat_detail_screen.dart';
 import 'chat_service.dart';
+import 'message_preview_preference.dart';
 import 'push_notification_service.dart';
 import '../core/theme/app_typography.dart';
 import '../l10n/l10n.dart';
 import '../utils/local_uuid.dart';
 import 'chat_draft_store.dart';
+import '../local_storage/models/user_row.dart';
 
 /// Top-level navigator key used for notification-tap routing.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -78,11 +82,15 @@ class ActiveConversationTracker with WidgetsBindingObserver {
   }
 }
 
+/// One message line of a notification. [sender] only in groups: in a chat
+/// with one person the title already says who.
+typedef _Line = ({String? sender, String text, DateTime? at});
+
 /// In-memory coalescing and throttling state for a single conversation.
 class _ConversationCoalesceBuffer {
   final String conversationId;
   int unreadCount = 0;
-  final List<String> recentSnippets = [];
+  final List<_Line> recentLines = [];
   DateTime? lastAlertTime;
   Timer? activeThrottleTimer;
   bool hasPendingUpdate = false;
@@ -91,10 +99,10 @@ class _ConversationCoalesceBuffer {
 
   _ConversationCoalesceBuffer({required this.conversationId});
 
-  void addSnippet(String snippet) {
-    recentSnippets.add(snippet);
-    if (recentSnippets.length > 5) {
-      recentSnippets.removeAt(0);
+  void addLine(_Line line) {
+    recentLines.add(line);
+    if (recentLines.length > 5) {
+      recentLines.removeAt(0);
     }
   }
 
@@ -116,7 +124,7 @@ class NotificationService {
     UsersDao? usersDao,
   })  : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
         _membersDao = membersDao ?? const ConversationMembersDao(),
-        _chatService = chatService ?? ChatService.shared,
+        _chatServiceOverride = chatService,
         _usersDao = usersDao ?? const UsersDao();
 
   @visibleForTesting
@@ -127,7 +135,7 @@ class NotificationService {
     UsersDao? usersDao,
   })  : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
         _membersDao = membersDao ?? const ConversationMembersDao(),
-        _chatService = chatService ?? ChatService.shared,
+        _chatServiceOverride = chatService,
         _usersDao = usersDao ?? const UsersDao();
 
   static NotificationService? _instance;
@@ -140,7 +148,11 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin;
   final ConversationMembersDao _membersDao;
-  final ChatService _chatService;
+  final ChatService? _chatServiceOverride;
+
+  /// Taken when needed: the background push handler shows notifications
+  /// without the app's own connection.
+  ChatService get _chatService => _chatServiceOverride ?? ChatService.shared;
   final UsersDao _usersDao;
 
   /// Bounded in-memory sender display name cache for fast burst lookups.
@@ -446,11 +458,12 @@ class NotificationService {
 
     // Format bounded snippet
     final sender = await _resolveSenderDisplayName(message);
-    final snippet = conversationTitle != null && conversationTitle.isNotEmpty
-        ? '$sender: ${message.previewText}'
-        : message.previewText;
-
-    buffer.addSnippet(snippet);
+    final inGroup = conversationTitle != null && conversationTitle.isNotEmpty;
+    buffer.addLine((
+      sender: inGroup ? sender : null,
+      text: message.previewText,
+      at: null,
+    ));
 
     final wasProvisional = !buffer.isTitleAuthoritative;
     final isGeneric = buffer.conversationTitle == null ||
@@ -585,10 +598,12 @@ class NotificationService {
 
     for (final message in qualifying) {
       final sender = await _resolveSenderDisplayName(message);
-      final snippet = conversationTitle != null && conversationTitle.isNotEmpty
-          ? '$sender: ${message.previewText}'
-          : message.previewText;
-      buffer.addSnippet(snippet);
+      final inGroup = conversationTitle != null && conversationTitle.isNotEmpty;
+      buffer.addLine((
+        sender: inGroup ? sender : null,
+        text: message.previewText,
+        at: null,
+      ));
 
       final isGeneric = buffer.conversationTitle == null ||
           buffer.conversationTitle!.trim().isEmpty ||
@@ -659,41 +674,187 @@ class NotificationService {
     }
   }
 
+  /// The tag Android's own notification for a chat push carries (see
+  /// NexusMessagingService.kt): a new push replaces the chat's last one.
+  static String conversationTag(String conversationId) =>
+      'chat:${conversationId.trim()}';
+
+  /// The id the FCM library gives every tagged push. The app's notifications
+  /// never use it: Android finds what a tap opens by the id alone, so two
+  /// chats sharing one would open each other.
+  static const int _systemPushId = 0;
+
+  /// Removes the push Android drew for [conversationId], once the app shows
+  /// its own notification or the chat was opened.
+  Future<void> _removeSystemPush(String conversationId) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    await _plugin.cancel(_systemPushId, tag: conversationTag(conversationId));
+  }
+
+  /// Turns the push Android just drew for [conversationId] ("New message")
+  /// into the chat's own notification: who wrote, and the last unread
+  /// messages stored on this device. Silent, as the push already alerted.
+  ///
+  /// When the pushed message [pushedSeqId] could not be fetched, it is
+  /// counted and shown as "New message", without its text.
+  Future<void> showStoredUnread(
+    String conversationId, {
+    required String accountId,
+    required int pushedSeqId,
+    MessagesDao messagesDao = const MessagesDao(),
+    ConversationsDao conversationsDao = const ConversationsDao(),
+  }) async {
+    final convId = conversationId.trim();
+    if (convId.isEmpty || accountId.isEmpty) return;
+    try {
+      final member = await _membersDao.getMember(convId, accountId);
+      // Never seen here: only the pushed message is known to be new.
+      final lastRead = member?.lastReadSeqId ?? pushedSeqId - 1;
+      final page = await messagesDao.getMessagesPage(
+        convId,
+        limit: 30,
+        fromSeqId: lastRead + 1,
+      );
+      final hidden = await messagesDao.getLocallyDeletedSeqIds(convId);
+      final unread = [
+        for (final row in page.rows)
+          if (row.senderId != accountId &&
+              row.status.toUpperCase() != 'DELETED' &&
+              !hidden.contains(row.seqId))
+            row,
+      ];
+      final arrived =
+          await messagesDao.getMessageBySeqId(convId, pushedSeqId) != null;
+      final waiting = !arrived && pushedSeqId > lastRead;
+      if (unread.isEmpty && !waiting) {
+        // Read or deleted meanwhile: nothing left to announce.
+        await _plugin.cancel(
+          await getPersistentNotificationId(convId, accountId),
+        );
+        await _removeSystemPush(convId);
+        return;
+      }
+
+      final counts = await messagesDao.getUnreadCounts(
+        {convId: lastRead},
+        accountId,
+      );
+      final names = {
+        for (final entry in (await _usersDao.getUsersByIds({
+          for (final row in unread) row.senderId,
+        }.toList()))
+            .entries)
+          entry.key: _storedName(entry.value),
+      };
+      final chat = await conversationsDao.getConversationById(convId);
+      final chatTitle = chat?.title?.trim() ?? '';
+      final isGroup = chatTitle.isNotEmpty &&
+          !(chat?.type.toUpperCase().contains('DIRECT') ?? false);
+      final l10n = currentL10n();
+      final withText =
+          await MessagePreviewPreference.savedFor(accountId) ?? true;
+
+      final person = isGroup
+          ? null
+          : unread.isEmpty
+          ? await _directChatName(convId, accountId)
+          : names[unread.last.senderId];
+      final buffer = _ConversationCoalesceBuffer(conversationId: convId)
+        ..unreadCount = (counts[convId] ?? unread.length) + (waiting ? 1 : 0)
+        ..conversationTitle =
+            person ?? (chatTitle.isEmpty ? null : chatTitle);
+      for (final row in unread) {
+        final message = ChatMessage.fromRow(row, currentUserId: accountId);
+        buffer.addLine((
+          sender: isGroup ? names[row.senderId] : null,
+          text: withText ? message.previewText : l10n.notificationNewMessage,
+          at: message.createdAt,
+        ));
+      }
+      if (waiting) {
+        buffer.addLine((
+          sender: null,
+          text: l10n.notificationNewMessage,
+          at: DateTime.now(),
+        ));
+      }
+      await _postNotification(
+        buffer,
+        alert: false,
+        accountId: accountId,
+        // Drawing without a screen may never finish; the names are enough.
+        avatarLimit: const Duration(seconds: 1),
+      );
+    } catch (e) {
+      debugPrint('NOTIFICATION_SERVICE: push not grouped: ${e.runtimeType}');
+    }
+  }
+
+  static String? _storedName(UserRow user) {
+    for (final value in [user.displayName, user.username]) {
+      final name = (value ?? '').trim();
+      if (name.isNotEmpty && name.toLowerCase() != 'user') return name;
+    }
+    return null;
+  }
+
+  /// The other person of a two-person chat, from what is stored here.
+  Future<String?> _directChatName(String conversationId, String me) async {
+    final others = [
+      for (final member in await _membersDao.getMembers(conversationId))
+        if (member.userId != me) member.userId,
+    ];
+    if (others.length != 1) return null;
+    final user = await _usersDao.getUserById(others.single);
+    return user == null ? null : _storedName(user);
+  }
+
   Future<void> _postNotification(
     _ConversationCoalesceBuffer buffer, {
     required bool alert,
+    // Given when it takes the place of a push Android drew for this account.
+    String? accountId,
+    Duration? avatarLimit,
   }) async {
     try {
-      String currentUserId = '';
-      try {
-        currentUserId = await _chatService.getCurrentUserId() ?? '';
-      } catch (_) {}
-
+      var currentUserId = accountId ?? '';
+      if (accountId == null) {
+        try {
+          currentUserId = await _chatService.getCurrentUserId() ?? '';
+        } catch (_) {}
+      }
       final notificationId = await getPersistentNotificationId(
         buffer.conversationId,
         currentUserId,
       );
+      Future<Uint8List?> avatar(String name) async {
+        final drawn = _avatarPng(name);
+        return avatarLimit == null
+            ? drawn
+            : drawn.timeout(avatarLimit, onTimeout: () => null);
+      }
 
-      final title = buffer.conversationTitle ?? 'New message';
+      final l10n = currentL10n();
+      final title = buffer.conversationTitle ?? l10n.notificationNewMessage;
+      final manyMessages = l10n.notificationNewMessages(buffer.unreadCount);
       final body = buffer.unreadCount <= 1
-          ? buffer.recentSnippets.last
-          : '${buffer.unreadCount} new messages';
+          ? _lineText(buffer.recentLines.last)
+          : manyMessages;
 
       // ---- Nexus look: chat-style notification with colourful avatars ----
-      final parsed = <(String, String)>[
-        for (final snippet in buffer.recentSnippets)
-          _splitSnippet(snippet, title),
-      ];
-      final isGroup = parsed.any((m) => m.$1 != title);
+      final lines = buffer.recentLines;
+      final isGroup = lines.any(
+        (line) => line.sender != null && line.sender != title,
+      );
       final now = DateTime.now();
       final messages = <Message>[];
-      for (var i = 0; i < parsed.length; i++) {
-        final sender = parsed[i].$1;
-        final senderIcon = await _avatarPng(sender);
+      for (var i = 0; i < lines.length; i++) {
+        final sender = lines[i].sender ?? title;
+        final senderIcon = await avatar(sender);
         messages.add(
           Message(
-            parsed[i].$2,
-            now.subtract(Duration(seconds: parsed.length - 1 - i)),
+            lines[i].text,
+            lines[i].at ?? now.subtract(Duration(seconds: lines.length - 1 - i)),
             Person(
               name: sender,
               key: sender,
@@ -703,7 +864,7 @@ class NotificationService {
           ),
         );
       }
-      final chatAvatar = await _avatarPng(title);
+      final chatAvatar = await avatar(title);
 
       final styledAndroid = AndroidNotificationDetails(
         channelId,
@@ -712,7 +873,7 @@ class NotificationService {
         importance: Importance.high,
         priority: Priority.high,
         styleInformation: MessagingStyleInformation(
-          const Person(name: 'You', key: 'me'),
+          Person(name: l10n.you, key: 'me'),
           conversationTitle: isGroup ? title : null,
           groupConversation: isGroup,
           messages: messages,
@@ -723,10 +884,12 @@ class NotificationService {
         color: const Color(0xFF7A1426),
         category: AndroidNotificationCategory.message,
         subText: buffer.unreadCount > 1
-            ? 'Nexus · ${buffer.unreadCount} new'
+            ? 'Nexus · $manyMessages'
             : 'Nexus',
         ticker: '$title: $body',
         onlyAlertOnce: !alert,
+        // Android's own card for this push has already rung.
+        silent: accountId != null,
         groupKey: notificationGroupKey,
         visibility: NotificationVisibility.private,
         autoCancel: true,
@@ -738,7 +901,7 @@ class NotificationService {
         presentSound: alert,
         presentBadge: true,
         subtitle: buffer.unreadCount > 1
-            ? '${buffer.unreadCount} new messages'
+            ? manyMessages
             : null,
         threadIdentifier: buffer.conversationId,
       );
@@ -755,9 +918,9 @@ class NotificationService {
         // Fallback to the previous plain style (e.g. icon resource missing).
         debugPrint('NOTIFICATION_SERVICE: styled show failed, fallback: $e');
         final inboxStyle = InboxStyleInformation(
-          buffer.recentSnippets,
+          [for (final line in lines) _lineText(line)],
           contentTitle: title,
-          summaryText: '${buffer.unreadCount} new messages',
+          summaryText: manyMessages,
         );
         final androidDetails = AndroidNotificationDetails(
           channelId,
@@ -768,6 +931,7 @@ class NotificationService {
           styleInformation: inboxStyle,
           color: const Color(0xFF7A1426),
           onlyAlertOnce: !alert,
+          silent: accountId != null,
           groupKey: notificationGroupKey,
           visibility: NotificationVisibility.private,
           autoCancel: true,
@@ -781,20 +945,14 @@ class NotificationService {
           payload: buffer.conversationId,
         );
       }
+      await _removeSystemPush(buffer.conversationId);
     } catch (e) {
       debugPrint('NOTIFICATION_SERVICE: show error: $e');
     }
   }
 
-  /// "Laila: hello" → (Laila, hello). Snippets without a sender prefix
-  /// belong to [fallbackSender] (direct chats).
-  static (String, String) _splitSnippet(String snippet, String fallbackSender) {
-    final i = snippet.indexOf(': ');
-    if (i > 0 && i <= 40) {
-      return (snippet.substring(0, i).trim(), snippet.substring(i + 2));
-    }
-    return (fallbackSender, snippet);
-  }
+  static String _lineText(_Line line) =>
+      line.sender == null ? line.text : '${line.sender}: ${line.text}';
 
   static final Map<String, Uint8List> _avatarCache = {};
 
@@ -890,12 +1048,10 @@ class NotificationService {
       try {
         currentUserId = await _chatService.getCurrentUserId() ?? '';
       } catch (_) {}
-
-      final notificationId = await getPersistentNotificationId(
-        conversationId,
-        currentUserId,
+      await _plugin.cancel(
+        await getPersistentNotificationId(conversationId, currentUserId),
       );
-      await _plugin.cancel(notificationId);
+      await _removeSystemPush(conversationId);
     } catch (_) {}
 
     final buffer = _buffers.remove(conversationId);
@@ -940,10 +1096,15 @@ class NotificationService {
     final userKey = userId.trim().isEmpty ? 'local' : userId.trim();
     final prefKey = 'notif_id_${userKey}_${conversationId.trim()}';
 
-    final existing = prefs.getInt(prefKey);
+    var existing = prefs.getInt(prefKey);
     if (existing != null) {
       return existing;
     }
+    // The background push handler gives out ids too: without its latest ones,
+    // two chats could get the same.
+    await prefs.reload();
+    existing = prefs.getInt(prefKey);
+    if (existing != null) return existing;
 
     const counterKey = 'notif_counter_global';
     final current = prefs.getInt(counterKey) ?? 1000;

@@ -78,6 +78,8 @@
   "errorBioTooLong": "النبذة طويلة جدًا. اختصرها وحاول مرة أخرى.",
   "errorBirthDateFuture": "لا يمكن أن يكون تاريخ الميلاد في المستقبل.",
   "errorNoChangesToSave": "لا توجد تغييرات لحفظها.",
+  "notificationNewMessage": "رسالة جديدة",
+  "notificationNewMessages": "{count, plural, =1{رسالة جديدة} =2{رسالتان جديدتان} few{{count} رسائل جديدة} many{{count} رسالة جديدة} other{{count} رسالة جديدة}}",
   "errorNetwork": "تعذّر الوصول إلى الخادم. تحقّق من اتصالك وحاول مرة أخرى.",
   "joinWorkspace": "الانضمام إلى مساحة عمل",
   "joinCodeHelp": "اطلب الرمز من مسؤول مساحة العمل.",

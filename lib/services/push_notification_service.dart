@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/api_config.dart';
+import '../l10n/l10n.dart';
 import 'auth_session.dart';
 import 'background_delivery.dart';
 import 'chat_service.dart';
@@ -25,12 +26,41 @@ import 'token_storage.dart';
 /// sender sees two ticks without the app being opened. If Android gives it
 /// no time, or the session needs a refresh, nothing is acknowledged and the
 /// app catches up when it is opened.
+///
+/// Last, the drawn notification becomes the chat's own one: the sender or
+/// group, and its unread messages together.
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Plugins (secure storage, SQLite, paths) in this background isolate.
   DartPluginRegistrant.ensureInitialized();
   final outcome = await BackgroundDelivery.handle(message.data);
   debugPrint('PUSH: background delivery: ${outcome.name}');
+  await showGroupedPush(message.data, outcome);
+}
+
+/// Shows the push [data] as its chat's grouped notification, whether or not
+/// the message itself could be fetched ([outcome]).
+@visibleForTesting
+Future<void> showGroupedPush(
+  Map<String, dynamic> data,
+  BackgroundDeliveryOutcome outcome,
+) async {
+  if (outcome == BackgroundDeliveryOutcome.ignored ||
+      outcome == BackgroundDeliveryOutcome.signedOut) {
+    return;
+  }
+  try {
+    // This isolate can outlive a visit to the app: read what changed there.
+    await (await SharedPreferences.getInstance()).reload();
+    await AppLocaleController.load();
+    await NotificationService.instance.showStoredUnread(
+      data['conversation_id'].toString(),
+      accountId: await TokenStorage().getUserId() ?? '',
+      pushedSeqId: int.parse(data['message_seq_id'].toString()),
+    );
+  } catch (e) {
+    debugPrint('PUSH: notification not grouped: ${e.runtimeType}');
+  }
 }
 
 /// Reads and changes "Show message previews" (the switch talks to this,

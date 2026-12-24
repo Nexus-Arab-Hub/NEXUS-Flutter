@@ -50,8 +50,11 @@ class FakeFlutterLocalNotificationsPlugin extends Fake
     NotificationDetails? notificationDetails, {
     String? payload,
   }) async {
-    // Replaces in place if same ID
-    posted.removeWhere((item) => item.id == id);
+    // Replaces in place if same ID and tag
+    final tag = notificationDetails?.android?.tag;
+    posted.removeWhere(
+      (item) => item.id == id && item.details?.android?.tag == tag,
+    );
     posted.add((
       id: id,
       title: title,
@@ -64,7 +67,9 @@ class FakeFlutterLocalNotificationsPlugin extends Fake
   @override
   Future<void> cancel(int id, {String? tag}) async {
     cancelled.add(id);
-    posted.removeWhere((item) => item.id == id);
+    posted.removeWhere(
+      (item) => item.id == id && item.details?.android?.tag == tag,
+    );
   }
 
   @override
@@ -1112,7 +1117,7 @@ void main() {
 
         // Dismiss / cancel notification
         await notificationService.cancelNotification('conv_repeat');
-        expect(fakePlugin.cancelled.length, equals(1));
+        expect(fakePlugin.posted, isEmpty);
 
         // Wipe fakeUsersDao to prove in-memory cache is hit
         fakeUsersDao.users.clear();

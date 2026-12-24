@@ -370,6 +370,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorNoChangesToSave => 'There are no changes to save.';
 
   @override
+  String get notificationNewMessage => 'New message';
+
+  @override
+  String notificationNewMessages(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count new messages',
+      one: 'New message',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get errorNetwork =>
       'Couldn’t reach the server. Check your connection and try again.';
 
