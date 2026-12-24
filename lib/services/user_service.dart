@@ -12,6 +12,7 @@ import 'asset_ids.dart';
 import 'auth_session.dart';
 import 'token_storage.dart';
 import '../utils/log_redaction.dart';
+import '../utils/user_messages.dart';
 import '../l10n/l10n.dart';
 
 // ============================================================
@@ -340,7 +341,7 @@ class UserService {
     if ((phone == null || phone.isEmpty) &&
         (email == null || email.isEmpty)) {
       throw UserServiceException(
-        'Phone or email is required.',
+        currentL10n().errorInvalidEmailOrPhone,
       );
     }
 
@@ -349,7 +350,7 @@ class UserService {
         email != null &&
         email.isNotEmpty) {
       throw UserServiceException(
-        'Send either phone or email, not both.',
+        currentL10n().somethingWentWrongTryAgain,
       );
     }
 
@@ -385,15 +386,15 @@ class UserService {
     rethrow;
   } on http.ClientException {
     throw UserServiceException(
-      'Could not connect to the server.',
+      friendlyNetworkError(),
     );
   } on FormatException {
     throw UserServiceException(
-      'Invalid response received from the server.',
+      currentL10n().somethingWentWrongTryAgain,
     );
   } catch (e) {
     throw UserServiceException(
-      'Could not connect to the server.',
+      friendlyNetworkError(),
     );
   }
 }
@@ -408,7 +409,7 @@ class UserService {
     if (accessToken == null ||
         accessToken.isEmpty) {
       throw UserServiceException(
-        'Authentication token was not found. Please login again.',
+        currentL10n().errorSessionExpired,
       );
     }
 
@@ -449,7 +450,7 @@ class UserService {
 
       if (userId == null || userId.isEmpty) {
         throw UserServiceException(
-          'User ID was not found. Please login again.',
+          currentL10n().errorSessionExpired,
         );
       }
 
@@ -501,7 +502,7 @@ class UserService {
       if (decoded
           is! Map<String, dynamic>) {
         throw UserServiceException(
-          'Invalid user data returned by the server.',
+          currentL10n().somethingWentWrongTryAgain,
         );
       }
 
@@ -527,15 +528,15 @@ class UserService {
       rethrow;
     } on http.ClientException {
       throw UserServiceException(
-        'Could not connect to the server.',
+        friendlyNetworkError(),
       );
     } on FormatException {
       throw UserServiceException(
-        'Invalid response received from the server.',
+        currentL10n().somethingWentWrongTryAgain,
       );
     } catch (e) {
       throw UserServiceException(
-        'Could not connect to the server.',
+        friendlyNetworkError(),
       );
     }
   }
@@ -591,7 +592,7 @@ class UserService {
 
       if (body.isEmpty) {
         throw UserServiceException(
-          'There are no profile changes to save.',
+          currentL10n().errorNoChangesToSave,
         );
       }
 
@@ -632,7 +633,7 @@ class UserService {
       throw UserServiceException(currentL10n().errorNetwork);
     } on FormatException {
       throw UserServiceException(
-        'Invalid response received from the server.',
+        currentL10n().somethingWentWrongTryAgain,
       );
     } catch (e) {
       throw UserServiceException(currentL10n().errorNetwork);
@@ -681,7 +682,7 @@ class UserService {
       if (decoded
           is! Map<String, dynamic>) {
         throw UserServiceException(
-          'Invalid privacy settings returned by the server.',
+          currentL10n().somethingWentWrongTryAgain,
         );
       }
 
@@ -692,15 +693,15 @@ class UserService {
       rethrow;
     } on http.ClientException {
       throw UserServiceException(
-        'Could not connect to the server.',
+        friendlyNetworkError(),
       );
     } on FormatException {
       throw UserServiceException(
-        'Invalid response received from the server.',
+        currentL10n().somethingWentWrongTryAgain,
       );
     } catch (e) {
       throw UserServiceException(
-        'Could not connect to the server.',
+        friendlyNetworkError(),
       );
     }
   }
@@ -774,7 +775,7 @@ class UserService {
 
       if (body.isEmpty) {
         throw UserServiceException(
-          'There are no privacy changes to save.',
+          currentL10n().errorNoChangesToSave,
         );
       }
 
@@ -800,15 +801,15 @@ class UserService {
       rethrow;
     } on http.ClientException {
       throw UserServiceException(
-        'Could not connect to the server.',
+        friendlyNetworkError(),
       );
     } on FormatException {
       throw UserServiceException(
-        'Invalid response received from the server.',
+        currentL10n().somethingWentWrongTryAgain,
       );
     } catch (e) {
       throw UserServiceException(
-        'Could not connect to the server.',
+        friendlyNetworkError(),
       );
     }
   }
@@ -863,7 +864,7 @@ class UserService {
     if (response.statusCode < 200 ||
         response.statusCode >= 300) {
       throw UserServiceException(
-        _extractError(response),
+        profileErrorMessage(response.statusCode, _extractError(response)),
       );
     }
   }
@@ -921,7 +922,7 @@ class UserService {
 
       default:
         throw UserServiceException(
-          'Invalid visibility value.',
+          currentL10n().somethingWentWrongTryAgain,
         );
     }
   }

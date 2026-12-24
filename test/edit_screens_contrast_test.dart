@@ -11,6 +11,8 @@ import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/screens/chat_media_viewer.dart';
 import 'package:nexus/screens/chat_photo_review_screen.dart';
 import 'package:nexus/screens/sticker_creator_screen.dart';
+import 'package:nexus/widgets/chat_theme.dart';
+import 'package:nexus/widgets/message_menu.dart';
 import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,6 +64,61 @@ void main() {
           greaterThanOrEqualTo(4.5),
         );
       }
+    });
+
+    testWidgets('$mode: Delete is red and readable in every menu', (
+      tester,
+    ) async {
+      const delete = NexusMenuItem(
+        value: 1,
+        icon: Icons.delete_outline_rounded,
+        label: 'Delete',
+        danger: true,
+      );
+      Future<void> check(Color surface) async {
+        final label = tester.widget<Text>(find.text('Delete')).style!.color!;
+        final icon = tester
+            .widget<Icon>(find.byIcon(Icons.delete_outline_rounded))
+            .color!;
+        expect(icon, label);
+        expect(contrast(label, surface), greaterThanOrEqualTo(4.5));
+        // Red, not a near-white tint of it.
+        expect(HSVColor.fromColor(label).saturation, greaterThan(.35));
+      }
+
+      await tester.pumpWidget(
+        app(
+          Scaffold(
+            body: Column(
+              children: [
+                NexusMenuButton<int>(items: const [delete], onSelected: (_) {}),
+                Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => showMessageMenu<int>(
+                      context,
+                      measure: () => const Rect.fromLTWH(20, 200, 200, 40),
+                      alignRight: false,
+                      label: 'message',
+                      items: const [delete],
+                    ),
+                    child: const Text('message menu'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          p,
+        ),
+      );
+      await tester.tap(find.text('message menu'));
+      await tester.pumpAndSettle();
+      await check(ChatColors.received(p));
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(NexusMenuButton<int>));
+      await tester.pumpAndSettle();
+      await check(p.glassTop);
     });
 
     testWidgets('$mode: date hint, progress bar and spinner can be seen', (
@@ -350,6 +407,44 @@ void main() {
           .opacity,
       0,
     );
+  });
+
+  testWidgets('a code reads left to right in Arabic too', (tester) async {
+    final texts = List.generate(6, (_) => TextEditingController());
+    final nodes = List.generate(6, (_) => FocusNode());
+    addTearDown(() {
+      for (final t in texts) {
+        t.dispose();
+      }
+      for (final n in nodes) {
+        n.dispose();
+      }
+    });
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: NexusOtpField(
+            controllers: texts,
+            focusNodes: nodes,
+            onChanged: (_, _) {},
+          ),
+        ),
+        NexusPalette.light,
+        lang: 'ar',
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      Directionality.of(tester.element(find.byType(NexusOtpField))),
+      TextDirection.rtl,
+    );
+    await tester.enterText(find.byType(TextField).first, '123456');
+    await tester.pump(const Duration(seconds: 1));
+    final xs = [
+      for (final d in ['1', '2', '3', '4', '5', '6'])
+        tester.getCenter(find.text(d)).dx,
+    ];
+    expect(xs, orderedEquals([...xs]..sort()));
   });
 
   // The burgundy of buttons is 2.5:1 on dark cards; [NexusPalette.accent] is

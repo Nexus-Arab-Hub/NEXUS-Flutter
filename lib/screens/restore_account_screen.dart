@@ -4,6 +4,7 @@ import '../services/auth_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'restore_account_otp_screen.dart';
 import '../l10n/l10n.dart';
+import '../utils/user_messages.dart';
 
 class RestoreAccountScreen extends StatefulWidget {
   const RestoreAccountScreen({super.key});
@@ -65,7 +66,7 @@ class _RestoreAccountScreenState extends State<RestoreAccountScreen> {
       if (!mounted) return;
 
       setState(() {
-        _apiError = e.message;
+        _apiError = authErrorMessage(e, context.l10n);
       });
     } finally {
       if (mounted) {

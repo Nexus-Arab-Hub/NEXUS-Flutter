@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'main_layout.dart';
 import '../l10n/l10n.dart';
+import '../utils/user_messages.dart';
 
 class OtpScreen extends StatefulWidget {
   final String email;
@@ -282,28 +283,32 @@ class _OtpScreenState extends State<OtpScreen> {
     return left;
   }
 
-  String _waitText(Duration wait) {
+  String _waitMessage(Duration wait) {
     final s = (wait.inMilliseconds / 1000).ceil();
-    return s >= 60 ? '${(s / 60).ceil()} min' : '$s s';
+    return s >= 60
+        ? context.l10n.otpRetryInMinutes((s / 60).ceil())
+        : context.l10n.otpRetryInSeconds(s);
   }
 
   /// A clear message for a failed verify (or resend). Classified only from
   /// what the server actually says: status, Retry-After and its own error
-  /// texts; anything else shows the server's message as before.
+  /// texts ([authErrorMessage] words the rest).
   String _describe(AuthServiceException e, {required bool resend}) {
-    if (e.isConnectionError) {
-      return "Couldn't reach the server. Check your connection and try "
-          'again.';
+    final text = e.message.toLowerCase();
+    // Before 429: the server sends this one as a 429 too, and waiting does
+    // not help; only a new code does.
+    if (text.contains('max attempts')) {
+      _allowResendNow();
+      return context.l10n.tooManyIncorrectAttemptsRequestA;
     }
     if (e.statusCode == 429) {
       final wait = e.retryAfter;
       if (wait != null && wait > Duration.zero) {
         _retryAllowedAt = _now().add(wait);
-        return 'Too many attempts. You can try again in ${_waitText(wait)}.';
+        return _waitMessage(wait);
       }
       return context.l10n.tooManyAttemptsPleaseWaitA;
     }
-    final text = e.message.toLowerCase();
     if (!resend &&
         (text.contains('otp transaction not found') ||
             text.contains('invalid otp'))) {
@@ -313,19 +318,8 @@ class _OtpScreenState extends State<OtpScreen> {
         _allowResendNow();
         return context.l10n.thisCodeHasExpiredRequestA;
       }
-      return "That code isn't right. Check it and try again.";
     }
-    if (text.contains('max attempts')) {
-      _allowResendNow();
-      return context.l10n.tooManyIncorrectAttemptsRequestA;
-    }
-    if (text.contains('resend cooldown')) {
-      return context.l10n.pleaseWaitALittleBeforeRequesting;
-    }
-    if ((e.statusCode ?? 0) >= 500) {
-      return currentL10n().otpServerError;
-    }
-    return e.message;
+    return authErrorMessage(e, context.l10n);
   }
 
   // ------------------------------------------------------------
@@ -355,8 +349,7 @@ class _OtpScreenState extends State<OtpScreen> {
     final wait = _retryWait;
     if (wait != null) {
       setState(() {
-        _apiError =
-            'Too many attempts. You can try again in ${_waitText(wait)}.';
+        _apiError = _waitMessage(wait);
         _otpState = OtpVisualState.error;
         _shake++;
       });
@@ -440,7 +433,7 @@ class _OtpScreenState extends State<OtpScreen> {
       _codeSentAt = _now();
       setState(() {
         _otpState = OtpVisualState.normal;
-        _infoMessage = 'A new code was sent to ${widget.email}.';
+        _infoMessage = context.l10n.otpNewCodeSent(widget.email);
         _canPasteCode = false;
       });
       _refreshClipboard();

@@ -341,6 +341,79 @@ class AppLocalizationsAr extends AppLocalizations {
   String get errorServer => 'واجه الخادم مشكلة. حاول مرة أخرى لاحقًا.';
 
   @override
+  String get errorWrongCode => 'الرمز غير صحيح. تحقّق منه وحاول مرة أخرى.';
+
+  @override
+  String get errorAccountNotFound => 'لم نعثر على حساب بهذه البيانات.';
+
+  @override
+  String get errorAccountDeleted =>
+      'هذا الحساب محذوف. استعده لتتمكن من تسجيل الدخول.';
+
+  @override
+  String get errorInvalidEmailOrPhone =>
+      'تحقّق من البريد الإلكتروني أو رقم الهاتف وحاول مرة أخرى.';
+
+  @override
+  String otpRetryInSeconds(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ثانية',
+      many: '$count ثانية',
+      few: '$count ثوانٍ',
+      two: 'ثانيتين',
+      one: 'ثانية واحدة',
+    );
+    return 'محاولات كثيرة. يمكنك المحاولة مرة أخرى بعد $_temp0.';
+  }
+
+  @override
+  String otpRetryInMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count دقيقة',
+      many: '$count دقيقة',
+      few: '$count دقائق',
+      two: 'دقيقتين',
+      one: 'دقيقة واحدة',
+    );
+    return 'محاولات كثيرة. يمكنك المحاولة مرة أخرى بعد $_temp0.';
+  }
+
+  @override
+  String otpNewCodeSent(String email) {
+    return 'أُرسل رمز جديد إلى $email.';
+  }
+
+  @override
+  String get errorUsernameTaken =>
+      'اسم المستخدم هذا مستخدم بالفعل. اختر اسمًا آخر.';
+
+  @override
+  String get errorUsernameCharacters =>
+      'يجب أن يتكوّن اسم المستخدم من حروف إنجليزية وأرقام وشرطة سفلية (_) فقط.';
+
+  @override
+  String get errorUsernameTooLong =>
+      'اسم المستخدم طويل جدًا. اختصره وحاول مرة أخرى.';
+
+  @override
+  String get errorDisplayNameTooLong =>
+      'الاسم طويل جدًا. اختصره وحاول مرة أخرى.';
+
+  @override
+  String get errorBioTooLong => 'النبذة طويلة جدًا. اختصرها وحاول مرة أخرى.';
+
+  @override
+  String get errorBirthDateFuture =>
+      'لا يمكن أن يكون تاريخ الميلاد في المستقبل.';
+
+  @override
+  String get errorNoChangesToSave => 'لا توجد تغييرات لحفظها.';
+
+  @override
   String get errorNetwork =>
       'تعذّر الوصول إلى الخادم. تحقّق من اتصالك وحاول مرة أخرى.';
 

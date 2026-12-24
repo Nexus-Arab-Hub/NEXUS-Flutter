@@ -5,6 +5,7 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import 'otp_screen.dart';
 import 'restore_account_screen.dart';
 import '../l10n/l10n.dart';
+import '../utils/user_messages.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -66,7 +67,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
 
       setState(() {
-        _apiError = e.message;
+        _apiError = authErrorMessage(e, context.l10n);
       });
     } finally {
       if (mounted) {

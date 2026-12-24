@@ -176,7 +176,10 @@ class _NexusOtpFieldState extends State<NexusOtpField> {
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 180),
         opacity: widget.state == OtpVisualState.verifying ? .72 : 1,
+        // A code is a number: read left to right in Arabic too, so the boxes
+        // match the code in the email.
         child: Row(
+          textDirection: TextDirection.ltr,
           children: [
             for (var i = 0; i < count; i++) ...[
               if (i > 0) const SizedBox(width: 8),

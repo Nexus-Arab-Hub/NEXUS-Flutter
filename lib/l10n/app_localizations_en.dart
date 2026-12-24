@@ -312,6 +312,64 @@ class AppLocalizationsEn extends AppLocalizations {
       'The server ran into a problem. Please try again later.';
 
   @override
+  String get errorWrongCode =>
+      'That code isn\'t right. Check it and try again.';
+
+  @override
+  String get errorAccountNotFound =>
+      'We couldn\'t find an account with these details.';
+
+  @override
+  String get errorAccountDeleted =>
+      'This account was deleted. Restore it to sign in again.';
+
+  @override
+  String get errorInvalidEmailOrPhone =>
+      'Check the email or phone number and try again.';
+
+  @override
+  String otpRetryInSeconds(int count) {
+    return 'Too many attempts. You can try again in $count s.';
+  }
+
+  @override
+  String otpRetryInMinutes(int count) {
+    return 'Too many attempts. You can try again in $count min.';
+  }
+
+  @override
+  String otpNewCodeSent(String email) {
+    return 'A new code was sent to $email.';
+  }
+
+  @override
+  String get errorUsernameTaken =>
+      'This username is already taken. Choose another one.';
+
+  @override
+  String get errorUsernameCharacters =>
+      'A username can only contain English letters, numbers and underscores.';
+
+  @override
+  String get errorUsernameTooLong =>
+      'This username is too long. Shorten it and try again.';
+
+  @override
+  String get errorDisplayNameTooLong =>
+      'This name is too long. Shorten it and try again.';
+
+  @override
+  String get errorBioTooLong =>
+      'Your bio is too long. Shorten it and try again.';
+
+  @override
+  String get errorBirthDateFuture =>
+      'The date of birth can\'t be in the future.';
+
+  @override
+  String get errorNoChangesToSave => 'There are no changes to save.';
+
+  @override
   String get errorNetwork =>
       'Couldn’t reach the server. Check your connection and try again.';
 

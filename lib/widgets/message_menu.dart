@@ -181,7 +181,6 @@ class _MessageMenuState<T> extends State<_MessageMenu<T>> {
   );
 
   Widget _row(NexusPalette p, NexusMenuItem<T> item) {
-    final danger = p.isDark ? p.dangerInk : p.danger;
     return Semantics(
       button: true,
       child: InkWell(
@@ -196,7 +195,7 @@ class _MessageMenuState<T> extends State<_MessageMenu<T>> {
                     Icon(
                       item.icon,
                       size: 21,
-                      color: item.danger ? danger : p.ink2,
+                      color: item.danger ? p.danger : p.ink2,
                     ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -205,7 +204,7 @@ class _MessageMenuState<T> extends State<_MessageMenu<T>> {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
-                      color: item.danger ? danger : p.ink,
+                      color: item.danger ? p.danger : p.ink,
                     ),
                   ),
                 ),

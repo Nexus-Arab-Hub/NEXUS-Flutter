@@ -6,6 +6,7 @@ import '../services/auth_service.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'main_layout.dart';
 import '../l10n/l10n.dart';
+import '../utils/user_messages.dart';
 
 class RestoreAccountOtpScreen extends StatefulWidget {
   final String email;
@@ -162,7 +163,7 @@ class _RestoreAccountOtpScreenState extends State<RestoreAccountOtpScreen> {
       if (!mounted) return;
 
       setState(() {
-        _apiError = e.message;
+        _apiError = authErrorMessage(e, context.l10n);
         _otpState = OtpVisualState.error;
         _shake++;
       });

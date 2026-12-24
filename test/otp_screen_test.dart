@@ -352,7 +352,7 @@ void main() {
     await tester.enterText(box(0), '222222');
     await tester.pump();
     await settle(tester);
-    expect(find.textContaining("Couldn't reach the server"), findsOneWidget);
+    expect(find.textContaining('reach the server'), findsOneWidget);
     expect(auth.verifyCalls, 1);
 
     await tester.tap(find.text('Verify code'));

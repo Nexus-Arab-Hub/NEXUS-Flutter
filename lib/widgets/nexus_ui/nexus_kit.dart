@@ -2090,7 +2090,7 @@ class NexusActRow extends StatelessWidget {
                 ContentText(
                   title,
                   style: NexusText.strong(p).copyWith(
-                    color: danger ? (p.isDark ? p.dangerInk : p.danger) : p.ink,
+                    color: danger ? p.danger : p.ink,
                   ),
                 ),
                 if (caption != null && caption!.isNotEmpty)
@@ -2245,9 +2245,7 @@ class NexusMenuButton<T> extends StatelessWidget {
                 Icon(
                   item.icon,
                   size: 19,
-                  color: item.danger
-                      ? (p.isDark ? p.dangerInk : p.danger)
-                      : p.ink2,
+                  color: item.danger ? p.danger : p.ink2,
                 ),
                 const SizedBox(width: 10),
                 Text(
@@ -2255,9 +2253,7 @@ class NexusMenuButton<T> extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: item.danger
-                        ? (p.isDark ? p.dangerInk : p.danger)
-                        : p.ink,
+                    color: item.danger ? p.danger : p.ink,
                   ),
                 ),
               ],

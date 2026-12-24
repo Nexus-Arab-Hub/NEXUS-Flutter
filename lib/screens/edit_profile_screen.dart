@@ -15,6 +15,7 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 import '../widgets/profile_photo_crop_screen.dart';
 import 'delete_account_otp_screen.dart';
 import '../l10n/l10n.dart';
+import '../utils/user_messages.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({
@@ -467,7 +468,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     } on AuthServiceException catch (e) {
       if (!mounted) return;
 
-      _showMessage(e.message);
+      _showMessage(authErrorMessage(e, context.l10n));
     } catch (_) {
       if (!mounted) return;
 

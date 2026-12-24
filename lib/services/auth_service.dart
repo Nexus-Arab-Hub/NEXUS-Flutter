@@ -466,9 +466,7 @@ class AuthService {
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {
-        throw AuthServiceException(
-          _extractError(response),
-        );
+        throw _failure(response);
       }
 
       // IMPORTANT:
@@ -483,6 +481,7 @@ class AuthService {
 
       throw AuthServiceException(
         'Could not connect to the server.',
+        isConnectionError: true,
       );
     }
   }
@@ -550,9 +549,7 @@ class AuthService {
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {
-        throw AuthServiceException(
-          _extractError(response),
-        );
+        throw _failure(response);
       }
 
       // Same local teardown as logout: the deleted account's socket,
@@ -571,6 +568,7 @@ class AuthService {
 
       throw AuthServiceException(
         'Could not connect to the server.',
+        isConnectionError: true,
       );
     }
   }
@@ -642,9 +640,7 @@ class AuthService {
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {
-        throw AuthServiceException(
-          _extractError(response),
-        );
+        throw _failure(response);
       }
 
       // Backend should have sent the restore OTP.
@@ -658,6 +654,7 @@ class AuthService {
 
       throw AuthServiceException(
         'Could not connect to the server.',
+        isConnectionError: true,
       );
     }
   }
@@ -739,9 +736,7 @@ class AuthService {
 
       if (response.statusCode < 200 ||
           response.statusCode >= 300) {
-        throw AuthServiceException(
-          _extractError(response),
-        );
+        throw _failure(response);
       }
 
       final Map<String, dynamic> data =
@@ -801,6 +796,7 @@ class AuthService {
 
       throw AuthServiceException(
         'Could not connect to the server.',
+        isConnectionError: true,
       );
     }
   }

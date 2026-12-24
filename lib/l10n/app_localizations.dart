@@ -482,6 +482,90 @@ abstract class AppLocalizations {
   /// **'The server ran into a problem. Please try again later.'**
   String get errorServer;
 
+  /// No description provided for @errorWrongCode.
+  ///
+  /// In en, this message translates to:
+  /// **'That code isn\'t right. Check it and try again.'**
+  String get errorWrongCode;
+
+  /// No description provided for @errorAccountNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn\'t find an account with these details.'**
+  String get errorAccountNotFound;
+
+  /// No description provided for @errorAccountDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'This account was deleted. Restore it to sign in again.'**
+  String get errorAccountDeleted;
+
+  /// No description provided for @errorInvalidEmailOrPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the email or phone number and try again.'**
+  String get errorInvalidEmailOrPhone;
+
+  /// No description provided for @otpRetryInSeconds.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many attempts. You can try again in {count} s.'**
+  String otpRetryInSeconds(int count);
+
+  /// No description provided for @otpRetryInMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many attempts. You can try again in {count} min.'**
+  String otpRetryInMinutes(int count);
+
+  /// No description provided for @otpNewCodeSent.
+  ///
+  /// In en, this message translates to:
+  /// **'A new code was sent to {email}.'**
+  String otpNewCodeSent(String email);
+
+  /// No description provided for @errorUsernameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'This username is already taken. Choose another one.'**
+  String get errorUsernameTaken;
+
+  /// No description provided for @errorUsernameCharacters.
+  ///
+  /// In en, this message translates to:
+  /// **'A username can only contain English letters, numbers and underscores.'**
+  String get errorUsernameCharacters;
+
+  /// No description provided for @errorUsernameTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'This username is too long. Shorten it and try again.'**
+  String get errorUsernameTooLong;
+
+  /// No description provided for @errorDisplayNameTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'This name is too long. Shorten it and try again.'**
+  String get errorDisplayNameTooLong;
+
+  /// No description provided for @errorBioTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'Your bio is too long. Shorten it and try again.'**
+  String get errorBioTooLong;
+
+  /// No description provided for @errorBirthDateFuture.
+  ///
+  /// In en, this message translates to:
+  /// **'The date of birth can\'t be in the future.'**
+  String get errorBirthDateFuture;
+
+  /// No description provided for @errorNoChangesToSave.
+  ///
+  /// In en, this message translates to:
+  /// **'There are no changes to save.'**
+  String get errorNoChangesToSave;
+
   /// No description provided for @errorNetwork.
   ///
   /// In en, this message translates to:
