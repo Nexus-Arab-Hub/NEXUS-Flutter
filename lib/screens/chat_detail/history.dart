@@ -45,12 +45,61 @@ extension _History on _ChatDetailScreenState {
     return true;
   }
 
+  /// Shows what this chat showed when it was last left, in its first frame.
+  /// Not with unread messages: it then opens at the first of them.
+  void _showRecentMessages() {
+    final account = ChatService.knownUserId;
+    if (account == null || widget.chat.unreadCount > 0) return;
+    final recent = ChatRecentMessages.get(account, _chat.id);
+    if (recent == null) return;
+    _currentUserId = account;
+    _locallyDeletedSeqIds = recent.hiddenSeqIds;
+    _messages = _prepareMessages(recent.messages);
+    _windowFloorSeq = recent.floorSeqId;
+    _hasOlder = recent.hasOlder;
+    _fromMemory = _messages.isNotEmpty;
+    // The photos already in memory too, so none pops in a moment later.
+    final photos = UserAvatarCache.instance;
+    for (final id in {for (final m in _messages) m.senderId.trim()}) {
+      final photo = id.isEmpty ? null : photos.cachedPhotoFor(id);
+      if (photo != null) _senderPhotos[id] = photo;
+    }
+    final peer = _chat.type == ChatType.direct
+        ? _chat.members
+              .where((m) => m.userId.isNotEmpty && m.userId != account)
+              .firstOrNull
+        : null;
+    if (peer != null) _headerPhoto = photos.cachedPhotoFor(peer.userId);
+  }
+
+  /// Keeps what the chat shows for the next time it opens.
+  void _keepRecentMessages() {
+    // A part of the history opened from a search is not its latest messages.
+    if (_searchWindow || _hasNewer || _isLoading || _chatDeleted) return;
+    if (_fromMemory) return; // nothing newer to keep
+    ChatRecentMessages.put(
+      _currentUserId,
+      _chat.id,
+      (
+        messages: _messages,
+        floorSeqId: _windowFloorSeq,
+        hasOlder: _hasOlder,
+        hiddenSeqIds: _locallyDeletedSeqIds,
+      ),
+      limit: _ChatDetailScreenState.pageSize,
+      session: _memorySession,
+    );
+  }
+
   Future<void> _loadMessages() async {
     if (_searchWindow || _revealing) {
       _search.refresh();
       return;
     }
     final version = _windowVersion;
+    final remembered = _fromMemory
+        ? {for (final m in _messages) m.localId}
+        : null;
     _slowLocalReadTimer?.cancel();
     setState(() {
       _isLoading = _messages.isEmpty;
@@ -73,11 +122,25 @@ extension _History on _ChatDetailScreenState {
       final privacyReady = PrivacySettingsStore.ensureLoaded();
 
       // Decoded from the stored token; no network.
-      _currentUserId = await _service.getCurrentUserId() ?? '';
+      final account = await _service.getCurrentUserId() ?? '';
+      if (_fromMemory && account != _currentUserId && mounted) {
+        // Another account's messages are never kept on screen.
+        setState(() {
+          _fromMemory = false;
+          _messages = [];
+          _windowFloorSeq = null;
+          _hasOlder = false;
+          _isLoading = true;
+        });
+      }
+      _currentUserId = account;
 
       // Before anything below marks the chat read.
       try {
-        _readCursorAtOpen ??= await _service.ownReadCursor(widget.chat.id);
+        _readCursorAtOpen ??= await _service.ownReadCursor(
+          widget.chat.id,
+          account: account,
+        );
       } catch (_) {
         _readCursorAtOpen ??= 0;
       }
@@ -100,13 +163,21 @@ extension _History on _ChatDetailScreenState {
       // the user is reading stays as it is and the sync below refreshes it.
       var initialCached = const <ChatMessage>[];
       if (version != _windowVersion || !mounted) return;
-      if (_messages.isEmpty) {
+      if (_messages.isEmpty || remembered != null) {
         final page = await _service.loadCachedMessagesPage(
           widget.chat.id,
           limit: _ChatDetailScreenState.pageSize,
+          account: account,
         );
         if (version != _windowVersion || !mounted) return;
         initialCached = page.messages;
+        if (remembered != null) {
+          // The page takes the place of what was remembered, never joined
+          // to it: messages in between may be missing.
+          _windowFloorSeq = null;
+          _hasOlder = false;
+          _fromMemory = false;
+        }
         if (_windowFloorSeq == null && page.floorSeqId != null) {
           _windowFloorSeq = page.floorSeqId;
           _hasOlder = page.hasOlder;
@@ -130,12 +201,26 @@ extension _History on _ChatDetailScreenState {
       // state while the sync checks the server).
       _slowLocalReadTimer?.cancel();
       setState(() {
-        if (hydratedCached.isNotEmpty) {
-          _messages = _prepareMessages(hydratedCached);
+        if (hydratedCached.isNotEmpty || remembered != null) {
+          final read = {for (final m in hydratedCached) m.localId};
+          _messages = _prepareMessages([
+            ...hydratedCached,
+            // Sent, or loaded, while the page was being read.
+            if (remembered != null)
+              for (final m in _messages)
+                if (!remembered.contains(m.localId) && !read.contains(m.localId))
+                  m,
+          ]);
         }
         _isLoading = false;
         _slowLocalRead = false;
       });
+      if (remembered != null) {
+        // Already scrolled to the top meanwhile: older ones were held back.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _scrollController.hasClients) _onScroll();
+        });
+      }
 
       if (hydratedCached.isNotEmpty) {
         _loadSenderPhotos(hydratedCached);
@@ -237,6 +322,8 @@ extension _History on _ChatDetailScreenState {
         // _buildMessagesArea): cached messages are never replaced by it.
         _errorMessage = userMessageFor(e, fallback: context.l10n.failedToLoadConversationMessages);
       });
+    } finally {
+      _fromMemory = false;
     }
   }
 
@@ -365,7 +452,7 @@ extension _History on _ChatDetailScreenState {
   Future<void> _fetchOlderPage({int? fromSeqId}) async {
     final version = _windowVersion;
     final floor = _windowFloorSeq;
-    if (!_hasOlder || floor == null || !mounted) return;
+    if (!_hasOlder || floor == null || !mounted || _fromMemory) return;
     setState(() => _loadingOlder = true);
 
     try {

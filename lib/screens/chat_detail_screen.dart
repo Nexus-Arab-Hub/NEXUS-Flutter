@@ -33,6 +33,7 @@ import '../services/chat_draft_store.dart';
 import '../services/chat_service.dart';
 import '../services/chat_media_memory.dart';
 import '../services/chat_media_preview.dart';
+import '../services/chat_recent_messages.dart';
 import '../services/sticker_store.dart';
 import '../services/notification_service.dart';
 import '../services/user_avatar_cache.dart';
@@ -49,7 +50,9 @@ import '../widgets/conversation_avatar.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
 import '../widgets/conversation_search_bar.dart';
+import '../widgets/keyboard_panel.dart';
 import '../widgets/message_entrance.dart';
+import '../widgets/message_menu.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../widgets/sticker_picker_sheet.dart';
 import 'chat_image_editor.dart';
@@ -119,6 +122,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   final TextEditingController _searchController = TextEditingController();
 
   final FocusNode _messageFocusNode = FocusNode();
+
+  /// The sticker and emoji panel is in the keyboard's place.
+  final ValueNotifier<bool> _panelOpen = ValueNotifier(false);
   final FocusNode _searchFocusNode = FocusNode();
 
   final ScrollController _scrollController = ScrollController();
@@ -213,6 +219,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   final Set<String> _decodingMediaPreviews = {};
 
   bool _isLoading = true;
+
+  /// [_messages] are still what the chat showed last time: the phone's copy
+  /// is being read and takes their place.
+  bool _fromMemory = false;
+  final int _memorySession = ChatRecentMessages.session;
   String? _errorMessage;
 
   bool _isSearchActive = false;
@@ -337,6 +348,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       account: widget.searchTarget?.hit.account,
     )..addListener(_resultsChanged);
     _messageController.addListener(_onComposerTextChanged);
+    _panelOpen.addListener(_panelToggled);
     unawaited(_restoreDraft());
     VoiceDraftStore.drafts.addListener(_voiceDraftChanged);
     ActiveConversationTracker.instance.pushConversation(_chat.id);
@@ -373,6 +385,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
     final target = widget.searchTarget;
     if (target == null) {
+      _showRecentMessages();
       _loadMessages();
     } else {
       _frameSubscription = _service.frames.listen(_onFrame);
@@ -406,9 +419,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // False under another screen (a photo, a menu) or on a hidden tab.
+    _updateScreenOnTop();
+  }
+
+  void _panelToggled() {
+    if (mounted) setState(() {});
+  }
+
+  void _updateScreenOnTop() {
+    // False under another screen (a photo, a sheet) or on a hidden tab. The
+    // menu beside a message leaves the chat in view: a voice note plays on.
     _screenOnTop =
-        (ModalRoute.isCurrentOf(context) ?? true) &&
+        ((ModalRoute.isCurrentOf(context) ?? true) || _messageMenuOpen) &&
         TickerMode.valuesOf(context).enabled;
     if (_screenOnTop) {
       _scheduleReadAck();
@@ -461,11 +483,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     PrivacySettingsStore.notifier.removeListener(_onPrivacyChanged);
     _messageController.removeListener(_onComposerTextChanged);
     _saveDraft();
+    _keepRecentMessages();
     _readAckTimer?.cancel();
     _service.stopTyping(_chat.id);
     _messageController.dispose();
     _searchController.dispose();
     _messageFocusNode.dispose();
+    _panelOpen.dispose();
     _searchFocusNode.dispose();
     _scrollController.removeListener(_onScroll);
     _stickyTimer?.cancel();
@@ -750,8 +774,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   // ── Reactions ───────────────────────────────────────────────────────────
 
-  final LayerLink _reactionLink = LayerLink();
-  bool _reactionBarBelow = false;
+  /// The menu beside a message is open over the chat.
+  bool _messageMenuOpen = false;
 
   /// The list's margin on the end side, where my messages are.
   static const double _listEnd = 14;
@@ -814,13 +838,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
     final selecting = _selectedMessageIds.isNotEmpty;
     return PopScope(
-      canPop: !selecting && !_isSearchActive,
+      canPop: !selecting && !_isSearchActive && !_panelOpen.value,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_selectedMessageIds.isNotEmpty) {
           _clearMessageSelection();
         } else if (_isSearchActive) {
           _closeSearch();
+        } else {
+          _panelOpen.value = false;
         }
       },
       child: Scaffold(
@@ -829,7 +855,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         body: NexusBackdrop(
           child: Builder(
             builder: (context) {
-              return Stack(
+              return KeyboardPanelArea(
+                open: _panelOpen,
+                focusNode: _messageFocusNode,
+                panel: (_) => StickerEmojiPanel(
+                  composer: _messageController,
+                  onSticker: (item) => unawaited(_sendSticker(item)),
+                ),
+                child: Stack(
                 fit: StackFit.expand,
                 children: [
                   _buildMessagesArea(),
@@ -906,8 +939,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       ),
                     ),
                   ),
-                  if (_reactionTarget case final target?)
-                    _anchoredReactionBar(context, target),
                   Positioned(
                     bottom: 0,
                     left: 0,
@@ -970,7 +1001,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                                   },
                                   onRetryAll: _retryAllPending,
                                   onAttachmentPressed: _pickAndSendAttachment,
-                                  onStickerPressed: _openStickers,
+                                  onStickerPressed: _toggleStickerPanel,
+                                  panelOpen: _panelOpen.value,
                                   onStartVoiceRecording: _startRecording,
                                   onCancelVoiceRecording: _cancelVoiceRecording,
                                   onSendVoiceRecording: _sendVoiceRecording,
@@ -983,6 +1015,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     ),
                   ),
                 ],
+                ),
               );
             },
           ),

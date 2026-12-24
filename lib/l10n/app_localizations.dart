@@ -3662,6 +3662,18 @@ abstract class AppLocalizations {
   /// **'Today'**
   String get today;
 
+  /// No description provided for @selectAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Select'**
+  String get selectAction;
+
+  /// No description provided for @messageMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Message actions'**
+  String get messageMenu;
+
   /// No description provided for @closeSelection.
   ///
   /// In en, this message translates to:
@@ -6619,6 +6631,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unpin'**
   String get infoUnpin;
+
+  /// No description provided for @showKeyboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Keyboard'**
+  String get showKeyboard;
 
   /// No description provided for @stickersAndEmoji.
   ///

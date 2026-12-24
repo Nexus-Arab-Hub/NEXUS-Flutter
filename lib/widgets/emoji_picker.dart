@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
-import '../utils/text_direction.dart';
 import 'nexus_ui/nexus_ui.dart';
 
 /// Emojis by subject. Only ones phones have had for years (Emoji 12 and
@@ -74,14 +73,11 @@ void deleteBeforeCursor(TextEditingController controller) {
 }
 
 /// A grid of emojis by subject. A tap types into [controller]; the panel
-/// stays open, so several can be picked, with the message so far on top.
+/// stays open, so several can be picked.
 class EmojiPicker extends StatefulWidget {
-  const EmojiPicker({super.key, required this.controller, this.onSend});
+  const EmojiPicker({super.key, required this.controller});
 
   final TextEditingController controller;
-
-  /// Sends the message typed so far; null leaves the send button out.
-  final VoidCallback? onSend;
 
   static const recentsKey = 'recent_emojis';
   static const maxRecents = 32;
@@ -128,9 +124,10 @@ class _EmojiPickerState extends State<EmojiPicker> {
 
   void _pick(String emoji) {
     insertEmoji(widget.controller, emoji);
-    _used = [emoji, ..._used.where((e) => e != emoji)]
-        .take(EmojiPicker.maxRecents)
-        .toList();
+    _used = [
+      emoji,
+      ..._used.where((e) => e != emoji),
+    ].take(EmojiPicker.maxRecents).toList();
     unawaited(_saveRecents(_used));
   }
 
@@ -172,150 +169,135 @@ class _EmojiPickerState extends State<EmojiPicker> {
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
     final emojis = _group == _recent ? _recents : _groups[_group]!;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _typedSoFar(p),
-        SizedBox(
-          height: 48,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            children: [
-              for (final group in [if (_recents.isNotEmpty) _recent, ..._groups.keys])
-                Semantics(
-                  selected: group == _group,
-                  child: IconButton(
-                    key: ValueKey('emoji-group-$group'),
-                    tooltip: _name(context, group),
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size.square(48),
-                      backgroundColor: group == _group ? p.soft : null,
-                    ),
-                    onPressed: () => setState(() => _group = group),
-                    icon: Icon(
-                      _icons[group],
-                      color: group == _group ? p.softInk : p.ink2,
+    return LayoutBuilder(
+      builder: (context, box) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 48,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                for (final group in [
+                  if (_recents.isNotEmpty) _recent,
+                  ..._groups.keys,
+                ])
+                  Semantics(
+                    selected: group == _group,
+                    child: IconButton(
+                      key: ValueKey('emoji-group-$group'),
+                      tooltip: _name(context, group),
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size.square(48),
+                        backgroundColor: group == _group ? p.soft : null,
+                      ),
+                      onPressed: () => setState(() => _group = group),
+                      icon: Icon(
+                        _icons[group],
+                        color: group == _group ? p.softInk : p.ink2,
+                      ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(20, 8, 20, 2),
-          child: Text(_name(context, _group), style: NexusText.strong(p)),
-        ),
-        Expanded(
-          child: GridView.builder(
-            // Each subject starts at its top.
-            key: ValueKey('emoji-grid-$_group'),
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 52,
-              mainAxisExtent: 48,
+              ],
             ),
-            itemCount: emojis.length,
-            itemBuilder: (context, i) => Semantics(
-              button: true,
-              child: InkResponse(
-                key: ValueKey('emoji-${emojis[i]}'),
-                radius: 24,
-                onTap: () => _pick(emojis[i]),
-                child: Center(
-                  // Sized by its cell, not by the text setting.
-                  child: Text(
-                    emojis[i],
-                    textScaler: TextScaler.noScaling,
-                    style: const TextStyle(fontSize: 28),
+          ),
+          if (box.maxHeight >= 200)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(20, 4, 20, 2),
+              child: Text(_name(context, _group), style: NexusText.strong(p)),
+            ),
+          Expanded(
+            child: GridView.builder(
+              // Each subject starts at its top.
+              key: ValueKey('emoji-grid-$_group'),
+              padding: EdgeInsets.fromLTRB(
+                12,
+                0,
+                12,
+                16 + MediaQuery.paddingOf(context).bottom,
+              ),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 52,
+                mainAxisExtent: 48,
+              ),
+              itemCount: emojis.length,
+              itemBuilder: (context, i) => Semantics(
+                button: true,
+                child: InkResponse(
+                  key: ValueKey('emoji-${emojis[i]}'),
+                  radius: 24,
+                  onTap: () => _pick(emojis[i]),
+                  child: Center(
+                    // Sized by its cell, not by the text setting.
+                    child: Text(
+                      emojis[i],
+                      textScaler: TextScaler.noScaling,
+                      style: const TextStyle(fontSize: 28),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
+}
 
-  /// The message field is behind the panel: its text, a delete key and send.
-  Widget _typedSoFar(NexusPalette p) {
+/// Deletes the character before the cursor; held, it goes on deleting.
+class EmojiBackspace extends StatefulWidget {
+  const EmojiBackspace({super.key, required this.controller});
+
+  final TextEditingController controller;
+
+  @override
+  State<EmojiBackspace> createState() => _EmojiBackspaceState();
+}
+
+class _EmojiBackspaceState extends State<EmojiBackspace> {
+  Timer? _repeat;
+
+  void _stop() {
+    _repeat?.cancel();
+    _repeat = null;
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = NexusScope.of(context);
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: widget.controller,
-      builder: (context, value, _) {
-        final empty = value.text.isEmpty;
-        // One line, its end in view: that is where typing goes on.
-        final line = value.text.replaceAll('\n', ' ');
-        final field = DecoratedBox(
-          decoration: BoxDecoration(
-            color: p.inputFill,
-            borderRadius: BorderRadius.circular(NexusRadius.full),
+      builder: (context, value, _) => GestureDetector(
+        onLongPressStart: value.text.isEmpty
+            ? null
+            : (_) => _repeat = Timer.periodic(
+                const Duration(milliseconds: 80),
+                (_) => deleteBeforeCursor(widget.controller),
+              ),
+        onLongPressEnd: (_) => _stop(),
+        onLongPressCancel: _stop,
+        // No tooltip: its own long press would win over the repeat.
+        child: Semantics(
+          label: context.l10n.emojiBackspace,
+          child: IconButton(
+            key: const ValueKey('emoji-backspace'),
+            style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+            onPressed: value.text.isEmpty
+                ? null
+                : () => deleteBeforeCursor(widget.controller),
+            icon: const Icon(Icons.backspace_outlined, size: 20),
+            color: p.ink2,
           ),
-          child: SizedBox(
-            height: 48,
-            child: Row(
-              children: [
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      reverse: contentDirection(context, line) ==
-                          Directionality.of(context),
-                      child: Text(
-                        empty ? context.l10n.message : line,
-                        key: const ValueKey('emoji-typed'),
-                        maxLines: 1,
-                        textDirection: contentDirection(context, line),
-                        style: NexusText.bodyL(p).copyWith(
-                          color: empty ? p.ink3 : p.ink,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                IconButton(
-                  key: const ValueKey('emoji-backspace'),
-                  tooltip: context.l10n.emojiBackspace,
-                  onPressed: empty
-                      ? null
-                      : () => deleteBeforeCursor(widget.controller),
-                  icon: const Icon(Icons.backspace_outlined, size: 20),
-                  color: p.ink2,
-                ),
-              ],
-            ),
-          ),
-        );
-        return Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(20, 0, 20, 8),
-          child: widget.onSend == null
-              ? field
-              : Row(
-                  children: [
-                    Expanded(child: field),
-                    const SizedBox(width: 6),
-                    // The composer's own send button, which is covered.
-                    IconButton.filled(
-                      key: const ValueKey('emoji-send'),
-                      tooltip: context.l10n.sendMessage,
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size.square(48),
-                        backgroundColor: p.primary,
-                        foregroundColor: Colors.white,
-                        disabledBackgroundColor: p.inputFill,
-                        disabledForegroundColor: p.ink3,
-                      ),
-                      onPressed: value.text.trim().isEmpty
-                          ? null
-                          : widget.onSend,
-                      icon: const Icon(Icons.send_rounded),
-                    ),
-                  ],
-                ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

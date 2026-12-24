@@ -123,6 +123,7 @@ void main() {
   databaseFactory = databaseFactoryFfi;
 
   setUp(() {
+    ChatService.clearAllCachedIdentities(); // as when the app starts
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({'access_token': jwtFor('me')});
     UserAvatarCache.instance = UserAvatarCache(

@@ -34,6 +34,7 @@ import 'auth_session.dart';
 import 'user_search_ranking.dart';
 import 'chat_connection_manager.dart';
 import 'chat_media_memory.dart';
+import 'chat_recent_messages.dart';
 import 'notification_service.dart';
 import 'token_storage.dart';
 import 'user_avatar_cache.dart';
@@ -125,6 +126,7 @@ class ChatService {
   /// in-memory caching/state so nothing survives into the next session.
   static Future<void> resetShared() async {
     ChatMediaMemory.clear();
+    ChatRecentMessages.clear();
     final instance = _sharedInstance;
     _sharedInstance = null;
     if (instance == null) return;
@@ -592,8 +594,18 @@ class ChatService {
 
   static String? _cachedUserId;
 
+  /// [TokenStorage.tokensVersion] when [_cachedUserId] was last read from
+  /// the stored token.
+  static int? _cachedUserIdVersion;
+
+  /// The signed-in user, when known without reading storage: null until
+  /// [getCurrentUserId] answered for the tokens stored now.
+  static String? get knownUserId =>
+      _cachedUserIdVersion == TokenStorage.tokensVersion ? _cachedUserId : null;
+
   static void clearAllCachedIdentities() {
     ChatMediaMemory.clear();
+    ChatRecentMessages.clear();
     _cachedUserId = null;
     _deliveredCursorByMember.clear();
     _readCursorByMember.clear();
@@ -705,6 +717,7 @@ class ChatService {
   }
 
   Future<String?> getCurrentUserId() async {
+    final version = TokenStorage.tokensVersion;
     final resolved = await _workspace.getCurrentUserId();
 
     if (resolved == null || resolved.isEmpty) {
@@ -736,6 +749,7 @@ class ChatService {
     }
 
     _cachedUserId = resolved;
+    _cachedUserIdVersion = version;
     return resolved;
   }
 
@@ -1102,12 +1116,18 @@ class ChatService {
     bool resolveMissingMetadata = true,
   }) async {
     final hydrated = <ChatMessage>[];
+    // Without the server, what the phone knows of all the attachments is
+    // read at once: one by one made a chat of photos slow to open.
+    final saved = resolveMissingMetadata
+        ? null
+        : await savedAttachmentDetails(messages);
 
     for (final message in messages) {
       hydrated.add(
         await hydrateMessageWithAttachmentMetadata(
           message,
           resolveMissingMetadata: resolveMissingMetadata,
+          saved: saved,
         ),
       );
     }
@@ -1115,9 +1135,26 @@ class ChatService {
     return hydrated;
   }
 
+  /// What is stored about the attachments of [messages], by asset id; null
+  /// if it can't be read together (each is then read on its own).
+  Future<Map<String, AssetCacheRow>?> savedAttachmentDetails(
+    List<ChatMessage> messages,
+  ) async {
+    try {
+      return await _assetCacheDao.getAssetCaches([
+        for (final m in messages) m.attachment?.assetId.trim() ?? '',
+      ]);
+    } catch (e) {
+      debugPrint('GET CHAT ASSET CACHE ERROR: $e');
+      return null;
+    }
+  }
+
+  /// [saved] is [savedAttachmentDetails] of a list holding [message].
   Future<ChatMessage> hydrateMessageWithAttachmentMetadata(
     ChatMessage message, {
     bool resolveMissingMetadata = true,
+    Map<String, AssetCacheRow>? saved,
   }) async {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       return message.copyWith(kind: ChatMessageKind.deleted, isDeleted: true);
@@ -1129,7 +1166,7 @@ class ChatService {
     final assetId = attachment.assetId.trim();
     if (assetId.isEmpty) return message;
     if (assetId.startsWith('local_file:')) {
-      return _withLocalFileDetails(message, attachment, assetId);
+      return _withLocalFileDetails(message, attachment, assetId, saved);
     }
 
     String fileName = attachment.fileName.trim();
@@ -1139,7 +1176,9 @@ class ChatService {
     AssetCacheRow? cached;
 
     try {
-      cached = await _assetCacheDao.getAssetCache(assetId);
+      cached = saved == null
+          ? await _assetCacheDao.getAssetCache(assetId)
+          : saved[assetId];
     } catch (e) {
       debugPrint('GET CHAT ASSET CACHE ERROR: $e');
     }
@@ -1252,11 +1291,14 @@ class ChatService {
     ChatMessage message,
     ChatAttachment attachment,
     String assetId,
+    Map<String, AssetCacheRow>? known,
   ) async {
     if (attachment.mimeType.trim().isNotEmpty) return message;
     AssetCacheRow? saved;
     try {
-      saved = await _assetCacheDao.getAssetCache(assetId);
+      saved = known == null
+          ? await _assetCacheDao.getAssetCache(assetId)
+          : known[assetId];
     } catch (e) {
       debugPrint('GET CHAT ASSET CACHE ERROR: $e');
     }
@@ -4580,7 +4622,7 @@ class ChatService {
   /// [floorSeqId] is the lowest seq_id the page covered (hidden rows
   /// included), the cursor for the next older page; null for an empty page.
   /// With [resolveNames], names of senders not cached are looked up on the
-  /// server.
+  /// server. [account] is the signed-in user, when the caller knows it.
   Future<({List<ChatMessage> messages, bool hasOlder, int? floorSeqId})>
       loadCachedMessagesPage(
     String conversationId, {
@@ -4588,9 +4630,10 @@ class ChatService {
     int? beforeSeqId,
     int? fromSeqId,
     bool resolveNames = false,
+    String? account,
   }) async {
     await _ensureDeletedUnsentIdsLoaded();
-    final currentUserId = await getCurrentUserId() ?? '';
+    final currentUserId = account ?? await getCurrentUserId() ?? '';
     final page = await _messagesDao.getMessagesPage(
       conversationId,
       limit: limit,
@@ -5318,8 +5361,8 @@ class ChatService {
 
   /// The current user's own read cursor in [conversationId] as stored on
   /// this phone: every message up to it has been seen. 0 when unknown.
-  Future<int> ownReadCursor(String conversationId) async {
-    final currentUserId = await getCurrentUserId() ?? '';
+  Future<int> ownReadCursor(String conversationId, {String? account}) async {
+    final currentUserId = account ?? await getCurrentUserId() ?? '';
     if (currentUserId.isEmpty || conversationId.isEmpty) return 0;
     final row = await _membersDao.getMember(conversationId, currentUserId);
     return row?.lastReadSeqId ?? 0;

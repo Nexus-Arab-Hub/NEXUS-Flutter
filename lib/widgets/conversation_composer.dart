@@ -43,8 +43,10 @@ class ConversationComposer extends StatefulWidget {
   final VoidCallback onRetryAll;
   final VoidCallback? onAttachmentPressed;
 
-  /// Opens the sticker panel (smiley button inside the text field).
+  /// Opens the sticker and emoji panel, or goes back to the keyboard while
+  /// it is open ([panelOpen]).
   final VoidCallback? onStickerPressed;
+  final bool panelOpen;
   final Future<void> Function()? onStartVoiceRecording;
   final Future<void> Function()? onPauseVoiceRecording;
   final Future<void> Function()? onCancelVoiceRecording;
@@ -73,6 +75,7 @@ class ConversationComposer extends StatefulWidget {
     required this.onRetryAll,
     this.onAttachmentPressed,
     this.onStickerPressed,
+    this.panelOpen = false,
     this.onStartVoiceRecording,
     this.onPauseVoiceRecording,
     this.onCancelVoiceRecording,
@@ -323,16 +326,22 @@ class _ConversationComposerState extends State<ConversationComposer> {
       children: [
         Expanded(
           child: NexusFloatingSurface(
-            borderColor: _focusNode.hasFocus ? p.focusBorder : null,
+            borderColor: _focusNode.hasFocus || widget.panelOpen
+                ? p.focusBorder
+                : null,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 if (widget.onStickerPressed != null && !widget.editing)
                   IconButton(
-                    tooltip: context.l10n.stickersAndEmoji,
+                    tooltip: widget.panelOpen
+                        ? context.l10n.showKeyboard
+                        : context.l10n.stickersAndEmoji,
                     style: actionSize,
                     onPressed: widget.onStickerPressed,
-                    icon: StickerIcon(color: p.ink2),
+                    icon: widget.panelOpen
+                        ? Icon(Icons.keyboard_outlined, color: p.ink2)
+                        : StickerIcon(color: p.ink2),
                   ),
                 Expanded(
                   child: TextField(

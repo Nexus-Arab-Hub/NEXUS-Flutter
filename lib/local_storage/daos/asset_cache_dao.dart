@@ -51,6 +51,29 @@ class AssetCacheDao {
     return AssetCacheRow.fromMap(rows.first);
   }
 
+  /// [getAssetCache] for many assets in one read, by asset id.
+  Future<Map<String, AssetCacheRow>> getAssetCaches(
+    Iterable<String> assetIds,
+  ) async {
+    final ids = assetIds.where((id) => id.isNotEmpty).toSet().toList();
+    final found = <String, AssetCacheRow>{};
+    if (ids.isEmpty) return found;
+    final db = await AppDatabase.instance.database;
+    // SQLite limits the parameters of one query.
+    for (var i = 0; i < ids.length; i += 500) {
+      final some = ids.sublist(i, i + 500 > ids.length ? ids.length : i + 500);
+      final rows = await db.query(
+        'asset_cache',
+        where: 'asset_id IN (${List.filled(some.length, '?').join(', ')})',
+        whereArgs: some,
+      );
+      for (final row in rows.map(AssetCacheRow.fromMap)) {
+        found[row.assetId] = row;
+      }
+    }
+    return found;
+  }
+
   Future<void> saveDimensions(String assetId, int width, int height) async {
     if (width <= 0 || height <= 0) return;
     final db = await AppDatabase.instance.database;

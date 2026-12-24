@@ -2,20 +2,18 @@ part of '../chat_detail_screen.dart';
 
 /// Choosing and sending photos, files and stickers.
 extension _Attachments on _ChatDetailScreenState {
-  /// Sticker panel → sends the chosen sticker as an image attachment named
-  /// `sticker_<time>.png` through the normal upload flow (no API change).
-  Future<void> _openStickers() async {
+  /// The smiley button: the panel, or back to the keyboard.
+  void _toggleStickerPanel() {
     if (_isRecording) return;
-    FocusManager.instance.primaryFocus?.unfocus();
-    final item = await showStickerPicker(
-      context,
-      composer: _messageController,
-      onSendText: _sendTextMessage,
-    );
-    if (item == null || !mounted) return;
-    await _sendSticker(item);
+    if (_panelOpen.value) {
+      _messageFocusNode.requestFocus();
+    } else {
+      _panelOpen.value = true;
+    }
   }
 
+  /// Sends the sticker as an image attachment named `sticker_<time>.png`
+  /// through the normal upload flow (no API change).
   Future<void> _sendSticker(StickerItem item) async {
     try {
       final bytes = await item.loadBytes();

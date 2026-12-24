@@ -32,52 +32,21 @@ class ConversationSearchBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasMatches = matchCount > 0;
-    // The second row is only there while there is something to say.
     final searching = controller.text.trim().isNotEmpty;
-    final helperText = loading
-        ? context.l10n.loading
-        : hasMatches
-        ? context.l10n.searchMatchPosition(currentMatchIndex + 1, matchCount)
-        : context.l10n.searchLocalEmpty;
-
+    final nothing = searching && !loading && onRetry == null && matchCount == 0;
     final p = NexusScope.of(context);
 
-    Widget arrow(IconData icon, String tip, VoidCallback? onTap) {
-      return Tooltip(
-        message: tip,
-        child: SizedBox(
-          width: 48,
-          height: 48,
-          child: GlassSurface(
-            radius: NexusRadius.lg,
-            padding: EdgeInsets.zero,
-            blurSigma: 10,
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(NexusRadius.md),
-                onTap: onTap,
-                child: SizedBox.expand(
-                  child: Center(
-                    child: Icon(
-                      icon,
-                      size: 20,
-                      color: onTap == null
-                          ? p.ink3.withValues(alpha: .5)
-                          : p.ink,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+    Widget arrow(IconData icon, String tip, VoidCallback? onTap) => IconButton(
+      tooltip: tip,
+      style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+      onPressed: onTap,
+      icon: Icon(icon),
+      color: p.ink,
+      disabledColor: p.ink3.withValues(alpha: .5),
+    );
 
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(8, 4, 12, 6),
+      padding: const EdgeInsetsDirectional.fromSTEB(4, 4, 8, 4),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -129,44 +98,69 @@ class ConversationSearchBar extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (searching && (loading || matchCount > 0))
+                        const SizedBox(width: 8),
+                      if (searching && loading)
+                        Semantics(
+                          label: context.l10n.loading,
+                          child: SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: p.accent,
+                            ),
+                          ),
+                        )
+                      else if (searching && matchCount > 0)
+                        Semantics(
+                          liveRegion: true,
+                          label: context.l10n.searchMatchPosition(
+                            currentMatchIndex + 1,
+                            matchCount,
+                          ),
+                          excludeSemantics: true,
+                          child: Text(
+                            '${currentMatchIndex + 1}/$matchCount',
+                            key: const ValueKey('search-match-count'),
+                            style: NexusText.small(p).copyWith(
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
               ),
-            ],
-          ),
-          if (searching || onRetry != null)
-            Padding(
-            padding: const EdgeInsetsDirectional.only(start: 14, top: 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: onRetry != null
-                      ? TextButton(
-                          onPressed: onRetry,
-                          child: Text(context.l10n.retry),
-                        )
-                      : Text(
-                          helperText,
-                          style: NexusText.small(
-                            p,
-                          ).copyWith(fontWeight: FontWeight.w700),
-                        ),
-                ),
+              // One match needs no arrows.
+              if (searching && matchCount > 1) ...[
                 arrow(
                   Icons.keyboard_arrow_up_rounded,
                   context.l10n.previousMatch,
-                  hasMatches ? onPrevious : null,
+                  onPrevious,
                 ),
-                const SizedBox(width: 8),
                 arrow(
                   Icons.keyboard_arrow_down_rounded,
                   context.l10n.nextMatch,
-                  hasMatches ? onNext : null,
+                  onNext,
                 ),
-              ],
-            ),
+              ] else
+                const SizedBox(width: 4),
+            ],
           ),
+          // A second line only when there is something to explain.
+          if (onRetry != null)
+            TextButton(onPressed: onRetry, child: Text(context.l10n.retry))
+          else if (nothing)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+              child: Text(
+                context.l10n.searchLocalEmpty,
+                style: NexusText.small(p).copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
         ],
       ),
     );

@@ -2274,10 +2274,15 @@ class NexusMenuItem<T> {
     required this.icon,
     required this.label,
     this.danger = false,
+    this.iconWidget,
   });
 
   final T value;
   final IconData icon;
+
+  /// Drawn instead of [icon] by the message menu (an icon that turns with
+  /// the language).
+  final Widget? iconWidget;
   final String label;
   final bool danger;
 }

@@ -351,11 +351,19 @@ class NexusListSkeleton extends StatelessWidget {
     this.count = 5,
     this.rowHeight = 76,
     this.avatar = true,
-  });
+  }) : flat = false;
+
+  /// Shaped as the Chats list: flat rows of the same height.
+  const NexusListSkeleton.chats({super.key})
+    : count = 7,
+      rowHeight = 72,
+      avatar = true,
+      flat = true;
 
   final int count;
   final double rowHeight;
   final bool avatar;
+  final bool flat;
 
   @override
   Widget build(BuildContext context) {
@@ -383,19 +391,21 @@ class NexusListSkeleton extends StatelessWidget {
             final w = const [.62, .48, .7, .54, .66][i % 5];
             return Container(
               height: rowHeight,
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: p.glassMid,
-                borderRadius: BorderRadius.circular(NexusRadius.lg),
-                border: Border.all(color: p.glassBorder),
-              ),
+              margin: EdgeInsets.only(bottom: flat ? 1 : 12),
+              padding: EdgeInsets.symmetric(horizontal: flat ? 0 : 14),
+              decoration: flat
+                  ? null
+                  : BoxDecoration(
+                      color: p.glassMid,
+                      borderRadius: BorderRadius.circular(NexusRadius.lg),
+                      border: Border.all(color: p.glassBorder),
+                    ),
               child: Row(
                 children: [
                   if (avatar) ...[
                     Container(
-                      width: 44,
-                      height: 44,
+                      width: flat ? 52 : 44,
+                      height: flat ? 52 : 44,
                       decoration: BoxDecoration(
                         color: bone,
                         shape: BoxShape.circle,

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:sqflite/sqflite.dart';
 
 import '../../models/chat_models.dart';
+import '../../services/chat_recent_messages.dart';
 import '../app_database.dart';
 import '../models/message_row.dart';
 import 'asset_cache_dao.dart';
@@ -62,7 +63,10 @@ class MessagesDao {
       );
       return true;
     });
-    if (hidden) searchRevision.value++;
+    if (hidden) {
+      ChatRecentMessages.forget(conversationId.trim());
+      searchRevision.value++;
+    }
     return hidden;
   }
 
@@ -1142,6 +1146,7 @@ class MessagesDao {
       limit: 1,
     );
     if (existing.isEmpty) return null;
+    ChatRecentMessages.forget(conversationId);
 
     final oldAssetId = (existing.first['asset_id'] as String?)?.trim() ?? '';
     final assetChanged = oldAssetId != (edit.assetId ?? '');
@@ -1171,6 +1176,7 @@ class MessagesDao {
           "conversation_id = ? AND seq_id = ? AND text = ? AND status != 'DELETED'",
       whereArgs: [original.conversationId, original.seqId, failedText],
     );
+    ChatRecentMessages.forget(original.conversationId);
     searchRevision.value++;
   }
 
@@ -1182,6 +1188,7 @@ class MessagesDao {
     String conversationId,
     List<int> seqIds,
   ) async {
+    if (seqIds.isNotEmpty) ChatRecentMessages.forget(conversationId);
     final normalizedSeqIds = seqIds.toSet().toList();
     final placeholders = List.filled(normalizedSeqIds.length, '?').join(', ');
 
@@ -1280,12 +1287,15 @@ class MessagesDao {
 
     final rows = await db.query(
       'messages',
-      columns: ['asset_id'],
+      columns: ['asset_id', 'conversation_id'],
       where: 'local_id = ?',
       whereArgs: [localId],
       limit: 1,
     );
     final assetId = rows.isNotEmpty ? rows.first['asset_id'] as String? : null;
+    if (rows.isNotEmpty) {
+      ChatRecentMessages.forget(rows.first['conversation_id'] as String);
+    }
 
     await db.delete('messages', where: 'local_id = ?', whereArgs: [localId]);
 

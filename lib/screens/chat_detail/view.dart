@@ -2,17 +2,11 @@ part of '../chat_detail_screen.dart';
 
 /// The parts of the screen: header, messages, day pills, empty chat.
 extension _View on _ChatDetailScreenState {
-  // Measured, not the screen's width: on a wide screen the list is beside it.
-  Widget _buildHeader(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) =>
-        _buildHeaderFor(context, constraints.maxWidth),
-  );
-
-  Widget _buildHeaderFor(BuildContext context, double width) {
+  Widget _buildHeader(BuildContext context) {
     final p = NexusScope.of(context);
     final selecting = _selectedMessageIds.isNotEmpty;
     final actions = selecting
-        ? _selectionActions(context, p, roomForCopy: width >= 356)
+        ? _selectionActions(context, p)
         : [
             IconButton(
               tooltip: context.l10n.searchConversation,
@@ -389,7 +383,7 @@ extension _View on _ChatDetailScreenState {
                   onOpenAlbumPhoto: _downloadAttachment,
                   selectionMode: _selectedMessageIds.isNotEmpty,
                   isSelected: _selectedMessageIds.contains(message.localId),
-                  onSelect: () => _toggleMessageSelection(message),
+                  onSelect: () => _onSelectMessage(message),
                   isHighlighted:
                       highlightedLocalId == message.localId ||
                       isReplyJumpHighlighted,
@@ -460,14 +454,6 @@ extension _View on _ChatDetailScreenState {
                   onReactionsTap: _openReactions,
                 ),
               );
-
-              // The long-pressed message anchors the emoji bar.
-              if (_reactionTarget?.localId == message.localId) {
-                bubble = CompositedTransformTarget(
-                  link: _reactionLink,
-                  child: bubble,
-                );
-              }
 
               bubble = MessageEntrance(
                 play: _entering.remove(message.localId),

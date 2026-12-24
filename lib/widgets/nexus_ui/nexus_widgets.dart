@@ -781,7 +781,7 @@ class NexusSegmentedTabs extends StatelessWidget {
                             button: true,
                             selected: i == selected,
                             label: labels[i],
-                            value: counts != null && i < counts!.length
+                            value: _showsCount(i)
                                 ? context.l10n.itemsCount(counts![i])
                                 : null,
                             child: GestureDetector(

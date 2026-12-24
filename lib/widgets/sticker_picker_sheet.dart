@@ -13,73 +13,54 @@ import '../l10n/l10n.dart';
 import '../utils/attachment_picker.dart' show maxPickedAtOnce;
 import 'package:image_picker/image_picker.dart';
 
-/// Opens the sticker panel. Resolves with the sticker to send (or null).
-///
-/// With a [composer] it also has an emoji tab, which types into that field;
-/// its send button closes the panel and calls [onSendText].
-Future<StickerItem?> showStickerPicker(
-  BuildContext context, {
-  TextEditingController? composer,
-  VoidCallback? onSendText,
-}) {
-  return showNexusSheet<StickerItem>(
-    context,
-    title: composer == null
-        ? context.l10n.stickers
-        : context.l10n.stickersAndEmoji,
-    scrollable: false,
-    padding: EdgeInsets.zero,
-    builder: (_) => composer == null
-        ? const _StickerPickerSheet()
-        : _StickerAndEmojiTabs(composer: composer, onSendText: onSendText),
-  );
-}
+/// Below this the panel leaves out its titles (a phone on its side).
+const double _lowPanel = 260;
 
-class _StickerAndEmojiTabs extends StatefulWidget {
-  const _StickerAndEmojiTabs({required this.composer, this.onSendText});
+/// Stickers and emoji, in the keyboard's place under the message box: the
+/// emojis type into [composer], a tap on a sticker sends it. It stays open.
+class StickerEmojiPanel extends StatefulWidget {
+  const StickerEmojiPanel({
+    super.key,
+    required this.composer,
+    required this.onSticker,
+  });
 
   final TextEditingController composer;
-  final VoidCallback? onSendText;
+  final ValueChanged<StickerItem> onSticker;
 
   @override
-  State<_StickerAndEmojiTabs> createState() => _StickerAndEmojiTabsState();
+  State<StickerEmojiPanel> createState() => _StickerEmojiPanelState();
 }
 
-class _StickerAndEmojiTabsState extends State<_StickerAndEmojiTabs> {
+class _StickerEmojiPanelState extends State<StickerEmojiPanel> {
   /// The panel opens on the tab used last.
   static int _lastTab = 0;
   int _tab = _lastTab;
 
-  /// Closed first, so the sent message (or why it was refused) is in view.
-  void _send() {
-    Navigator.of(context).pop();
-    widget.onSendText!();
-  }
-
   @override
   Widget build(BuildContext context) {
     return Column(
-      mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-          child: NexusSegmentedTabs(
-            key: const ValueKey('sticker-emoji-tabs'),
-            labels: [context.l10n.stickers, context.l10n.emojiTab],
-            selected: _tab,
-            onChanged: (i) => setState(() => _lastTab = _tab = i),
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 8, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: NexusSegmentedTabs(
+                  key: const ValueKey('sticker-emoji-tabs'),
+                  labels: [context.l10n.stickers, context.l10n.emojiTab],
+                  selected: _tab,
+                  onChanged: (i) => setState(() => _lastTab = _tab = i),
+                ),
+              ),
+              if (_tab == 1) EmojiBackspace(controller: widget.composer),
+            ],
           ),
         ),
-        Flexible(
+        Expanded(
           child: _tab == 0
-              ? const _StickerPickerSheet()
-              : SizedBox(
-                  height: MediaQuery.sizeOf(context).height * .56,
-                  child: EmojiPicker(
-                    controller: widget.composer,
-                    onSend: widget.onSendText == null ? null : _send,
-                  ),
-                ),
+              ? _StickerPickerSheet(onSticker: widget.onSticker)
+              : EmojiPicker(controller: widget.composer),
         ),
       ],
     );
@@ -87,7 +68,9 @@ class _StickerAndEmojiTabsState extends State<_StickerAndEmojiTabs> {
 }
 
 class _StickerPickerSheet extends StatefulWidget {
-  const _StickerPickerSheet();
+  const _StickerPickerSheet({required this.onSticker});
+
+  final ValueChanged<StickerItem> onSticker;
 
   @override
   State<_StickerPickerSheet> createState() => _StickerPickerSheetState();
@@ -148,7 +131,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
 
   void _send(StickerItem item) {
     _store.markUsed(item);
-    Navigator.of(context).pop(item);
+    widget.onSticker(item);
   }
 
   Future<void> _create() async {
@@ -165,9 +148,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
   Future<void> _import() async {
     try {
       // From the gallery (the phone's photo picker), up to 30 at once.
-      final images = await ImagePicker().pickMultiImage(
-        limit: maxPickedAtOnce,
-      );
+      final images = await ImagePicker().pickMultiImage(limit: maxPickedAtOnce);
       if (images.isEmpty || !mounted) return;
       final files = <PlatformFile>[
         for (final x in images.take(maxPickedAtOnce))
@@ -234,11 +215,15 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
     if (action == 'favourite') {
       final added = await _store.toggleFavourite(item);
       if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-        content: Text(
-          added ? context.l10n.addedToFavourites : context.l10n.removedFromFavourites,
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            added
+                ? context.l10n.addedToFavourites
+                : context.l10n.removedFromFavourites,
+          ),
         ),
-      ));
+      );
     } else if (action == 'delete') {
       await _confirmDelete(item);
     }
@@ -268,19 +253,16 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final height = MediaQuery.sizeOf(context).height * .56;
     final pack = _packs.where((pack) => pack.id == _selectedPackId).firstOrNull;
     final items = _onFavourites
         ? _favourites
         : _selectedPackId == null
-            ? _recents
-            : (pack?.stickers ?? const []);
+        ? _recents
+        : (pack?.stickers ?? const []);
     final isMine = pack?.id == 'mine';
 
-    return SizedBox(
-      height: height,
-      width: double.infinity,
-      child: Column(
+    return LayoutBuilder(
+      builder: (context, box) => Column(
         children: [
           // Tabs: Recent · packs · actions
           SizedBox(
@@ -292,10 +274,11 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                 _TabChip(
                   selected: _onFavourites,
                   tooltip: context.l10n.favourites,
-                  onTap: () =>
-                      setState(() => _selectedPackId = _favouritesId),
-                  child: const Icon(Icons.star_rounded,
-                      color: Color(0xFFF5B400)),
+                  onTap: () => setState(() => _selectedPackId = _favouritesId),
+                  child: const Icon(
+                    Icons.star_rounded,
+                    color: Color(0xFFF5B400),
+                  ),
                 ),
                 if (_recents.isNotEmpty)
                   _TabChip(
@@ -308,8 +291,7 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                   _TabChip(
                     selected: _selectedPackId == _packs[i].id,
                     tooltip: _packs[i].name,
-                    onTap: () =>
-                        setState(() => _selectedPackId = _packs[i].id),
+                    onTap: () => setState(() => _selectedPackId = _packs[i].id),
                     child: _packs[i].id == 'mine'
                         ? Icon(
                             Icons.face_retouching_natural_rounded,
@@ -323,51 +305,46 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                   selected: false,
                   tooltip: context.l10n.importPack,
                   onTap: _import,
-                  child: Icon(
-                    Icons.file_download_outlined,
-                    color: p.accent,
-                  ),
+                  child: Icon(Icons.file_download_outlined, color: p.accent),
                 ),
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 12, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _onFavourites
-                        ? context.l10n.favourites
-                        : _selectedPackId == null
-                            ? context.l10n.recent
-                            : (pack?.name ?? ''),
-                    style: NexusText.strong(p),
-                  ),
-                ),
-                if (pack != null && pack.id.startsWith('pack:'))
-                  IconButton(
-                    tooltip: context.l10n.deletePack,
-                    icon: Icon(
-                      Icons.delete_outline_rounded,
-                      color: p.ink3,
-                    ),
-                    onPressed: () => _store.deletePack(pack),
-                  ),
-                TextButton.icon(
-                  onPressed: _create,
-                  icon: Icon(Icons.add_rounded, color: p.accent),
-                  label: Text(
-                    context.l10n.create,
-                    style: TextStyle(
-                      color: p.accent,
-                      fontWeight: FontWeight.w700,
+          if (box.maxHeight >= _lowPanel - 60)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(18, 0, 12, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _onFavourites
+                          ? context.l10n.favourites
+                          : _selectedPackId == null
+                          ? context.l10n.recent
+                          : (pack?.name ?? ''),
+                      style: NexusText.strong(p),
                     ),
                   ),
-                ),
-              ],
+                  if (pack != null && pack.id.startsWith('pack:'))
+                    IconButton(
+                      tooltip: context.l10n.deletePack,
+                      icon: Icon(Icons.delete_outline_rounded, color: p.ink3),
+                      onPressed: () => _store.deletePack(pack),
+                    ),
+                  TextButton.icon(
+                    onPressed: _create,
+                    icon: Icon(Icons.add_rounded, color: p.accent),
+                    label: Text(
+                      context.l10n.create,
+                      style: TextStyle(
+                        color: p.accent,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
           Expanded(
             child: _loading
                 ? const Center(child: NexusLoader())
@@ -385,10 +362,15 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet> {
                     ),
                   )
                 : GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      4,
+                      12,
+                      16 + MediaQuery.paddingOf(context).bottom,
+                    ),
                     gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 4,
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 96,
                           mainAxisSpacing: 8,
                           crossAxisSpacing: 8,
                         ),

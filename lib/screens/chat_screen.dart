@@ -1073,7 +1073,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     physics: const AlwaysScrollableScrollPhysics(),
                     slivers: [
                       SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
                         sliver: SliverToBoxAdapter(
                           child: Column(
                             children: [
@@ -1082,7 +1082,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 child: _header(p, unreadTotal),
                               ),
                               if (_offline && !failed) ...[
-                                const SizedBox(height: 12),
+                                const SizedBox(height: 8),
                                 NexusStatusStrip(
                                   text: context
                                       .l10n
@@ -1091,19 +1091,38 @@ class _ChatScreenState extends State<ChatScreen> {
                                   icon: Icons.wifi_off_rounded,
                                 ),
                               ],
-                              const SizedBox(height: 13),
-                              RiseIn(
-                                delay: const Duration(milliseconds: 60),
-                                child: _searchRow(p),
-                              ),
-                              const SizedBox(height: 12),
-                              _filterChips(p),
-                              const SizedBox(height: 8),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // Comes back as soon as the list is pulled down a
+                      // little, from anywhere in it.
+                      SliverFloatingHeader(
+                        child: ColoredBox(
+                          key: const ValueKey('chat-search-and-filters'),
+                          color: p.ground,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
+                            child: Column(
+                              children: [
+                                RiseIn(
+                                  delay: const Duration(milliseconds: 60),
+                                  child: _searchRow(p),
+                                ),
+                                const SizedBox(height: 8),
+                                _filterChips(p),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        sliver: SliverToBoxAdapter(
+                          child: Column(
+                            children: [
                               if (loading)
-                                const Padding(
-                                  padding: EdgeInsets.only(top: 60),
-                                  child: NexusListSkeleton(),
-                                )
+                                const NexusListSkeleton.chats()
                               else if (failed)
                                 NexusErrorCard(
                                   title: context.l10n.couldNotLoadChats,
@@ -1374,7 +1393,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Visible filters (recognition over recall). Selected = solid ink chip.
   /// All / Unread / Groups: the same segmented control as the Workspaces
-  /// filter, across the full width, each with its count.
+  /// filter, across the full width. Every number is chats with something new.
   Widget _filterChips(NexusPalette p) {
     final all = _liveConversations ?? const <ChatConversation>[];
     return Semantics(
@@ -1387,7 +1406,7 @@ class _ChatScreenState extends State<ChatScreen> {
           // How many chats there are in all helps nobody: no number.
           0,
           all.where(_isUnread).length,
-          all.where((c) => c.type == ChatType.group).length,
+          all.where((c) => c.type == ChatType.group && _isUnread(c)).length,
         ],
         hideZeroCounts: true,
         selected: _selectedFilter,

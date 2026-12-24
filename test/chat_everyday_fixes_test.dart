@@ -30,6 +30,7 @@ import 'package:nexus/widgets/chat_list_item.dart';
 import 'package:nexus/widgets/chat_theme.dart';
 import 'package:nexus/widgets/conversation_message_bubble.dart';
 import 'package:nexus/widgets/nexus_ui/nexus_ui.dart';
+import 'package:nexus/widgets/sticker_picker_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -647,6 +648,126 @@ void main() {
       expect(find.text(en.noAppToOpenFile), findsOneWidget);
     });
 
+    screenTest('list: the Groups number counts groups with something new', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await start(messages: 3, readUpTo: 1);
+        await db.insert('conversations', {
+          'id': 'c2',
+          'type': 'GROUP',
+          'title': 'Quiet',
+          'created_at': '2026-10-01T09:00:00Z',
+        });
+        await db.insert('conversation_members', {
+          'conversation_id': 'c2',
+          'user_id': 'me',
+          'role': 'MEMBER',
+          'joined_at': '2026-10-01T09:00:00Z',
+        });
+      });
+      await openList(tester);
+      expect(
+        tester
+            .widget<NexusSegmentedTabs>(
+              find.byKey(const ValueKey('chat-filters')),
+            )
+            .counts,
+        [0, 1, 1],
+      );
+    });
+
+    screenTest('list: the loading rows are as tall as the chats', (
+      tester,
+    ) async {
+      await tester.runAsync(() => start(messages: 1));
+      await openList(tester);
+      final rowHeight = tester.getSize(find.byKey(const ValueKey('c1'))).height;
+      await tester.pumpWidget(
+        app(
+          const Scaffold(
+            body: SingleChildScrollView(child: NexusListSkeleton.chats()),
+          ),
+        ),
+      );
+      final rows = tester
+          .widgetList(
+            find.descendant(
+              of: find.byType(NexusListSkeleton),
+              matching: find.byType(Row),
+            ),
+          )
+          .length;
+      final all = tester.getSize(
+        find
+            .descendant(
+              of: find.byType(NexusListSkeleton),
+              matching: find.byType(Column),
+            )
+            .first,
+      );
+      expect(rows, 7);
+      expect(all.height / rows, closeTo(rowHeight, 3));
+    });
+
+    screenTest('group info: one way to the media, above the members', (
+      tester,
+    ) async {
+      await tester.runAsync(() => start(messages: 2, readUpTo: 2));
+      await open(tester);
+      final info = find.byKey(const ValueKey('chat-info-button'));
+      await tester.tap(info);
+      await settle(tester);
+      // Nothing shared yet: the button is there, the section is not.
+      expect(find.byKey(const ValueKey('group-media')), findsOneWidget);
+      expect(find.text(en.mediaLinksAndDocs), findsNothing);
+
+      await tester.tap(find.byType(NexusBackButton).last);
+      await settle(tester);
+      await tester.runAsync(
+        () => db.update('messages', {
+          'text': 'https://example.test/notes',
+        }, where: 'seq_id = 2'),
+      );
+      await tester.tap(info);
+      await settle(tester);
+      expect(find.byKey(const ValueKey('group-media')), findsNothing);
+      expect(
+        tester.getTopLeft(find.text(en.mediaLinksAndDocs)).dy,
+        lessThan(tester.getTopLeft(find.textContaining('${en.members} ·')).dy),
+      );
+    });
+
+    test('the forward arrow points away from the reply arrow', () {
+      expect(Icons.reply_rounded.matchTextDirection, isTrue);
+      expect(
+        Icons.shortcut_rounded.matchTextDirection,
+        isFalse,
+        reason: 'mirrored by Material now: ForwardIcon must stop doing it',
+      );
+    });
+
+    for (final (direction, mirrored) in [
+      (TextDirection.ltr, false),
+      (TextDirection.rtl, true),
+    ]) {
+      testWidgets('the forward arrow in ${direction.name}', (tester) async {
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: direction,
+            child: const Center(child: ForwardIcon(color: Colors.black)),
+          ),
+        );
+        final flip = tester.widget<Transform>(
+          find.descendant(
+            of: find.byType(ForwardIcon),
+            matching: find.byType(Transform),
+          ),
+        );
+        expect(flip.transform.storage[0], mirrored ? -1 : 1);
+      });
+    }
+
     screenTest('list: long press pins, and marks unread and read', (
       tester,
     ) async {
@@ -738,6 +859,8 @@ void main() {
       Finder message(int n) => find.text('message $n', findRichText: true);
       Future<void> select() async {
         await tester.longPress(message(1));
+        await settle(tester, 12);
+        await tester.tap(find.text(en.selectAction));
         await settle(tester, 12);
         await tester.tap(message(3), warnIfMissed: false);
         await settle(tester, 12);
@@ -943,10 +1066,309 @@ void main() {
         );
         expect(bar.left, greaterThanOrEqualTo(7.9), reason: '$width');
         expect(bar.right, lessThanOrEqualTo(width - 7.9), reason: '$width');
-        // Where there is room it keeps its place by the message.
-        if (width == 360) expect(bar.right, moreOrLessEquals(334, epsilon: 2));
+        // Where there is room it lines up with the bubble's edge.
+        if (width == 360) expect(bar.right, moreOrLessEquals(346, epsilon: 2));
         await tester.pumpWidget(const SizedBox());
       }
+    });
+
+    screenTest('long press: a menu by the message, whole on any screen', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() => start(messages: 30, readUpTo: 30));
+      final menu = find.byKey(const ValueKey('message-menu'));
+      final bar = find.byKey(const ValueKey('reaction-picker'));
+      Finder shown() =>
+          find.textContaining('message ', findRichText: true).hitTestable();
+
+      for (final size in const [Size(360, 740), Size(320, 560), Size(740, 360)]) {
+        tester.view.physicalSize = size;
+        await open(tester);
+        // The first, a middle and the last message on the screen.
+        for (final place in [0.0, .5, 1.0]) {
+          final all = [
+            for (var i = 0; i < shown().evaluate().length; i++) shown().at(i),
+          ]..sort((a, b) => tester.getCenter(a).dy.compareTo(
+              tester.getCenter(b).dy,
+            ));
+          final target = all[((all.length - 1) * place).round()];
+          final text = tester.getRect(target);
+          await tester.longPress(target);
+          await settle(tester, 10);
+          final reason = '$size $place';
+          final actions = tester.getRect(menu);
+          final emojis = tester.getRect(bar);
+          for (final box in [actions, emojis]) {
+            expect(box.left, greaterThanOrEqualTo(7.9), reason: reason);
+            expect(box.top, greaterThanOrEqualTo(7.9), reason: reason);
+            expect(box.right, lessThanOrEqualTo(size.width - 7.9));
+            expect(box.bottom, lessThanOrEqualTo(size.height - 7.9));
+          }
+          expect(actions.overlaps(emojis), isFalse, reason: reason);
+          if (size.height == 740) {
+            expect(actions.overlaps(text), isFalse, reason: reason);
+            expect(emojis.overlaps(text), isFalse, reason: reason);
+          }
+          // Back closes the menu, not the chat.
+          await tester.binding.handlePopRoute();
+          await settle(tester, 10);
+          expect(menu, findsNothing);
+          expect(find.byType(ChatDetailScreen), findsOneWidget);
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    screenTest('the message menu: names, outside tap, Select, and a message '
+        'that goes', (tester) async {
+      await tester.runAsync(() => start(messages: 3, readUpTo: 3));
+      await open(tester);
+      final menu = find.byKey(const ValueKey('message-menu'));
+      Finder message(int n) => find.text('message $n', findRichText: true);
+      Future<void> press(int n) async {
+        await tester.longPress(message(n));
+        await settle(tester, 10);
+      }
+
+      await press(3);
+      for (final name in [
+        en.reply,
+        en.copyText,
+        en.forwardAction,
+        en.selectAction,
+        en.delete,
+      ]) {
+        expect(find.text(name), findsOneWidget, reason: name);
+      }
+      expect(find.text(en.edit), findsNothing); // not mine
+      expect(find.byTooltip(en.closeSelection), findsNothing);
+      await tester.tapAt(const Offset(4, 4));
+      await settle(tester, 10);
+      expect(menu, findsNothing);
+
+      await press(3);
+      await tester.tap(find.text(en.selectAction));
+      await settle(tester, 10);
+      expect(menu, findsNothing);
+      expect(find.byTooltip(en.closeSelection), findsOneWidget);
+      await tester.tap(message(2), warnIfMissed: false);
+      await settle(tester, 6);
+      expect(find.text(en.selectedCount(2)), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await settle(tester, 6);
+      expect(find.byTooltip(en.closeSelection), findsNothing);
+
+      // Hidden from under the menu: nothing is left to act on.
+      await press(3);
+      await tester.tap(find.text(en.delete));
+      await settle(tester, 10);
+      await tester.tap(find.text(en.deleteForMe).last);
+      await settle(tester);
+      expect(message(3), findsNothing);
+      expect(menu, findsNothing);
+    });
+
+    screenTest('the chat goes on under the message menu, which leaves when '
+        'another screen opens', (tester) async {
+      await tester.runAsync(() => start(messages: 3, readUpTo: 3));
+      await open(tester);
+      final menu = find.byKey(const ValueKey('message-menu'));
+      await tester.longPress(find.text('message 3', findRichText: true));
+      await settle(tester, 10);
+      arrives(4);
+      await settle(tester);
+      expect(menu, findsOneWidget);
+      expect(read(), 4, reason: 'the chat is still on screen');
+
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push(MaterialPageRoute<void>(builder: (_) => const Text('p'))),
+      );
+      await settle(tester);
+      arrives(5);
+      await settle(tester);
+      expect(read(), 4, reason: 'covered now');
+      navigator.pop();
+      await settle(tester);
+      expect(menu, findsNothing);
+      expect(find.byType(ChatDetailScreen), findsOneWidget);
+      expect(read(), 5);
+    });
+
+    screenTest('the emoji panel takes the keyboard\'s place', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 740);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() => start(messages: 5, readUpTo: 5));
+      await open(tester);
+      final field = find.byType(TextField);
+      final panel = find.byType(StickerEmojiPanel);
+      final newest = find.text('message 5', findRichText: true);
+      double bottom() => tester.getBottomLeft(field).dy;
+      bool typing() => tester.widget<TextField>(field).focusNode!.hasFocus;
+      final low = bottom();
+
+      // Keyboard up, then the panel instead of it: nothing moves on the way.
+      await tester.tap(field);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+      await settle(tester, 6);
+      final high = bottom();
+      final message = tester.getTopLeft(newest).dy;
+      expect(high, closeTo(low - 310, 1));
+      await tester.tap(find.byTooltip(en.stickersAndEmoji));
+      for (final inset in [310.0, 200.0, 90.0, 0.0]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pump(const Duration(milliseconds: 40));
+        expect(bottom(), closeTo(high, 1), reason: '$inset');
+        expect(tester.getTopLeft(newest).dy, closeTo(message, 1));
+      }
+      expect(typing(), isFalse);
+      expect(newest.hitTestable(), findsOneWidget, reason: 'the chat shows');
+
+      // Emojis go into the message, sent with its own button; it stays open.
+      await tester.tap(find.text(en.emojiTab));
+      await settle(tester, 6);
+      await tester.tap(find.byKey(const ValueKey('emoji-group-smileys')));
+      await settle(tester, 6);
+      await tester.tap(find.byKey(const ValueKey('emoji-😀')));
+      await settle(tester, 6);
+      expect(find.descendant(of: field, matching: find.text('😀')), findsOneWidget);
+      await tester.tap(find.byTooltip(en.sendMessage));
+      await settle(tester, 8);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(panel, findsOneWidget);
+
+      // And back to the keyboard, in the same place.
+      await tester.tap(find.byTooltip(en.showKeyboard));
+      for (final inset in [0.0, 120.0, 240.0, 310.0]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pump(const Duration(milliseconds: 40));
+        expect(bottom(), closeTo(high, 1), reason: '$inset');
+      }
+      await settle(tester, 12);
+      expect(typing(), isTrue);
+      expect(panel, findsNothing);
+      expect(bottom(), closeTo(high, 1));
+
+      // Back closes the panel first, not the chat.
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.tap(find.byTooltip(en.stickersAndEmoji));
+      await settle(tester, 10);
+      expect(panel, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await settle(tester, 10);
+      expect(panel, findsNothing);
+      expect(bottom(), closeTo(low, 1));
+      expect(find.byType(ChatDetailScreen), findsOneWidget);
+
+      // With no keyboard on the screen the panel still gives way.
+      await tester.tap(find.byTooltip(en.stickersAndEmoji));
+      await settle(tester, 10);
+      await tester.tap(field);
+      await settle(tester, 20);
+      expect(panel, findsNothing);
+      expect(bottom(), closeTo(low, 1));
+    });
+
+    screenTest('the emoji panel fits a phone on its side', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(740, 340);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() => start(messages: 5, readUpTo: 5));
+      await open(tester);
+      await tester.tap(find.byTooltip(en.stickersAndEmoji));
+      await settle(tester, 12);
+      await tester.tap(find.text(en.stickers));
+      await settle(tester, 6);
+      await tester.tap(find.text(en.emojiTab));
+      await settle(tester, 6);
+      expect(find.byKey(const ValueKey('emoji-backspace')), findsOneWidget);
+      expect(tester.getBottomLeft(find.byType(TextField)).dy, greaterThan(60));
+      expect(tester.takeException(), isNull);
+    });
+
+    screenTest('list: search and filters come back on the way up', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        await start(messages: 1, online: false);
+        for (var i = 10; i < 40; i++) {
+          await db.insert('conversations', {
+            'id': 'c$i',
+            'type': 'GROUP',
+            'title': 'Group $i',
+            'created_at': '2026-10-01T09:00:00Z',
+          });
+          await db.insert('conversation_members', {
+            'conversation_id': 'c$i',
+            'user_id': 'me',
+            'role': 'MEMBER',
+            'joined_at': '2026-10-01T09:00:00Z',
+          });
+        }
+      });
+      await openList(tester);
+      final filters = find.byKey(const ValueKey('chat-filters')).hitTestable();
+      final list = find.byType(CustomScrollView);
+      expect(filters, findsOneWidget);
+      await tester.drag(list, const Offset(0, -900));
+      await settle(tester, 12);
+      expect(filters, findsNothing);
+      await tester.drag(list, const Offset(0, 160));
+      await settle(tester, 12);
+      expect(filters, findsOneWidget);
+      expect(find.text(en.tabChats).hitTestable(), findsNothing);
+      // Usable where it is.
+      await tester.tap(find.text(en.filterUnread));
+      await settle(tester, 12);
+      expect(
+        tester
+            .widget<NexusSegmentedTabs>(
+              find.byKey(const ValueKey('chat-filters')),
+            )
+            .selected,
+        1,
+      );
+    });
+
+    screenTest('search in a chat stays on one line', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() => start(messages: 12, readUpTo: 12));
+      await open(tester);
+      final bar = find.byKey(const ValueKey('chat-header-bar'));
+      final height = tester.getSize(bar).height;
+      await tester.tap(find.byTooltip(en.searchConversation));
+      await settle(tester, 8);
+      final field = find.byType(TextField).first;
+      final count = find.byKey(const ValueKey('search-match-count'));
+
+      await tester.enterText(field, 'message 1');
+      await settle(tester, 30);
+      expect(tester.widget<Text>(count).data, endsWith('/4')); // 1, 10-12
+      expect(
+        tester.getSize(find.byTooltip(en.previousMatch)).shortestSide,
+        greaterThanOrEqualTo(48),
+      );
+      expect(tester.getSize(bar).height, closeTo(height, 6));
+
+      await tester.enterText(field, 'message 12');
+      await settle(tester, 30);
+      expect(tester.widget<Text>(count).data, '1/1');
+      expect(find.byTooltip(en.previousMatch), findsNothing);
+
+      await tester.enterText(field, 'zzz');
+      await settle(tester, 30);
+      expect(count, findsNothing);
+      expect(find.text(en.searchLocalEmpty), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     screenTest('a search that finds nothing says so once, with the word', (

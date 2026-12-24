@@ -41,6 +41,7 @@ extension _Voice on _ChatDetailScreenState {
     }
 
     _startingRecording = true;
+    _panelOpen.value = false;
     try {
       final status = await Permission.microphone.request();
       if (!mounted) return;

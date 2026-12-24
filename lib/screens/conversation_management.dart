@@ -90,6 +90,10 @@ class _ConversationManagementScreenState
   bool _isDeleting = false;
   int _mediaCount = 0;
   List<_SharedItemPreview> _sharedItems = const [];
+
+  /// The phone's copy was read (or could not be): until then neither the
+  /// media section nor its button is drawn, so nothing jumps.
+  bool _mediaChecked = false;
   int _mediaLoadGeneration = 0;
 
   /// The screen draws at once from what the phone has; these say how far
@@ -388,8 +392,11 @@ class _ConversationManagementScreenState
       setState(() {
         _mediaCount = index.count;
         _sharedItems = previews;
+        _mediaChecked = true;
       });
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _mediaChecked = true);
+    }
   }
 
   bool _canRemoveMember(ChatMember member) {
@@ -822,17 +829,7 @@ class _ConversationManagementScreenState
                         refreshFailed: _refreshFailed,
                       ),
                     ),
-                  if (_isGroup) ...[
-                    RiseIn(
-                      delay: const Duration(milliseconds: 110),
-                      child: _MembersSection(
-                        members: _members,
-                        photos: _photos,
-                        onOpenMember: _openMemberActions,
-                        onMessageMember: _messageMember,
-                      ),
-                    ),
-                  ],
+                  // Above the members: a large group's list is long.
                   if (_sharedItems.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     RiseIn(
@@ -842,6 +839,17 @@ class _ConversationManagementScreenState
                         onlyStickers: false,
                         previews: _sharedItems,
                         onTap: _openMediaDocs,
+                      ),
+                    ),
+                  ],
+                  if (_isGroup) ...[
+                    RiseIn(
+                      delay: const Duration(milliseconds: 110),
+                      child: _MembersSection(
+                        members: _members,
+                        photos: _photos,
+                        onOpenMember: _openMemberActions,
+                        onMessageMember: _messageMember,
                       ),
                     ),
                   ],
@@ -867,6 +875,7 @@ class _ConversationManagementScreenState
 
   Widget _profileHeader(NexusPalette p) {
     final name = _headerName;
+    final showMediaButton = _mediaChecked && _sharedItems.isEmpty;
     final photo = _isGroup ? null : _directOtherPhoto;
     final url = _isGroup ? _chat.avatarUrl.trim() : _directAvatarUrl;
     final colors = nexusToneColors(
@@ -950,41 +959,44 @@ class _ConversationManagementScreenState
               style: NexusText.body(p),
             ),
           ],
-          const SizedBox(height: 16),
-          // The three things people come here to do, one tap each
-          // (only what your role allows).
-          Row(
-            children: [
-              if (_canAddMembers)
-                Expanded(
-                  child: _QuickAction(
-                    key: const ValueKey('open-add-member'),
-                    icon: Icons.person_add_alt_1_rounded,
-                    label: context.l10n.addPeopleTitle,
-                    onTap: _addMember,
+          // The things people come here to do, one tap each (only what your
+          // role allows). Media has its own section below once there is any.
+          if (_canAddMembers || _canUpdateInfo || showMediaButton) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                if (_canAddMembers)
+                  Expanded(
+                    child: _QuickAction(
+                      key: const ValueKey('open-add-member'),
+                      icon: Icons.person_add_alt_1_rounded,
+                      label: context.l10n.addPeopleTitle,
+                      onTap: _addMember,
+                    ),
                   ),
-                ),
-              if (_canUpdateInfo)
-                Expanded(
-                  child: _QuickAction(
-                    key: const ValueKey('group-edit'),
-                    icon: Icons.edit_outlined,
-                    label: context.l10n.editGroup,
-                    busy: _isSavingInfo,
-                    onTap: _openEditGroup,
+                if (_canUpdateInfo)
+                  Expanded(
+                    child: _QuickAction(
+                      key: const ValueKey('group-edit'),
+                      icon: Icons.edit_outlined,
+                      label: context.l10n.editGroup,
+                      busy: _isSavingInfo,
+                      onTap: _openEditGroup,
+                    ),
                   ),
-                ),
-              Expanded(
-                child: _QuickAction(
-                  key: const ValueKey('group-media'),
-                  icon: Icons.photo_library_outlined,
-                  label: context.l10n.mediaAndFiles,
-                  onTap: () => _openMediaDocs(ConversationMediaTab.media),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
+                if (showMediaButton)
+                  Expanded(
+                    child: _QuickAction(
+                      key: const ValueKey('group-media'),
+                      icon: Icons.photo_library_outlined,
+                      label: context.l10n.mediaAndFiles,
+                      onTap: () => _openMediaDocs(ConversationMediaTab.media),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+          ],
         ] else ...[
           const SizedBox(height: 16),
           _directActions(),

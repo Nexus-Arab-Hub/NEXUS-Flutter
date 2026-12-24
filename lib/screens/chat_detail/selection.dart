@@ -91,65 +91,129 @@ extension _Selection on _ChatDetailScreenState {
   bool _canSelectMessage(ChatMessage message) =>
       !message.isDeleted && message.kind != ChatMessageKind.deleted;
 
-  void _toggleMessageSelection(ChatMessage message) {
+  /// Long press (or right click): the menu beside the message. While
+  /// messages are being selected, a tap adds or removes one.
+  void _onSelectMessage(ChatMessage message) {
     if (_isSearchActive ||
         _isRecording ||
         _startingRecording ||
         !_canSelectMessage(message)) {
       return;
     }
-    _messageFocusNode.unfocus();
-    final starting = _selectedMessageIds.isEmpty;
-    setState(() {
-      if (!_selectedMessageIds.remove(message.localId)) {
-        _selectedMessageIds.add(message.localId);
-      }
-      if (starting) _reactionBarBelow = _bubbleNearTop(message);
-    });
-    if (starting) HapticFeedback.mediumImpact();
+    if (_selectedMessageIds.isEmpty) {
+      unawaited(_openMessageMenu(message));
+    } else {
+      _toggleMessageSelection(message);
+    }
   }
 
-  /// The emoji bar goes above the message unless that would cover the
-  /// header; then it goes below, as in WhatsApp.
-  bool _bubbleNearTop(ChatMessage message) {
-    final box = _messageKeys[message.localId]?.currentContext
-        ?.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return false;
-    final top = box.localToGlobal(Offset.zero).dy;
-    return top < _headerHeight + 68;
+  void _toggleMessageSelection(ChatMessage message) => setState(() {
+    if (!_selectedMessageIds.remove(message.localId)) {
+      _selectedMessageIds.add(message.localId);
+    }
+  });
+
+  Future<void> _openMessageMenu(ChatMessage message) async {
+    if (_messageMenuOpen) return;
+    final id = message.localId;
+    if (_bubbleRect(id) == null) return;
+    _messageFocusNode.unfocus();
+    _panelOpen.value = false;
+    unawaited(HapticFeedback.mediumImpact());
+    _messageMenuOpen = true;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    Rect? last;
+    final chosen = await showMessageMenu<VoidCallback>(
+      context,
+      measure: () => _currentMessage(id) == null
+          ? null
+          : last = _bubbleRect(id) ?? last,
+      alignRight: message.isMe != rtl,
+      label: context.l10n.messageMenu,
+      items: _messageActions(message),
+      reactions: message.canReact
+          ? (choose) => ReactionPickerBar(
+              key: ValueKey('reaction-bar-$id'),
+              mine: {
+                for (final r in message.reactions)
+                  if (r.userId == _currentUserId) r.emoji,
+              },
+              onPick: (emoji) => choose(
+                () => _actOnMessage(
+                  id,
+                  (current) => unawaited(_toggleReaction(current, emoji)),
+                ),
+              ),
+              onMore: () => choose(() => unawaited(_pickMoreReaction(id))),
+            )
+          : null,
+    );
+    _messageMenuOpen = false;
+    if (!mounted) return;
+    _updateScreenOnTop();
+    chosen?.call();
   }
+
+  /// Where the bubble shows between the header and the message box, in the
+  /// navigator's coordinates. Null when it is not on the screen.
+  Rect? _bubbleRect(String localId) {
+    final row = _messageKeys[localId]?.currentContext;
+    final screen = context.findRenderObject();
+    final navigator = Navigator.of(context).context.findRenderObject();
+    if (row == null || screen is! RenderBox || !screen.hasSize) return null;
+    RenderBox? bubble;
+    void find(Element element) {
+      if (bubble != null) return;
+      if (element.widget.key == messageBubbleKey) {
+        bubble = element.renderObject as RenderBox?;
+      } else {
+        element.visitChildren(find);
+      }
+    }
+
+    (row as Element).visitChildren(find);
+    final box = bubble;
+    if (box == null || !box.attached || !box.hasSize) return null;
+    final list = Rect.fromLTRB(
+      0,
+      _headerHeight,
+      screen.size.width,
+      max(_headerHeight, screen.size.height - _composerHeight),
+    );
+    final rect = (box.localToGlobal(Offset.zero, ancestor: screen) & box.size);
+    if (!rect.overlaps(list)) return null;
+    return rect
+        .intersect(list)
+        .shift(screen.localToGlobal(Offset.zero, ancestor: navigator));
+  }
+
+  /// The message as it is now, or null once it is gone or deleted.
+  ChatMessage? _currentMessage(String localId) => _messages
+      .where((m) => m.localId == localId && _canSelectMessage(m))
+      .firstOrNull;
 
   void _clearMessageSelection() => setState(_selectedMessageIds.clear);
 
-  ChatMessage? get _singleSelectedMessage {
-    if (_selectedMessageIds.length != 1) return null;
-    final id = _selectedMessageIds.single;
-    return _messages.where((message) => message.localId == id).firstOrNull;
-  }
-
-  void _actOnSelectedMessage(
-    String localId,
-    void Function(ChatMessage) action,
-  ) {
-    final message = _singleSelectedMessage;
-    if (message == null || message.localId != localId) return;
-    _clearMessageSelection();
+  void _actOnMessage(String localId, void Function(ChatMessage) action) {
+    final message = _currentMessage(localId);
+    if (message == null) return;
+    if (_selectedMessageIds.isNotEmpty) _clearMessageSelection();
     action(message);
   }
 
-  void _confirmSelectedDeletion(BuildContext context, ChatMessage message) {
+  void _confirmDeletion(ChatMessage message) {
     final id = message.localId;
     if (message.canDeleteUnsentMessage) {
-      _actOnSelectedMessage(id, _deleteUnsentMessage);
+      _actOnMessage(id, _deleteUnsentMessage);
       return;
     }
     if (message.seqId == null) return;
 
     showConversationDeleteChoice(
       context,
-      onDeleteForMe: () => _actOnSelectedMessage(id, _deleteMessageForMe),
+      onDeleteForMe: () => _actOnMessage(id, _deleteMessageForMe),
       onDeleteForEveryone: _canDeleteForEveryone(message)
-          ? () => _actOnSelectedMessage(id, _deleteMessage)
+          ? () => _actOnMessage(id, _deleteMessage)
           : null,
     );
   }
@@ -183,132 +247,111 @@ extension _Selection on _ChatDetailScreenState {
     );
   }
 
-  /// [roomForCopy]: Copy gets its own button; on a very narrow phone it
-  /// stays in the menu.
-  List<Widget> _selectionActions(
-    BuildContext context,
-    NexusPalette p, {
-    required bool roomForCopy,
-  }) {
-    final forward = IconButton(
-      key: const ValueKey('selection-forward'),
-      tooltip: context.l10n.forwardAction,
-      onPressed: _forwardSelected,
-      icon: Icon(Icons.shortcut_rounded, color: p.ink),
-    );
-    final message = _singleSelectedMessage;
-    if (message == null) {
-      // Several messages: what works for all of them.
-      final selected = _selectedMessages;
-      return [
-        if (selected.any((m) => _copyableText(m).isNotEmpty))
-          IconButton(
-            key: const ValueKey('selection-copy'),
-            tooltip: context.l10n.copyText,
-            onPressed: () {
-              _clearMessageSelection();
-              _copyMessages(selected);
-            },
-            icon: Icon(Icons.copy_rounded, color: p.ink),
-          ),
-        if (_selectedForForward().isNotEmpty) forward,
-        if (selected.isNotEmpty && selected.every((m) => m.seqId != null))
-          IconButton(
-            key: const ValueKey('selection-delete'),
-            tooltip: context.l10n.deleteForMe,
-            onPressed: () => showConversationDeleteChoice(
-              context,
-              onDeleteForMe: () {
-                _clearMessageSelection();
-                unawaited(_deleteForMe(selected));
-              },
-            ),
-            icon: Icon(Icons.delete_outline_rounded, color: p.danger),
-          ),
-      ];
-    }
+  /// What can be done with one message, the most used first.
+  List<NexusMenuItem<VoidCallback>> _messageActions(ChatMessage message) {
     final id = message.localId;
-    final canCopy = _copyableText(message).isNotEmpty;
-    final canOpenAttachment =
-        message.attachment?.assetId.trim().isNotEmpty ?? false;
-
-    final more = <NexusMenuItem<VoidCallback>>[
-      if (message.isMe && message.seqId != null && !message.isDeleted)
-        NexusMenuItem(
-          value: () => _actOnSelectedMessage(id, _openMessageInfo),
-          icon: Icons.info_outline_rounded,
-          label: context.l10n.messageInfo,
-        ),
-      if (message.canEdit)
-        NexusMenuItem(
-          value: () => _actOnSelectedMessage(id, _startEdit),
-          icon: Icons.edit_outlined,
-          label: context.l10n.edit,
-        ),
-      if (canCopy && !roomForCopy)
-        NexusMenuItem(
-          value: () => _actOnSelectedMessage(
-            id,
-            (current) => _copyMessages([current]),
-          ),
-          icon: Icons.copy_rounded,
-          label: context.l10n.copyText,
-        ),
-      if (canOpenAttachment)
-        NexusMenuItem(
-          value: () => _actOnSelectedMessage(id, (current) {
-            if (hasVideoMessageAttachment(current)) {
-              unawaited(_playVideo(current));
-            } else {
-              unawaited(_downloadAttachment(current));
-            }
-          }),
-          icon: Icons.open_in_new_rounded,
-          label: context.l10n.openAttachment,
-        ),
-      if (canMakeMessageSticker(message, _inlineImageFor(message)))
-        NexusMenuItem(
-          value: () => _actOnSelectedMessage(id, _makeStickerFrom),
-          icon: Icons.auto_awesome_outlined,
-          label: context.l10n.makeSticker,
-        ),
-      if (message.isEligibleForRetry())
-        NexusMenuItem(
-          value: () => _actOnSelectedMessage(id, _retryMessage),
-          icon: Icons.refresh_rounded,
-          label: context.l10n.retrySend,
-        ),
-    ];
+    final l10n = context.l10n;
+    NexusMenuItem<VoidCallback> item(
+      IconData icon,
+      String label,
+      void Function(ChatMessage) action, {
+      bool danger = false,
+      Widget? iconWidget,
+    }) => NexusMenuItem(
+      value: () => _actOnMessage(id, action),
+      icon: icon,
+      label: label,
+      danger: danger,
+      iconWidget: iconWidget,
+    );
 
     return [
+      if (message.isEligibleForRetry())
+        item(Icons.refresh_rounded, l10n.retrySend, _retryMessage),
       if (message.seqId != null)
-        IconButton(
-          tooltip: context.l10n.reply,
-          onPressed: () => _actOnSelectedMessage(id, _startReply),
-          icon: Icon(Icons.reply_rounded, color: p.ink),
+        item(Icons.reply_rounded, l10n.reply, _startReply),
+      if (_copyableText(message).isNotEmpty)
+        item(Icons.copy_rounded, l10n.copyText, (m) => _copyMessages([m])),
+      if (message.canForward)
+        item(
+          Icons.shortcut_rounded,
+          l10n.forwardAction,
+          (m) => unawaited(_forwardMessages([m])),
+          iconWidget: ForwardIcon(color: NexusScope.of(context).ink2, size: 21),
         ),
-      if (canCopy && roomForCopy)
+      if (message.canEdit) item(Icons.edit_outlined, l10n.edit, _startEdit),
+      if (message.isMe && message.seqId != null)
+        item(
+          Icons.info_outline_rounded,
+          l10n.messageInfo,
+          (m) => unawaited(_openMessageInfo(m)),
+        ),
+      if (message.attachment?.assetId.trim().isNotEmpty ?? false)
+        item(
+          Icons.open_in_new_rounded,
+          l10n.openAttachment,
+          (m) => unawaited(
+            hasVideoMessageAttachment(m) ? _playVideo(m) : _downloadAttachment(m),
+          ),
+        ),
+      if (canMakeMessageSticker(message, _inlineImageFor(message)))
+        item(Icons.auto_awesome_outlined, l10n.makeSticker, _makeStickerFrom),
+      item(
+        Icons.check_circle_outline_rounded,
+        l10n.selectAction,
+        _toggleMessageSelection,
+      ),
+      if (message.seqId != null || message.canDeleteUnsentMessage)
+        item(
+          Icons.delete_outline_rounded,
+          l10n.delete,
+          _confirmDeletion,
+          danger: true,
+        ),
+    ];
+  }
+
+  /// The top bar while selecting: what works for all the selected messages.
+  List<Widget> _selectionActions(BuildContext context, NexusPalette p) {
+    final selected = _selectedMessages;
+    final single = selected.length == 1 ? selected.single : null;
+    final canDelete = single != null
+        ? single.seqId != null || single.canDeleteUnsentMessage
+        : selected.isNotEmpty && selected.every((m) => m.seqId != null);
+    return [
+      if (selected.any((m) => _copyableText(m).isNotEmpty))
         IconButton(
           key: const ValueKey('selection-copy'),
           tooltip: context.l10n.copyText,
-          onPressed: () => _actOnSelectedMessage(
-            id,
-            (current) => _copyMessages([current]),
-          ),
+          onPressed: () {
+            _clearMessageSelection();
+            _copyMessages(selected);
+          },
           icon: Icon(Icons.copy_rounded, color: p.ink),
         ),
-      if (message.canForward) forward,
-      if (message.seqId != null || message.canDeleteUnsentMessage)
+      if (_selectedForForward().isNotEmpty)
         IconButton(
-          tooltip: context.l10n.deleteMessage,
-          onPressed: () => _confirmSelectedDeletion(context, message),
-          icon: Icon(Icons.delete_outline_rounded, color: p.danger),
+          key: const ValueKey('selection-forward'),
+          tooltip: context.l10n.forwardAction,
+          onPressed: _forwardSelected,
+          icon: ForwardIcon(color: p.ink),
         ),
-      if (more.isNotEmpty)
-        NexusMenuButton<VoidCallback>(
-          tooltip: context.l10n.moreMessageActions,
-          items: more,
-          onSelected: (action) => action(),
+      if (canDelete)
+        IconButton(
+          key: const ValueKey('selection-delete'),
+          tooltip: single != null
+              ? context.l10n.deleteMessage
+              : context.l10n.deleteForMe,
+          onPressed: () => single != null
+              ? _confirmDeletion(single)
+              : showConversationDeleteChoice(
+                  context,
+                  onDeleteForMe: () {
+                    _clearMessageSelection();
+                    unawaited(_deleteForMe(selected));
+                  },
+                ),
+          icon: Icon(Icons.delete_outline_rounded, color: p.danger),
         ),
     ];
   }

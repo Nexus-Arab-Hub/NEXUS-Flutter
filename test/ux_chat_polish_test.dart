@@ -156,7 +156,8 @@ void main() {
     // As in WhatsApp: no frame on top, the photo's corners are the bubble's.
     expect(clipWidget.borderRadius.resolve(TextDirection.ltr).topLeft,
         shape.radius.topLeft);
-    expect(shape.tail, isTrue);
+    // The tail would be a lone triangle beside the photo.
+    expect(shape.tail, isFalse);
     expect(tester.getTopLeft(clip).dy, tester.getTopLeft(outer).dy);
     final date = DateTime.utc(2026, 11, 18, 12).toLocal();
     final label = MaterialLocalizations.of(tester.element(clip)).formatTimeOfDay(

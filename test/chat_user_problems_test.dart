@@ -632,9 +632,8 @@ void main() {
 
   group('the top bar', () {
     final message = find.text('needle one', findRichText: true);
-    final copy = find.byKey(const ValueKey('selection-copy'));
 
-    chatTest('Copy is one tap away on a 360 phone, large text too', (
+    chatTest('Copy is by the message on a 360 phone, large text too', (
       tester,
     ) async {
       String? copied;
@@ -654,21 +653,22 @@ void main() {
       await tester.longPress(message);
       await settle(tester, 6);
       expect(tester.takeException(), isNull);
-      expect(find.text('1'), findsOneWidget); // how many are selected
-      await tester.tap(copy);
+      await tester.tap(find.text('نسخ النص'));
       await settle(tester, 6);
       expect(copied, 'needle one');
     });
 
-    chatTest('on a very narrow one it stays in the menu', (tester) async {
+    chatTest('and on a very narrow one, selecting or not', (tester) async {
       await openWithMessage(tester, 320);
       await tester.longPress(message);
       await settle(tester, 6);
       expect(tester.takeException(), isNull);
-      expect(copy, findsNothing);
-      await tester.tap(find.byTooltip('More message actions'));
-      await settle(tester, 8);
       expect(find.text('Copy text'), findsOneWidget);
+      await tester.tap(find.text('Select'));
+      await settle(tester, 8);
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('selection-copy')), findsOneWidget);
+      expect(find.byTooltip('Delete message'), findsOneWidget);
     });
 
     chatTest('one flat bar: the name gets the room, nothing shows behind', (
@@ -708,11 +708,10 @@ void main() {
 
       await tester.enterText(find.byType(TextField).first, 'needle');
       await settle(tester);
-      expect(find.byTooltip('Previous match'), findsOneWidget);
-      expect(
-        tester.getSize(find.byTooltip('Previous match')).height,
-        greaterThanOrEqualTo(48),
-      );
+      // Still one row; a single match needs no arrows.
+      expect(find.text('1/1'), findsOneWidget);
+      expect(find.byTooltip('Previous match'), findsNothing);
+      expect(tester.getSize(bar).height, lessThanOrEqualTo(before + 8));
       await tester.tap(find.byTooltip('Close search'));
       await settle(tester, 8);
       expect(find.byTooltip('Back'), findsOneWidget);
@@ -994,6 +993,8 @@ void main() {
           });
       await openWith(tester, lines(60));
       await tester.longPress(find.text('short 14', findRichText: true));
+      await settle(tester, 6);
+      await tester.tap(find.text('Select'));
       await settle(tester, 6);
       // The last line on the left is "Read more".
       final text = tester.getRect(bubbleText);

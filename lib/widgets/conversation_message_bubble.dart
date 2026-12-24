@@ -31,6 +31,9 @@ Color receivedBubbleFill(NexusPalette p) =>
 Color receivedBubbleBorder(NexusPalette p) =>
     p.isDark ? const Color(0xFF524246) : const Color(0xFFCDBFC1);
 
+/// The bubble itself inside its row, for the menu that opens beside it.
+const messageBubbleKey = ValueKey('message-bubble');
+
 class ConversationMessageBubble extends StatelessWidget {
   final ChatMessage message;
 
@@ -218,7 +221,10 @@ class ConversationMessageBubble extends StatelessWidget {
     final radius = _bubbleRadius(context);
     // WhatsApp's tail: on the last bubble of a run, at the bottom corner on
     // the sender's side. Every bubble keeps the tail's room so a run lines up.
-    final hasTail = !_isSticker && !_isDeletedMessage && !groupedWithNext;
+    // Not on a photo or video that fills its bubble: the tail would be a
+    // lone triangle of another colour beside it.
+    final hasTail =
+        !overlayTime && !_isDeletedMessage && !groupedWithNext;
     final ltr = Directionality.of(context) == TextDirection.ltr;
     final tailRight = message.isMe == ltr;
     final shapedRadius = hasTail
@@ -336,6 +342,7 @@ class ConversationMessageBubble extends StatelessWidget {
                         const SizedBox(height: 4),
                       ],
                       GestureDetector(
+                        key: messageBubbleKey,
                         behavior: HitTestBehavior.opaque,
                         onDoubleTap: message.isDeleted ? null : onDoubleTap,
                         onLongPress: _isDeletedMessage
@@ -389,7 +396,8 @@ class ConversationMessageBubble extends StatelessWidget {
                       if (message.reactions.isNotEmpty && !_isDeletedMessage)
                         // Overlaps the bubble's lower edge, like WhatsApp,
                         // but stays clear of its last line of text.
-                        Transform.translate(
+                        _ReactionTouchArea(
+                          child: Transform.translate(
                           offset: const Offset(0, -5),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -399,6 +407,7 @@ class ConversationMessageBubble extends StatelessWidget {
                               alignEnd: isMe,
                               onTap: () => onReactionsTap?.call(message),
                             ),
+                          ),
                           ),
                         ),
                       if (message.status == ChatMessageStatus.failed) ...[
@@ -1242,6 +1251,53 @@ class _SenderMetaLine extends StatelessWidget {
   }
 }
 
+/// The forward arrow, pointing to the end of the line. Material mirrors
+/// the reply arrow in Arabic but not this one, so both pointed right.
+class ForwardIcon extends StatelessWidget {
+  const ForwardIcon({super.key, this.size, required this.color});
+
+  final double? size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Transform.flip(
+    flipX: Directionality.of(context) == TextDirection.rtl,
+    child: Icon(Icons.shortcut_rounded, size: size, color: color),
+  );
+}
+
+/// Lets a finger hit the reaction chip a little above and below it (48 in
+/// all, over the bubble's edge) without taking more room in the chat.
+class _ReactionTouchArea extends SingleChildRenderObjectWidget {
+  const _ReactionTouchArea({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderReactionTouchArea();
+}
+
+class _RenderReactionTouchArea extends RenderProxyBox {
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final extra = math.max(0.0, 48 - size.height);
+    if (position.dx < 0 ||
+        position.dx >= size.width ||
+        position.dy < -extra ||
+        position.dy >= size.height) {
+      return false;
+    }
+    // The chip is drawn 5 higher than its place.
+    return child?.hitTest(
+          result,
+          position: Offset(
+            position.dx,
+            position.dy.clamp(-4.0, math.max(-4.0, size.height - 6)),
+          ),
+        ) ??
+        false;
+  }
+}
+
 /// "↪ Forwarded" above a forwarded message, like WhatsApp.
 class _ForwardedLabel extends StatelessWidget {
   const _ForwardedLabel({required this.isMe});
@@ -1256,7 +1312,7 @@ class _ForwardedLabel extends StatelessWidget {
       key: const ValueKey('forwarded-label'),
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.shortcut_rounded, size: 14, color: color),
+        ForwardIcon(size: 14, color: color),
         const SizedBox(width: 4),
         Flexible(
           child: Text(

@@ -2108,6 +2108,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get today => 'Today';
 
   @override
+  String get selectAction => 'Select';
+
+  @override
+  String get messageMenu => 'Message actions';
+
+  @override
   String get closeSelection => 'Close selection';
 
   @override
@@ -3875,6 +3881,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get infoUnpin => 'Unpin';
+
+  @override
+  String get showKeyboard => 'Keyboard';
 
   @override
   String get stickersAndEmoji => 'Stickers and emoji';

@@ -61,6 +61,7 @@ void main() {
     ChatMessage m, {
     ValueChanged<ChatMessage>? onSenderTap,
     ValueChanged<ChatMessage>? onPlayVoice,
+    ValueChanged<ChatMessage>? onReactionsTap,
     bool isGroup = false,
     double startInset = 0,
   }) => ConversationMessageBubble(
@@ -71,6 +72,7 @@ void main() {
     isGroup: isGroup,
     onSenderTap: onSenderTap,
     onPlayVoice: onPlayVoice,
+    onReactionsTap: onReactionsTap,
     startInset: startInset,
   );
 
@@ -109,11 +111,16 @@ void main() {
     final outer = tester.getRect(shape);
     expect(tester.getRect(photo).top, outer.top);
     expect(tester.getRect(photo).bottom, outer.bottom);
+    // Nor a lone tail of the bubble's colour beside it.
+    final decoration =
+        tester.widget<DecoratedBox>(shape).decoration as ShapeDecoration;
+    expect((decoration.shape as ChatBubbleShape).tail, isFalse);
   });
 
   testWidgets('a reaction overlaps the bubble but not its last line', (
     tester,
   ) async {
+    var opened = 0;
     await tester.pumpWidget(
       app(
         bubble(
@@ -126,6 +133,7 @@ void main() {
               ),
             ],
           ),
+          onReactionsTap: (_) => opened++,
         ),
       ),
     );
@@ -134,6 +142,16 @@ void main() {
     final text = tester.getRect(find.textContaining('hello', findRichText: true));
     expect(chip.top, lessThan(tester.getRect(shape).bottom));
     expect(chip.top, greaterThanOrEqualTo(text.bottom));
+    // A finger a little above or below it still opens it: 48 in all.
+    final x = chip.center.dx;
+    for (final y in [chip.bottom + 4, chip.bottom - 42, chip.center.dy]) {
+      await tester.tapAt(Offset(x, y));
+      await tester.pumpAndSettle();
+    }
+    expect(opened, 3);
+    await tester.tapAt(Offset(x, chip.bottom - 50));
+    await tester.pumpAndSettle();
+    expect(opened, 3);
   });
 
   testWidgets('sender and message are one text in the message\'s direction', (

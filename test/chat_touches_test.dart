@@ -102,20 +102,16 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final semantics = tester.ensureSemantics();
       final message = TextEditingController(text: 'hi ');
-      late BuildContext page;
-      await tester.pumpWidget(
-        app(
-          Builder(
-            builder: (context) {
-              page = context;
-              return const SizedBox();
-            },
-          ),
-        ),
-      );
       Future<void> open() async {
-        showStickerPicker(page, composer: message);
-        await tester.pump();
+        await tester.pumpWidget(app(const SizedBox()));
+        await tester.pumpWidget(
+          app(
+            SizedBox(
+              height: 330,
+              child: StickerEmojiPanel(composer: message, onSticker: (_) {}),
+            ),
+          ),
+        );
         await tester.pump(const Duration(milliseconds: 400));
       }
 
@@ -136,13 +132,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(message.text, 'hi 😀😃');
       expect(find.byType(EmojiPicker), findsOneWidget, reason: 'stays open');
-      expect(find.text('hi 😀😃'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('emoji-backspace')));
       await tester.pumpAndSettle();
       expect(message.text, 'hi 😀');
 
-      Navigator.of(page).pop();
+      // Held, it goes on deleting.
+      await tester.longPress(find.byKey(const ValueKey('emoji-backspace')));
+      final held = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('emoji-backspace'))),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await held.up();
       await tester.pumpAndSettle();
+      expect(message.text, isEmpty);
+
       await open();
       await tester.pumpAndSettle();
       // Opens on the tab used last, with the recent ones first.
@@ -154,50 +157,6 @@ void main() {
       expect(x[0], lessThan(x[1]));
       semantics.dispose();
     });
-  });
-
-  testWidgets('the emoji tab sends the message and closes the panel', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({});
-    final message = TextEditingController();
-    final sent = <String>[];
-    late BuildContext page;
-    await tester.pumpWidget(
-      app(
-        Builder(
-          builder: (context) {
-            page = context;
-            return const SizedBox();
-          },
-        ),
-      ),
-    );
-    showStickerPicker(
-      page,
-      composer: message,
-      onSendText: () {
-        sent.add(message.text);
-        message.clear();
-      },
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Emoji'));
-    await tester.pumpAndSettle();
-
-    final send = find.byKey(const ValueKey('emoji-send'));
-    VoidCallback? action() => tester.widget<IconButton>(send).onPressed;
-    expect(action(), isNull, reason: 'nothing to send yet');
-    expect(tester.getSize(send).shortestSide, greaterThanOrEqualTo(48));
-
-    await tester.tap(find.byKey(const ValueKey('emoji-group-smileys')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('emoji-😀')));
-    await tester.pumpAndSettle();
-    await tester.tap(send);
-    await tester.pumpAndSettle();
-    expect(sent, ['😀']);
-    expect(find.byType(EmojiPicker), findsNothing, reason: 'closed');
   });
 
   group('group initials', () {

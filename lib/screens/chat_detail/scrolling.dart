@@ -87,6 +87,7 @@ extension _Scrolling on _ChatDetailScreenState {
     if (_searchWindow ||
         _revealing ||
         _selectedMessageIds.isNotEmpty ||
+        _messageMenuOpen ||
         (_isSearchActive && _search.query.isNotEmpty)) {
       return;
     }

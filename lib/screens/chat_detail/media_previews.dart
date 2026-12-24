@@ -11,12 +11,16 @@ extension _MediaPreviews on _ChatDetailScreenState {
     // (one by one made a window of photos wait for each round trip in
     // turn); without it, every step is a local read.
     if (!resolveMissingMetadata || !messages.any((m) => m.attachment != null)) {
+      final saved = resolveMissingMetadata
+          ? null
+          : await _service.savedAttachmentDetails(messages);
       final result = <ChatMessage>[];
       for (final message in messages) {
         result.add(
           await _hydrateMessageAttachment(
             message,
             resolveMissingMetadata: resolveMissingMetadata,
+            saved: saved,
           ),
         );
       }
@@ -32,6 +36,7 @@ extension _MediaPreviews on _ChatDetailScreenState {
   Future<ChatMessage> _hydrateMessageAttachment(
     ChatMessage message, {
     required bool resolveMissingMetadata,
+    Map<String, AssetCacheRow>? saved,
   }) async {
     if (message.isDeleted || message.kind == ChatMessageKind.deleted) {
       return message.copyWith(
@@ -64,7 +69,9 @@ extension _MediaPreviews on _ChatDetailScreenState {
 
     AssetCacheRow? cached;
     try {
-      cached = await _service.assetCacheDao.getAssetCache(assetId);
+      cached = saved == null
+          ? await _service.assetCacheDao.getAssetCache(assetId)
+          : saved[assetId];
       if (cached != null) {
         attachment = _mergeCachedAssetMetadata(attachment, cached);
       }

@@ -2155,6 +2155,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get today => 'اليوم';
 
   @override
+  String get selectAction => 'تحديد';
+
+  @override
+  String get messageMenu => 'إجراءات الرسالة';
+
+  @override
   String get closeSelection => 'إغلاق التحديد';
 
   @override
@@ -3934,6 +3940,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get infoUnpin => 'إلغاء التثبيت';
+
+  @override
+  String get showKeyboard => 'لوحة المفاتيح';
 
   @override
   String get stickersAndEmoji => 'الملصقات والإيموجي';
