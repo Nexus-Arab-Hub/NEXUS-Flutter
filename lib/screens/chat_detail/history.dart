@@ -65,9 +65,7 @@ extension _History on _ChatDetailScreenState {
       if (photo != null) _senderPhotos[id] = photo;
     }
     final peer = _chat.type == ChatType.direct
-        ? _chat.members
-              .where((m) => m.userId.isNotEmpty && m.userId != account)
-              .firstOrNull
+        ? directChatPeer(_chat.members, currentUserId: account)
         : null;
     if (peer != null) _headerPhoto = photos.cachedPhotoFor(peer.userId);
   }

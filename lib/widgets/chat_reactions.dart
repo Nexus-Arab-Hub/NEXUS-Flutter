@@ -462,7 +462,16 @@ class _ReactionRow extends StatelessWidget {
         size: 42,
         image: bytes == null || bytes.isEmpty
             ? null
-            : Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true),
+            : Image.memory(
+                bytes,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => NexusPersonAvatar(
+                  initials: nexusInitials(realName),
+                  tone: nexusToneFor(reaction.userId),
+                  size: 42,
+                ),
+              ),
       ),
       title: ContentText(
         name,

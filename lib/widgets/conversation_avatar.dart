@@ -10,25 +10,46 @@ import 'nexus_ui/nexus_ui.dart';
 // group always shows [GroupConversationAvatar], never a member's photo, so the
 // chat list, the chat header and the group info page all agree.
 
+/// The other person of a direct chat with these [members], or null when it
+/// cannot be told which one they are. Never the signed-in user: their photo
+/// or name must not stand in for the other person's.
+///
+/// [currentUserId] decides when it is known; else each member's own
+/// [ChatMember.isMe] does.
+ChatMember? directChatPeer(
+  Iterable<ChatMember> members, {
+  String currentUserId = '',
+}) {
+  final known = [
+    for (final m in members)
+      if (m.userId.trim().isNotEmpty) m,
+  ];
+  final me = currentUserId.trim();
+  bool isMe(ChatMember m) => me.isEmpty ? m.isMe : m.userId.trim() == me;
+  final others = [
+    for (final m in known)
+      if (!isMe(m)) m,
+  ];
+  if (others.isEmpty) return null;
+  // Two members and neither marked as me: either could be the other person.
+  if (me.isEmpty && others.length == known.length && others.length > 1) {
+    return null;
+  }
+  return others.first;
+}
+
 /// The member photo to show for [chat], or null for the placeholder.
 ///
-/// Only direct chats use a member photo (the other person's, else any loaded
-/// one). Groups always return null, whatever member photos are loaded.
+/// Only direct chats use a member photo, and only the other person's own:
+/// without one they get the placeholder, never someone else's photo. Groups
+/// always return null, whatever member photos are loaded.
 Uint8List? directChatPhoto(
   ChatConversation chat,
   Map<String, Uint8List> photos,
 ) {
   if (chat.type != ChatType.direct) return null;
 
-  for (final member in chat.members) {
-    if (!member.isMe && photos.containsKey(member.userId)) {
-      return photos[member.userId];
-    }
-  }
-  for (final member in chat.members) {
-    if (photos.containsKey(member.userId)) return photos[member.userId];
-  }
-  return null;
+  return photos[directChatPeer(chat.members)?.userId];
 }
 
 /// What a conversation's avatar colour is picked from. A direct chat uses the
@@ -36,10 +57,7 @@ Uint8List? directChatPhoto(
 /// one colour everywhere; a group uses its own id.
 String conversationToneKey(ChatConversation chat) {
   if (chat.type != ChatType.direct) return chat.id;
-  for (final member in chat.members) {
-    if (!member.isMe && member.userId.isNotEmpty) return member.userId;
-  }
-  return chat.id;
+  return directChatPeer(chat.members)?.userId ?? chat.id;
 }
 
 /// Up to two letters that stand for a group: the first letters of its first

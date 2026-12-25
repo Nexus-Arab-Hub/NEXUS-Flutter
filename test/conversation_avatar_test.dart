@@ -69,6 +69,52 @@ void main() {
       );
     });
 
+    test("my photo never stands in for the other person's", () {
+      final chat = conversation('d', ChatType.direct);
+      expect(directChatPhoto(chat, {'me': png}), isNull);
+      // Nor does anyone else's.
+      expect(directChatPhoto(chat, {'me': png, 'third': png}), isNull);
+    });
+
+    test('the other person is never me, and never a guess', () {
+      final me = member('me', isMe: true);
+      final unmarked = member('me');
+      final peer = member('peer');
+      String? peerOf(List<ChatMember> members, [String id = '']) =>
+          directChatPeer(members, currentUserId: id)?.userId;
+
+      expect(peerOf([me, peer]), 'peer');
+      expect(peerOf([peer, me]), 'peer');
+      expect(peerOf([unmarked, peer], 'me'), 'peer');
+      expect(peerOf([me]), isNull);
+      expect(peerOf([unmarked], 'me'), isNull);
+      // A chat just started knows only the other person.
+      expect(peerOf([peer]), 'peer');
+      // Nobody marked as me: either could be.
+      expect(peerOf([unmarked, peer]), isNull);
+      expect(peerOf([]), isNull);
+    });
+
+    test('a conversation from the server marks me when told who I am', () {
+      final json = {
+        'conversation': {
+          'conversation_id': 'd',
+          'type': 'DIRECT',
+          'members': [
+            {'user_id': 'me', 'role': 'MEMBER'},
+            {'user_id': 'peer', 'role': 'MEMBER'},
+          ],
+        },
+      };
+      final chat = ChatConversation.fromJson(json, currentUserId: 'me');
+      expect(chat.members.map((m) => m.isMe), [true, false]);
+      expect(directChatPeer(chat.members)?.userId, 'peer');
+      expect(
+        ChatConversation.fromJson(json).members.map((m) => m.isMe),
+        [false, false],
+      );
+    });
+
     test('a direct chat with no loaded photo falls back to the placeholder',
         () {
       expect(directChatPhoto(conversation('d', ChatType.direct), {}), isNull);

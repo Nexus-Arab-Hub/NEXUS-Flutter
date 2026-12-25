@@ -489,7 +489,10 @@ extension _LiveUpdates on _ChatDetailScreenState {
     // this screen must never ack with the open chat's id. Here we only
     // refresh the visible chat when the event actually targets it.
     try {
-      final updated = ChatConversation.fromJson(frame);
+      final updated = ChatConversation.fromJson(
+        frame,
+        currentUserId: _currentUserId,
+      );
 
       if (updated.id.isEmpty || updated.id != _chat.id) {
         return;

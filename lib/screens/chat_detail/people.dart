@@ -2,21 +2,19 @@ part of '../chat_detail_screen.dart';
 
 /// Names, photos and profiles; the chat's own page.
 extension _People on _ChatDetailScreenState {
+  /// The other person of a direct chat; null in a group, or when it is not
+  /// known which member is me.
+  String? get _directPeerId => _chat.type != ChatType.direct
+      ? null
+      : directChatPeer(_chat.members, currentUserId: _currentUserId)?.userId;
+
   /// Direct chats: name comes from Users GET /api/v1/users/{id}
   /// (display_name / username), not from the conversation title.
   Future<void> _resolveHeaderName() async {
     if (_chat.type != ChatType.direct) return;
 
-    String? otherUserId;
-
-    for (final member in _chat.members) {
-      if (member.userId.isNotEmpty && member.userId != _currentUserId) {
-        otherUserId = member.userId;
-        break;
-      }
-    }
-
-    if (otherUserId == null || otherUserId.isEmpty) return;
+    final otherUserId = _directPeerId;
+    if (otherUserId == null) return;
 
     final info = await _service.getUserPublicInfo(otherUserId);
     final name = (info.name ?? '').trim();
@@ -53,11 +51,7 @@ extension _People on _ChatDetailScreenState {
   Future<void> _onAvatarChanged(String userId) async {
     if (!mounted) return;
     final shownAsSender = _senderPhotos.containsKey(userId);
-    final isHeaderPeer =
-        _chat.type == ChatType.direct &&
-        _chat.members.any(
-          (m) => m.userId == userId && userId != _currentUserId,
-        );
+    final isHeaderPeer = userId == _directPeerId;
     if (!shownAsSender && !isHeaderPeer) return;
 
     final photo = await _service.fetchUserAvatarBytes(userId);
@@ -76,18 +70,8 @@ extension _People on _ChatDetailScreenState {
   }
 
   Future<void> _loadHeaderPhoto() async {
-    String? userId;
-
-    if (_chat.type == ChatType.direct) {
-      for (final member in _chat.members) {
-        if (member.userId.isNotEmpty && member.userId != _currentUserId) {
-          userId = member.userId;
-          break;
-        }
-      }
-    }
-
-    if (userId == null || userId.isEmpty) {
+    final userId = _directPeerId;
+    if (userId == null) {
       if (mounted) setState(() => _headerPhoto = null);
       return;
     }
@@ -98,7 +82,8 @@ extension _People on _ChatDetailScreenState {
 
     final bytes = await _service.fetchUserAvatarBytes(userId);
 
-    if (!mounted) return;
+    // The answer is this person's: not for whoever the header shows by now.
+    if (!mounted || userId != _directPeerId) return;
 
     setState(() {
       _headerPhoto = (bytes == null || bytes.isEmpty) ? null : bytes;

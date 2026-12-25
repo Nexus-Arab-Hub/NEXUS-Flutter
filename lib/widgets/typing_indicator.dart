@@ -113,7 +113,16 @@ class ChatTypingBubble extends StatelessWidget {
             tone: nexusToneFor(t.id),
             image: t.photo == null
                 ? null
-                : Image.memory(t.photo!, fit: BoxFit.cover, gaplessPlayback: true),
+                : Image.memory(
+                    t.photo!,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => NexusPersonAvatar(
+                      size: 26,
+                      initials: nexusInitials(t.name.isEmpty ? '?' : t.name),
+                      tone: nexusToneFor(t.id),
+                    ),
+                  ),
           ),
         );
 

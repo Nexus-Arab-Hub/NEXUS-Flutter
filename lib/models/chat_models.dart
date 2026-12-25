@@ -382,7 +382,13 @@ class ChatConversation {
 
   static const Object _keepStatus = Object();
 
-  factory ChatConversation.fromJson(Map<String, dynamic> json) {
+  /// [currentUserId] marks which member is the signed-in user (the server
+  /// only sends ids and roles); without it no member is.
+  factory ChatConversation.fromJson(
+    Map<String, dynamic> json, {
+    String currentUserId = '',
+  }) {
+    final me = currentUserId.isEmpty ? null : currentUserId;
     final nested = json['conversation'];
     final map = nested is Map ? Map<String, dynamic>.from(nested) : json;
 
@@ -400,7 +406,12 @@ class ChatConversation {
     var members = rawMembers is List
         ? rawMembers
               .whereType<Map>()
-              .map((e) => ChatMember.fromJson(Map<String, dynamic>.from(e)))
+              .map(
+                (e) => ChatMember.fromJson(
+                  Map<String, dynamic>.from(e),
+                  currentUserId: me,
+                ),
+              )
               .toList()
         : <ChatMember>[];
 
@@ -422,6 +433,7 @@ class ChatConversation {
                 displayName: '',
                 avatarUrl: '',
                 role: ConversationRole.member,
+                isMe: id == me,
               ),
             )
             .toList();

@@ -126,19 +126,9 @@ class _ConversationManagementScreenState
 
   String get _conversationId => _chat.id;
 
-  ChatMember? get _directOtherMember {
-    for (final member in _members) {
-      if (!member.isMe) {
-        return member;
-      }
-    }
-
-    if (_members.isNotEmpty) {
-      return _members.first;
-    }
-
-    return null;
-  }
+  /// Null when they are not known: the page then shows the chat's own name
+  /// and the default avatar, never my details in their place.
+  ChatMember? get _directOtherMember => directChatPeer(_members);
 
   Uint8List? get _directOtherPhoto {
     final member = _directOtherMember;

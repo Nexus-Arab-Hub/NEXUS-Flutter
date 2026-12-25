@@ -458,7 +458,15 @@ class _PersonRow extends StatelessWidget {
             size: 40,
             image: bytes == null || bytes.isEmpty
                 ? null
-                : Image.memory(bytes, fit: BoxFit.cover),
+                : Image.memory(
+                    bytes,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => NexusPersonAvatar(
+                      initials: initials,
+                      tone: nexusToneFor(member.userId),
+                      size: 40,
+                    ),
+                  ),
           ),
           const SizedBox(width: 12),
           Expanded(
