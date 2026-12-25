@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+import 'dart:ui' show BoxHeightStyle;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -14,6 +16,29 @@ import 'package:flutter/widgets.dart';
 /// [fill] makes it take all the width its parent offers, as under a reply
 /// quote that is wider than the text: the time then still sits in the
 /// bubble's corner instead of after the text.
+/// A part of the text drawn as a block of its own, behind the words: a box
+/// as wide as the message (code), or a bar where its lines start (a quote).
+@immutable
+class TextBlockMark {
+  const TextBlockMark(this.start, this.end, this.color, {this.bar = false});
+
+  final int start;
+  final int end;
+  final Color color;
+  final bool bar;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TextBlockMark &&
+      other.start == start &&
+      other.end == end &&
+      other.color == color &&
+      other.bar == bar;
+
+  @override
+  int get hashCode => Object.hash(start, end, color, bar);
+}
+
 class TextWithMeta extends MultiChildRenderObjectWidget {
   TextWithMeta({
     super.key,
@@ -23,6 +48,7 @@ class TextWithMeta extends MultiChildRenderObjectWidget {
     TextScaler textScaler = TextScaler.noScaling,
     this.fill = false,
     this.gap = 8,
+    this.blocks = const [],
   }) : super(children: [
           RichText(
             text: text,
@@ -36,6 +62,7 @@ class TextWithMeta extends MultiChildRenderObjectWidget {
 
   final bool fill;
   final double gap;
+  final List<TextBlockMark> blocks;
 
   @override
   RenderTextWithMeta createRenderObject(BuildContext context) =>
@@ -43,7 +70,7 @@ class TextWithMeta extends MultiChildRenderObjectWidget {
         fill: fill,
         gap: gap,
         direction: Directionality.of(context),
-      );
+      )..blocks = blocks;
 
   @override
   void updateRenderObject(
@@ -53,7 +80,8 @@ class TextWithMeta extends MultiChildRenderObjectWidget {
     renderObject
       ..fill = fill
       ..gap = gap
-      ..direction = Directionality.of(context);
+      ..direction = Directionality.of(context)
+      ..blocks = blocks;
   }
 }
 
@@ -101,6 +129,64 @@ class RenderTextWithMeta extends RenderBox
     if (value == _direction) return;
     _direction = value;
     markNeedsLayout();
+  }
+
+  List<TextBlockMark> _blocks = const [];
+  set blocks(List<TextBlockMark> value) {
+    if (listEquals(value, _blocks)) return;
+    _blocks = value;
+    markNeedsLayout();
+  }
+
+  /// What is drawn behind the text, from the last layout.
+  final List<(RRect, Color)> blockShapes = [];
+
+  /// How far a block reaches into the bubble's own padding.
+  static const _blockReach = 6.0;
+
+  void _layoutBlocks(RenderParagraph text, int length) {
+    blockShapes.clear();
+    final offset = (text.parentData! as TextWithMetaParentData).offset;
+    for (final block in _blocks) {
+      if (block.start >= length) continue;
+      final boxes = text.getBoxesForSelection(
+        TextSelection(
+          baseOffset: block.start,
+          extentOffset: math.min(block.end, length),
+        ),
+        boxHeightStyle: BoxHeightStyle.max,
+      );
+      if (boxes.isEmpty) continue;
+      var top = boxes.first.top, bottom = boxes.first.bottom;
+      for (final box in boxes) {
+        top = math.min(top, box.top);
+        bottom = math.max(bottom, box.bottom);
+      }
+      top += offset.dy;
+      bottom += offset.dy;
+      final rtl = text.textDirection == TextDirection.rtl;
+      final barAt = rtl
+          ? offset.dx + text.size.width + _blockReach - 3
+          : offset.dx - _blockReach;
+      blockShapes.add((
+        block.bar
+            ? RRect.fromLTRBR(
+                barAt,
+                top,
+                barAt + 3,
+                bottom,
+                const Radius.circular(1.5),
+              )
+            : RRect.fromLTRBR(
+                -_blockReach,
+                top,
+                size.width + _blockReach,
+                bottom,
+                const Radius.circular(6),
+              ),
+        block.color,
+      ));
+    }
   }
 
   /// Where the time went in the last layout (for tests).
@@ -197,8 +283,12 @@ class RenderTextWithMeta extends RenderBox
     double metaX;
     double metaY;
 
+    // The time is not drawn in a code box, nor between a quote and its bar.
+    final ownLine = _blocks.any(
+      (b) => b.end >= length && (!b.bar || !sameDirection),
+    );
     final singleNeed = textW + _gap + metaW;
-    if (singleLine && singleNeed <= maxWidth) {
+    if (!ownLine && singleLine && singleNeed <= maxWidth) {
       // One line: text, then the time.
       metaInline = true;
       width = _fill ? maxWidth : singleNeed;
@@ -215,7 +305,9 @@ class RenderTextWithMeta extends RenderBox
       final x = sameDirection ? 0.0 : boxWidth - textW;
       final lastLineEnd = x + lastFar;
       final need = lastLineEnd + _gap + metaW;
-      if (sameDirection && need <= math.max(boxWidth, _fill ? 0 : maxWidth)) {
+      if (!ownLine &&
+          sameDirection &&
+          need <= math.max(boxWidth, _fill ? 0 : maxWidth)) {
         // The time fits after the last line.
         metaInline = true;
         width = _fill ? maxWidth : math.max(textW, need);
@@ -227,11 +319,13 @@ class RenderTextWithMeta extends RenderBox
       } else {
         metaInline = false;
         width = _fill ? maxWidth : math.min(maxWidth, math.max(textW, metaW));
-        height = textH + metaH;
+        // Clear of a code box that ends the message.
+        final space = _blocks.any((b) => !b.bar && b.end >= length) ? 4.0 : 0.0;
+        height = textH + space + metaH;
         textX = sameDirection ? 0 : width - textW;
         textY = 0;
         metaX = width - metaW;
-        metaY = textH;
+        metaY = textH + space;
       }
     }
 
@@ -241,6 +335,7 @@ class RenderTextWithMeta extends RenderBox
         Offset(mirror(textX, textW), textY);
     (meta.parentData! as TextWithMetaParentData).offset =
         Offset(mirror(metaX, metaW), metaY);
+    _layoutBlocks(text, length);
   }
 
   @override
@@ -252,6 +347,10 @@ class RenderTextWithMeta extends RenderBox
       defaultHitTestChildren(result, position: position);
 
   @override
-  void paint(PaintingContext context, Offset offset) =>
-      defaultPaint(context, offset);
+  void paint(PaintingContext context, Offset offset) {
+    for (final (shape, color) in blockShapes) {
+      context.canvas.drawRRect(shape.shift(offset), Paint()..color = color);
+    }
+    defaultPaint(context, offset);
+  }
 }

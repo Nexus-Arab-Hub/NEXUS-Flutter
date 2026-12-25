@@ -22,11 +22,10 @@ import 'swipe_to_reply.dart';
 import '../l10n/l10n.dart';
 import 'change_bounce.dart';
 import 'chat_reactions.dart';
+import 'message_text_style.dart';
 import '../utils/text_direction.dart';
 
-/// Behind a quote or a link card inside my bubble. Darker than the bubble,
-/// not lighter: the small text on it stays readable in every chat colour.
-const Color kMyBubbleInset = Color(0x29000000);
+export 'message_text_style.dart' show kMyBubbleInset;
 
 /// Second-line text in my bubble (file size, "Forwarded", a link's site):
 /// quieter than white, still 4.5:1 on the lightest end of every chat colour.
@@ -109,6 +108,9 @@ class ConversationMessageBubble extends StatelessWidget {
   final bool isVoicePaused;
   final ValueNotifier<Duration>? voicePositionNotifier;
   final ValueChanged<Duration>? onSeekVoice;
+
+  /// Right click. Without it, the same as [onSelect].
+  final VoidCallback? onOpenMenu;
   final Uint8List? photo;
   final bool readReceiptsEnabled;
   final bool hideAvatar;
@@ -168,6 +170,7 @@ class ConversationMessageBubble extends StatelessWidget {
     this.selectionMode = false,
     this.isSelected = false,
     this.onSelect,
+    this.onOpenMenu,
     required this.searchQuery,
     this.isActiveSearchMatch = false,
     this.onDoubleTap,
@@ -358,7 +361,7 @@ class ConversationMessageBubble extends StatelessWidget {
                         onLongPress: _isDeletedMessage
                             ? null
                             : onSelect ?? () => _showMessageActions(context),
-                        onSecondaryTap: selectable ? onSelect : null,
+                        onSecondaryTap: selectable ? onOpenMenu ?? onSelect : null,
                         child: Padding(
                           padding: hasTail ? EdgeInsets.zero : tailRoom,
                           child: DecoratedBox(
@@ -478,7 +481,34 @@ class ConversationMessageBubble extends StatelessWidget {
                 color: isSelected ? p.accent.withValues(alpha: .14) : null,
                 borderRadius: BorderRadius.circular(NexusRadius.md),
               ),
-              child: IgnorePointer(child: bubble),
+              child: Stack(
+                children: [
+                  IgnorePointer(child: bubble),
+                  // In the free room beside the bubble: nothing moves when
+                  // selecting starts, and the choice is not colour alone.
+                  if (selectable)
+                    PositionedDirectional(
+                      start: isMe ? 6 : null,
+                      end: isMe ? null : 6,
+                      top: 0,
+                      bottom: 0,
+                      child: Center(
+                        child: Icon(
+                          key: ValueKey(
+                            isSelected
+                                ? 'message-selected'
+                                : 'message-not-selected',
+                          ),
+                          isSelected
+                              ? Icons.check_circle_rounded
+                              : Icons.circle_outlined,
+                          size: 22,
+                          color: isSelected ? p.accent : p.ink3,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -849,7 +879,10 @@ class ConversationMessageBubble extends StatelessWidget {
           padding: overlayTime
               ? const EdgeInsetsDirectional.fromSTEB(8, 4, 8, 4)
               : const EdgeInsets.only(bottom: 3),
-          child: _ForwardedLabel(isMe: message.isMe),
+          child: _ForwardedLabel(
+            // A sticker has no bubble of its own under the words.
+            inMyBubble: message.isMe && !_isSticker,
+          ),
         ),
       );
     }
@@ -1328,14 +1361,14 @@ class _RenderReactionTouchArea extends RenderProxyBox {
 
 /// "↪ Forwarded" above a forwarded message, like WhatsApp.
 class _ForwardedLabel extends StatelessWidget {
-  const _ForwardedLabel({required this.isMe});
+  const _ForwardedLabel({required this.inMyBubble});
 
-  final bool isMe;
+  final bool inMyBubble;
 
   @override
   Widget build(BuildContext context) {
     final p = NexusScope.of(context);
-    final color = isMe ? kMyBubbleInk2 : p.ink3;
+    final color = inMyBubble ? kMyBubbleInk2 : p.ink3;
     return Row(
       key: const ValueKey('forwarded-label'),
       mainAxisSize: MainAxisSize.min,
@@ -1737,7 +1770,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   MessageFormat _format = MessageFormat.of('');
   String? _formatOf;
 
-  /// The message without the asterisks of its bold parts.
+  /// The message without the markers of its formatted parts.
   MessageFormat get _shown {
     if (_formatOf != widget.text) {
       _formatOf = widget.text;
@@ -1799,7 +1832,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
             const [],
             widget.style,
             widget.style,
-            bold: _shown.bold,
+            parts: _shown.parts,
           ),
         ),
         textDirection: direction,
@@ -1879,7 +1912,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
 
     final spans = _buildMessageSpans(
       text: _shown.text,
-      bold: _shown.bold,
+      parts: _shown.parts,
       searchQuery: widget.searchQuery,
       isActiveMatch: widget.isActiveMatch,
       baseStyle: widget.style,
@@ -1944,8 +1977,25 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
     // Each message keeps its own direction: Arabic with English words
     // reads right-to-left even in the English app (and the reverse).
     final direction = contentDirection(context, _shown.text);
-    final span = TextSpan(style: widget.style, children: _spans(_collapsedEnd(direction)));
-    final meta = widget.meta;
+    final end = _collapsedEnd(direction);
+    final span = TextSpan(style: widget.style, children: _spans(end));
+    final mine = widget.style.color == Colors.white;
+    final blocks = [
+      for (final block in _shown.blocks)
+        if (end == null || block.start < end)
+          TextBlockMark(
+            block.start,
+            end == null ? block.end : math.min(block.end, end),
+            block.format == TextFormat.codeBlock
+                ? messageCodeBackground(widget.style)
+                : mine
+                ? NexusPalette.night.accent
+                : NexusScope.of(context).accent,
+            bar: block.format == TextFormat.quote,
+          ),
+    ];
+    final meta =
+        widget.meta ?? (blocks.isEmpty ? null : const SizedBox.shrink());
     if (meta != null) {
       return TextWithMeta(
         text: span,
@@ -1953,6 +2003,8 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
         textScaler: MediaQuery.textScalerOf(context),
         meta: meta,
         fill: widget.fill,
+        gap: widget.meta == null ? 0 : 8,
+        blocks: blocks,
       );
     }
     return RichText(
@@ -2833,7 +2885,7 @@ List<InlineSpan> _buildMessageSpans({
   required TextStyle baseStyle,
   required void Function(String url) onTapUrl,
   required List<TapGestureRecognizer> recognizers,
-  List<({int start, int end})> bold = const [],
+  List<FormattedPart> parts = const [],
   bool isActiveMatch = false,
   Color linkColor = kChatAccentColor,
   int? end,
@@ -2858,7 +2910,7 @@ List<InlineSpan> _buildMessageSpans({
       matches,
       baseStyle,
       highlight,
-      bold: bold,
+      parts: parts,
     );
   }
 
@@ -2875,7 +2927,7 @@ List<InlineSpan> _buildMessageSpans({
           matches,
           baseStyle,
           highlight,
-          bold: bold,
+          parts: parts,
         ),
       );
     }
@@ -2900,7 +2952,7 @@ List<InlineSpan> _buildMessageSpans({
         matches,
         linkStyle,
         highlight,
-        bold: bold,
+        parts: parts,
         recognizer: recognizer,
       ),
     );
@@ -2917,7 +2969,7 @@ List<InlineSpan> _buildMessageSpans({
         matches,
         baseStyle,
         highlight,
-        bold: bold,
+        parts: parts,
       ),
     );
   }
@@ -2936,8 +2988,9 @@ TextStyle _searchHighlightStyle(bool isActiveMatch) => TextStyle(
 );
 
 /// Spans for text[from, to): parts inside [matches] get [highlight] merged
-/// over [style], and parts inside [bold] are bold. Offsets are the full message's, so a match that crosses a
-/// segment boundary is still highlighted on both sides.
+/// over [style], and [parts] get their formats. Offsets are the full message's,
+/// so a match that crosses a segment boundary is still highlighted on both
+/// sides.
 List<InlineSpan> _highlightedRange(
   String text,
   int from,
@@ -2946,9 +2999,10 @@ List<InlineSpan> _highlightedRange(
   TextStyle style,
   TextStyle highlight, {
   TapGestureRecognizer? recognizer,
-  List<({int start, int end})> bold = const [],
+  List<FormattedPart> parts = const [],
 }) {
   final spans = <InlineSpan>[];
+  final base = style;
   var cursor = from;
 
   void add(int start, int end, TextStyle? style) {
@@ -2964,18 +3018,14 @@ List<InlineSpan> _highlightedRange(
     }
 
     var at = start;
-    for (final part in bold) {
+    for (final part in parts) {
       if (part.end <= at) continue;
       if (part.start >= end) break;
-      final boldFrom = math.max(part.start, at);
-      final boldTo = math.min(part.end, end);
-      span(at, boldFrom, style);
-      span(
-        boldFrom,
-        boldTo,
-        (style ?? const TextStyle()).copyWith(fontWeight: FontWeight.w700),
-      );
-      at = boldTo;
+      final partFrom = math.max(part.start, at);
+      final partTo = math.min(part.end, end);
+      span(at, partFrom, style);
+      span(partFrom, partTo, formattedMessageStyle(part, base, style));
+      at = partTo;
     }
     span(at, end, style);
   }

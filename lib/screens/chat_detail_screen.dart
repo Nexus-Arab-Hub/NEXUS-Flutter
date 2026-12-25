@@ -50,6 +50,8 @@ import '../widgets/conversation_avatar.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_message_bubble.dart';
 import '../widgets/conversation_search_bar.dart';
+import '../widgets/message_text_style.dart';
+import '../widgets/selection_reaction_bar.dart';
 import '../widgets/keyboard_panel.dart';
 import '../widgets/message_entrance.dart';
 import '../widgets/message_menu.dart';
@@ -118,7 +120,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     with WidgetsBindingObserver {
   late final ChatService _service = widget.service ?? ChatService.shared;
 
-  final TextEditingController _messageController = TextEditingController();
+  final TextEditingController _messageController = MessageTextController();
   final TextEditingController _searchController = TextEditingController();
 
   final FocusNode _messageFocusNode = FocusNode();
@@ -887,6 +889,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 fit: StackFit.expand,
                 children: [
                   _buildMessagesArea(),
+                  ?_selectionReactions(context),
                   Positioned(
                     top: 0,
                     left: 0,

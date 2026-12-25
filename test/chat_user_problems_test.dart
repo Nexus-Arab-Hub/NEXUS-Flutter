@@ -678,7 +678,7 @@ void main() {
       await tester.longPress(message);
       await settle(tester, 6);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('نسخ النص'));
+      await tester.tap(find.byTooltip('نسخ النص'));
       await settle(tester, 6);
       expect(copied, 'needle one');
     });
@@ -687,10 +687,6 @@ void main() {
       await openWithMessage(tester, 320);
       await tester.longPress(message);
       await settle(tester, 6);
-      expect(tester.takeException(), isNull);
-      expect(find.text('Copy text'), findsOneWidget);
-      await tester.tap(find.text('Select'));
-      await settle(tester, 8);
       expect(tester.takeException(), isNull);
       expect(find.byKey(const ValueKey('selection-copy')), findsOneWidget);
       expect(find.byTooltip('Delete message'), findsOneWidget);
@@ -1018,8 +1014,6 @@ void main() {
           });
       await openWith(tester, lines(60));
       await tester.longPress(find.text('short 14', findRichText: true));
-      await settle(tester, 6);
-      await tester.tap(find.text('Select'));
       await settle(tester, 6);
       // The last line on the left is "Read more".
       final text = tester.getRect(bubbleText);

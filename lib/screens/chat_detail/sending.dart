@@ -225,6 +225,7 @@ extension _Sending on _ChatDetailScreenState {
         assetId: assetId.isEmpty ? null : assetId,
         repliedToSeqId: message.replyTo?.seqId,
         durationMs: message.attachment?.duration?.inMilliseconds,
+        isForwarded: message.isForwarded,
       );
     } catch (e) {
       if (!mounted) return;

@@ -28,6 +28,14 @@ abstract final class AppTypography {
     fontWeight: FontWeight.w400,
   );
 
+  /// Code in a message: the device's own fixed-width font, whatever it is
+  /// called there. Arabic letters in it keep the app's font.
+  static TextStyle asCode(TextStyle s) => s.copyWith(
+    fontFamily: 'monospace',
+    fontFamilyFallback: const ['Menlo', 'Consolas', 'Courier New', sansFamily],
+    fontSize: (s.fontSize ?? 15) * .9,
+  );
+
   static TextStyle asSans(TextStyle s) => s.copyWith(fontFamily: sansFamily);
   static TextStyle asSerif(TextStyle s) => asSans(s);
   static TextStyle asMono(TextStyle s) =>

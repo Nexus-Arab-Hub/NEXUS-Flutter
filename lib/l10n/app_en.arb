@@ -1809,5 +1809,16 @@
   "emojiTravel": "Travel",
   "emojiObjects": "Objects",
   "emojiSymbols": "Symbols",
-  "emojiBackspace": "Delete the last character"
+  "emojiBackspace": "Delete the last character",
+  "textFormatting": "Text formatting",
+  "closeTextFormatting": "Close text formatting",
+  "formatBold": "Bold",
+  "formatItalic": "Italic",
+  "formatUnderline": "Underline",
+  "formatStrikethrough": "Strikethrough",
+  "formatCode": "Code",
+  "formatCodeBlock": "Code block",
+  "formatBulletedList": "Bulleted list",
+  "formatNumberedList": "Numbered list",
+  "formatQuote": "Quote"
 }

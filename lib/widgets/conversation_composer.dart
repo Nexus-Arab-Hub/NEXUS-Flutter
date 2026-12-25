@@ -1,15 +1,19 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/services.dart'
+    show HapticFeedback, KeyDownEvent, KeyEvent;
 
 import '../core/theme/app_typography.dart';
 import '../models/chat_models.dart';
+import '../models/message_format.dart';
 import '../services/voice_draft_store.dart';
 import 'change_bounce.dart';
+import 'composer_format_bar.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'sticker_icon.dart';
 import 'chat_preview_text.dart';
 import '../l10n/l10n.dart';
+import '../utils/message_formatting.dart';
 import '../utils/text_direction.dart';
 
 class ConversationComposer extends StatefulWidget {
@@ -236,10 +240,78 @@ class _ConversationComposerState extends State<ConversationComposer> {
     }
   }
 
-  VoidCallback? get _mainAction {
-    if (_hasText) {
-      return widget.onSendText;
+  // ---- Text formatting ----
+  bool _formatBarOpen = false;
+
+  /// On a wide screen the field has room for a button; on a phone the bar
+  /// opens from the menu of the text, next to Copy and Paste.
+  static const _roomForFormatButton = 600.0;
+
+  void _format(TextFormat format) {
+    final value = widget.controller.value;
+    final changed = toggleFormat(value, format);
+    if (changed != value) widget.controller.value = changed;
+    if (!_focusNode.hasFocus) _focusNode.requestFocus();
+  }
+
+  void _setFormatBar(bool open) {
+    setState(() => _formatBarOpen = open);
+    if (open && !_focusNode.hasFocus) _focusNode.requestFocus();
+  }
+
+  KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    final format = FormatShortcuts.of(event);
+    if (format == null) return KeyEventResult.ignored;
+    // Kept down, the key does not switch it on and off.
+    if (event is KeyDownEvent) {
+      final selection = widget.controller.selection;
+      final lines =
+          selection.isValid &&
+          selection
+              .textInside(widget.controller.text)
+              .trim()
+              .contains('\n');
+      _format(
+        format == TextFormat.code && lines ? TextFormat.codeBlock : format,
+      );
     }
+    return KeyEventResult.handled;
+  }
+
+  void _sendText() {
+    final value = widget.controller.value;
+    final finished = finishFormats(value);
+    if (finished != value) widget.controller.value = finished;
+    widget.onSendText();
+  }
+
+  Widget _textMenu(BuildContext context, EditableTextState field) {
+    final label = context.l10n.textFormatting;
+    void open() {
+      field.hideToolbar();
+      _setFormatBar(true);
+    }
+
+    if (SystemContextMenu.isSupportedByField(field)) {
+      return SystemContextMenu.editableText(
+        editableTextState: field,
+        items: [
+          ...SystemContextMenu.getDefaultItems(field),
+          IOSSystemContextMenuItemCustom(title: label, onPressed: open),
+        ],
+      );
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: field.contextMenuAnchors,
+      buttonItems: [
+        ...field.contextMenuButtonItems,
+        ContextMenuButtonItem(label: label, onPressed: open),
+      ],
+    );
+  }
+
+  VoidCallback? get _mainAction {
+    if (_hasText) return _sendText;
 
     if (widget.editing || widget.onStartVoiceRecording == null) {
       return null;
@@ -338,8 +410,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
         ? Icons.send_rounded
         : Icons.mic_rounded;
 
-    return Row(
-      key: const ValueKey('normal-composer'),
+    final row = Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Expanded(
@@ -362,9 +433,15 @@ class _ConversationComposerState extends State<ConversationComposer> {
                         : StickerIcon(color: p.ink2),
                   ),
                 Expanded(
-                  child: TextField(
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: _onKey,
+                    child: TextField(
                     controller: widget.controller,
                     focusNode: _focusNode,
+                    inputFormatters: const [FormatTypingFormatter()],
+                    contextMenuBuilder: _textMenu,
                     minLines: 1,
                     maxLines: 5,
                     cursorColor: p.focusBorder,
@@ -390,10 +467,23 @@ class _ConversationComposerState extends State<ConversationComposer> {
                       ),
                     ),
                     onSubmitted: (_) {
-                      if (_hasText) widget.onSendText();
+                      if (_hasText) _sendText();
                     },
                   ),
+                  ),
                 ),
+                if (MediaQuery.sizeOf(context).width >= _roomForFormatButton)
+                  IconButton(
+                    key: const ValueKey('open-format-bar'),
+                    tooltip: context.l10n.textFormatting,
+                    isSelected: _formatBarOpen,
+                    style: actionSize,
+                    onPressed: () => _setFormatBar(!_formatBarOpen),
+                    icon: Icon(
+                      Icons.text_format_rounded,
+                      color: _formatBarOpen ? p.accent : p.ink2,
+                    ),
+                  ),
                 if (widget.onAttachmentPressed != null && !widget.editing)
                   IconButton(
                     tooltip: context.l10n.attachFile,
@@ -449,6 +539,23 @@ class _ConversationComposerState extends State<ConversationComposer> {
         ),
         ),
       ],
+    );
+    // Part of the field: using the bar does not take the cursor out of it.
+    return TextFieldTapRegion(
+      key: const ValueKey('normal-composer'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_formatBarOpen)
+            ComposerFormatBar(
+              value: widget.controller.value,
+              onFormat: _format,
+              onClose: () => _setFormatBar(false),
+            ),
+          row,
+        ],
+      ),
     );
   }
 }

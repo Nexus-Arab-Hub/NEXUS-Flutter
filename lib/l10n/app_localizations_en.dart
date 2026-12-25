@@ -4004,4 +4004,37 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get emojiBackspace => 'Delete the last character';
+
+  @override
+  String get textFormatting => 'Text formatting';
+
+  @override
+  String get closeTextFormatting => 'Close text formatting';
+
+  @override
+  String get formatBold => 'Bold';
+
+  @override
+  String get formatItalic => 'Italic';
+
+  @override
+  String get formatUnderline => 'Underline';
+
+  @override
+  String get formatStrikethrough => 'Strikethrough';
+
+  @override
+  String get formatCode => 'Code';
+
+  @override
+  String get formatCodeBlock => 'Code block';
+
+  @override
+  String get formatBulletedList => 'Bulleted list';
+
+  @override
+  String get formatNumberedList => 'Numbered list';
+
+  @override
+  String get formatQuote => 'Quote';
 }

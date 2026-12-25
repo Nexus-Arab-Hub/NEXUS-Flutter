@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -1039,8 +1040,6 @@ void main() {
       Future<void> select() async {
         await tester.longPress(message(1));
         await settle(tester, 12);
-        await tester.tap(find.text(en.selectAction));
-        await settle(tester, 12);
         await tester.tap(message(3), warnIfMissed: false);
         await settle(tester, 12);
       }
@@ -1251,7 +1250,7 @@ void main() {
       }
     });
 
-    screenTest('long press: a menu by the message, whole on any screen', (
+    screenTest('right click: a menu by the message, whole on any screen', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
@@ -1274,7 +1273,7 @@ void main() {
             ));
           final target = all[((all.length - 1) * place).round()];
           final text = tester.getRect(target);
-          await tester.longPress(target);
+          await tester.tap(target, buttons: kSecondaryButton);
           await settle(tester, 10);
           final reason = '$size $place';
           final actions = tester.getRect(menu);
@@ -1308,7 +1307,7 @@ void main() {
       final menu = find.byKey(const ValueKey('message-menu'));
       Finder message(int n) => find.text('message $n', findRichText: true);
       Future<void> press(int n) async {
-        await tester.longPress(message(n));
+        await tester.tap(message(n), buttons: kSecondaryButton);
         await settle(tester, 10);
       }
 
@@ -1333,7 +1332,8 @@ void main() {
       await settle(tester, 10);
       expect(menu, findsNothing);
       expect(find.byTooltip(en.closeSelection), findsOneWidget);
-      await tester.tap(message(2), warnIfMissed: false);
+      // The emoji bar lies over the message just above.
+      await tester.tap(message(1), warnIfMissed: false);
       await settle(tester, 6);
       expect(find.text(en.selectedCount(2)), findsOneWidget);
       await tester.binding.handlePopRoute();
@@ -1355,7 +1355,10 @@ void main() {
       await tester.runAsync(() => start(messages: 3, readUpTo: 3));
       await open(tester);
       final menu = find.byKey(const ValueKey('message-menu'));
-      await tester.longPress(find.text('message 3', findRichText: true));
+      await tester.tap(
+        find.text('message 3', findRichText: true),
+        buttons: kSecondaryButton,
+      );
       await settle(tester, 10);
       arrives(4);
       await settle(tester);

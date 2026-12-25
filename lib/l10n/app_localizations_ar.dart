@@ -4081,4 +4081,37 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get emojiBackspace => 'حذف آخر حرف';
+
+  @override
+  String get textFormatting => 'تنسيق النص';
+
+  @override
+  String get closeTextFormatting => 'إغلاق تنسيق النص';
+
+  @override
+  String get formatBold => 'عريض';
+
+  @override
+  String get formatItalic => 'مائل';
+
+  @override
+  String get formatUnderline => 'تحته خط';
+
+  @override
+  String get formatStrikethrough => 'يتوسطه خط';
+
+  @override
+  String get formatCode => 'كود';
+
+  @override
+  String get formatCodeBlock => 'كتلة كود';
+
+  @override
+  String get formatBulletedList => 'قائمة نقطية';
+
+  @override
+  String get formatNumberedList => 'قائمة مرقّمة';
+
+  @override
+  String get formatQuote => 'اقتباس';
 }

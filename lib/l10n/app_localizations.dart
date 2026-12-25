@@ -6829,6 +6829,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Delete the last character'**
   String get emojiBackspace;
+
+  /// No description provided for @textFormatting.
+  ///
+  /// In en, this message translates to:
+  /// **'Text formatting'**
+  String get textFormatting;
+
+  /// No description provided for @closeTextFormatting.
+  ///
+  /// In en, this message translates to:
+  /// **'Close text formatting'**
+  String get closeTextFormatting;
+
+  /// No description provided for @formatBold.
+  ///
+  /// In en, this message translates to:
+  /// **'Bold'**
+  String get formatBold;
+
+  /// No description provided for @formatItalic.
+  ///
+  /// In en, this message translates to:
+  /// **'Italic'**
+  String get formatItalic;
+
+  /// No description provided for @formatUnderline.
+  ///
+  /// In en, this message translates to:
+  /// **'Underline'**
+  String get formatUnderline;
+
+  /// No description provided for @formatStrikethrough.
+  ///
+  /// In en, this message translates to:
+  /// **'Strikethrough'**
+  String get formatStrikethrough;
+
+  /// No description provided for @formatCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Code'**
+  String get formatCode;
+
+  /// No description provided for @formatCodeBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Code block'**
+  String get formatCodeBlock;
+
+  /// No description provided for @formatBulletedList.
+  ///
+  /// In en, this message translates to:
+  /// **'Bulleted list'**
+  String get formatBulletedList;
+
+  /// No description provided for @formatNumberedList.
+  ///
+  /// In en, this message translates to:
+  /// **'Numbered list'**
+  String get formatNumberedList;
+
+  /// No description provided for @formatQuote.
+  ///
+  /// In en, this message translates to:
+  /// **'Quote'**
+  String get formatQuote;
 }
 
 class _AppLocalizationsDelegate

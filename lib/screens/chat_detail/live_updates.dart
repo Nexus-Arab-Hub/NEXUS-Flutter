@@ -259,6 +259,7 @@ extension _LiveUpdates on _ChatDetailScreenState {
           incoming.attachment,
         ),
         voiceWaveform: current.voiceWaveform ?? incoming.voiceWaveform,
+        isForwarded: current.isForwarded || incoming.isForwarded,
       );
 
       setState(() {

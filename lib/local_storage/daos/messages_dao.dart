@@ -89,7 +89,7 @@ class MessagesDao {
     final db = await AppDatabase.instance.database;
     final existing = await db.query(
       'messages',
-      columns: ['status', 'duration_ms', 'voice_waveform'],
+      columns: ['status', 'duration_ms', 'voice_waveform', 'is_forwarded'],
       where: 'local_id = ?',
       whereArgs: [message.localId],
       limit: 1,
@@ -117,6 +117,8 @@ class MessagesDao {
     if (message.voiceWaveform == null && previousWaveform != null) {
       map['voice_waveform'] = previousWaveform;
     }
+    // Sent again, a forwarded message is still a forwarded one.
+    if (existing.firstOrNull?['is_forwarded'] == 1) map['is_forwarded'] = 1;
     await db.insert(
       'messages',
       map,
@@ -335,6 +337,15 @@ class MessagesDao {
         await txn.update(
           'messages',
           {'seq_id': message.seqId, 'updated_at': _now()},
+          where: 'local_id = ?',
+          whereArgs: [targetLocalId],
+        );
+      }
+      // Saved by a version of the app that did not know the flag yet.
+      if (message.isForwarded) {
+        await txn.update(
+          'messages',
+          {'is_forwarded': 1},
           where: 'local_id = ?',
           whereArgs: [targetLocalId],
         );

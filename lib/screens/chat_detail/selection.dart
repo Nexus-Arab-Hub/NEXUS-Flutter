@@ -91,19 +91,37 @@ extension _Selection on _ChatDetailScreenState {
   bool _canSelectMessage(ChatMessage message) =>
       !message.isDeleted && message.kind != ChatMessageKind.deleted;
 
-  /// Long press (or right click): the menu beside the message. While
-  /// messages are being selected, a tap adds or removes one.
-  void _onSelectMessage(ChatMessage message) {
-    if (_isSearchActive ||
-        _isRecording ||
-        _startingRecording ||
-        !_canSelectMessage(message)) {
+  bool _mayActOn(ChatMessage message) =>
+      !_isSearchActive &&
+      !_isRecording &&
+      !_startingRecording &&
+      _canSelectMessage(message);
+
+  /// Long press, as in WhatsApp: the message is selected at once. While
+  /// messages are being selected, a tap adds or removes one. Photos shown
+  /// as one [album] are selected together; they then show one by one.
+  void _onSelectMessage(ChatMessage message, {List<ChatMessage>? album}) {
+    if (!_mayActOn(message)) return;
+    if (_selectedMessageIds.isNotEmpty) {
+      unawaited(HapticFeedback.selectionClick());
+      _toggleMessageSelection(message);
       return;
     }
-    if (_selectedMessageIds.isEmpty) {
+    _messageFocusNode.unfocus();
+    _panelOpen.value = false;
+    unawaited(HapticFeedback.mediumImpact());
+    setState(() {
+      _selectedMessageIds.addAll([
+        for (final m in album ?? [message])
+          if (_canSelectMessage(m)) m.localId,
+      ]);
+    });
+  }
+
+  /// Right click: the menu beside the message, as computers do.
+  void _onMessageMenu(ChatMessage message) {
+    if (_selectedMessageIds.isEmpty && _mayActOn(message)) {
       unawaited(_openMessageMenu(message));
-    } else {
-      _toggleMessageSelection(message);
     }
   }
 
@@ -112,6 +130,43 @@ extension _Selection on _ChatDetailScreenState {
       _selectedMessageIds.add(message.localId);
     }
   });
+
+  ReactionPickerBar _reactionBar(
+    ChatMessage message,
+    void Function(VoidCallback action) choose,
+  ) {
+    final id = message.localId;
+    return ReactionPickerBar(
+      key: ValueKey('reaction-bar-$id'),
+      mine: {
+        for (final r in message.reactions)
+          if (r.userId == _currentUserId) r.emoji,
+      },
+      onPick: (emoji) => choose(
+        () => _actOnMessage(
+          id,
+          (current) => unawaited(_toggleReaction(current, emoji)),
+        ),
+      ),
+      onMore: () => choose(() => unawaited(_pickMoreReaction(id))),
+    );
+  }
+
+  /// The emoji bar beside the selected message, while it is the only one.
+  Widget? _selectionReactions(BuildContext context) {
+    if (_selectedMessageIds.length != 1) return null;
+    final message = _currentMessage(_selectedMessageIds.single);
+    if (message == null || !message.canReact) return null;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return SelectionReactionBar(
+      key: ValueKey('selection-reactions-${message.localId}'),
+      measure: () => _bubbleRect(message.localId, onScreen: true),
+      top: _headerHeight,
+      bottom: _composerHeight,
+      alignRight: message.isMe != rtl,
+      child: _reactionBar(message, (action) => action()),
+    );
+  }
 
   Future<void> _openMessageMenu(ChatMessage message) async {
     if (_messageMenuOpen) return;
@@ -132,20 +187,7 @@ extension _Selection on _ChatDetailScreenState {
       label: context.l10n.messageMenu,
       items: _messageActions(message),
       reactions: message.canReact
-          ? (choose) => ReactionPickerBar(
-              key: ValueKey('reaction-bar-$id'),
-              mine: {
-                for (final r in message.reactions)
-                  if (r.userId == _currentUserId) r.emoji,
-              },
-              onPick: (emoji) => choose(
-                () => _actOnMessage(
-                  id,
-                  (current) => unawaited(_toggleReaction(current, emoji)),
-                ),
-              ),
-              onMore: () => choose(() => unawaited(_pickMoreReaction(id))),
-            )
+          ? (choose) => _reactionBar(message, choose)
           : null,
     );
     _messageMenuOpen = false;
@@ -155,8 +197,9 @@ extension _Selection on _ChatDetailScreenState {
   }
 
   /// Where the bubble shows between the header and the message box, in the
-  /// navigator's coordinates. Null when it is not on the screen.
-  Rect? _bubbleRect(String localId) {
+  /// navigator's coordinates (or the whole screen's). Null when it is not
+  /// on the screen.
+  Rect? _bubbleRect(String localId, {bool onScreen = false}) {
     final row = _messageKeys[localId]?.currentContext;
     final screen = context.findRenderObject();
     final navigator = Navigator.of(context).context.findRenderObject();
@@ -184,7 +227,12 @@ extension _Selection on _ChatDetailScreenState {
     if (!rect.overlaps(list)) return null;
     return rect
         .intersect(list)
-        .shift(screen.localToGlobal(Offset.zero, ancestor: navigator));
+        .shift(
+          screen.localToGlobal(
+            Offset.zero,
+            ancestor: onScreen ? null : navigator,
+          ),
+        );
   }
 
   /// The message as it is now, or null once it is gone or deleted.
@@ -312,13 +360,40 @@ extension _Selection on _ChatDetailScreenState {
   }
 
   /// The top bar while selecting: what works for all the selected messages.
-  List<Widget> _selectionActions(BuildContext context, NexusPalette p) {
+  /// On a [narrow] screen Reply goes into the menu at the end.
+  List<Widget> _selectionActions(
+    BuildContext context,
+    NexusPalette p, {
+    bool narrow = false,
+  }) {
+    final l10n = context.l10n;
     final selected = _selectedMessages;
     final single = selected.length == 1 ? selected.single : null;
     final canDelete = single != null
         ? single.seqId != null || single.canDeleteUnsentMessage
         : selected.isNotEmpty && selected.every((m) => m.seqId != null);
+    final replies = single != null && single.seqId != null;
+    // One message: whatever else its menu has.
+    final onBar = {
+      l10n.copyText,
+      l10n.forwardAction,
+      l10n.selectAction,
+      l10n.delete,
+      if (!narrow) l10n.reply,
+    };
+    final more = [
+      if (single != null)
+        for (final item in _messageActions(single))
+          if (!onBar.contains(item.label)) item,
+    ];
     return [
+      if (replies && !narrow)
+        IconButton(
+          key: const ValueKey('selection-reply'),
+          tooltip: l10n.reply,
+          onPressed: () => _actOnMessage(single.localId, _startReply),
+          icon: Icon(Icons.reply_rounded, color: p.ink),
+        ),
       if (selected.any((m) => _copyableText(m).isNotEmpty))
         IconButton(
           key: const ValueKey('selection-copy'),
@@ -352,6 +427,14 @@ extension _Selection on _ChatDetailScreenState {
                   },
                 ),
           icon: Icon(Icons.delete_outline_rounded, color: p.danger),
+        ),
+      if (more.isNotEmpty)
+        NexusMenuButton<VoidCallback>(
+          key: const ValueKey('selection-more'),
+          tooltip: l10n.moreActions,
+          iconColor: p.ink,
+          items: more,
+          onSelected: (action) => action(),
         ),
     ];
   }

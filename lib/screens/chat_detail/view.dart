@@ -2,11 +2,18 @@ part of '../chat_detail_screen.dart';
 
 /// The parts of the screen: header, messages, day pills, empty chat.
 extension _View on _ChatDetailScreenState {
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context) => _selectedMessageIds.isEmpty
+      ? _headerBar(context)
+      : LayoutBuilder(
+          builder: (context, box) =>
+              _headerBar(context, narrow: box.maxWidth < 360),
+        );
+
+  Widget _headerBar(BuildContext context, {bool narrow = false}) {
     final p = NexusScope.of(context);
     final selecting = _selectedMessageIds.isNotEmpty;
     final actions = selecting
-        ? _selectionActions(context, p)
+        ? _selectionActions(context, p, narrow: narrow)
         : [
             IconButton(
               tooltip: context.l10n.searchConversation,
@@ -386,7 +393,9 @@ extension _View on _ChatDetailScreenState {
                   onOpenAlbumPhoto: _downloadAttachment,
                   selectionMode: _selectedMessageIds.isNotEmpty,
                   isSelected: _selectedMessageIds.contains(message.localId),
-                  onSelect: () => _onSelectMessage(message),
+                  onSelect: () =>
+                      _onSelectMessage(message, album: albumMessages),
+                  onOpenMenu: () => _onMessageMenu(message),
                   isHighlighted:
                       highlightedLocalId == message.localId ||
                       isReplyJumpHighlighted,

@@ -195,8 +195,6 @@ void main() {
       final received = find.text('cached message 3', findRichText: true);
       await tester.longPress(received);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Select'));
-      await tester.pumpAndSettle();
       final enteredSelection = find.text('1 selected').evaluate().isNotEmpty;
       if (enteredSelection) {
         await tester.tapAt(tester.getCenter(
@@ -227,7 +225,7 @@ void main() {
 
         await tester.longPress(received);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Copy text'));
+        await tester.tap(find.byTooltip('Copy text'));
         await tester.pumpAndSettle();
         expect(copiedText, 'cached message 3');
         // "Copied" lies over the newest message for a moment.
@@ -237,7 +235,7 @@ void main() {
 
         await tester.longPress(received);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Reply'));
+        await tester.tap(find.byTooltip('Reply'));
         await tester.pumpAndSettle();
         expect(find.textContaining('Replying to'), findsOneWidget);
         expect(find.text('cached message 3'), findsOneWidget);
@@ -249,6 +247,8 @@ void main() {
 
         // Editing my message takes over the field, then gives the draft back.
         await tester.longPress(find.text('cached message 2', findRichText: true));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('More actions'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Edit'));
         await tester.pumpAndSettle();
@@ -286,8 +286,8 @@ void main() {
         // Someone else's message offers no Edit.
         await tester.longPress(received);
         await tester.pumpAndSettle();
-        expect(find.text('Copy text'), findsOneWidget);
-        expect(find.text('Edit'), findsNothing);
+        expect(find.byTooltip('Copy text'), findsOneWidget);
+        expect(find.byTooltip('More actions'), findsNothing);
       }
 
       // Close the screen and the service, and let their timers (sync and

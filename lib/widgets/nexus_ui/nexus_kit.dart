@@ -2248,12 +2248,14 @@ class NexusMenuButton<T> extends StatelessWidget {
                   color: item.danger ? p.danger : p.ink2,
                 ),
                 const SizedBox(width: 10),
-                Text(
-                  item.label,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: item.danger ? p.danger : p.ink,
+                Flexible(
+                  child: Text(
+                    item.label,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: item.danger ? p.danger : p.ink,
+                    ),
                   ),
                 ),
               ],

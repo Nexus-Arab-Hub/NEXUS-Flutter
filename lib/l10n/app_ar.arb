@@ -1128,5 +1128,16 @@
   "emojiTravel": "السفر",
   "emojiObjects": "الأشياء",
   "emojiSymbols": "الرموز",
-  "emojiBackspace": "حذف آخر حرف"
+  "emojiBackspace": "حذف آخر حرف",
+  "textFormatting": "تنسيق النص",
+  "closeTextFormatting": "إغلاق تنسيق النص",
+  "formatBold": "عريض",
+  "formatItalic": "مائل",
+  "formatUnderline": "تحته خط",
+  "formatStrikethrough": "يتوسطه خط",
+  "formatCode": "كود",
+  "formatCodeBlock": "كتلة كود",
+  "formatBulletedList": "قائمة نقطية",
+  "formatNumberedList": "قائمة مرقّمة",
+  "formatQuote": "اقتباس"
 }
