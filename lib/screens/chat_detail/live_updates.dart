@@ -284,8 +284,33 @@ extension _LiveUpdates on _ChatDetailScreenState {
     } else {
       // Decided before the list grows: was the user following along?
       final following = _isNearBottom;
+      // The name this chat already shows for them: without it the message
+      // appeared nameless, then everything was drawn again.
+      final known = incoming.senderName.isNotEmpty
+          ? null
+          : _messages
+                .where(
+                  (m) =>
+                      m.senderId == incoming.senderId &&
+                      m.senderName.isNotEmpty,
+                )
+                .lastOrNull
+                ?.senderName;
+      final named = known == null
+          ? incoming
+          : incoming.copyWith(senderName: known);
+      if (following &&
+          !_searchWindow &&
+          _screenOnTop &&
+          (!_receivedEntrance.isRunning ||
+              _receivedEntrance.elapsed > MessageEntrance.received)) {
+        _receivedEntrance
+          ..reset()
+          ..start();
+        _entering.add(named.localId);
+      }
       setState(() {
-        _messages = _prepareMessages([..._messages, incoming]);
+        _messages = _prepareMessages([..._messages, named]);
       });
 
       // Someone reading older messages stays where they are; the

@@ -256,7 +256,19 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   bool _isRecording = false;
   bool _startingRecording = false;
-  Duration _recordingDuration = Duration.zero;
+  Duration get _recordingDuration => _recordingTime.value;
+  set _recordingDuration(Duration value) => _recordingTime.value = value;
+
+  // Small things that change while a chat is used. Each redraws only what
+  // shows it: setState here would redraw every message on screen.
+  final ValueNotifier<Duration> _recordingTime = ValueNotifier(Duration.zero);
+  final ValueNotifier<double> _headerSize = ValueNotifier(70);
+  final ValueNotifier<double> _composerSize = ValueNotifier(60);
+  final ValueNotifier<bool> _jumpShown = ValueNotifier(false);
+  final ValueNotifier<({String? day, bool visible})> _sticky = ValueNotifier((
+    day: null,
+    visible: false,
+  ));
 
   /// Exact recording time (the on-screen counter only ticks whole seconds).
   final Stopwatch _recordingClock = Stopwatch();
@@ -297,15 +309,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   double _voiceSpeed = 1.0;
 
   /// Shown when the list is scrolled away from the newest message.
-  bool _showJumpToLatest = false;
+  bool get _showJumpToLatest => _jumpShown.value;
+  set _showJumpToLatest(bool value) => _jumpShown.value = value;
 
   /// When the user scrolled away from the bottom; messages from others
   /// newer than this are counted on the jump button.
   DateTime? _awayFromBottomAt;
 
   /// Floating day pill ("Today", "Yesterday"…) while scrolling.
-  String? _stickyDay;
-  bool _stickyVisible = false;
+  String? get _stickyDay => _sticky.value.day;
+  bool get _stickyVisible => _sticky.value.visible;
   bool _stickyCheckPending = false;
   Timer? _stickyTimer;
   final GlobalKey _listAreaKey = GlobalKey();
@@ -507,6 +520,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _playerPositionSubscription?.cancel();
     _voicePositionNotifier.dispose();
     _voiceState.dispose();
+    _recordingTime.dispose();
+    _headerSize.dispose();
+    _composerSize.dispose();
+    _jumpShown.dispose();
+    _sticky.dispose();
     _frameSubscription?.cancel();
 
     VoiceDraftStore.drafts.removeListener(_voiceDraftChanged);
@@ -666,9 +684,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   int _autoScrolls = 0;
   final Map<String, String> _deferredInlineImages = {};
 
-  /// Messages just sent from here whose row has not been built yet: that
-  /// first build plays the entrance (see [MessageEntrance]).
+  /// Messages just sent from here, or received at the end of the chat,
+  /// whose row has not been built yet: that first build plays the entrance
+  /// (see [MessageEntrance]).
   final Set<String> _entering = {};
+
+  /// Since the last received message came in: of several arriving together
+  /// only the first moves, the others are simply there.
+  final Stopwatch _receivedEntrance = Stopwatch();
   DateTime? _lastSendTick;
 
   void _resultsChanged() {
@@ -728,9 +751,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _awayFromBottomAt = DateTime.now();
     }
 
-    if (showJump != _showJumpToLatest) {
-      setState(() => _showJumpToLatest = showJump);
-    }
+    _showJumpToLatest = showJump;
     // The rows still have their old places here: looked at once they moved.
     if (!_stickyCheckPending) {
       _stickyCheckPending = true;
@@ -798,8 +819,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     );
   }
 
-  double _headerHeight = 70;
-  double _composerHeight = 60;
+  double get _headerHeight => _headerSize.value;
+  double get _composerHeight => _composerSize.value;
 
   void _setComposerHeight(double height) {
     final difference = height - _composerHeight;
@@ -808,7 +829,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         ? _scrollController.position
         : null;
     final offset = position?.pixels ?? 0;
-    setState(() => _composerHeight = height);
+    _composerSize.value = height;
     if (position == null || offset <= 0 || position.isScrollingNotifier.value) {
       return;
     }
@@ -871,11 +892,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     left: 0,
                     right: 0,
                     child: NexusChromeSize(
-                      onHeightChanged: (height) {
-                        if (_headerHeight != height) {
-                          setState(() => _headerHeight = height);
-                        }
-                      },
+                      onHeightChanged: (height) => _headerSize.value = height,
                       // Solid bar with a hairline: messages scroll under it
                       // instead of showing through a fade.
                       child: DecoratedBox(
@@ -965,47 +982,51 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                               excluding: selecting,
                               child: Opacity(
                                 opacity: selecting ? .55 : 1,
-                                child: ConversationComposer(
-                                  controller: _messageController,
-                                  focusNode: _messageFocusNode,
-                                  replyingTo: _replyingTo,
-                                  editing: _editing != null,
-                                  editingText: _editing?.text ?? '',
-                                  onCancelEdit: _endEdit,
-                                  pendingOfflineCount: _pendingOfflineCount,
-                                  isRecording: _isRecording,
-                                  recordingDuration:
-                                      _recordingDuration +
-                                      (_voiceDraft?.duration ?? Duration.zero),
-                                  voiceDraft: _sendingVoice ? null : _voiceDraft,
-                                  voiceDraftPausedByItself: _pausedByItself,
-                                  voiceDraftPlaying:
-                                      _isVoicePlaying &&
-                                      _playingVoiceMessageLocalId ==
-                                          _voiceDraftPlayId,
-                                  voiceDraftPosition:
-                                      _playingVoiceMessageLocalId ==
-                                          _voiceDraftPlayId
-                                      ? _voicePositionNotifier
-                                      : null,
-                                  onPlayVoiceDraft: _toggleVoiceDraft,
-                                  onPauseVoiceRecording: _pauseVoiceRecording,
-                                  recordingLevels: _recordingLevels,
-                                  onSendText: _sendTextMessage,
-                                  onCancelReply: _cancelReply,
-                                  onOpenReply: () {
-                                    final reply = _replyingTo;
-                                    if (reply != null) {
-                                      unawaited(_jumpToRepliedMessage(reply));
-                                    }
-                                  },
-                                  onRetryAll: _retryAllPending,
-                                  onAttachmentPressed: _pickAndSendAttachment,
-                                  onStickerPressed: _toggleStickerPanel,
-                                  panelOpen: _panelOpen.value,
-                                  onStartVoiceRecording: _startRecording,
-                                  onCancelVoiceRecording: _cancelVoiceRecording,
-                                  onSendVoiceRecording: _sendVoiceRecording,
+                                child: ValueListenableBuilder<Duration>(
+                                  valueListenable: _recordingTime,
+                                  builder: (context, recorded, _) =>
+                                      ConversationComposer(
+                                        controller: _messageController,
+                                        focusNode: _messageFocusNode,
+                                        replyingTo: _replyingTo,
+                                        editing: _editing != null,
+                                        editingText: _editing?.text ?? '',
+                                        onCancelEdit: _endEdit,
+                                        pendingOfflineCount: _pendingOfflineCount,
+                                        isRecording: _isRecording,
+                                        recordingDuration:
+                                            recorded +
+                                            (_voiceDraft?.duration ?? Duration.zero),
+                                        voiceDraft: _sendingVoice ? null : _voiceDraft,
+                                        voiceDraftPausedByItself: _pausedByItself,
+                                        voiceDraftPlaying:
+                                            _isVoicePlaying &&
+                                            _playingVoiceMessageLocalId ==
+                                                _voiceDraftPlayId,
+                                        voiceDraftPosition:
+                                            _playingVoiceMessageLocalId ==
+                                                _voiceDraftPlayId
+                                            ? _voicePositionNotifier
+                                            : null,
+                                        onPlayVoiceDraft: _toggleVoiceDraft,
+                                        onPauseVoiceRecording: _pauseVoiceRecording,
+                                        recordingLevels: _recordingLevels,
+                                        onSendText: _sendTextMessage,
+                                        onCancelReply: _cancelReply,
+                                        onOpenReply: () {
+                                          final reply = _replyingTo;
+                                          if (reply != null) {
+                                            unawaited(_jumpToRepliedMessage(reply));
+                                          }
+                                        },
+                                        onRetryAll: _retryAllPending,
+                                        onAttachmentPressed: _pickAndSendAttachment,
+                                        onStickerPressed: _toggleStickerPanel,
+                                        panelOpen: _panelOpen.value,
+                                        onStartVoiceRecording: _startRecording,
+                                        onCancelVoiceRecording: _cancelVoiceRecording,
+                                        onSendVoiceRecording: _sendVoiceRecording,
+                                      ),
                                 ),
                               ),
                             ),

@@ -261,14 +261,17 @@ extension _View on _ChatDetailScreenState {
     }
 
     if (_messages.isEmpty) {
-      return Padding(
-        padding: EdgeInsets.only(top: _headerHeight, bottom: _composerHeight),
+      return ListenableBuilder(
+        listenable: Listenable.merge([_headerSize, _composerSize]),
+        builder: (context, child) => Padding(
+          padding: EdgeInsets.only(top: _headerHeight, bottom: _composerHeight),
+          child: child,
+        ),
         child: _buildEmptyConversation(p),
       );
     }
 
     final highlightedLocalId = _currentHighlightedLocalId;
-    final unseen = _unseenCount;
 
     return Stack(
       key: _listAreaKey,
@@ -456,7 +459,14 @@ extension _View on _ChatDetailScreenState {
               );
 
               bubble = MessageEntrance(
-                play: _entering.remove(message.localId),
+                // An album already on screen does not come in again with
+                // each photo added to it.
+                play:
+                    _entering.remove(message.localId) &&
+                    (message.isMe || albumRun == null),
+                duration: message.isMe
+                    ? MessageEntrance.sent
+                    : MessageEntrance.received,
                 child: bubble,
               );
 
@@ -512,9 +522,13 @@ extension _View on _ChatDetailScreenState {
               slivers: [
                 // Under the newest message (the list is upside down): the
                 // typing bubble, as in WhatsApp.
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(14, 0, 14, _composerHeight + 6),
-                  sliver: SliverToBoxAdapter(
+                ValueListenableBuilder<double>(
+                  valueListenable: _composerSize,
+                  builder: (context, composer, sliver) => SliverPadding(
+                    padding: EdgeInsets.fromLTRB(14, 0, 14, composer + 6),
+                    sliver: sliver,
+                  ),
+                  child: SliverToBoxAdapter(
                     child: ValueListenableBuilder<Map<String, List<String>>>(
                       valueListenable: _service.typingTracker.typing,
                       builder: (context, typing, _) {
@@ -568,40 +582,52 @@ extension _View on _ChatDetailScreenState {
                       ),
                     ),
                   ),
-                SliverToBoxAdapter(child: SizedBox(height: _headerHeight + 6)),
+                SliverToBoxAdapter(
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: _headerSize,
+                    builder: (context, header, _) =>
+                        SizedBox(height: header + 6),
+                  ),
+                ),
               ],
             );
           },
         ),
         // floating day pill while scrolling
-        Positioned(
-          top: _headerHeight + 8,
-          left: 0,
-          right: 0,
-          child: IgnorePointer(
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 120),
-              opacity: _stickyVisible && _stickyDay != null ? 1 : 0,
-              child: Center(
-                key: const ValueKey('floating-day'),
-                child: KeyedSubtree(
-                  key: _stickyPillKey,
-                  child: _dayPill(p, _stickyDay ?? '', glass: true),
+        ListenableBuilder(
+          listenable: Listenable.merge([_headerSize, _sticky]),
+          builder: (context, _) => Positioned(
+            top: _headerHeight + 8,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 120),
+                opacity: _stickyVisible && _stickyDay != null ? 1 : 0,
+                child: Center(
+                  key: const ValueKey('floating-day'),
+                  child: KeyedSubtree(
+                    key: _stickyPillKey,
+                    child: _dayPill(p, _stickyDay ?? '', glass: true),
+                  ),
                 ),
               ),
             ),
           ),
         ),
         // jump to the newest message
-        Positioned(
-          // The 44 circle sits in the middle of its 48 touch area.
-          right: 12,
-          bottom: _composerHeight + 10,
-          child: AnimatedScale(
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
-            scale: _showJumpToLatest ? 1 : 0,
-            child: _jumpButton(p, unseen),
+        ListenableBuilder(
+          listenable: Listenable.merge([_composerSize, _jumpShown]),
+          builder: (context, _) => Positioned(
+            // The 44 circle sits in the middle of its 48 touch area.
+            right: 12,
+            bottom: _composerHeight + 10,
+            child: AnimatedScale(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              scale: _showJumpToLatest ? 1 : 0,
+              child: _jumpButton(p, _unseenCount),
+            ),
           ),
         ),
       ],

@@ -138,6 +138,12 @@ extension _People on _ChatDetailScreenState {
     final name = names[message.senderId];
 
     if (!mounted || name == null || name.trim().isEmpty) return;
+    // Already shown under this name: nothing to draw again.
+    if (_messages.every(
+      (item) => item.senderId != message.senderId || item.senderName == name,
+    )) {
+      return;
+    }
 
     setState(() {
       _messages = _prepareMessages(

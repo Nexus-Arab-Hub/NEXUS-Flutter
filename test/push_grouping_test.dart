@@ -232,6 +232,12 @@ void main() {
     expect(style('d1').messages!.map((m) => m.text), ['hi', 'رسالة جديدة']);
   });
 
+  test('a photo is named in the app\'s language', () async {
+    await message('g1', 1, 'IMG_20261225.jpg');
+    await push('g1', 1);
+    expect(style('g1').messages!.single.text, '📷 صورة');
+  });
+
   test('previews turned off: who wrote, but not what', () async {
     await MessagePreviewPreference.save('me', false);
     await message('d1', 1, 'secret');

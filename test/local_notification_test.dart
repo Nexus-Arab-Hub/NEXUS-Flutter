@@ -1,7 +1,10 @@
+import 'dart:ui' show Locale;
+
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_local_notifications_platform_interface/flutter_local_notifications_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/l10n/l10n.dart';
 import 'package:nexus/local_storage/daos/conversation_members_dao.dart';
 import 'package:nexus/local_storage/daos/users_dao.dart';
 import 'package:nexus/local_storage/models/conversation_member_row.dart';
@@ -1093,6 +1096,40 @@ void main() {
         expect(fakePlugin.posted.length, equals(1));
         expect(fakePlugin.posted.first.title, equals('Apollo Guidance Computer Team'));
         expect(fakePlugin.posted.first.body, equals('Margaret Hamilton: Apollo 11 onboard flight software ready'));
+      });
+
+      test('photos, voice notes and files are named in the app language', () async {
+        AppLocaleController.locale.value = const Locale('ar');
+        addTearDown(() => AppLocaleController.locale.value = null);
+        var n = 0;
+        Future<String?> shown(String text, {bool deleted = false}) async {
+          n++;
+          await notificationService.handleIncomingPushMessage(
+            createMessage(
+              conversationId: 'conv_media_$n',
+              localId: 'loc_media_$n',
+              seqId: 1,
+              text: text,
+            ),
+          );
+          return fakePlugin.posted.last.body;
+        }
+
+        expect(await shown('IMG_20261225.jpg'), '📷 صورة');
+        expect(await shown('voice_1_0.m4a'), startsWith('🎤 رسالة صوتية'));
+        expect(await shown('clip.mp4'), startsWith('🎥 '));
+        expect(await shown('clip.mp4'), isNot(contains('Video')));
+        expect(await shown('صباح الخير: تمام'), 'صباح الخير: تمام');
+
+        await notificationService.handleRecoveredSyncMessages('conv_media_sync', [
+          createMessage(
+            conversationId: 'conv_media_sync',
+            localId: 'loc_media_sync',
+            seqId: 1,
+            text: 'IMG_20261225.jpg',
+          ),
+        ]);
+        expect(fakePlugin.posted.last.body, '📷 صورة');
       });
 
       test('40. Repeated notification after dismissal uses cached sender name without network call', () async {

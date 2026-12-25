@@ -458,6 +458,31 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byTooltip('متابعة التسجيل'), findsOneWidget);
     });
+
+    chatTest('the seconds count up without redrawing the chat', (
+      tester,
+    ) async {
+      await open(tester);
+      await record(tester);
+      final from = composer(tester).recordingDuration;
+      var redrawn = 0;
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (element.widget is ChatDetailScreen) redrawn++;
+      };
+      try {
+        await until(
+          tester,
+          () =>
+              composer(tester).recordingDuration >=
+              from + const Duration(seconds: 2),
+        );
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
+      expect(redrawn, 0);
+      await tester.tap(find.byTooltip('Cancel recording'));
+      await until(tester, () => !composer(tester).isRecording);
+    });
   });
 
   group('a deleted conversation', () {

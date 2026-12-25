@@ -125,7 +125,7 @@ extension _Voice on _ChatDetailScreenState {
         ..start();
       _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted) return;
-        setState(() => _recordingDuration += const Duration(seconds: 1));
+        _recordingDuration += const Duration(seconds: 1);
         unawaited(_pauseForCall());
       });
       // Left while the microphone was starting.

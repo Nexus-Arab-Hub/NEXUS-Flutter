@@ -215,24 +215,16 @@ extension _Scrolling on _ChatDetailScreenState {
   /// The day pill only floats while reading older messages, and not when the
   /// day's own divider is on screen.
   void _updateStickyDay() {
-    if (!_scrollController.hasClients) return;
+    if (!mounted || !_scrollController.hasClients) return;
     final position = _scrollController.position;
     final nearBottom = position.pixels - position.minScrollExtent < 160;
     var day = nearBottom ? null : _firstVisibleDay();
     if (day != null && _dividerReplacesPill(day)) day = null;
-    final wantSticky = day != null;
-    final changed =
-        (day != null && day != _stickyDay) ||
-        wantSticky != _stickyVisible;
-    if (changed && mounted) {
-      setState(() {
-        if (day != null) _stickyDay = day;
-        _stickyVisible = wantSticky;
-      });
-    }
+    // Going away, it keeps its day while it fades.
+    _sticky.value = (day: day ?? _stickyDay, visible: day != null);
     _stickyTimer?.cancel();
     _stickyTimer = Timer(const Duration(milliseconds: 1300), () {
-      if (mounted && _stickyVisible) setState(() => _stickyVisible = false);
+      if (mounted) _sticky.value = (day: _stickyDay, visible: false);
     });
   }
 

@@ -1,15 +1,23 @@
 import 'package:flutter/material.dart';
 
-/// The short entrance of a message the user just sent: it grows into its
-/// place (so the messages above move up smoothly instead of jumping) while
-/// it fades in and rises a little.
+/// The short entrance of a message just sent, or just received at the end of
+/// the chat: it grows into its place (so the messages above move up smoothly
+/// instead of jumping) while it fades in and rises a little.
 ///
 /// [play] counts only when the row is first built; scrolling away and back
 /// never plays it again. With "remove animations" on, nothing moves.
 class MessageEntrance extends StatefulWidget {
-  const MessageEntrance({super.key, required this.play, required this.child});
+  const MessageEntrance({
+    super.key,
+    required this.play,
+    this.duration = sent,
+    required this.child,
+  });
 
-  static const duration = Duration(milliseconds: 220);
+  static const sent = Duration(milliseconds: 220);
+  static const received = Duration(milliseconds: 180);
+
+  final Duration duration;
 
   final bool play;
   final Widget child;
@@ -31,7 +39,7 @@ class _MessageEntranceState extends State<MessageEntrance>
     if (!widget.play || MediaQuery.disableAnimationsOf(context)) return;
     _controller = AnimationController(
       vsync: this,
-      duration: MessageEntrance.duration,
+      duration: widget.duration,
     )..forward();
   }
 

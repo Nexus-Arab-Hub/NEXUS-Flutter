@@ -9,6 +9,7 @@ import '../local_storage/models/conversation_member_row.dart';
 import '../local_storage/models/conversation_row.dart';
 import '../local_storage/models/message_row.dart';
 import '../services/asset_ids.dart';
+import 'message_format.dart';
 import 'text_match.dart';
 
 enum ChatType { direct, group }
@@ -1317,7 +1318,7 @@ class ChatMessage {
     if (isDeleted || kind == ChatMessageKind.deleted) return false;
     final body = text;
     if (body == null || body.isEmpty) return false;
-    return containsSearchMatch(body, query);
+    return containsSearchMatch(MessageFormat.of(body).text, query);
   }
 
   ChatMessage copyWith({

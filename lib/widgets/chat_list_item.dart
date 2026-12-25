@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/theme/app_typography.dart';
 
 import '../models/chat_models.dart';
+import 'change_bounce.dart';
 import 'chat_preview_text.dart';
 import 'chat_theme.dart';
 import 'conversation_avatar.dart';
@@ -19,6 +20,24 @@ import 'typing_indicator.dart';
 /// One conversation row on the Chats page (glass card from the design).
 /// Same inputs as before: the conversation, its photo and the tap action.
 class ChatListItem extends StatelessWidget {
+  /// One quick beat of the unread count when it goes up.
+  static final Animatable<double> _badgePulse = TweenSequence([
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.0,
+        end: 1.18,
+      ).chain(CurveTween(curve: Curves.easeOut)),
+      weight: 1,
+    ),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.18,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeIn)),
+      weight: 1,
+    ),
+  ]);
+
   final ChatConversation chat;
   final VoidCallback onTap;
   final Uint8List? photo;
@@ -83,6 +102,80 @@ class ChatListItem extends StatelessWidget {
     return words.length > 1 && words.first.length <= 3
         ? '${words[0]} ${words[1]}'
         : words.first;
+  }
+
+  /// Under the time: how many are unread, or the dot of a chat marked as
+  /// unread, or the same room left empty.
+  Widget _unreadMark(
+    BuildContext context,
+    NexusPalette p,
+    Animation<double> scale,
+  ) {
+    if (chat.hasUnread) {
+      return ScaleTransition(
+        scale: scale,
+        child: Container(
+          constraints: const BoxConstraints(
+            minWidth: 22,
+            minHeight: 22,
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 7,
+            vertical: 2,
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(NexusRadius.full),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                p.primaryTop,
+                p.primary,
+                p.primaryBottom,
+              ],
+              stops: const [0, .6, 1],
+            ),
+            // No blurred shadow: it was recomputed for
+            // every visible row on every scroll frame.
+          ),
+          child: Text(
+            chat.unreadCount > 99
+                ? '99+'
+                : '${chat.unreadCount}',
+            textAlign: TextAlign.center,
+            style: AppTypography.asMono(
+              const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (markedUnread) {
+      return Semantics(
+        label: context.l10n.chatMarkedUnread,
+        child: Container(
+          key: const ValueKey('chat-list-marked-unread'),
+          width: 14,
+          height: 14,
+          margin: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: p.accent,
+          ),
+        ),
+      );
+    }
+    return SizedBox(
+      height:
+          (MediaQuery.textScalerOf(context).scale(11) *
+                      1.2 +
+                  4)
+              .clamp(22.0, double.infinity),
+    );
   }
 
   @override
@@ -265,67 +358,15 @@ class ChatListItem extends StatelessWidget {
                           ).copyWith(fontWeight: unread ? FontWeight.w700 : null),
                         ),
                         const SizedBox(height: 6),
-                        if (markedUnread && !chat.hasUnread)
-                          Semantics(
-                            label: context.l10n.chatMarkedUnread,
-                            child: Container(
-                              key: const ValueKey('chat-list-marked-unread'),
-                              width: 14,
-                              height: 14,
-                              margin: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: p.accent,
-                              ),
-                            ),
-                          )
-                        else if (unread)
-                          Container(
-                            constraints: const BoxConstraints(
-                              minWidth: 22,
-                              minHeight: 22,
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(NexusRadius.full),
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  p.primaryTop,
-                                  p.primary,
-                                  p.primaryBottom,
-                                ],
-                                stops: const [0, .6, 1],
-                              ),
-                              // No blurred shadow: it was recomputed for
-                              // every visible row on every scroll frame.
-                            ),
-                            child: Text(
-                              chat.unreadCount > 99
-                                  ? '99+'
-                                  : '${chat.unreadCount}',
-                              textAlign: TextAlign.center,
-                              style: AppTypography.asMono(
-                                const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          )
-                        else
-                          SizedBox(
-                            height:
-                                (MediaQuery.textScalerOf(context).scale(11) *
-                                            1.2 +
-                                        4)
-                                    .clamp(22.0, double.infinity),
-                          ),
+                        ChangeBounce<int>(
+                          value: chat.unreadCount,
+                          // Something new came; not when it is read.
+                          when: (before, now) => now > before,
+                          scale: _badgePulse,
+                          duration: const Duration(milliseconds: 160),
+                          builder: (context, scale) =>
+                              _unreadMark(context, p, scale),
+                        ),
                       ],
                     ),
                   ),

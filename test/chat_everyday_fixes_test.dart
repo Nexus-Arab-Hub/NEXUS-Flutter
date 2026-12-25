@@ -487,6 +487,166 @@ void main() {
       });
     });
 
+    /// How many messages were drawn again while [body] ran.
+    Future<int> redrawn(Future<void> Function() body) async {
+      var count = 0;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        if (builtOnce && element.widget is ConversationMessageBubble) count++;
+      };
+      try {
+        await body();
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
+      return count;
+    }
+
+    screenTest('a taller message box and scrolling redraw no message', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => start(messages: 40, readUpTo: 40),
+      );
+      await open(tester);
+      final before = tester.getBottomLeft(
+        find.byWidgetPredicate(
+          (w) => w is ConversationMessageBubble && w.message.seqId == 40,
+        ),
+      );
+      expect(
+        await redrawn(() async {
+          await tester.enterText(find.byType(TextField), 'one\ntwo\nthree');
+          await settle(tester, 6);
+        }),
+        0,
+      );
+      // The newest message still moved up, clear of the box.
+      final after = tester.getBottomLeft(
+        find.byWidgetPredicate(
+          (w) => w is ConversationMessageBubble && w.message.seqId == 40,
+        ),
+      );
+      expect(after.dy, lessThan(before.dy - 20));
+
+      double jump() => tester
+          .widget<AnimatedScale>(
+            find.ancestor(
+              of: find.byKey(const ValueKey('jump-to-latest')),
+              matching: find.byType(AnimatedScale),
+            ).last,
+          )
+          .scale;
+      double day() => tester
+          .widget<AnimatedOpacity>(
+            find.ancestor(
+              of: find.byKey(const ValueKey('floating-day')),
+              matching: find.byType(AnimatedOpacity),
+            ),
+          )
+          .opacity;
+      expect((jump(), day()), (0, 0));
+      var dayShown = false;
+      expect(
+        await redrawn(() async {
+          for (var i = 0; i < 40; i++) {
+            position(tester).jumpTo(position(tester).pixels + 12);
+            await tester.pump(const Duration(milliseconds: 16));
+            dayShown |= day() == 1;
+          }
+        }),
+        0,
+      );
+      expect(jump(), 1);
+      expect(dayShown, isTrue);
+      await settle(tester, 40);
+      expect(day(), 0, reason: 'the day goes once scrolling stops');
+    });
+
+    screenTest('a received message grows into place at the end of the chat', (
+      tester,
+    ) async {
+      await tester.runAsync(() => start(messages: 40, readUpTo: 40));
+      await open(tester);
+      Finder entrance(int seq) => find.ancestor(
+        of: find.byWidgetPredicate(
+          (w) => w is ConversationMessageBubble && w.message.seqId == seq,
+        ),
+        matching: find.byType(MessageEntrance),
+      );
+      Future<void> shown(int seq) async {
+        for (var i = 0; i < 60 && entrance(seq).evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 5));
+        }
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+
+      arrives(41);
+      await shown(41);
+      final early = tester.getSize(entrance(41)).height;
+      await settle(tester);
+      final whole = tester.getSize(entrance(41)).height;
+      expect(early, lessThan(whole));
+      expect(read(), 41);
+
+      // Someone reading older messages stays where they are.
+      position(tester).jumpTo(400);
+      await settle(tester);
+      final place = position(tester).pixels;
+      arrives(42);
+      await settle(tester);
+      position(tester).jumpTo(0);
+      await tester.pump();
+      await tester.pump();
+      expect(place, greaterThan(300));
+      expect(
+        tester.getSize(entrance(42)).height,
+        moreOrLessEquals(whole, epsilon: 30),
+        reason: 'it was already there: nothing to play',
+      );
+    });
+
+    screenTest('a new message has its sender\'s name at once', (tester) async {
+      final server = MockClient((request) async {
+        if (request.url.path.contains('users')) {
+          return http.Response(
+            jsonEncode({
+              'users': [
+                {'id': 'sara', 'username': 'sara', 'display_name': 'Sara'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 503);
+      });
+      await tester.runAsync(() async {
+        await start(messages: 3, readUpTo: 3, server: server);
+        await db.insert('users', {
+          'id': 'sara',
+          'display_name': 'Sara',
+          'fetched_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      });
+      await open(tester);
+      ChatMessage? of(int seq) => tester
+          .widgetList<ConversationMessageBubble>(
+            find.byType(ConversationMessageBubble),
+          )
+          .map((b) => b.message)
+          .where((m) => m.seqId == seq)
+          .firstOrNull;
+      expect(of(3)?.senderName, 'Sara');
+      arrives(4);
+      for (var i = 0; i < 40 && of(4) == null; i++) {
+        await settle(tester, 1);
+      }
+      expect(of(4)?.senderName, 'Sara', reason: 'on its very first frame');
+      await settle(tester, 30); // its notification timer
+    });
+
     Future<void> openList(WidgetTester tester) async {
       ChatListMarks.clearMemory();
       tester.view.devicePixelRatio = 2;
@@ -521,6 +681,25 @@ void main() {
       await settle(tester);
       expect(row(tester, 'c1').chat.unreadCount, 0);
       expect(read(), 4);
+    });
+
+    screenTest('list: offline is a small line above the saved chats', (
+      tester,
+    ) async {
+      final server = MockClient((_) async => http.Response('{}', 503));
+      await tester.runAsync(() => start(messages: 3, server: server));
+      await openList(tester);
+      final line = find.byKey(const ValueKey('chats-offline'));
+      final words = find.descendant(
+        of: line,
+        matching: find.text('You’re offline. Showing saved chats.'),
+      );
+      expect(words, findsOneWidget);
+      // Only the words: no box around them. (The test font is wider than the
+      // app's, so they may wrap here.)
+      expect(tester.getSize(line).height, tester.getSize(words).height);
+      expect(tester.widget<Text>(words).style!.fontSize, 12);
+      expect(row(tester, 'c1').chat.name, 'Class');
     });
 
     screenTest('list: a server failure is told in words, not a code', (

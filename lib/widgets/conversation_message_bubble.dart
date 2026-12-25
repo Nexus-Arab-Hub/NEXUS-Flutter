@@ -8,6 +8,7 @@ import '../core/theme/app_typography.dart';
 
 import '../models/chat_models.dart';
 import '../models/download_progress.dart';
+import '../models/message_format.dart';
 import '../models/text_match.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -19,6 +20,7 @@ import 'message_status_tick.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'swipe_to_reply.dart';
 import '../l10n/l10n.dart';
+import 'change_bounce.dart';
 import 'chat_reactions.dart';
 import '../utils/text_direction.dart';
 
@@ -401,23 +403,39 @@ class ConversationMessageBubble extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (message.reactions.isNotEmpty && !_isDeletedMessage)
-                        // Overlaps the bubble's lower edge, like WhatsApp,
-                        // but stays clear of its last line of text.
-                        _ReactionTouchArea(
-                          child: Transform.translate(
-                          offset: const Offset(0, -5),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: MessageReactionChips(
-                              reactions: message.reactions,
-                              currentUserId: currentUserId,
-                              alignEnd: isMe,
-                              onTap: () => onReactionsTap?.call(message),
-                            ),
-                          ),
-                          ),
-                        ),
+                      // Here without reactions too, so that the first one
+                      // is seen as a change.
+                      ChangeBounce<String>(
+                        value: _isDeletedMessage
+                            ? ''
+                            : MessageReactionChips.look(message.reactions),
+                        when: (_, now) => now.isNotEmpty,
+                        scale: MessageReactionChips.bounce,
+                        duration: const Duration(milliseconds: 220),
+                        builder: (context, scale) =>
+                            message.reactions.isEmpty || _isDeletedMessage
+                            ? const SizedBox.shrink()
+                            // Overlaps the bubble's lower edge, like
+                            // WhatsApp, but stays clear of its last line.
+                            : _ReactionTouchArea(
+                                child: Transform.translate(
+                                  offset: const Offset(0, -5),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    child: MessageReactionChips(
+                                      reactions: message.reactions,
+                                      currentUserId: currentUserId,
+                                      alignEnd: isMe,
+                                      scale: scale,
+                                      onTap: () =>
+                                          onReactionsTap?.call(message),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
                       if (message.status == ChatMessageStatus.failed) ...[
                         const SizedBox(height: 4),
                         _FailureActionLine(
@@ -989,7 +1007,9 @@ class ConversationMessageBubble extends StatelessWidget {
           ),
         );
         // A link's card above the text (as in WhatsApp).
-        final previewUrl = attachment == null ? _firstPreviewUrl(text) : null;
+        final previewUrl = attachment == null
+            ? _firstPreviewUrl(MessageFormat.of(text).text)
+            : null;
         if (previewUrl != null) {
           children.add(
             _LinkPreviewCard(
@@ -1714,13 +1734,25 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   static const _linesBeforeCollapse = 20;
   static const _linesShown = 15;
 
+  MessageFormat _format = MessageFormat.of('');
+  String? _formatOf;
+
+  /// The message without the asterisks of its bold parts.
+  MessageFormat get _shown {
+    if (_formatOf != widget.text) {
+      _formatOf = widget.text;
+      _format = MessageFormat.of(widget.text);
+    }
+    return _format;
+  }
+
   Object? _cutFor;
   int? _cut;
 
   /// Where the shown part of a collapsed text ends; null when it is shown
   /// whole.
   int? _collapsedEnd(TextDirection direction) {
-    final text = widget.text;
+    final text = _shown.text;
     if (widget.expanded || widget.onExpand == null || text.length < 40) {
       return null;
     }
@@ -1758,7 +1790,18 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
 
   TextPainter _painter(String text, TextDirection direction, double width) =>
       TextPainter(
-        text: TextSpan(style: widget.style, text: text),
+        text: TextSpan(
+          style: widget.style,
+          children: _highlightedRange(
+            text,
+            0,
+            text.length,
+            const [],
+            widget.style,
+            widget.style,
+            bold: _shown.bold,
+          ),
+        ),
         textDirection: direction,
         textScaler: MediaQuery.textScalerOf(context),
       )..layout(maxWidth: math.max(1, width));
@@ -1774,7 +1817,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
     final shown = _paragraph;
     if (shown == null || !shown.hasSize) return;
     final whole = _painter(
-      widget.text,
+      _shown.text,
       shown.textDirection,
       shown.constraints.maxWidth,
     );
@@ -1787,7 +1830,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   Rect? _firstMatchRect() {
     final paragraph = _paragraph;
     final match = findSearchMatches(
-      widget.text,
+      _shown.text,
       widget.searchQuery,
     ).firstOrNull;
     if (paragraph == null || !paragraph.hasSize || match == null) return null;
@@ -1835,7 +1878,8 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
     _recognizers.clear();
 
     final spans = _buildMessageSpans(
-      text: widget.text,
+      text: _shown.text,
+      bold: _shown.bold,
       searchQuery: widget.searchQuery,
       isActiveMatch: widget.isActiveMatch,
       baseStyle: widget.style,
@@ -1899,7 +1943,7 @@ class _HighlightedMessageTextState extends State<_HighlightedMessageText> {
   Widget build(BuildContext context) {
     // Each message keeps its own direction: Arabic with English words
     // reads right-to-left even in the English app (and the reverse).
-    final direction = contentDirection(context, widget.text);
+    final direction = contentDirection(context, _shown.text);
     final span = TextSpan(style: widget.style, children: _spans(_collapsedEnd(direction)));
     final meta = widget.meta;
     if (meta != null) {
@@ -2789,6 +2833,7 @@ List<InlineSpan> _buildMessageSpans({
   required TextStyle baseStyle,
   required void Function(String url) onTapUrl,
   required List<TapGestureRecognizer> recognizers,
+  List<({int start, int end})> bold = const [],
   bool isActiveMatch = false,
   Color linkColor = kChatAccentColor,
   int? end,
@@ -2813,6 +2858,7 @@ List<InlineSpan> _buildMessageSpans({
       matches,
       baseStyle,
       highlight,
+      bold: bold,
     );
   }
 
@@ -2829,6 +2875,7 @@ List<InlineSpan> _buildMessageSpans({
           matches,
           baseStyle,
           highlight,
+          bold: bold,
         ),
       );
     }
@@ -2853,6 +2900,7 @@ List<InlineSpan> _buildMessageSpans({
         matches,
         linkStyle,
         highlight,
+        bold: bold,
         recognizer: recognizer,
       ),
     );
@@ -2869,6 +2917,7 @@ List<InlineSpan> _buildMessageSpans({
         matches,
         baseStyle,
         highlight,
+        bold: bold,
       ),
     );
   }
@@ -2887,7 +2936,7 @@ TextStyle _searchHighlightStyle(bool isActiveMatch) => TextStyle(
 );
 
 /// Spans for text[from, to): parts inside [matches] get [highlight] merged
-/// over [style]. Offsets are the full message's, so a match that crosses a
+/// over [style], and parts inside [bold] are bold. Offsets are the full message's, so a match that crosses a
 /// segment boundary is still highlighted on both sides.
 List<InlineSpan> _highlightedRange(
   String text,
@@ -2897,9 +2946,39 @@ List<InlineSpan> _highlightedRange(
   TextStyle style,
   TextStyle highlight, {
   TapGestureRecognizer? recognizer,
+  List<({int start, int end})> bold = const [],
 }) {
   final spans = <InlineSpan>[];
   var cursor = from;
+
+  void add(int start, int end, TextStyle? style) {
+    void span(int start, int end, TextStyle? style) {
+      if (start >= end) return;
+      spans.add(
+        TextSpan(
+          text: text.substring(start, end),
+          style: style,
+          recognizer: recognizer,
+        ),
+      );
+    }
+
+    var at = start;
+    for (final part in bold) {
+      if (part.end <= at) continue;
+      if (part.start >= end) break;
+      final boldFrom = math.max(part.start, at);
+      final boldTo = math.min(part.end, end);
+      span(at, boldFrom, style);
+      span(
+        boldFrom,
+        boldTo,
+        (style ?? const TextStyle()).copyWith(fontWeight: FontWeight.w700),
+      );
+      at = boldTo;
+    }
+    span(at, end, style);
+  }
 
   for (final match in matches) {
     if (match.end <= from) continue;
@@ -2909,32 +2988,14 @@ List<InlineSpan> _highlightedRange(
     final end = match.end > to ? to : match.end;
 
     if (start > cursor) {
-      spans.add(
-        TextSpan(
-          text: text.substring(cursor, start),
-          style: recognizer == null ? null : style,
-          recognizer: recognizer,
-        ),
-      );
+      add(cursor, start, recognizer == null ? null : style);
     }
-    spans.add(
-      TextSpan(
-        text: text.substring(start, end),
-        style: style.merge(highlight),
-        recognizer: recognizer,
-      ),
-    );
+    add(start, end, style.merge(highlight));
     cursor = end;
   }
 
   if (cursor < to) {
-    spans.add(
-      TextSpan(
-        text: text.substring(cursor, to),
-        style: recognizer == null ? null : style,
-        recognizer: recognizer,
-      ),
-    );
+    add(cursor, to, recognizer == null ? null : style);
   }
 
   return spans;

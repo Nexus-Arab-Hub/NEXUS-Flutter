@@ -1082,14 +1082,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                 child: _header(p, unreadTotal),
                               ),
                               if (_offline && !failed) ...[
-                                const SizedBox(height: 8),
-                                NexusStatusStrip(
-                                  text: context
-                                      .l10n
-                                      .youReOfflineShowingSavedChats,
-                                  tone: NexusTone.amber,
-                                  icon: Icons.wifi_off_rounded,
-                                ),
+                                const SizedBox(height: 4),
+                                _offlineLine(p),
                               ],
                             ],
                           ),
@@ -1378,6 +1372,24 @@ class _ChatScreenState extends State<ChatScreen> {
         const SizedBox(width: 10),
         // Same avatar as the Home and Workspaces headers.
         const CurrentUserAvatar(radius: 22),
+      ],
+    );
+  }
+
+  /// One small line under the title: the chats matter more than this.
+  Widget _offlineLine(NexusPalette p) {
+    final color = nexusToneColors(NexusTone.amber, p).fg;
+    return Row(
+      key: const ValueKey('chats-offline'),
+      children: [
+        Icon(Icons.wifi_off_rounded, size: 14, color: color),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            context.l10n.youReOfflineShowingSavedChats,
+            style: NexusText.cap(p).copyWith(color: color),
+          ),
+        ),
       ],
     );
   }

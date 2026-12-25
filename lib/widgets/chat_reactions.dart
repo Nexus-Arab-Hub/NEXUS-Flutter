@@ -35,7 +35,29 @@ class MessageReactionChips extends StatelessWidget {
     required this.currentUserId,
     required this.onTap,
     this.alignEnd = false,
+    this.scale = kAlwaysCompleteAnimation,
   });
+
+  /// What the pill shows for [reactions]; empty for none.
+  static String look(List<ChatReaction> reactions) => reactions.isEmpty
+      ? ''
+      : '${_ranked(reactions, '').take(3).map((g) => g.emoji).join()}'
+            '${reactions.length}';
+
+  /// Most used first; ties keep the order they were first used in.
+  static List<ChatReactionGroup> _ranked(
+    List<ChatReaction> reactions,
+    String currentUserId,
+  ) =>
+      ChatReactionGroup.of(reactions, currentUserId)
+        ..sort((a, b) => b.count.compareTo(a.count));
+
+  /// The bounce when a reaction is added or changed, as in WhatsApp.
+  final Animation<double> scale;
+  static final Animatable<double> bounce = Tween<double>(
+    begin: .7,
+    end: 1,
+  ).chain(CurveTween(curve: Curves.easeOutBack));
 
   final List<ChatReaction> reactions;
   final String currentUserId;
@@ -46,13 +68,11 @@ class MessageReactionChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final groups = ChatReactionGroup.of(reactions, currentUserId);
-    if (groups.isEmpty) return const SizedBox.shrink();
+    final ranked = _ranked(reactions, currentUserId);
+    if (ranked.isEmpty) return const SizedBox.shrink();
     final p = NexusScope.of(context);
-    // Most used first; ties keep the order they were first used in.
-    final ranked = [...groups]..sort((a, b) => b.count.compareTo(a.count));
     final shown = ranked.take(3).toList();
-    final total = groups.fold<int>(0, (sum, g) => sum + g.count);
+    final total = ranked.fold<int>(0, (sum, g) => sum + g.count);
     final label = [
       for (final g in ranked) context.l10n.reactionChipLabel(g.emoji, g.count),
     ].join(', ');
@@ -67,14 +87,8 @@ class MessageReactionChips extends StatelessWidget {
         child: GestureDetector(
           key: const ValueKey('message-reactions'),
           onTap: onTap,
-          // A small bounce when the reactions change, as in WhatsApp.
-          child: TweenAnimationBuilder<double>(
-            key: ValueKey('${shown.map((g) => g.emoji).join()}$total'),
-            tween: Tween(begin: .7, end: 1),
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutBack,
-            builder: (context, scale, child) =>
-                Transform.scale(scale: scale, child: child),
+          child: ScaleTransition(
+            scale: scale,
             child: Container(
               constraints: const BoxConstraints(minHeight: 30),
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),

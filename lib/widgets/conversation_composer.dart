@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show HapticFeedback;
 import '../core/theme/app_typography.dart';
 import '../models/chat_models.dart';
 import '../services/voice_draft_store.dart';
+import 'change_bounce.dart';
 import 'nexus_ui/nexus_ui.dart';
 import 'sticker_icon.dart';
 import 'chat_preview_text.dart';
@@ -96,6 +97,11 @@ class _ConversationComposerState extends State<ConversationComposer> {
   static const lockDistance = 70.0;
   static const cancelDistance = 110.0;
   static const _minHeld = Duration(milliseconds: 800);
+
+  static final Animatable<double> _actionIconScale = Tween<double>(
+    begin: .6,
+    end: 1,
+  ).chain(CurveTween(curve: Curves.easeOut));
   bool _holding = false;
   Offset _holdOrigin = Offset.zero;
   Offset _holdDelta = Offset.zero;
@@ -268,28 +274,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                 pendingCount: widget.pendingOfflineCount,
                 onRetryAll: widget.onRetryAll,
               ),
-            if (widget.editing)
-              _ComposerContextBar(
-                key: const ValueKey('composer-editing'),
-                icon: Icons.edit_outlined,
-                title: context.l10n.editingMessage,
-                preview: widget.editingText,
-                cancelTooltip: context.l10n.cancelEdit,
-                onCancel: () => widget.onCancelEdit?.call(),
-              )
-            else if (widget.replyingTo case final reply?)
-              _ComposerContextBar(
-                icon: Icons.reply_rounded,
-                title: reply.isMe
-                    ? context.l10n.replyingToYou
-                    : reply.senderName.trim().isEmpty
-                    ? context.l10n.replyingToMessage
-                    : context.l10n.replyingTo(reply.senderName),
-                preview: reply.previewText,
-                cancelTooltip: context.l10n.cancelReply,
-                onCancel: widget.onCancelReply,
-                onOpen: widget.onOpenReply,
-              ),
+            _SmoothHeight(child: _contextBar(context)),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 180),
               child: widget.isRecording && _holding
@@ -316,9 +301,42 @@ class _ConversationComposerState extends State<ConversationComposer> {
     );
   }
 
+  /// The message being edited or replied to, above the field.
+  Widget? _contextBar(BuildContext context) {
+    if (widget.editing) {
+      return _ComposerContextBar(
+        key: const ValueKey('composer-editing'),
+        icon: Icons.edit_outlined,
+        title: context.l10n.editingMessage,
+        preview: widget.editingText,
+        cancelTooltip: context.l10n.cancelEdit,
+        onCancel: () => widget.onCancelEdit?.call(),
+      );
+    }
+    final reply = widget.replyingTo;
+    if (reply == null) return null;
+    return _ComposerContextBar(
+      icon: Icons.reply_rounded,
+      title: reply.isMe
+          ? context.l10n.replyingToYou
+          : reply.senderName.trim().isEmpty
+          ? context.l10n.replyingToMessage
+          : context.l10n.replyingTo(reply.senderName),
+      preview: reply.previewText,
+      cancelTooltip: context.l10n.cancelReply,
+      onCancel: widget.onCancelReply,
+      onOpen: widget.onOpenReply,
+    );
+  }
+
   Widget _buildNormalComposer(BuildContext context) {
     final p = NexusScope.of(context);
     final actionSize = IconButton.styleFrom(minimumSize: const Size.square(48));
+    final actionIcon = widget.editing
+        ? Icons.check_rounded
+        : _hasText
+        ? Icons.send_rounded
+        : Icons.mic_rounded;
 
     return Row(
       key: const ValueKey('normal-composer'),
@@ -388,7 +406,13 @@ class _ConversationComposerState extends State<ConversationComposer> {
           ),
         ),
         const SizedBox(width: 6),
-        GestureDetector(
+        // The mic turns into the send arrow, and back. Kept out here: the
+        // button below is a new one each time, as only one has a tooltip.
+        ChangeBounce<IconData>(
+          value: actionIcon,
+          scale: _actionIconScale,
+          duration: const Duration(milliseconds: 140),
+          builder: (context, scale) => GestureDetector(
           key: const ValueKey('composer-mic-hold'),
           // Hold to record; a tap still starts the hands-free recording.
           onLongPressStart: _hasText || widget.editing ? null : _onHoldStart,
@@ -418,18 +442,32 @@ class _ConversationComposerState extends State<ConversationComposer> {
               foregroundColor: Colors.white,
             ),
             onPressed: _mainAction,
-            icon: Icon(
-              widget.editing
-                  ? Icons.check_rounded
-                  : _hasText
-                  ? Icons.send_rounded
-                  : Icons.mic_rounded,
-            ),
+            icon: ScaleTransition(scale: scale, child: Icon(actionIcon)),
           ),
         ),
         ),
         ),
+        ),
       ],
+    );
+  }
+}
+
+/// Lets the bar above the field open and close instead of jumping.
+class _SmoothHeight extends StatelessWidget {
+  const _SmoothHeight({required this.child});
+
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = this.child ?? const SizedBox(width: double.infinity);
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: child,
     );
   }
 }

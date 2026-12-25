@@ -11,6 +11,7 @@ import '../utils/date_formatting.dart';
 import '../utils/text_direction.dart';
 import '../utils/user_messages.dart';
 import '../models/chat_models.dart';
+import '../models/message_format.dart';
 import '../services/chat_service.dart';
 import '../services/chat_media_preview.dart';
 import '../services/sticker_store.dart';
@@ -269,7 +270,7 @@ class ConversationMediaIndex {
       }
 
       // Check text for URLs
-      final text = message.text?.trim() ?? '';
+      final text = MessageFormat.of(message.text?.trim() ?? '').text;
       if (text.isNotEmpty) {
         final matches = _findUrlsInText(text);
         for (final m in matches) {

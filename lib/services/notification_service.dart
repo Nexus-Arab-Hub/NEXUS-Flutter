@@ -14,6 +14,7 @@ import '../local_storage/daos/users_dao.dart';
 import '../models/chat_models.dart';
 import '../screens/chat_detail_screen.dart';
 import 'chat_service.dart';
+import '../widgets/chat_preview_text.dart';
 import 'message_preview_preference.dart';
 import 'push_notification_service.dart';
 import '../core/theme/app_typography.dart';
@@ -461,7 +462,7 @@ class NotificationService {
     final inGroup = conversationTitle != null && conversationTitle.isNotEmpty;
     buffer.addLine((
       sender: inGroup ? sender : null,
-      text: message.previewText,
+      text: _messageLine(message),
       at: null,
     ));
 
@@ -601,7 +602,7 @@ class NotificationService {
       final inGroup = conversationTitle != null && conversationTitle.isNotEmpty;
       buffer.addLine((
         sender: inGroup ? sender : null,
-        text: message.previewText,
+        text: _messageLine(message),
         at: null,
       ));
 
@@ -767,7 +768,7 @@ class NotificationService {
         final message = ChatMessage.fromRow(row, currentUserId: accountId);
         buffer.addLine((
           sender: isGroup ? names[row.senderId] : null,
-          text: withText ? message.previewText : l10n.notificationNewMessage,
+          text: withText ? _messageLine(message) : l10n.notificationNewMessage,
           at: message.createdAt,
         ));
       }
@@ -950,6 +951,10 @@ class NotificationService {
       debugPrint('NOTIFICATION_SERVICE: show error: $e');
     }
   }
+
+  /// What the message says; "📷 Photo" and the like in the app's language.
+  static String _messageLine(ChatMessage message) =>
+      ChatPreviewParts.plainLine(message.previewText, currentL10n());
 
   static String _lineText(_Line line) =>
       line.sender == null ? line.text : '${line.sender}: ${line.text}';

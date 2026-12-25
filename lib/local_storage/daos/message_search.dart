@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../../models/chat_models.dart';
+import '../../models/message_format.dart';
 import '../../models/text_match.dart';
 import '../app_database.dart';
 import '../models/message_row.dart';
@@ -93,10 +94,11 @@ class MessageSearch {
     if (excluded(id)) return null;
     final asset = row['asset_id'] as String?;
     final raw = row['text'] as String;
-    final body = asset == null
+    final written = asset == null
         ? raw
         : attachmentCaption(raw, asset, row['file_name'] as String? ?? '');
-    if (body == null) return null;
+    if (written == null) return null;
+    final body = MessageFormat.of(written).text;
     final matches = findSearchMatches(body, query);
     if (matches.isEmpty) return null;
     final snippet = preview ? searchSnippet(body, matches) : null;

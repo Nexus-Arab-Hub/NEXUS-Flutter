@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
 import '../models/chat_models.dart';
+import '../models/message_format.dart';
 import '../utils/text_direction.dart';
 
 /// What a one-line chat preview is about, read from the stored preview text.
@@ -38,7 +39,7 @@ class ChatPreviewParts {
         (text == 'This message was deleted'
             ? const ChatPreviewParts(ChatPreviewKind.deleted)
             : null) ??
-        ChatPreviewParts(ChatPreviewKind.text, text);
+        ChatPreviewParts(ChatPreviewKind.text, MessageFormat.of(text).text);
   }
 
   IconData? get icon => switch (kind) {
@@ -52,9 +53,25 @@ class ChatPreviewParts {
     ChatPreviewKind.text => null,
   };
 
+  /// A line for where no icon can be drawn (a notification): the kind's
+  /// emoji, then the words in the app's language.
+  static String plainLine(String raw, AppLocalizations l10n) {
+    final parts = parse(raw);
+    final emoji = switch (parts.kind) {
+      ChatPreviewKind.photo => '📷 ',
+      ChatPreviewKind.video => '🎥 ',
+      ChatPreviewKind.voice => '🎤 ',
+      ChatPreviewKind.sticker => '🏷️ ',
+      ChatPreviewKind.attachment || ChatPreviewKind.file => '📎 ',
+      ChatPreviewKind.deleted || ChatPreviewKind.text => '',
+    };
+    return '$emoji${parts.labelIn(l10n)}';
+  }
+
   /// The words to show, in the app's language.
-  String label(BuildContext context) {
-    final l10n = context.l10n;
+  String label(BuildContext context) => labelIn(context.l10n);
+
+  String labelIn(AppLocalizations l10n) {
     return switch (kind) {
       ChatPreviewKind.photo => l10n.previewPhoto,
       ChatPreviewKind.video => l10n.video,
