@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -37,6 +38,16 @@ class MemoryCache extends OfflineApiCache {
   @override
   Future<void> write(String key, String body) async =>
       saved[key] = (body: body, savedAt: DateTime(2026, 12, 12, 9, 55));
+}
+
+class DelayedCache extends MemoryCache {
+  final ready = Completer<void>();
+
+  @override
+  Future<({String body, DateTime savedAt})?> read(String key) async {
+    await ready.future;
+    return super.read(key);
+  }
 }
 
 void main() {
@@ -104,6 +115,57 @@ void main() {
     expect(service.calls, 2);
     await close(tester);
   });
+
+  for (final status in [200, 403, 500]) {
+    testWidgets('slow cache respects a faster $status response', (tester) async {
+      final cache = DelayedCache();
+      await cache.write('/api/v1/workspaces?page=1&page_size=50',
+          '{"workspaces":[{"id":"w1","name":"Saved course"}]}');
+      final client = OfflineFallbackClient(MockClient((_) async =>
+          http.Response('{"workspaces":[]}', status)), cache: cache);
+      await tester.pumpWidget(MaterialApp(
+        home: WorkspaceScreen(service: WorkspaceService(client: client)),
+      ));
+      await settle(tester);
+      cache.ready.complete();
+      await settle(tester);
+      expect(find.text('Saved course'), status == 500 ? findsOneWidget : findsNothing);
+      await close(tester);
+    });
+  }
+
+  for (final status in [200, 403, 500]) {
+    testWidgets('workspace preview before refresh returns $status', (tester) async {
+      final cache = MemoryCache();
+      await cache.write('/api/v1/workspaces?page=1&page_size=50',
+          '{"workspaces":[{"id":"w1","name":"Saved course"}]}');
+      final live = Completer<http.Response>();
+      var requests = 0;
+      final client = OfflineFallbackClient(MockClient((request) async {
+        if (request.url.path != '/api/v1/workspaces') {
+          return http.Response('{}', 200);
+        }
+        requests++;
+        return live.future;
+      }), cache: cache);
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(390, 1400) * 2;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        home: WorkspaceScreen(service: WorkspaceService(client: client)),
+      ));
+      await settle(tester);
+      expect(find.text('Saved course'), findsOneWidget);
+      expect(find.byKey(const Key('offline-badge')), findsNothing);
+      expect(requests, 1);
+      live.complete(http.Response(
+        '{"workspaces":[{"id":"w2","name":"Live course"}]}', status));
+      await settle(tester);
+      expect(find.text('Saved course'), status == 500 ? findsOneWidget : findsNothing);
+      expect(find.text('Live course'), status == 200 ? findsOneWidget : findsNothing);
+      await close(tester);
+    });
+  }
 
   testWidgets('the Workspaces tab shows "offline" while listing saved '
       'workspaces', (tester) async {

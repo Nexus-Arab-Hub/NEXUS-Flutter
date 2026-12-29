@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/workspace_model.dart';
+import '../services/offline_api_cache.dart';
 import '../services/workspace_service.dart';
 import '../widgets/classroom_theme.dart';
 import '../widgets/edit_workspace_sheet.dart';
+import '../widgets/offline_badge.dart';
 import '../widgets/workspace_cover_image.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import '../models/announcement_model.dart';
@@ -63,6 +65,11 @@ class WorkspaceOverviewScreen extends StatefulWidget {
       _WorkspaceOverviewScreenState();
 }
 
+typedef _OverviewSnapshot = ({
+  WorkspaceModel workspace,
+  List<WorkspaceMember> people,
+});
+
 class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   late WorkspaceModel _workspace;
   late final WorkspaceService _service;
@@ -86,7 +93,10 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   EditWorkspaceResult? _pendingEdit;
   String? _uploadedCoverId;
   String? _currentUserId;
-
+  bool _attemptedCachePreview = false;
+  DateTime? _savedAt;
+  DateTime? _announcementsSavedAt;
+  int _loadGeneration = 0;
 
   /// Only the owner may delete (backend checks owner_id, not the role).
   bool get _isOwner => _workspace.isOwnedBy(_currentUserId);
@@ -100,8 +110,15 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   @override
   void initState() {
     super.initState();
-    _workspace = widget.workspace;
     _service = widget.service ?? WorkspaceService();
+    final workspace = widget.workspace;
+    _workspace = _service.supportsCachePreview
+        ? workspace.copyWith(
+            myRole: WorkspaceRole.member,
+            code: '',
+            tasks: _visibleMemberTasks(workspace.tasks, saved: true),
+          )
+        : workspace;
     _changes = AppDataEvents.changes.listen((_) => _changedSinceLoad = true);
     _loadCurrentUserId();
     _loadFromApi();
@@ -145,6 +162,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   bool _reloadRequested = false;
 
   Future<void> _loadFromApi() {
+    if (_gone) return Future.value();
     final running = _loadInFlight;
     if (running != null) {
       _reloadRequested = true;
@@ -169,82 +187,199 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
   Future<void> _loadOnce() async {
     _changedSinceLoad = false;
+    final generation = ++_loadGeneration;
     final editRevision = _editRevision;
     final id = _workspace.id;
-    try {
-      // Independent requests start together (they used to run one after
-      // another). ignore(): one may fail while another is awaited; the
-      // await below still throws that error.
-      final detailedFuture = _service.getWorkspace(id)..ignore();
-      final roleFuture = _service.getMyRole(id)..ignore();
-      // Tasks and members are optional for the page: a failure leaves
-      // them empty / unchanged.
-      final tasksFuture = _service
-          .listAllTasks(id)
-          .then<List<WorkspaceTask>>(
-            (t) => t,
-            onError: (_) => const <WorkspaceTask>[],
-          );
-      final membersFuture = _service
-          .listAllMembers(id)
-          .then<List<WorkspaceMember>?>((m) => m, onError: (_) => null);
-
-      final detailed = await detailedFuture;
-      final role = await roleFuture;
-      var tasks = await tasksFuture;
-
-      // MEMBER: the tasks list endpoint may omit each task's submission
-      // state (my_submission), so hydrate every delivered task with
-      // GET /tasks/{id}/submissions/me — this is what makes the
-      // "TO DO" / "COMPLETED" counters reflect the REAL submission state.
-      if (role == WorkspaceRole.member && tasks.isNotEmpty) {
-        tasks = await _hydrateSubmissionStates(tasks);
-      }
-
-      var memberTotal = detailed.studentsCount;
-      var people = _people;
-      unawaited(_loadAnnouncements());
-      final listed = await membersFuture;
-      if (listed != null) {
-        memberTotal = listed.length;
+    var liveApplied = false;
+    if (!_attemptedCachePreview && _service.supportsCachePreview) {
+      _attemptedCachePreview = true;
+      unawaited(() async {
         try {
-          people = await _withNames(listed);
+          final preview = await OfflineApiCache.runCacheOnly(() async {
+            final snapshot = OfflineApiCache.track(() => _readSnapshot(id))
+              ..ignore();
+            final announcements = _readAnnouncements(id);
+            return (await snapshot, await announcements);
+          });
+          if (!mounted || generation != _loadGeneration || liveApplied || _gone) {
+            return;
+          }
+          final (snapshot, announcements) = preview;
+          if (snapshot.savedAt != null) {
+            _applySnapshot(snapshot.value, snapshot.savedAt, editRevision);
+            _applyAnnouncements(announcements.value, announcements.savedAt);
+          }
         } catch (_) {
-          // Names are optional; the count still updates.
+          // A first visit can have no saved workspace.
         }
-      }
+      }());
+    }
 
+    final announcements = _readAnnouncements(id);
+    try {
+      final live = await OfflineApiCache.track(() => _readSnapshot(id));
       if (!mounted) return;
-
-      unawaited(_loadFacePhotos(people));
-      setState(() {
-        _people = people;
-        // The page always follows the role the backend gives this user.
-        final editedSinceLoad = editRevision != _editRevision;
-        _workspace = detailed.copyWith(
-          title: editedSinceLoad ? _workspace.title : null,
-          description: editedSinceLoad ? _workspace.description : null,
-          imageUrl: editedSinceLoad ? _workspace.imageUrl : null,
-          myRole: role,
-          tasks: tasks,
-          studentsCount: memberTotal,
-        );
-        _isRefreshing = false;
-      });
+      liveApplied = true;
+      unawaited(_loadFacePhotos(live.value.people));
+      _applySnapshot(live.value, live.savedAt, editRevision, live: true);
+      final latest = await announcements;
+      if (!mounted) return;
+      _applyAnnouncements(latest.value, latest.savedAt);
     } on WorkspaceServiceException catch (e) {
       if (!mounted) return;
-      setState(() => _isRefreshing = false);
-      // 403 / 404: removed from the workspace, or it was deleted. The page
-      // would otherwise stay open with buttons that can only fail.
-      if (e.statusCode == 403 || e.statusCode == 404) {
+      if (_isAccessDenied(e)) {
         _closeAsGone();
         return;
       }
+      setState(() => _isRefreshing = false);
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
       setState(() => _isRefreshing = false);
     }
+  }
+
+  bool _isAccessDenied(Object error) =>
+      error is WorkspaceServiceException &&
+      (error.statusCode == 401 ||
+          error.statusCode == 403 ||
+          error.statusCode == 404);
+
+  Future<WorkspaceRole> _readRole(String id) async {
+    final role = await _service.getMyRole(id);
+    // Remove staff access as soon as a downgrade arrives, even if the
+    // workspace request fails or the optional requests are still pending.
+    if (mounted && !OfflineApiCache.cacheOnly &&
+        ((_isStaff && !role.isStaff) || (_isAdmin && !role.isAdmin))) {
+      setState(() {
+        _workspace = _workspace.copyWith(
+          myRole: role,
+          code: role.isStaff ? null : '',
+          tasks: role.isStaff ? null : _visibleMemberTasks(_tasks, saved: true),
+        );
+      });
+    }
+    return role;
+  }
+
+  Future<({WorkspaceModel detailed, WorkspaceRole role, bool live})>
+      _readIdentity(String id) async {
+    final tracked = await OfflineApiCache.track(() async {
+      try {
+        return await (_service.getWorkspace(id), _readRole(id)).wait;
+      } on ParallelWaitError<
+          (WorkspaceModel?, WorkspaceRole?),
+          (AsyncError?, AsyncError?)> catch (error) {
+        final (detailsError, roleError) = error.errors;
+        if (roleError != null && _isAccessDenied(roleError.error)) {
+          Error.throwWithStackTrace(roleError.error, roleError.stackTrace);
+        }
+        final failure = (detailsError ?? roleError)!;
+        Error.throwWithStackTrace(failure.error, failure.stackTrace);
+      }
+    });
+    final savedAt = tracked.savedAt;
+    if (savedAt != null) OfflineApiCache.noteServed(savedAt);
+    final (detailed, role) = tracked.value;
+    return (detailed: detailed, role: role, live: savedAt == null);
+  }
+
+  Future<_OverviewSnapshot> _readSnapshot(String id) async {
+    final identityFuture = _readIdentity(id)..ignore();
+    final tasksFuture = OfflineApiCache.track(
+      () => _service.listAllTasks(id).then<List<WorkspaceTask>>(
+        (tasks) => tasks,
+        onError: (_) => const <WorkspaceTask>[],
+      ),
+    );
+    final membersFuture = _service.listAllMembers(id).then<List<WorkspaceMember>?>(
+      (members) => members,
+      onError: (_) => null,
+    );
+    final identity = await identityFuture;
+    final roleIsLive = !OfflineApiCache.cacheOnly && identity.live;
+    final role = roleIsLive ? identity.role : WorkspaceRole.member;
+    final tasksResult = await tasksFuture;
+    final tasksSavedAt = tasksResult.savedAt;
+    if (tasksSavedAt != null) OfflineApiCache.noteServed(tasksSavedAt);
+    var tasks = tasksResult.value;
+    if (!role.isStaff) {
+      // A previous staff response can contain drafts. Cached membership
+      // cannot grant access to those tasks or to staff controls.
+      tasks = _visibleMemberTasks(tasks, saved: tasksSavedAt != null);
+      if (mounted && tasks.isNotEmpty) {
+        tasks = await _hydrateSubmissionStates(tasks);
+      }
+    }
+
+    final members = await membersFuture;
+    var people = members ?? const <WorkspaceMember>[];
+    if (members != null && roleIsLive && mounted) {
+      try {
+        people = await _withNames(members);
+      } catch (_) {
+        // The list and count are still available without the names.
+      }
+    }
+    return (
+      workspace: identity.detailed.copyWith(
+        myRole: role,
+        code: role.isStaff ? null : '',
+        tasks: tasks,
+        studentsCount: members?.length,
+      ),
+      people: people,
+    );
+  }
+
+  List<WorkspaceTask> _visibleMemberTasks(
+    List<WorkspaceTask> tasks, {
+    required bool saved,
+  }) =>
+      tasks.where((task) => task.visibleToMember(saved: saved)).toList();
+
+  Future<({List<AnnouncementModel> value, DateTime? savedAt})>
+      _readAnnouncements(String id) => OfflineApiCache.track(() async {
+        try {
+          final page = await _service.listAnnouncements(id, pageSize: 5);
+          return page.announcements;
+        } catch (_) {
+          return const <AnnouncementModel>[];
+        }
+      });
+
+  void _applyAnnouncements(
+    List<AnnouncementModel> announcements,
+    DateTime? savedAt,
+  ) {
+    setState(() {
+      _latestAnnouncements = announcements;
+      _announcementsLoaded = true;
+      _announcementsSavedAt = savedAt;
+    });
+  }
+
+  void _applySnapshot(
+    _OverviewSnapshot snapshot,
+    DateTime? savedAt,
+    int editRevision, {
+    bool live = false,
+  }) {
+    final editedSinceLoad = editRevision != _editRevision;
+    setState(() {
+      _workspace = snapshot.workspace.copyWith(
+        title: editedSinceLoad ? _workspace.title : null,
+        description: editedSinceLoad ? _workspace.description : null,
+        imageUrl: editedSinceLoad ? _workspace.imageUrl : null,
+        status: editedSinceLoad ? _workspace.status : null,
+      );
+      _people = snapshot.people;
+      _savedAt = savedAt;
+      if (live) {
+        _isRefreshing = false;
+        _announcementsSavedAt = null;
+      }
+    });
   }
 
   bool _gone = false;
@@ -342,21 +477,6 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
     );
   }
 
-  Future<void> _loadAnnouncements() async {
-    try {
-      final page = await _service.listAnnouncements(_workspace.id, pageSize: 5);
-      if (!mounted) return;
-      setState(() {
-        _latestAnnouncements = page.announcements;
-        _announcementsLoaded = true;
-      });
-    } catch (_) {
-      // Best effort: the preview says "no announcements" rather than fail
-      // the whole page; the Announcements section shows the real error.
-      if (mounted) setState(() => _announcementsLoaded = true);
-    }
-  }
-
   /// Parallel, best-effort hydration of each task's submission state.
   /// Only delivered tasks are queried (drafts are staff-only anyway) and
   /// tasks that already carry a submission status are skipped.
@@ -393,7 +513,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
 
   WorkspaceRole get _role => _workspace.myRole;
 
-  bool get _isAdmin => _role.isAdmin;
+  bool get _isAdmin => !_gone && _role.isAdmin;
 
   bool get _isStaff => _role.isStaff;
 
@@ -435,12 +555,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       builder: (context) => EditWorkspaceSheet(workspace: _workspace),
     );
 
-    if (result == null || !mounted) return;
+    if (result == null || !mounted || !_isAdmin) return;
     await _submitEdit(result);
   }
 
   Future<void> _submitEdit(EditWorkspaceResult result) async {
-    if (_savingEdit) return;
+    if (_gone || _savingEdit) return;
     if (!identical(_pendingEdit, result)) {
       _pendingEdit = result;
       _uploadedCoverId = null;
@@ -494,7 +614,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         action: SnackBarAction(
           label: context.l10n.retry,
           onPressed: () {
-            if (mounted && identical(_pendingEdit, result)) {
+            if (mounted && _isAdmin && identical(_pendingEdit, result)) {
               unawaited(_submitEdit(result));
             }
           },
@@ -506,6 +626,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 
   Future<void> _confirmArchive() async {
+    if (!_isAdmin) return;
     final archived = _workspace.status == TaskStatus.archived;
     final ok = await _confirm(
       title: archived ? context.l10n.restoreWorkspace : context.l10n.archiveWorkspace,
@@ -515,7 +636,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       confirmLabel: archived ? context.l10n.restore : context.l10n.archive,
       icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || !_isAdmin) return;
 
     try {
       if (archived) {
@@ -527,6 +648,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       if (!mounted) return;
 
       setState(() {
+        _editRevision++;
         _workspace = _workspace.copyWith(
           status: archived ? TaskStatus.active : TaskStatus.archived,
         );
@@ -538,7 +660,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 
   Future<void> _confirmDelete() async {
-    if (!_isOwner) return;
+    if (!_isAdmin || !_isOwner) return;
     final ok = await _confirm(
       title: context.l10n.deleteWorkspace,
       body:
@@ -547,7 +669,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
       destructive: true,
       icon: Icons.delete_outline_rounded,
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || !_isAdmin || !_isOwner) return;
 
     try {
       await _service.deleteWorkspace(_workspace.id);
@@ -834,7 +956,7 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
                         // switching).
                         _visited.contains(_tasksSection)
                             ? TasksScreen(
-                                key: const ValueKey('ws-tasks'),
+                                key: ValueKey('ws-tasks-${_role.name}'),
                                 workspace: _workspace,
                                 embedded: true,
                               )
@@ -1027,6 +1149,12 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
   }
 
   Widget _buildOverview(NexusPalette p) {
+    final announcementsSavedAt = _announcementsSavedAt;
+    var savedAt = _savedAt;
+    if (announcementsSavedAt != null &&
+        (savedAt == null || announcementsSavedAt.isBefore(savedAt))) {
+      savedAt = announcementsSavedAt;
+    }
     return RefreshIndicator(
       color: p.accent,
       onRefresh: _loadFromApi,
@@ -1044,8 +1172,13 @@ class _WorkspaceOverviewScreenState extends State<WorkspaceOverviewScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
         children: [
+          if (savedAt != null && !_isRefreshing)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: OfflineBadge(savedAt: savedAt, onRetry: _loadFromApi),
+            ),
           KeyedSubtree(key: _heroKey, child: _buildHero(p)),
-          if (_pendingEdit != null && !_savingEdit)
+          if (_pendingEdit != null && !_savingEdit && _isAdmin)
             TextButton.icon(
               onPressed: () => _submitEdit(_pendingEdit!),
               icon: const Icon(Icons.refresh_rounded),

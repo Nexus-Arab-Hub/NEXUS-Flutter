@@ -248,12 +248,15 @@ class WorkspaceService {
   final AssetCacheDao _assetCacheDao;
   final WorkspaceAssetCacheDao _workspaceAssetCacheDao;
 
+  final bool supportsCachePreview;
+
   WorkspaceService({
     http.Client? client,
     UsersDao? usersDao,
     AssetCacheDao? assetCacheDao,
     WorkspaceAssetCacheDao? workspaceAssetCacheDao,
-  })  : _client = ChangeNotifyingClient(
+  })  : supportsCachePreview = client == null || client is OfflineFallbackClient,
+        _client = ChangeNotifyingClient(
           client ??
               OfflineFallbackClient(
                 AuthenticatedClient(inner: _SharedHttpClient.instance),

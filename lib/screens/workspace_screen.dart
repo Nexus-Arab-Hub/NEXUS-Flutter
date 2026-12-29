@@ -155,8 +155,27 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
 
   int _loadGeneration = 0;
 
+  Future<void> _previewWorkspaces(int generation) async {
+    bool pending() => mounted && generation == _loadGeneration &&
+        _isLoading && _workspaces.isEmpty;
+    try {
+      final saved = await OfflineApiCache.runCacheOnly(
+        () => _service.loadAllWorkspaces(),
+      );
+      if (!pending() || saved.isEmpty) return;
+      await ClassroomColors.prepare(saved);
+      if (!pending()) return;
+      setState(() => _workspaces = saved);
+    } catch (_) {
+      // Missing or incomplete saved pages leave the live request in charge.
+    }
+  }
+
   Future<void> _loadWorkspaces() async {
     final generation = ++_loadGeneration;
+    final preview = generation == 1 && _service.supportsCachePreview
+        ? _previewWorkspaces(generation)
+        : null;
     // Don't setState during initState — _isLoading starts true.
     if (mounted && !_isLoading) {
       setState(() {
@@ -193,19 +212,22 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
       });
       unawaited(_loadCounts(workspaces, generation));
       unawaited(_loadLatest(workspaces, generation));
-    } on WorkspaceServiceException catch (e) {
+    } catch (e) {
+      final denied = e is WorkspaceServiceException &&
+          (e.statusCode == 401 || e.statusCode == 403);
+      if (!denied) await preview;
       if (!mounted || generation != _loadGeneration) return;
 
       setState(() {
         _isLoading = false;
-        _errorMessage = e.message;
-      });
-    } catch (_) {
-      if (!mounted || generation != _loadGeneration) return;
-
-      setState(() {
-        _isLoading = false;
-        _errorMessage = context.l10n.couldNotLoadWorkspaces;
+        if (denied) {
+          _workspaces = [];
+          _latest.clear();
+          _savedAt = null;
+        }
+        _errorMessage = e is WorkspaceServiceException
+            ? e.message
+            : context.l10n.couldNotLoadWorkspaces;
       });
     }
   }
@@ -242,7 +264,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
           final page =
               await _service.listAnnouncements(workspace.id, pageSize: 1);
           if (!mounted || generation != _loadGeneration) return;
-          if (page.announcements.isNotEmpty) {
+          if (page.announcements.isEmpty) {
+            if (_latest.containsKey(workspace.id)) {
+              setState(() => _latest.remove(workspace.id));
+            }
+          } else {
             setState(() => _latest[workspace.id] = page.announcements.first);
           }
         } catch (_) {}
@@ -470,7 +496,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
 
   Widget _buildHeader(BuildContext context, {bool wide = false}) {
     final p = NexusScope.of(context);
-    final subtitle = _isLoading
+    final subtitle = _isLoading && _workspaces.isEmpty
         ? context.l10n.loadingWorkspaces
         : context.l10n.workspacesActiveArchived(_activeCount, _archivedCount);
     return Row(

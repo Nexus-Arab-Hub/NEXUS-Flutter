@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nexus/models/workspace_model.dart';
 import 'package:nexus/screens/workspace_overview_screen.dart';
+import 'package:nexus/services/offline_api_cache.dart';
 import 'package:nexus/services/workspace_service.dart';
 import 'package:nexus/widgets/classroom_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -94,20 +95,38 @@ class SlowBackend {
   );
 }
 
+class MemoryCache extends OfflineApiCache {
+  MemoryCache(Map<String, Object> answers)
+      : _answers = answers.map((key, value) => MapEntry(key, jsonEncode(value)));
+
+  final Map<String, String> _answers;
+
+  @override
+  Future<({String body, DateTime savedAt})?> read(String key) async {
+    final body = _answers[key];
+    return body == null ? null : (body: body, savedAt: DateTime(2026));
+  }
+
+  @override
+  Future<void> write(String key, String body) async {
+    _answers[key] = body;
+  }
+}
+
 void main() {
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({'access_token': jwt('me')});
     SharedPreferences.setMockInitialValues({});
   });
 
-  Future<void> pumpOverview(WidgetTester tester, SlowBackend backend) async {
+  Future<void> pumpOverview(WidgetTester tester, WorkspaceService service) async {
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(390, 1400) * 2;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       home: WorkspaceOverviewScreen(
         workspace: WorkspaceModel.fromJson({'id': 'w1', 'name': 'Networks'}),
-        service: backend.service,
+        service: service,
       ),
     ));
   }
@@ -129,7 +148,7 @@ void main() {
         'and the lab sheet; we meet in hall B every Sunday at ten, and the '
         'final project is presented in the last week.';
     final backend = SlowBackend(description: longText);
-    await pumpOverview(tester, backend);
+    await pumpOverview(tester, backend.service);
     await settle(tester);
     final band = find.byKey(const ValueKey('overview-hero-band'));
     expect(band, findsOneWidget);
@@ -153,10 +172,129 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('shows a limited saved preview before the live overview',
+      (tester) async {
+    const path = '/api/v1/workspaces/w1';
+    final cache = MemoryCache({
+      path: {
+        'workspace': {
+          'id': 'w1',
+          'name': 'Saved Networks',
+          'invite_code': '12345678',
+        },
+      },
+      '$path/role': {'role': 'ADMIN'},
+      '$path/tasks?page=1&page_size=50': {
+        'tasks': [
+          {'id': 'published', 'title': 'Saved task', 'is_delivered': true},
+          {'id': 'draft', 'title': 'Staff draft'},
+          {
+            'id': 'private',
+            'title': 'Private task',
+            'is_delivered': true,
+            'visibility': 'PRIVATE',
+          },
+        ],
+      },
+      '$path/members?page=1&page_size=100': {'members': []},
+      '$path/announcements?page=1&page_size=5': {
+        'announcements': [
+          {'id': 'saved', 'title': 'Saved announcement'},
+        ],
+      },
+    });
+    final live = Completer<void>();
+    final liveAnnouncements = Completer<void>();
+    final sent = <String>[];
+    final service = WorkspaceService(
+      client: OfflineFallbackClient(
+        MockClient((request) async {
+          final path = request.url.path;
+          sent.add(path);
+          await live.future;
+          if (path.endsWith('/announcements')) await liveAnnouncements.future;
+          final body = switch (path) {
+            '/api/v1/workspaces/w1' => {
+                'workspace': {
+                  'id': 'w1',
+                  'name': 'Live Networks',
+                  'invite_code': '87654321',
+                },
+              },
+            '/api/v1/workspaces/w1/role' => {'role': 'ADMIN'},
+            '/api/v1/workspaces/w1/announcements' => {'announcements': []},
+            '/api/v1/workspaces/w1/members' => {'members': []},
+            '/api/v1/workspaces/w1/tasks' => {'tasks': []},
+            _ => throw StateError('Unexpected request to $path'),
+          };
+          return http.Response(jsonEncode(body), 200);
+        }),
+        cache: cache,
+      ),
+    );
+
+    await pumpOverview(tester, service);
+    await tester.pump();
+
+    expect(find.text('Saved Networks'), findsWidgets);
+    expect(find.text('Saved task'), findsOneWidget);
+    expect(find.text('Saved announcement'), findsOneWidget);
+    expect(find.text('Staff draft'), findsNothing);
+    expect(find.text('Private task'), findsNothing);
+    expect(find.byKey(const ValueKey('ws-copy-code')), findsNothing);
+    expect(find.byKey(const ValueKey('offline-badge')), findsNothing);
+    expect(sent.where((request) => request == path), hasLength(1));
+
+    live.complete();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Live Networks'), findsWidgets);
+    expect(find.byKey(const ValueKey('ws-copy-code')), findsOneWidget);
+
+    liveAnnouncements.complete();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Saved Networks'), findsNothing);
+    expect(find.text('Saved announcement'), findsNothing);
+    expect(find.byKey(const ValueKey('offline-badge')), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a role downgrade removes staff controls even when details fail',
+      (tester) async {
+    var demoted = false;
+    final service = WorkspaceService(client: MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/role')) {
+        return http.Response(jsonEncode({'role': demoted ? 'MEMBER' : 'ADMIN'}), 200);
+      }
+      if (path.endsWith('/w1')) {
+        if (demoted) return http.Response('{}', 500);
+        return http.Response(
+          '{"workspace":{"id":"w1","name":"Networks","invite_code":"12345678"}}',
+          200,
+        );
+      }
+      return http.Response('{}', 200);
+    }));
+    await pumpOverview(tester, service);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('ws-copy-code')), findsOneWidget);
+    demoted = true;
+    final indicator =
+        tester.state<RefreshIndicatorState>(find.byType(RefreshIndicator).first);
+    unawaited(indicator.show());
+    await settle(tester);
+    expect(find.byKey(const ValueKey('ws-copy-code')), findsNothing);
+    await close(tester);
+  });
+
   testWidgets('the workspace, role, tasks and members load together',
       (tester) async {
     final backend = SlowBackend();
-    await pumpOverview(tester, backend);
+    await pumpOverview(tester, backend.service);
     // One delay in: all four were asked before any answered.
     await tester.pump(const Duration(milliseconds: 10));
     expect(
@@ -169,7 +307,7 @@ void main() {
 
   testWidgets('submission checks run at most 4 at a time', (tester) async {
     final backend = SlowBackend(taskCount: 12);
-    await pumpOverview(tester, backend);
+    await pumpOverview(tester, backend.service);
     await settle(tester);
 
     expect(backend.requests.where((r) => r == 'submission'), hasLength(12));
@@ -180,7 +318,7 @@ void main() {
   testWidgets('refreshes asked during a load run one after another, never '
       'two at once', (tester) async {
     final backend = SlowBackend(delay: const Duration(milliseconds: 200));
-    await pumpOverview(tester, backend);
+    await pumpOverview(tester, backend.service);
     await tester.pump(const Duration(milliseconds: 20));
 
     // Two more asks while the first load is still running.

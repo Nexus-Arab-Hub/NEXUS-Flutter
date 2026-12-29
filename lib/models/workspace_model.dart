@@ -482,6 +482,10 @@ List<WorkspaceTaskMaterial> _parseTaskMaterials(dynamic raw) {
 /// One item from GET /api/v1/workspaces/{id}/tasks
 /// Response shape: { "tasks": [ WorkspaceTask, ... ], "has_more": false }
 class WorkspaceTask {
+  // Saved pages can predate a change from staff to member.
+  bool visibleToMember({required bool saved}) =>
+      isDelivered && (!saved || visibility.toUpperCase() != 'PRIVATE');
+
   /// Session cache to ensure task deadlines are never lost when an endpoint
   /// omits deadline values or during classroom reload.
   static final Map<String, DateTime> _deadlineCache = {};

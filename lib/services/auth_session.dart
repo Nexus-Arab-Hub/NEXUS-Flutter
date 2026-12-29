@@ -206,13 +206,13 @@ class AuthenticatedClient extends http.BaseClient {
   /// Tokens that cannot be read are treated as the same, as before.
   @visibleForTesting
   static bool sameAccount(String a, String b) {
-    final subA = _subjectOf(a);
-    final subB = _subjectOf(b);
+    final subA = subjectOf(a);
+    final subB = subjectOf(b);
     if (subA == null || subB == null) return true;
     return subA == subB;
   }
 
-  static String? _subjectOf(String header) {
+  static String? subjectOf(String header) {
     final token = header.startsWith('Bearer ') ? header.substring(7) : header;
     try {
       final sub = JwtDecoder.decode(token)['sub'];
