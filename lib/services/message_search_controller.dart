@@ -34,6 +34,7 @@ class MessageSearchController extends ChangeNotifier
   int _generation = 0;
   String? _account;
   bool _appending = false;
+  Future<void>? _activeScan;
 
   bool get hasMore => _next != null;
   MessageHit? get selected => index < 0 ? null : hits[index];
@@ -53,7 +54,7 @@ class MessageSearchController extends ChangeNotifier
     failed = false;
     loading = query.isNotEmpty;
     notifyListeners();
-    if (loading) _schedule();
+    if (loading) _schedule(const Duration(milliseconds: 16));
   }
 
   @override
@@ -64,12 +65,12 @@ class MessageSearchController extends ChangeNotifier
   void refresh() {
     if (query.isEmpty) return;
     _generation++;
-    _schedule();
+    _schedule(const Duration(milliseconds: 200));
   }
 
-  void _schedule() {
+  void _schedule(Duration delay) {
     _timer?.cancel();
-    _timer = Timer(const Duration(milliseconds: 200), () => _load(false));
+    _timer = Timer(delay, () => _load(false));
   }
 
   void more() {
@@ -87,6 +88,12 @@ class MessageSearchController extends ChangeNotifier
     failed = false;
     loading = true;
     notifyListeners();
+    // Let an obsolete SQLite batch finish before starting another. Only
+    // the newest pending query survives a burst of changes.
+    await _activeScan;
+    if (!current()) return;
+    final done = Completer<void>();
+    _activeScan = done.future;
     try {
       final search = await service.localSearch();
       if (!current()) return;
@@ -105,11 +112,12 @@ class MessageSearchController extends ChangeNotifier
       );
       if (!current()) return;
       final id = selected?.localId;
-      final seen = <String>{};
-      hits = [
-        for (final hit in [if (append) ...hits, ...page.hits])
-          if (seen.add(hit.localId)) hit,
-      ];
+      if (append) {
+        final seen = hits.map((hit) => hit.localId).toSet();
+        hits = [...hits, ...page.hits.where((hit) => seen.add(hit.localId))];
+      } else {
+        hits = page.hits;
+      }
       _next = page.next;
       if (chat != null) {
         final kept = hits.indexWhere((h) => h.localId == id);
@@ -127,6 +135,9 @@ class MessageSearchController extends ChangeNotifier
         _next = null;
       }
       failed = true;
+    } finally {
+      _activeScan = null;
+      done.complete();
     }
     loading = false;
     notifyListeners();

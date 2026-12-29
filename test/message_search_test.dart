@@ -185,6 +185,75 @@ void main() {
     },
   );
 
+  test(
+    'SQL filtering agrees with Dart for literal and Unicode queries',
+    () async {
+      final bodies = [
+        'Key',
+        'İstanbul',
+        'Kİ',
+        'CAFÉ',
+        'أهلاً 😀',
+        'A%_b',
+        'ΚΟΣ',
+      ];
+      await db.delete(
+        'messages',
+        where: 'seq_id IS NULL OR seq_id > ?',
+        whereArgs: [bodies.length],
+      );
+      for (var i = 0; i < bodies.length; i++) {
+        await db.update(
+          'messages',
+          {'text': bodies[i]},
+          where: 'seq_id = ?',
+          whereArgs: [i + 1],
+        );
+      }
+      for (final query in [
+        'key',
+        'K',
+        'i',
+        'ki',
+        'ix',
+        'café',
+        'أه',
+        '😀',
+        '%_',
+        'κος',
+      ]) {
+        final expected = [
+          for (var i = 0; i < bodies.length; i++)
+            if (containsSearchMatch(bodies[i], query)) i + 1,
+        ];
+        for (final scope in [null, 'c1']) {
+          final page = await search.search(query, conversationId: scope);
+          expect(
+            page.hits.map((hit) => hit.seqId),
+            unorderedEquals(expected),
+            reason: query,
+          );
+        }
+      }
+    },
+  );
+
+  test(
+    'search crosses hidden formatting markers and ignores the markers',
+    () async {
+      await db.update('messages', {
+        'text': 'Team **meeting** notes',
+      }, where: 'seq_id = 1');
+      for (final chat in [null, 'c1']) {
+        final page = await search.search('team meeting', conversationId: chat);
+        expect(page.hits.single.localId, 'm1');
+        if (chat == null)
+          expect(page.hits.single.snippet, 'Team meeting notes');
+        expect((await search.search('**', conversationId: chat)).hits, isEmpty);
+      }
+    },
+  );
+
   test('edits, local hides and tombstones invalidate targets', () async {
     final hit = (await search.search('number 200')).hits.single;
     final target = (hit: hit, query: 'number 200');
