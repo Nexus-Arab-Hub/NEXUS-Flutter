@@ -247,8 +247,9 @@ void main() {
       for (final chat in [null, 'c1']) {
         final page = await search.search('team meeting', conversationId: chat);
         expect(page.hits.single.localId, 'm1');
-        if (chat == null)
+        if (chat == null) {
           expect(page.hits.single.snippet, 'Team meeting notes');
+        }
         expect((await search.search('**', conversationId: chat)).hits, isEmpty);
       }
     },
