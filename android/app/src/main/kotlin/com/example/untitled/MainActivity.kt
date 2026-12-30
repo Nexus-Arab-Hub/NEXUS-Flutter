@@ -72,6 +72,12 @@ class MainActivity : FlutterActivity() {
             messenger.makeBackgroundTaskQueue()
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
+                if (call.method == "assistantVideoSupported") {
+                    runOnUiThread {
+                        result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1)
+                    }
+                    return@setMethodCallHandler
+                }
                 if (call.method !in setOf("waveform", "videoThumbnail", "assistantFrames")) {
                     result.notImplemented()
                     return@setMethodCallHandler

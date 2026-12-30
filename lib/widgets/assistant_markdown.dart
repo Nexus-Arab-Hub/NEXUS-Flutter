@@ -105,8 +105,11 @@ class AssistantMarkdown extends StatelessWidget {
   }) {
     final base = DefaultTextStyle.of(context).style;
     return Padding(
-      padding: EdgeInsetsDirectional.only(start: indent * 14.0),
+      padding: EdgeInsetsDirectional.only(
+        start: indent * 14.0,
+      ).resolve(direction),
       child: Row(
+        textDirection: direction,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
@@ -252,28 +255,16 @@ List<InlineSpan> _inline(String text, TextStyle base, ColorScheme colors) {
       }
     }
 
-    // Links: [label](url) - show the label styled like a link.
+    // Keep the destination selectable in the reply.
     if (text[i] == '[') {
       final close = text.indexOf(']', i + 1);
       if (close > i && close + 1 < text.length && text[close + 1] == '(') {
         final end = text.indexOf(')', close + 2);
-        if (end > close + 1) {
+        if (end > close + 2) {
           flush();
-          final label = text.substring(i + 1, close);
+          spans.addAll(_inline(text.substring(i + 1, close), base, colors));
           spans.add(
-            TextSpan(
-              children: _inline(
-                label,
-                base.merge(
-                  TextStyle(
-                    color: colors.primary,
-                    decoration: TextDecoration.underline,
-                    decorationColor: colors.primary,
-                  ),
-                ),
-                colors,
-              ),
-            ),
+            TextSpan(text: ' (${text.substring(close + 2, end)})', style: base),
           );
           i = end + 1;
           continue;

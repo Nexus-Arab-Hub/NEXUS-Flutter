@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show Uint8List, ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
@@ -19,7 +19,7 @@ import '../widgets/nexus_ui/nexus_ui.dart';
 typedef _Turn = ({
   String prompt,
   List<String> mentions,
-  List<AssistantAttachment> attachments,
+  List<({String name, IconData icon})> attachments,
   String? reply,
 });
 
@@ -41,8 +41,7 @@ class AssistantScreen extends StatefulWidget {
 }
 
 class _AssistantScreenState extends State<AssistantScreen> {
-  late final AssistantService _service =
-      widget.service ?? (kReleaseMode ? AssistantService() : QwenService());
+  late final AssistantService _service = widget.service ?? QwenService();
   QwenFailure? _failure;
 
   Future<bool> _configure(QwenService service, {bool edit = false}) async {
@@ -147,6 +146,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
   bool _loading = false, _loadFailed = false, _picking = false;
 
   void _trackMention() {
+    if (!_service.supportsChatMentions) return;
     final sel = _draft.selection;
     final prefix = sel.isValid && sel.isCollapsed
         ? _draft.text.substring(0, sel.start)
@@ -350,6 +350,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   Future<void> _attach() async {
+    final allowVideo = await AssistantAttachment.videoSupported();
+    if (!mounted || _busy || _picking) return;
     final l = context.l10n;
     final source = await showNexusActionSheet<AssistantSource>(
       context,
@@ -359,7 +361,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           value: AssistantSource.gallery,
           icon: Icons.photo_library_outlined,
           label: l.attachGallery,
-          caption: l.attachGalleryCaption,
+          caption: allowVideo ? l.attachGalleryCaption : l.assistantPhotos,
         ),
         NexusSheetAction(
           value: AssistantSource.file,
@@ -368,11 +370,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
           caption: 'PDF, TXT, CSV, JSON',
           tone: NexusTone.amber,
         ),
-        NexusSheetAction(
-          value: AssistantSource.mention,
-          icon: Icons.alternate_email_rounded,
-          label: l.assistantMention,
-        ),
+        if (_service.supportsChatMentions)
+          NexusSheetAction(
+            value: AssistantSource.mention,
+            icon: Icons.alternate_email_rounded,
+            label: l.assistantMention,
+          ),
       ],
     );
     if (!mounted || source == null) return;
@@ -382,9 +385,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
     setState(() => _picking = true);
     try {
-      final files = await (widget.pickAttachments ?? AssistantAttachment.pick)(
-        source,
-      );
+      final pick = widget.pickAttachments;
+      final files = pick != null
+          ? await pick(source)
+          : await AssistantAttachment.pick(source, allowVideo: allowVideo);
       if (!mounted) return;
       final all = [..._attachments, ...files];
       if (all.fold<int>(0, (n, a) => n + a.parts.length) > 8 ||
@@ -419,10 +423,21 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _configuring = false;
       if (!mounted || !ready) return;
     }
+    final uploads = List<AssistantAttachment>.of(_attachments);
     final turn = (
       prompt: prompt,
       mentions: _mentions.values.toList(),
-      attachments: List<AssistantAttachment>.of(_attachments),
+      attachments: [
+        for (final a in uploads)
+          (
+            name: a.name,
+            icon: a.video
+                ? Icons.movie_outlined
+                : a.image
+                ? Icons.image_outlined
+                : Icons.description_outlined,
+          ),
+      ],
       reply: null,
     );
     final ids = _mentions.keys.toList();
@@ -441,7 +456,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       final result = await _service.send(
         prompt: prompt,
         conversationIds: ids,
-        attachments: turn.attachments,
+        attachments: uploads,
         onStatus: (state) {
           if (mounted) setState(() => _state = state);
         },
@@ -466,7 +481,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _sessionId = null;
+        if (error == QwenFailure.cancelled ||
+            error == QwenFailure.expiredSession ||
+            error == QwenFailure.timedOut) {
+          _sessionId = null;
+        }
         _turns.removeLast();
         _failed = error != QwenFailure.cancelled;
         _failure = error is QwenFailure ? error : null;
@@ -543,6 +562,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
                           QwenFailure.context => l.qwenContext,
                           QwenFailure.limit => l.qwenLimit,
                           QwenFailure.vision => l.assistantVision,
+                          QwenFailure.unsupportedFile => l.assistantFileError,
+                          QwenFailure.expiredSession =>
+                            l.assistantSessionExpired,
+                          QwenFailure.busySession => l.assistantSessionBusy,
+                          QwenFailure.timedOut => l.chatInterrupted,
                           null ||
                           QwenFailure.cancelled => l.assistantUnavailable,
                         },
@@ -741,9 +765,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            Text(l.assistantGuide, textAlign: TextAlign.center),
+            Text(
+              _service.supportsChatMentions
+                  ? l.assistantGuide
+                  : l.assistantChatGuide,
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 24),
-            if (_draft.text.isEmpty)
+            if (_service.supportsChatMentions && _draft.text.isEmpty)
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: 8,
@@ -800,7 +829,7 @@ class _Exchange extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _attachmentIcon(a),
+                      Icon(a.icon, size: 22),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(a.name, overflow: TextOverflow.ellipsis),

@@ -117,6 +117,13 @@ void main() {
     }
   }
 
+  testWidgets('Home opens the private assistant', (tester) async {
+    await pumpHome(tester, homeData());
+    await tester.tap(find.byIcon(Icons.auto_awesome_rounded).first);
+    await settle(tester);
+    expect(find.text('How can I help?'), findsOneWidget);
+  });
+
   testWidgets('deadlines and announcements each have one place; no dead '
       'links', (tester) async {
     await pumpHome(

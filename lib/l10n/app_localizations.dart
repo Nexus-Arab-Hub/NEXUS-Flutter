@@ -98,6 +98,30 @@ abstract class AppLocalizations {
     Locale('en'),
   ];
 
+  /// No description provided for @assistantSessionBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'The server is still processing a request. Wait a moment and retry.'**
+  String get assistantSessionBusy;
+
+  /// No description provided for @assistantSessionExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'This server session expired. Retry to start a fresh session.'**
+  String get assistantSessionExpired;
+
+  /// No description provided for @assistantChatGuide.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask a question or tap + to attach a file.'**
+  String get assistantChatGuide;
+
+  /// No description provided for @assistantPhotos.
+  ///
+  /// In en, this message translates to:
+  /// **'Photos'**
+  String get assistantPhotos;
+
   /// No description provided for @chatInterrupted.
   ///
   /// In en, this message translates to:
@@ -113,7 +137,7 @@ abstract class AppLocalizations {
   /// No description provided for @qwenNotice.
   ///
   /// In en, this message translates to:
-  /// **'Your phone token is saved in secure storage. Moltaqa receives your prompt, files, and up to 20 dated messages per selected chat over HTTPS.'**
+  /// **'Your phone token is saved in secure storage. Moltaqa receives your prompt and files over HTTPS.'**
   String get qwenNotice;
 
   /// No description provided for @qwenDenied.
@@ -125,7 +149,7 @@ abstract class AppLocalizations {
   /// No description provided for @qwenContext.
   ///
   /// In en, this message translates to:
-  /// **'Couldn’t verify access or find recent text in a selected chat. Open the chat and try again.'**
+  /// **'Chat mentions are unavailable with this assistant connection.'**
   String get qwenContext;
 
   /// No description provided for @qwenLimit.
@@ -167,7 +191,7 @@ abstract class AppLocalizations {
   /// No description provided for @assistantFileError.
   ///
   /// In en, this message translates to:
-  /// **'Use JPEG, PNG, WebP, video, PDF, or text. Limit uploads to 8 files or frames and 8 MiB.'**
+  /// **'Choose a supported image, document, or video. Limit uploads to 8 files or frames and 8 MiB.'**
   String get assistantFileError;
 
   /// No description provided for @assistantFrames.

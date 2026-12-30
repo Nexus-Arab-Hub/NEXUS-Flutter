@@ -9,6 +9,20 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
+  String get assistantSessionBusy =>
+      'لا يزال الخادم يعالج طلبًا. انتظر قليلًا وأعد المحاولة.';
+
+  @override
+  String get assistantSessionExpired =>
+      'انتهت صلاحية جلسة الخادم. أعد المحاولة لبدء جلسة جديدة.';
+
+  @override
+  String get assistantChatGuide => 'اطرح سؤالًا أو اضغط + لإرفاق ملف.';
+
+  @override
+  String get assistantPhotos => 'الصور';
+
+  @override
   String get chatInterrupted => 'انقطع الرد. حاول مجددًا.';
 
   @override
@@ -16,14 +30,14 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get qwenNotice =>
-      'يُحفظ رمز هاتفك في التخزين الآمن. يتلقى ملتقى سؤالك وملفاتك وما يصل إلى 20 رسالة مع تواريخها لكل محادثة تختارها عبر HTTPS.';
+      'يُحفظ رمز هاتفك في التخزين الآمن. يتلقى ملتقى سؤالك وملفاتك عبر HTTPS.';
 
   @override
   String get qwenDenied => 'تعذّر الاتصال. تحقّق من رمز الهاتف.';
 
   @override
   String get qwenContext =>
-      'تعذّر التحقّق من صلاحية الوصول أو العثور على رسائل نصية حديثة في إحدى المحادثات. افتح المحادثة وحاول مجددًا.';
+      'الإشارة إلى المحادثات غير متاحة عبر اتصال المساعد هذا.';
 
   @override
   String get qwenLimit => 'اختصر السؤال أو اختر محادثات أقل.';
@@ -46,7 +60,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get assistantFileError =>
-      'اختر صور JPEG أو PNG أو WebP أو فيديو أو PDF أو نصًا. الحد الأقصى 8 ملفات أو لقطات و8 ميبيبايت.';
+      'اختر صورة أو مستندًا أو فيديو بتنسيق مدعوم. الحد الأقصى 8 ملفات أو لقطات و8 ميبيبايت.';
 
   @override
   String get assistantFrames => 'تُرسَل ثلاث لقطات من الفيديو دون صوت.';

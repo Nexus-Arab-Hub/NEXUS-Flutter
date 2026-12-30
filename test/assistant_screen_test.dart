@@ -58,6 +58,24 @@ ChatConversation directChat(
   ],
 );
 
+class MentionTestService extends AssistantService {
+  @override
+  bool get supportsChatMentions => true;
+
+  @override
+  Future<AssistantReply> send({
+    required String prompt,
+    required Iterable<String> conversationIds,
+    String? sessionId,
+    List<AssistantAttachment> attachments = const [],
+    void Function(String)? onPartial,
+    void Function(String)? onStatus,
+  }) async => throw StateError('Unexpected request in a mention picker test');
+
+  @override
+  void dispose() {}
+}
+
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   testWidgets('plus attaches a file, cycles status and renders partial text', (
@@ -158,9 +176,7 @@ void main() {
   testWidgets('typing @ and choosing a mention keeps composer focus', (
     tester,
   ) async {
-    final service = QwenService(
-      client: MockClient((_) async => http.Response('', 500)),
-    );
+    final service = MentionTestService();
     addTearDown(service.dispose);
     await tester.pumpWidget(
       MaterialApp(
@@ -191,9 +207,7 @@ void main() {
   testWidgets(
     'mention search finds old chats by name or handle once with peer identity',
     (tester) async {
-      final service = QwenService(
-        client: MockClient((_) async => http.Response('', 500)),
-      );
+      final service = MentionTestService();
       addTearDown(service.dispose);
       await tester.pumpWidget(
         MaterialApp(
@@ -244,7 +258,7 @@ void main() {
     final service = QwenService(
       client: MockClient(
         (_) async => http.Response(
-          'event: delta\ndata: {"text":"**Bold** and *italic*\\n\\n- item one"}\n\nevent: done\ndata: {"reusable":false}\n\n',
+          'event: delta\ndata: {"text":"**Bold** and *italic*\\n\\n- item one [source](https://example.com/a)"}\n\nevent: done\ndata: {"reusable":false}\n\n',
           200,
         ),
       ),
@@ -260,7 +274,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('**'), findsNothing);
     expect(find.text('•'), findsOneWidget);
-    expect(find.text('item one'), findsOneWidget);
+    expect(
+      find.textContaining('item one source (https://example.com/a)'),
+      findsOneWidget,
+    );
     final bold = <TextSpan>[];
     for (final widget in tester.widgetList<SelectableText>(
       find.byType(SelectableText),
@@ -278,83 +295,78 @@ void main() {
   });
 
   testWidgets(
-    'send only selected IDs, preserve failed draft, and continue privately',
+    'retry keeps a reusable session, while expiry and reset start fresh',
     (tester) async {
-      FlutterSecureStorage.setMockInitialValues({'access_token': 'test'});
       final requests = <http.Request>[];
-      final service = AssistantService(
+      final service = QwenService(
         client: MockClient((request) async {
           requests.add(request);
-          if (requests.length == 1) return http.Response('error', 503);
-          return http.Response.bytes(
-            utf8.encode('{"reply":"أهلا","session_id":"thread"}'),
-            200,
-          );
+          return switch (requests.length) {
+            2 => http.Response(
+              'event: error\ndata: {"message":"Session is busy"}\n\n',
+              200,
+            ),
+            4 => http.Response(
+              'event: error\ndata: {"message":"Unknown or expired session"}\n\n',
+              200,
+            ),
+            _ => http.Response.bytes(
+              utf8.encode(
+                'event: delta\ndata: {"text":"أهلا"}\n\n'
+                'event: done\ndata: {"sessionId":"thread","reusable":true}\n\n',
+              ),
+              200,
+            ),
+          };
         }),
       );
+      await service.saveToken('test');
       addTearDown(service.dispose);
       await tester.pumpWidget(
         MaterialApp(
           home: AssistantScreen(
             service: service,
-            loadChats: () async => [
-              chat('1', 'Sara', ChatType.direct),
-              chat('2', 'Design', ChatType.group),
-              chat('3', 'Other', ChatType.group),
-            ],
+            loadChats: () async =>
+                throw StateError('The deployed endpoint has no mentions'),
           ),
         ),
       );
-      Future<void> tap(Finder finder) async {
-        await tester.tap(finder);
+
+      Future<void> send(String prompt) async {
+        await tester.enterText(find.byType(TextField), prompt);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Send'));
         await tester.pumpAndSettle();
       }
 
-      await tester.enterText(find.byType(TextField), 'Summary @');
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'Summary @sar');
-      await tester.pumpAndSettle();
-      expect(find.text('Design'), findsNothing);
-      await tap(find.text('Sara'));
-      await tester.enterText(find.byType(TextField), 'Summary @');
-      await tester.pumpAndSettle();
-      await tap(find.text('Design'));
-      await tester.enterText(find.byType(TextField), 'Summary @');
-      await tester.pumpAndSettle();
-      await tap(find.text('Other'));
-      tester
-          .widget<InputChip>(find.widgetWithText(InputChip, '@Other'))
-          .onDeleted!();
-      await tester.pump();
-      await tap(find.byTooltip('Send'));
-      expect(find.text('@Sara'), findsOneWidget);
-      expect(find.text('@Design'), findsOneWidget);
-      await tap(find.byTooltip('Retry'));
-      expect(find.text('أهلا'), findsOneWidget);
-      expect(requests.first.headers['Authorization'], 'Bearer test');
-      expect(requests.first.url.path, '/api/v1/assistant/chat');
-      expect(requests.first.body, requests.last.body);
-      expect(jsonDecode(requests.last.body), {
-        'prompt': 'Summary',
-        'utc_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
-        'context': {
-          'conversation_ids': ['1', '2'],
-        },
+      Future<void> retry() async {
+        await tester.tap(find.byTooltip('Retry'));
+        await tester.pumpAndSettle();
+      }
+
+      await send('Hello @Sara');
+      expect(jsonDecode(requests.single.body), {
+        'text': 'Hello @Sara',
+        'format': 'text',
       });
-      await tester.enterText(find.byType(TextField), 'Follow up');
-      await tester.pump();
-      await tap(find.byTooltip('Send'));
-      expect(jsonDecode(requests.last.body), {
-        'prompt': 'Follow up',
-        'session_id': 'thread',
-        'context': {'conversation_ids': []},
-      });
-      await tap(find.byTooltip('New conversation'));
+      await send('Follow up');
+      expect(find.textContaining('still processing'), findsOneWidget);
+      expect(find.text('Follow up'), findsOneWidget);
+      await retry();
+      expect(requests[2].body, requests[1].body);
+      expect(jsonDecode(requests[2].body)['sessionId'], 'thread');
+
+      await send('Another follow-up');
+      expect(find.textContaining('session expired'), findsOneWidget);
+      expect(jsonDecode(requests[3].body)['sessionId'], 'thread');
+      await retry();
+      expect(jsonDecode(requests[4].body), isNot(contains('sessionId')));
+
+      await tester.tap(find.byTooltip('New conversation'));
+      await tester.pumpAndSettle();
       expect(find.text('أهلا'), findsNothing);
-      await tester.enterText(find.byType(TextField), 'Hello');
-      await tester.pump();
-      await tap(find.byTooltip('Send'));
-      expect(jsonDecode(requests.last.body), isNot(contains('session_id')));
+      await send('Hello');
+      expect(jsonDecode(requests.last.body), isNot(contains('sessionId')));
     },
   );
 }

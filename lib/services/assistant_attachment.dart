@@ -32,19 +32,61 @@ class AssistantAttachment {
     }
   }
 
-  static Future<List<AssistantAttachment>> pick(AssistantSource source) async {
-    final files = source == AssistantSource.gallery
-        ? await ImagePicker().pickMultipleMedia(
-            limit: 8,
-            maxWidth: 1400,
-            maxHeight: 1400,
-            imageQuality: 85,
-          )
-        : (await FilePicker.platform.pickFiles(
-                allowMultiple: true,
-                withData: false,
-              ))?.xFiles ??
-              <XFile>[];
+  static const _media = MethodChannel('nexus/chat_media');
+
+  static Future<bool> videoSupported() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _media.invokeMethod<bool>('assistantVideoSupported') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<List<AssistantAttachment>> pick(
+    AssistantSource source, {
+    required bool allowVideo,
+  }) async {
+    final picker = ImagePicker();
+    final files = switch (source) {
+      AssistantSource.gallery when allowVideo => await picker.pickMultipleMedia(
+        limit: 8,
+        maxWidth: 1400,
+        maxHeight: 1400,
+        imageQuality: 85,
+      ),
+      AssistantSource.gallery => await picker.pickMultiImage(
+        limit: 8,
+        maxWidth: 1400,
+        maxHeight: 1400,
+        imageQuality: 85,
+      ),
+      AssistantSource.file =>
+        (await FilePicker.platform.pickFiles(
+              type: allowVideo ? FileType.any : FileType.custom,
+              allowedExtensions: allowVideo
+                  ? null
+                  : const [
+                      'jpg',
+                      'jpeg',
+                      'png',
+                      'webp',
+                      'pdf',
+                      'txt',
+                      'md',
+                      'csv',
+                      'json',
+                      'xml',
+                    ],
+              allowMultiple: true,
+              withData: false,
+            ))?.xFiles ??
+            <XFile>[],
+      AssistantSource.mention => <XFile>[],
+    };
     if (files.length > 8) throw const FormatException();
     final result = <AssistantAttachment>[];
     var remaining = maxBytes;
@@ -55,11 +97,9 @@ class AssistantAttachment {
           : lookupMimeType(name) ?? file.mimeType ?? '';
       final List<Uint8List> parts;
       if (mime.startsWith('video/')) {
-        if (!Platform.isAndroid) throw const FormatException();
+        if (!allowVideo) throw const FormatException();
         parts =
-            await const MethodChannel(
-              'nexus/chat_media',
-            ).invokeListMethod<Uint8List>('assistantFrames', {
+            await _media.invokeListMethod<Uint8List>('assistantFrames', {
               'path': file.path,
             }) ??
             [];

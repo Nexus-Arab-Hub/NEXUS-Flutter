@@ -9,6 +9,20 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get assistantSessionBusy =>
+      'The server is still processing a request. Wait a moment and retry.';
+
+  @override
+  String get assistantSessionExpired =>
+      'This server session expired. Retry to start a fresh session.';
+
+  @override
+  String get assistantChatGuide => 'Ask a question or tap + to attach a file.';
+
+  @override
+  String get assistantPhotos => 'Photos';
+
+  @override
   String get chatInterrupted => 'The reply was interrupted. Try again.';
 
   @override
@@ -16,14 +30,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get qwenNotice =>
-      'Your phone token is saved in secure storage. Moltaqa receives your prompt, files, and up to 20 dated messages per selected chat over HTTPS.';
+      'Your phone token is saved in secure storage. Moltaqa receives your prompt and files over HTTPS.';
 
   @override
   String get qwenDenied => 'Access denied. Check your phone token.';
 
   @override
   String get qwenContext =>
-      'Couldn’t verify access or find recent text in a selected chat. Open the chat and try again.';
+      'Chat mentions are unavailable with this assistant connection.';
 
   @override
   String get qwenLimit => 'Shorten the prompt or select fewer chats.';
@@ -46,7 +60,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get assistantFileError =>
-      'Use JPEG, PNG, WebP, video, PDF, or text. Limit uploads to 8 files or frames and 8 MiB.';
+      'Choose a supported image, document, or video. Limit uploads to 8 files or frames and 8 MiB.';
 
   @override
   String get assistantFrames => 'Videos share three frames without audio.';

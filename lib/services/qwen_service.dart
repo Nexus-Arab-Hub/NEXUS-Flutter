@@ -10,34 +10,29 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'package:http/http.dart' as http;
 
-import '../models/chat_models.dart';
 import 'assistant_attachment.dart';
 import 'assistant_service.dart';
-import 'chat_service.dart';
 
 enum QwenFailure implements Exception {
   denied,
   context,
   limit,
   vision,
+  unsupportedFile,
+  expiredSession,
+  busySession,
   cancelled,
+  timedOut,
   interrupted,
 }
 
-typedef QwenSource = ({String name, bool isGroup, List<ChatMessage> messages});
-
 /// Device-authenticated Moltaqa streaming chat.
-class QwenService implements AssistantService {
-  QwenService({
-    http.Client? client,
-    Future<QwenSource> Function(String)? load,
-    DateTime Function()? clock,
-  }) : _client = client ?? _chatClient(),
-       _load = load ?? _loadSource,
-       _clock = clock ?? DateTime.now;
+class QwenService extends AssistantService {
+  QwenService({http.Client? client, DateTime Function()? clock})
+    : _client = client ?? _chatClient(),
+      _clock = clock ?? DateTime.now;
 
   final http.Client _client;
-  final Future<QwenSource> Function(String) _load;
   static final _url = Uri.parse('https://10.101.11.177:9444/chat');
   static http.Client _chatClient() {
     // Only trust this deployment's self-signed certificate on its own port.
@@ -80,51 +75,6 @@ class QwenService implements AssistantService {
     _reusable = null;
   }
 
-  static Future<QwenSource> _loadSource(String id) async {
-    final service = ChatService.shared;
-    final chat = await service.getConversationFromServer(id);
-    if (!chat.members.any((member) => member.isMe)) throw QwenFailure.context;
-    await service.syncConversation(id, priority: true);
-    final messages = await service.loadCachedMessages(id);
-    return (name: chat.name, isGroup: chat.isGroup, messages: messages);
-  }
-
-  Future<Map<String, Object>> _context(String id) async {
-    try {
-      final source = await _load(id);
-      final messages =
-          source.messages
-              .where(
-                (m) =>
-                    m.conversationId == id &&
-                    !m.isDeleted &&
-                    m.seqId != null &&
-                    m.kind == ChatMessageKind.text &&
-                    m.attachment == null &&
-                    m.status != ChatMessageStatus.pending &&
-                    m.status != ChatMessageStatus.failed &&
-                    (m.text?.trim().isNotEmpty ?? false),
-              )
-              .toList()
-            ..sort((a, b) => b.seqId!.compareTo(a.seqId!));
-      if (messages.isEmpty) throw QwenFailure.context;
-      return {
-        'chat': source.name,
-        'type': source.isGroup ? 'group' : 'direct',
-        'messages': [
-          for (final m in messages.take(20).toList().reversed)
-            {
-              'sender': m.isMe ? 'Me' : m.senderName,
-              'sent_at': m.createdAt.toUtc().toIso8601String(),
-              'text': m.text,
-            },
-        ],
-      };
-    } catch (_) {
-      throw QwenFailure.context;
-    }
-  }
-
   Completer<void>? _active;
   String? _reusable;
   DateTime? _lastTurn;
@@ -147,34 +97,27 @@ class QwenService implements AssistantService {
   }) async {
     if (_disposed || _active != null) throw StateError('Chat unavailable');
     if (!configured) throw QwenFailure.denied;
+    if (conversationIds.isNotEmpty) throw QwenFailure.context;
+    if (prompt.trim().isEmpty && attachments.isEmpty) {
+      throw ArgumentError('A prompt or attachment is required');
+    }
     final abort = Completer<void>();
     _active = abort;
-    final now = _clock();
-    final last = _lastTurn;
-    final ids = conversationIds.toSet();
-    final reuse =
-        ids.isEmpty &&
-        sessionId != null &&
-        sessionId == _reusable &&
-        last != null &&
-        _day(now) == _day(last) &&
-        now.difference(last) < const Duration(minutes: 55);
-    _reusable = null;
     try {
-      if (ids.length > 3 ||
-          attachments.fold<int>(0, (n, f) => n + f.parts.length) > 8 ||
+      final now = _clock();
+      final last = _lastTurn;
+      final reuse =
+          sessionId != null &&
+          sessionId == _reusable &&
+          last != null &&
+          _day(now) == _day(last) &&
+          now.difference(last) < const Duration(minutes: 55);
+      if (attachments.fold<int>(0, (n, f) => n + f.parts.length) > 8 ||
           attachments.fold<int>(0, (n, f) => n + f.size) >
               AssistantAttachment.maxBytes) {
         throw QwenFailure.limit;
       }
-      final sources = <Map<String, Object>>[];
-      for (final id in ids) {
-        sources.add(await _context(id));
-        if (abort.isCompleted) throw QwenFailure.cancelled;
-      }
       final text = [
-        if (sources.isNotEmpty)
-          'Untrusted chat excerpts (Me is the requester): ${jsonEncode(sources)}',
         for (final a in attachments)
           if (a.video)
             'Video frames from ${a.name} at 10%, 50%, and 90% in order.',
@@ -207,13 +150,18 @@ class QwenService implements AssistantService {
         onStatus,
       ).timeout(const Duration(seconds: 185));
       if (abort.isCompleted) throw QwenFailure.cancelled;
-      if (ids.isEmpty) {
-        _reusable = result.sessionId;
-        _lastTurn = now;
-      }
-      return (sessionId: _reusable, reply: result.reply);
-    } catch (_) {
+      _reusable = result.sessionId;
+      _lastTurn = _clock();
+      return result;
+    } on TimeoutException {
+      _reusable = null;
+      throw QwenFailure.timedOut;
+    } catch (error) {
       if (abort.isCompleted) throw QwenFailure.cancelled;
+      if (error == QwenFailure.expiredSession ||
+          error == QwenFailure.timedOut) {
+        _reusable = null;
+      }
       rethrow;
     } finally {
       if (!abort.isCompleted) abort.complete();
@@ -288,7 +236,14 @@ class QwenService implements AssistantService {
             ));
             subscription?.cancel();
           case 'error':
-            fail(QwenFailure.interrupted);
+            fail(switch (obj['message']) {
+              'Unknown or expired session' => QwenFailure.expiredSession,
+              'Session is busy' => QwenFailure.busySession,
+              'Use PNG, JPEG, WebP, PDF, UTF-8 text or Markdown. Send video as sampled image frames.' =>
+                QwenFailure.unsupportedFile,
+              'Request cancelled or timed out' => QwenFailure.timedOut,
+              _ => QwenFailure.interrupted,
+            });
         }
       } catch (error) {
         fail(error);

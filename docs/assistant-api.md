@@ -1,77 +1,126 @@
-# Assistant integration
+# Moltaqa assistant API
 
-## OpenCode preview
+This document records the backend contract supplied for the Flutter integration. Use the AI Assistant endpoint for app traffic. OpenCode and direct model access are separate developer services.
 
-Debug and profile builds connect to `https://10.101.11.177:9443` with a pinned certificate. Enter the password for `opencode` in the assistant. The app holds it in memory and uses HTTP Basic authentication over HTTPS. Nexus credentials stay with the Nexus API.
+## Deployed assistant
 
-Each turn creates a temporary OpenCode session with `POST /api/session`. The model is `basalt/qwen4-35b-a3b`. The session denies tool permissions. The client posts the prompt to `/api/session/{id}/prompt` and reads partial text from `/api/session/{id}/message?type=assistant&order=desc&limit=1` until completion. It skips reasoning parts. It displays model text verbatim, including any JSON the model produces.
+| Service | Base URL | Purpose |
+| --- | --- | --- |
+| AI Assistant | `https://10.101.11.177:9444` | Flutter chat, attachments, and streaming |
+| OpenCode | `https://10.101.11.177:9443/api` | Administrative and coding integrations |
+| Qwen4 | `http://10.101.11.177:12436/v1` | Direct inference for developers |
 
-The client requests deletion of the temporary session after each turn. A network failure or app termination can leave a session on the server. Use synthetic data for testing. Add server-side expiration before deploying to users.
+The AI Assistant accepts `POST /chat` from the private networks `172.25.0.0/16` and `10.101.0.0/16`. Use the deployment certificate for HTTPS and send these headers.
 
-### Chat context
+```http
+Authorization: Bearer <PHONE_TOKEN>
+Content-Type: application/json
+Accept: text/event-stream
+```
 
-Each selected conversation gets a server membership check and a sync request. A failed sync can return cached messages. The client includes up to 20 recent sent text messages from each of up to five chats, in chronological order. It skips known deletions, attachments, pending messages, and failed sends. Prior replies can contain information from previous selections. Starting a new chat clears local history.
+Flutter stores the deployment's phone token in secure storage. Keep the token, OpenCode password, and direct model credentials out of source control. The phone token and the authenticated Moltaqa user session are separate credentials.
 
-The preview includes this information in the prompt when the user mentions a DM or group.
+### Request
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `text` | String | User prompt |
+| `sessionId` | String | Optional ID from a reusable response |
+| `format` | String | Optional `text` or `json` |
+| `files` | Array | Optional attachments containing `type` and `data` |
+
+Send at least one nonempty prompt or attachment. Each file contains a MIME type and raw Base64 with no data URI prefix.
 
 ```json
 {
-  "now": "2026-12-29T19:10:00.000Z",
-  "utc_offset_minutes": 120,
-  "chats": [
-    {
-      "type": "direct",
-      "chat": "Sara",
-      "messages": [
-        {"sender":"Sara","sent_at":"2026-12-29T13:30:00.000Z","text":"Review on Friday."}
-      ]
-    }
+  "text": "Summarize these notes.",
+  "format": "text",
+  "files": [
+    {"type":"text/plain","data":"SGVsbG8="}
   ]
 }
 ```
 
-Use `sent_at` for the original UTC instant. Use `now` and the phone offset to interpret relative dates. The offset represents the current time zone at send time. For historical daylight saving calculations, accept an IANA time zone in the gateway.
+JPEG, PNG, and WebP support image description and optical character recognition. The server extracts searchable PDF text and uses vision for scanned pages. It omits embedded illustrations on searchable pages. Send text and Markdown as UTF-8. Send video as chronological JPEG frames. The app samples three frames and omits audio.
 
-### Attachments
+| Limit | Value |
+| --- | --- |
+| Combined prompt and document text | 16,000 UTF-8 bytes |
+| Image size | 20 megapixels |
+| Combined PDF pages | 8 |
+| Files or sampled frames | 8 |
+| Decoded attachments | 8 MiB total |
+| JSON body | 12 MiB |
 
-The preview accepts up to four attachments totaling 12 MiB after preparation. Images and PDFs use named data URIs. Android sends three JPEG frames from each video at 10%, 50%, and 90% of its duration. Audio is omitted. UTF-8 text, CSV, XML, and JSON files are included in the prompt. Text context and history share a 28,000-byte budget. The app drops the oldest history pairs first and rejects oversized prompts.
+The endpoint does not accept raw video, audio, DOCX, or XLSX. The model selects the response language and receives the date and weekday in the Africa/Cairo time zone at session creation.
 
-## Backend changes for production
+### Streaming response
 
-1. Authenticate the Nexus user at `POST /api/v1/assistant/chat`. Keep the OpenCode credential on the server. Bind every session to its owner and recheck permissions for each conversation and source message. Retrieve timestamps, sender names, and authorized text on the server.
-2. Configure a chat-only assistant with no shell, filesystem, or other tools. Treat excerpts and files as untrusted evidence. Answer in the language of the question. Return only the reply text unless the user asks for structured output. Keep reasoning and transport fields separate.
-3. Enable vision on the model runtime with compatible weights. Check both the provider and OpenCode with a known image. One generation route reported missing `--vision`. The session route accepted a test PNG. Test PDF extraction and sampled video frames independently. For complete video analysis, add server-side video decoding and audio transcription.
-4. Accept the existing JSON request and add optional request-scoped server-sent events for clients that send `Accept: text/event-stream`. Handle cancellation, deadlines, retries, and cleanup. Reject unauthorized chats and unsupported files explicitly. Avoid recording raw prompts, attachment bytes, and credentials in logs.
-
-### Proposed gateway request
-
-```json
-{
-  "prompt": "What changed yesterday?",
-  "context": {"conversation_ids": ["dm-id", "group-id"]},
-  "utc_offset_minutes": 120,
-  "files": [{"name":"notes.txt","uri":"data:text/plain;base64,SGk="}]
-}
-```
-
-For follow-ups the client adds `session_id`. For a non-streaming request, return HTTP 200 with `{"session_id":"thread-id","reply":"The answer"}`. This is the provisional release client contract.
-
-### Proposed streaming response
-
-Send UTF-8 chunks in order. Each delta contains only new visible text. Use one terminal event, either `done` or `error`. The preview uses session polling until this gateway is implemented.
+A successful connection returns HTTP 200 and `Content-Type: text/event-stream; charset=utf-8`. Parse complete server-sent events (SSE) before decoding their JSON. Network chunks can split events and UTF-8 characters.
 
 ```text
 event: status
-data: {"phase":"reading_context"}
+data: {"sessionId":"example","state":"generating"}
 
 event: delta
-data: {"text":"The review"}
-
-event: delta
-data: {"text":" moved to Friday."}
+data: {"text":"Here is the summary."}
 
 event: done
-data: {"session_id":"thread-id"}
+data: {"sessionId":"example","reusable":true}
+
 ```
 
-For errors, return a stable code such as `vision_unavailable`, `unsupported_file`, `context_too_large`, or `access_denied`. The UI can localize the message and preserve the draft.
+Use `status.state` for progress and append only `delta.text` to the reply. Save the `done.sessionId` when `done.reusable` is true. When requesting `format: "json"`, collect all deltas before parsing and validating the result. The model does not guarantee schema compliance.
+
+To continue a conversation, send its `sessionId`. To start a conversation, omit the ID. Sessions expire after about 60 idle minutes or a server restart. Start a fresh session after a device IP change. The server permits one active request per session.
+
+To stop generation, abort the HTTP request and start a fresh session for the next turn. Generation has a 180-second server timeout. A stream that closes before a terminal event is interrupted.
+
+### Errors
+
+HTTP 401 indicates authentication failure and HTTP 404 indicates an unavailable route. A successful HTTP connection can still carry an SSE error.
+
+```text
+event: error
+data: {"message":"Unknown or expired session"}
+
+```
+
+An expired session requires a fresh ID. A busy session can be retried after the active request ends. Other errors include unsupported attachments, generation failure, and request cancellation or timeout.
+
+## Planned authenticated chat mentions
+
+The Moltaqa gateway route `POST /api/v1/assistant/chat` is prepared but not deployed. The phone-token endpoint does not support chat mentions. Flutter keeps mentions unavailable and sends no cached conversation text to the deployed assistant.
+
+The planned gateway accepts the user's Moltaqa JWT and a request with conversation IDs and sequence cursors.
+
+```json
+{
+  "text": "Summarize the deadlines from this conversation.",
+  "mentions": [
+    {"chatId":"12345678-1234-1234-1234-123456789abc","afterSeqId":0}
+  ]
+}
+```
+
+The gateway checks membership and resolves up to 50 authorized messages per conversation for at most three mentions. It rejects client-supplied message history, disables session reuse for mentions, and streams the reply privately to the requester. Keep OpenCode credentials on the server.
+
+## Developer services
+
+Flutter uses the AI Assistant for response filtering, attachments, language selection, and session history. The supplied deployment uses Qwen4-35B-A3B through Basalt with NVFP4 quantization, a 32,768-token context window, a 2,048-token output limit per model call, and temperature 0.3. Tools and reasoning are disabled for the assistant.
+
+The direct Qwen4 API uses a separate key and unencrypted HTTP. It serves `GET /health`, `GET /v1/models`, `GET /v1/models/qwen4-35b-a3b`, and POST requests to `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, and `/v1/messages/count_tokens`. Direct inference supports `reasoning_effort` values `none`, `low`, `high`, and `xhigh`.
+
+OpenCode uses HTTP Basic with the `opencode` user and a separate server password. The administrative API lists models at `GET /model`, manages sessions under `/session`, and serves native events at `GET /event`. Under `/session/{id}`, use `POST /prompt` to send a prompt, `GET /message` to read messages, and `POST /interrupt` to stop execution. `POST /experimental/session/{id}/wait` waits for completion. The model provider and ID are `basalt` and `qwen4-35b-a3b`.
+
+To test the Flutter endpoint from an authorized network, set `MOLTAQA_PHONE_TOKEN` in your local environment and use the supplied deployment certificate.
+
+```bash
+curl --no-buffer \
+  --cacert opencode.crt \
+  -H "Authorization: Bearer ${MOLTAQA_PHONE_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: text/event-stream' \
+  --data '{"text":"النهارده يوم ايه والتاريخ كام؟"}' \
+  'https://10.101.11.177:9444/chat'
+```

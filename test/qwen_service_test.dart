@@ -6,59 +6,22 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:nexus/models/chat_models.dart';
 import 'package:nexus/services/assistant_attachment.dart';
 import 'package:nexus/services/qwen_service.dart';
-
-ChatMessage message(
-  int seq,
-  String text, {
-  bool deleted = false,
-  String id = 'selected',
-}) => ChatMessage(
-  localId: 'local-$seq',
-  conversationId: id,
-  senderId: 'private-id',
-  senderName: 'Sara',
-  senderAvatar: '',
-  isMe: false,
-  kind: ChatMessageKind.text,
-  status: ChatMessageStatus.sent,
-  seqId: seq,
-  createdAt: DateTime.utc(2026, 12, 29, 15, seq),
-  text: text,
-  isDeleted: deleted,
-);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
-  test('Qwen sends recent selected text once and resets history', () async {
+  test('Qwen sends raw Base64 attachments in order to the assistant', () async {
     final calls = <http.Request>[];
     final service = QwenService(
-      load: (id) async {
-        if (id == 'dm') {
-          return (
-            name: 'Sara',
-            isGroup: false,
-            messages: [message(1, 'Hello', id: 'dm')],
-          );
-        }
-        expect(id, 'selected');
-        return (
-          name: 'Design',
-          isGroup: true,
-          messages: [
-            message(23, 'deleted', deleted: true),
-            for (int i = 1; i <= 22; i++) message(i, 'line-$i'),
-          ],
-        );
-      },
       client: MockClient((request) async {
         calls.add(request);
         return http.Response.bytes(
           utf8.encode(
-            'event: delta\ndata: {"text":"تم"}\n\nevent: delta\ndata: {"text":"ام"}\n\nevent: done\ndata: {"sessionId":"secret","reusable":true}\n\n',
+            'event: delta\ndata: {"text":"تم"}\n\n'
+            'event: delta\ndata: {"text":"ام"}\n\n'
+            'event: done\ndata: {"sessionId":"thread","reusable":true}\n\n',
           ),
           200,
         );
@@ -70,44 +33,38 @@ void main() {
     final bytes = Uint8List.fromList([65]);
     final reply = await service.send(
       prompt: 'Summary',
-      conversationIds: ['selected', 'dm'],
+      conversationIds: [],
       onPartial: updates.add,
       attachments: [
-        AssistantAttachment('notes.txt', 'text/plain', [bytes]),
+        AssistantAttachment('notes.md', 'text/markdown', [bytes]),
         AssistantAttachment('photo.png', 'image/png', [bytes]),
-        AssistantAttachment('video.mp4', 'video/mp4', [bytes, bytes, bytes]),
+        AssistantAttachment('video.mp4', 'video/mp4', [
+          bytes,
+          Uint8List.fromList([66]),
+          Uint8List.fromList([67]),
+        ]),
         AssistantAttachment('report.pdf', 'application/pdf', [bytes]),
       ],
     );
     expect(reply.reply, 'تمام');
     expect(updates, ['تم', 'تمام']);
-    expect(calls.first.url.toString(), 'https://10.101.11.177:9444/chat');
-    expect(reply.sessionId, isNull);
-    final body = jsonDecode(calls.single.body);
-    final prompt = body['text'] as String;
-    expect(body['files'][0], {'type': 'text/plain', 'data': 'QQ=='});
-    expect(body['files'], hasLength(6));
-    expect(body['files'][2], {'type': 'image/jpeg', 'data': 'QQ=='});
-    expect(prompt, isNot(contains('private-id')));
-    final chats = jsonDecode(
-      prompt.split('\n').first.split('requester): ').last,
-    );
-    expect(chats.first['type'], 'group');
-    expect(chats.last['type'], 'direct');
-    expect(
-      chats.last['messages'].single['sent_at'],
-      '2026-12-29T15:01:00.000Z',
-    );
-    final chat = chats.first;
-    expect(chat['messages'], hasLength(20));
-    expect(chat['messages'].first['text'], 'line-3');
-    expect(chat['messages'].last['sent_at'], '2026-12-29T15:22:00.000Z');
-    await service.send(
-      prompt: 'Fresh',
-      conversationIds: [],
-      sessionId: 'secret',
-    );
-    expect(jsonDecode(calls.last.body), {'text': 'Fresh', 'format': 'text'});
+    final request = calls.single;
+    expect(request.url.toString(), 'https://10.101.11.177:9444/chat');
+    expect(request.headers['Authorization'], 'Bearer test-only');
+    expect(reply.sessionId, 'thread');
+    expect(jsonDecode(request.body), {
+      'text':
+          'Video frames from video.mp4 at 10%, 50%, and 90% in order.\nSummary',
+      'format': 'text',
+      'files': [
+        {'type': 'text/markdown', 'data': 'QQ=='},
+        {'type': 'image/png', 'data': 'QQ=='},
+        {'type': 'image/jpeg', 'data': 'QQ=='},
+        {'type': 'image/jpeg', 'data': 'Qg=='},
+        {'type': 'image/jpeg', 'data': 'Qw=='},
+        {'type': 'application/pdf', 'data': 'QQ=='},
+      ],
+    });
   });
 
   test(
@@ -196,11 +153,10 @@ void main() {
   );
 
   test(
-    'missing password and inaccessible chats fail before HTTP, LAN denial is explicit',
+    'missing phone token and chat mentions fail before HTTP, LAN denial is explicit',
     () async {
       var count = 0;
       final service = QwenService(
-        load: (_) async => throw StateError('no access'),
         client: MockClient((request) async {
           count++;
           return http.Response('LAN only', 403);
