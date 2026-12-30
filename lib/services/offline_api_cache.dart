@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
 
 import '../local_storage/app_database.dart';
+import 'auth_session.dart';
+import 'token_storage.dart';
 
 /// Keeps the last good answer of a few read-only requests and serves it
 /// when the network fails, so Home and the Workspaces tab still show the
@@ -101,6 +103,21 @@ class OfflineApiCache {
     }
   }
 
+  /// Drop all saved pages for a denied endpoint. A later cache-only
+  /// preview must not restore a list the server has rejected.
+  Future<void> invalidatePath(String path) async {
+    try {
+      final db = await _database();
+      await db?.delete(
+        'api_cache',
+        where: 'cache_key = ? OR instr(cache_key, ?) = 1',
+        whereArgs: [path, '$path?'],
+      );
+    } catch (e) {
+      debugPrint('OFFLINE CACHE invalidation failed: ${e.runtimeType}');
+    }
+  }
+
   Future<void> write(String key, String body) async {
     try {
       final db = await _database();
@@ -126,11 +143,22 @@ const String offlineCacheHeader = 'x-nexus-offline-cache';
 /// Wraps a client: keeps good answers of cacheable GETs and serves them
 /// when the request cannot reach the server.
 class OfflineFallbackClient extends http.BaseClient {
-  OfflineFallbackClient(this._inner, {OfflineApiCache? cache})
-      : _cache = cache ?? OfflineApiCache();
+  OfflineFallbackClient(this._inner, {this._cache});
 
   final http.Client _inner;
-  final OfflineApiCache _cache;
+  final OfflineApiCache? _cache;
+
+  // A response can outlive the session that requested it. Only use the
+  // active database if it still belongs to the bearer on this request.
+  OfflineApiCache _forRequest(http.BaseRequest request) {
+    final account = AuthenticatedClient.subjectOf(
+      request.headers['authorization'] ?? '',
+    );
+    return OfflineApiCache(database: () async {
+      if (account == null) return null;
+      return AppDatabase.instance.databaseForAccount(account);
+    });
+  }
 
   http.StreamedResponse _fromCache(
     ({String body, DateTime savedAt}) saved,
@@ -153,11 +181,22 @@ class OfflineFallbackClient extends http.BaseClient {
     if (request.method != 'GET' || !OfflineApiCache.cacheable(request.url)) {
       return _inner.send(request);
     }
+    final cache = _cache ?? _forRequest(request);
+    final version = TokenStorage.tokensVersion;
     final key = OfflineApiCache.keyFor(request.url);
+    Future<bool> sameAccount() async {
+      if (version == TokenStorage.tokensVersion) return true;
+      final account = AuthenticatedClient.subjectOf(
+        request.headers['authorization'] ?? '',
+      );
+      return account != null && account == await TokenStorage().getUserId();
+    }
 
     if (OfflineApiCache.cacheOnly) {
-      final saved = await _cache.read(key);
-      if (saved != null) return _fromCache(saved, request);
+      final saved = await cache.read(key);
+      if (saved != null && await sameAccount()) {
+        return _fromCache(saved, request);
+      }
       throw http.ClientException('Not saved for offline use', request.url);
     }
 
@@ -165,20 +204,24 @@ class OfflineFallbackClient extends http.BaseClient {
     try {
       response = await _inner.send(request);
     } on SocketException {
-      return _savedOr(key, request);
+      return _savedOr(cache, key, request, sameAccount);
     } on http.ClientException {
-      return _savedOr(key, request);
+      return _savedOr(cache, key, request, sameAccount);
     } on HandshakeException {
-      return _savedOr(key, request);
+      return _savedOr(cache, key, request, sameAccount);
     }
 
+    if ((response.statusCode == 401 || response.statusCode == 403 ||
+            response.statusCode == 404) && await sameAccount()) {
+      await cache.invalidatePath(request.url.path);
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       return response;
     }
     final bytes = await response.stream.toBytes();
-    if (bytes.length <= OfflineApiCache.maxBodyBytes) {
+    if (bytes.length <= OfflineApiCache.maxBodyBytes && await sameAccount()) {
       try {
-        unawaited(_cache.write(key, utf8.decode(bytes)));
+        unawaited(cache.write(key, utf8.decode(bytes)));
       } on FormatException {
         // Not text: not kept.
       }
@@ -196,11 +239,13 @@ class OfflineFallbackClient extends http.BaseClient {
   }
 
   Future<http.StreamedResponse> _savedOr(
+    OfflineApiCache cache,
     String key,
     http.BaseRequest request,
+    Future<bool> Function() sameAccount,
   ) async {
-    final saved = await _cache.read(key);
-    if (saved != null) return _fromCache(saved, request);
+    final saved = await cache.read(key);
+    if (saved != null && await sameAccount()) return _fromCache(saved, request);
     // Nothing saved: the original failure stands.
     throw http.ClientException('Network unavailable', request.url);
   }

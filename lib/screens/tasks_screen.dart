@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/workspace_model.dart';
 import '../navigation/task_navigation.dart';
 import '../services/workspace_service.dart';
+import '../services/offline_api_cache.dart';
 import '../utils/bounded_concurrency.dart';
 import '../widgets/current_user_avatar.dart';
 import '../widgets/edit_task_sheet.dart';
@@ -93,6 +94,7 @@ class _TasksScreenState extends State<TasksScreen> {
   void initState() {
     super.initState();
     _service = WorkspaceService();
+    if (widget.embedded) _tasks = List.of(widget.workspace.tasks);
     _load();
     _service.getCurrentUserId().then((id) {
       if (mounted) setState(() => _currentUserId = id);
@@ -111,6 +113,20 @@ class _TasksScreenState extends State<TasksScreen> {
   // API
   // ---------------------------------------------------------------------------
 
+  Future<({List<WorkspaceTask> tasks, bool hasMore})> _readPage(int page) async {
+    final result = await OfflineApiCache.track(
+      () => _service.listTasksPage(widget.workspace.id, page: page),
+    );
+    final tasks = result.value.tasks;
+    return (
+      tasks: _isStaff
+          ? tasks
+          : tasks.where((task) =>
+              task.visibleToMember(saved: result.savedAt != null)).toList(),
+      hasMore: result.value.hasMore,
+    );
+  }
+
   Future<void> _load() async {
     if (mounted && !_isLoading) {
       setState(() {
@@ -120,10 +136,7 @@ class _TasksScreenState extends State<TasksScreen> {
     }
 
     try {
-      final data = await _service.listTasksPage(
-        widget.workspace.id,
-        page: 1,
-      );
+      final data = await _readPage(1);
       if (!mounted) return;
       final existingDeadlines = <String, DateTime>{
         for (final t in _tasks)
@@ -180,10 +193,7 @@ class _TasksScreenState extends State<TasksScreen> {
     setState(() => _isLoadingMore = true);
 
     try {
-      final data = await _service.listTasksPage(
-        widget.workspace.id,
-        page: _page + 1,
-      );
+      final data = await _readPage(_page + 1);
       if (!mounted) return;
       setState(() {
         _page += 1;
@@ -915,7 +925,7 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 
   List<Widget> _content(BuildContext context) {
-    if (_isLoading) {
+    if (_isLoading && _tasks.isEmpty) {
       return const [
         SizedBox(height: 80),
         NexusLoader(),

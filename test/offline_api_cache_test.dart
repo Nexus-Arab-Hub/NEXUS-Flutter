@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,6 +12,7 @@ import 'package:nexus/local_storage/models/user_row.dart';
 import 'package:nexus/services/home_service.dart';
 import 'package:nexus/services/offline_api_cache.dart';
 import 'package:nexus/services/user_service.dart';
+import 'package:nexus/services/token_storage.dart';
 import 'package:nexus/services/workspace_service.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -120,6 +122,42 @@ void main() {
     expect((await client.get(url)).statusCode, 500);
     status = 0;
     expect((await client.get(url)).body, '{"role":"ADMIN"}');
+  });
+
+  test('a pending response cannot populate another account cache', () async {
+    final pending = Completer<http.Response>();
+    final client = OfflineFallbackClient(
+      MockClient((_) => pending.future),
+      cache: cache,
+    );
+    final response = client.get(Uri.parse('$base/api/v1/workspaces'));
+    await TokenStorage().saveTokens(accessToken: jwt('u2'), refreshToken: 'r');
+    pending.complete(http.Response('{"workspaces":[]}', 200));
+    await response;
+    await Future<void>.delayed(Duration.zero);
+    expect(await cache.read('/api/v1/workspaces'), isNull);
+  });
+
+  test('denial removes all cached list pages before the next preview', () async {
+    const path = '/api/v1/workspaces';
+    await cache.write('$path?page=1', '{}');
+    await cache.write('$path?page=2', '{}');
+    await cache.write('$path/w1', '{}');
+    final client = OfflineFallbackClient(
+      MockClient((_) async {
+        await TokenStorage().saveTokens(accessToken: jwt('u1'), refreshToken: 'r');
+        return http.Response('{}', 403);
+      }),
+      cache: cache,
+    );
+    final denied = await client.get(
+      Uri.parse('$base$path?page=2'),
+      headers: {'Authorization': 'Bearer ${jwt('u1')}'},
+    );
+    expect(denied.statusCode, 403);
+    expect(await cache.read('$path?page=1'), isNull);
+    expect(await cache.read('$path?page=2'), isNull);
+    expect(await cache.read('$path/w1'), isNotNull);
   });
 
   test('cache-only runs never reach the network', () async {
