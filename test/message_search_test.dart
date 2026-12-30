@@ -238,6 +238,64 @@ void main() {
     },
   );
 
+  test('Arabic names match across letter forms and vowel marks', () async {
+    const names = [
+      (body: 'وصل أَحْمَد مساءً', query: 'احمد', match: 'أَحْمَد'),
+      (body: 'اتصلت بـ **إبراهيم** اليوم', query: 'ابراهيم', match: 'إبراهيم'),
+      (body: 'حضرت فاطمة', query: 'فاطمه', match: 'فاطمة'),
+    ];
+    for (final (index, name) in names.indexed) {
+      await db.update(
+        'messages',
+        {'text': name.body},
+        where: 'seq_id = ?',
+        whereArgs: [index + 1],
+      );
+    }
+
+    for (final (index, name) in names.indexed) {
+      final scoped = await search.search(name.query, conversationId: 'c1');
+      expect(scoped.hits.single.seqId, index + 1, reason: name.query);
+      final global = (await search.search(name.query)).hits.single;
+      expect(global.seqId, index + 1, reason: name.query);
+      final range = global.ranges.single;
+      expect(global.snippet.substring(range.start, range.end), name.match);
+    }
+  });
+
+  test('Arabic, Persian, and Western digits match the same numbers', () async {
+    const numbers = ['١٢', '۱۲', '12', '1َ2', '٣٤'];
+    await db.delete('messages', where: 'seq_id IS NULL OR seq_id > 5');
+    for (final (index, number) in numbers.indexed) {
+      await db.update(
+        'messages',
+        {'text': 'Ref $number'},
+        where: 'seq_id = ?',
+        whereArgs: [index + 1],
+      );
+    }
+
+    for (final query in ['12', '١٢', '۱۲', 'ref 12']) {
+      final scoped = await search.search(query, conversationId: 'c1');
+      expect(scoped.hits.map((hit) => hit.seqId), [1, 2, 3, 4], reason: query);
+      final global = await search.search(query);
+      expect(
+        global.hits.map((hit) => hit.seqId),
+        unorderedEquals([1, 2, 3, 4]),
+        reason: query,
+      );
+      for (final hit in global.hits) {
+        final range = hit.ranges.single;
+        final number = numbers[hit.seqId! - 1];
+        expect(
+          hit.snippet.substring(range.start, range.end),
+          query.startsWith('ref') ? 'Ref $number' : number,
+          reason: query,
+        );
+      }
+    }
+  });
+
   test(
     'search crosses hidden formatting markers and ignores the markers',
     () async {

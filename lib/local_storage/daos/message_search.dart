@@ -119,32 +119,27 @@ class MessageSearch {
     );
   }
 
-  // SQLite lower() handles ASCII. Keep Dart as the final authority for
-  // Unicode casing, caption exclusions and original highlight offsets.
+  // Arabic queries need Dart's letter and digit folding. SQLite's literal
+  // comparison can only confirm matches for the supported query characters.
   static final _unsupported = RegExp(
-    r'[^\x01-\x7f\u0600-\u06ff\u{1F300}-\u{1FAFF}]',
+    r'[^\x01-\x7f\u{1F300}-\u{1FAFF}]',
     unicode: true,
   );
   static final _letters = RegExp('[a-z]');
+  static final _digits = RegExp('[0-9]');
 
-  // MessageFormat can remove markers between matching words. Send any
-  // potentially formatted row through the same parser as the chat bubble.
-  static const _formatted = "messages.text GLOB '*[*_~`>-]*'";
+  // Keep these candidates even when the raw text fails the SQL comparison.
+  // Dart removes formatting, folds Arabic text for digit queries, and handles
+  // the two non-ASCII characters whose lowercase forms can match ASCII.
+  static String _needsDart(String query) =>
+      '''
+    messages.text GLOB '*[*_~`>-]*'
+    ${_digits.hasMatch(query) ? "OR messages.text GLOB '*[\u0600-\u06ff]*'" : ''}
+    ${query.contains('k') ? "OR instr(messages.text, 'K') > 0" : ''}
+    ${query.contains('i') ? "OR instr(messages.text, 'İ') > 0" : ''}
+  ''';
 
-  static String _candidateFilter(String query) {
-    if (_unsupported.hasMatch(query)) return '';
-    if (!_letters.hasMatch(query)) {
-      return 'AND (instr(messages.text, ?) > 0 OR $_formatted)';
-    }
-    // Dart can lowercase the Kelvin sign and dotted I to ASCII characters.
-    return """
-      AND (instr(lower(messages.text), ?) > 0 OR $_formatted
-        ${query.contains('k') ? "OR instr(messages.text, 'K') > 0" : ''}
-        ${query.contains('i') ? "OR instr(messages.text, 'İ') > 0" : ''})
-    """;
-  }
-
-  /// A scoped scan returns only ordered identities, without message bodies.
+  /// A scoped scan projects message bodies only when Dart needs to check them.
   Future<SearchPage> search(
     String input, {
     String? conversationId,
@@ -165,16 +160,21 @@ class MessageSearch {
     final hits = <MessageHit>[];
     var time = after?._time, id = after?._id;
     final folded = query.toLowerCase();
-    final filter = _candidateFilter(folded);
+    final needsDart = _needsDart(folded);
+    final sqlBody = _letters.hasMatch(folded)
+        ? 'lower(messages.text)'
+        : 'messages.text';
+    final filter = _unsupported.hasMatch(folded)
+        ? ''
+        : 'AND (instr($sqlBody, ?) > 0 OR $needsDart)';
     final batch = global && filter.isNotEmpty ? 64 : 192;
-    // Scoped results need no snippets. Only transfer bodies when Dart
-    // must check captions or Unicode casing that differs from SQLite.
+    // Scoped results need no snippets. Return the body for each candidate that
+    // SQLite could not confirm and for attachments that need caption extraction.
     final select = _select(
       global || filter.isEmpty
           ? 'messages.text'
-          : """CASE WHEN messages.asset_id IS NOT NULL OR $_formatted
-             OR instr(messages.text, 'K') OR instr(messages.text, 'İ')
-             THEN messages.text END""",
+          : 'CASE WHEN messages.asset_id IS NOT NULL OR $needsDart '
+                'THEN messages.text END',
     );
     while (current?.call() ?? true) {
       final rows = await db.rawQuery(

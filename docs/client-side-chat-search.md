@@ -38,7 +38,7 @@ The first release searches conversation names and the message’s own text. Exis
 
 Run `flutter test --no-pub test/message_search_benchmark.dart` with the project Flutter SDK. The benchmark seeds an in-memory database with 10,000 synthetic messages and checks the result count for each query. It reports the median of five runs after one warm-up. The first timing starts when the controller receives input. The second starts after the typing delay. Both stop when the controller publishes results. These timings exclude rendering and device storage.
 
-SQLite filters candidates for ASCII, basic Arabic, and common emoji queries with literal substring matching. Other queries use the Dart matcher over bounded batches. Global search fetches enough matches for one page. In-chat search collects every matching ID for navigation, so queries that match most messages can take longer.
+SQLite filters candidates for ASCII and common emoji queries with literal substring matching. Arabic queries use Dart's existing letter and digit normalization over bounded batches. Queries with Western digits also send Arabic candidates to Dart for confirmation. Global search fetches enough matches for one page. In-chat search collects every matching ID for navigation, so queries that match most messages can take longer.
 
 ## Jump to a message
 
