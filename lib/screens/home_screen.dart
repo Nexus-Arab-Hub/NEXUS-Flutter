@@ -21,6 +21,7 @@ import '../widgets/current_user_avatar.dart';
 import '../widgets/offline_badge.dart';
 import '../widgets/nexus_ui/nexus_ui.dart';
 import 'notifications_screen.dart';
+import 'assistant_screen.dart';
 import 'workspace_overview_screen.dart';
 import '../l10n/l10n.dart';
 import '../models/task_status.dart';
@@ -530,6 +531,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(width: 8),
+          NexusBadgeIconButton(
+            icon: Icons.auto_awesome_rounded,
+            tooltip: l10n.assistantTitle,
+            showBadge: false,
+            onPressed: () => Navigator.push(
+              context,
+              nexusPushRoute((context) => const AssistantScreen()),
+            ),
+          ),
+          const SizedBox(width: 6),
           NexusBadgeIconButton(
             icon: Icons.notifications_none_rounded,
             tooltip: l10n.notifications,

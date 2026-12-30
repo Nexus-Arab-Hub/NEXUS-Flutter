@@ -9,6 +9,93 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get chatInterrupted => 'The reply was interrupted. Try again.';
+
+  @override
+  String get qwenKey => 'Phone token';
+
+  @override
+  String get qwenNotice =>
+      'Your phone token is saved in secure storage. Moltaqa receives your prompt, files, and up to 20 dated messages per selected chat over HTTPS.';
+
+  @override
+  String get qwenDenied => 'Access denied. Check your phone token.';
+
+  @override
+  String get qwenContext =>
+      'Couldn’t verify access or find recent text in a selected chat. Open the chat and try again.';
+
+  @override
+  String get qwenLimit => 'Shorten the prompt or select fewer chats.';
+
+  @override
+  String get qwenUse => 'Save token';
+
+  @override
+  String get assistantSending => 'Sending…';
+
+  @override
+  String get assistantReading => 'Reading context…';
+
+  @override
+  String get assistantPreparing => 'Preparing a reply…';
+
+  @override
+  String get assistantVision =>
+      'This server has image input disabled. Remove visual attachments or enable vision on the model server.';
+
+  @override
+  String get assistantFileError =>
+      'Use JPEG, PNG, WebP, video, PDF, or text. Limit uploads to 8 files or frames and 8 MiB.';
+
+  @override
+  String get assistantFrames => 'Videos share three frames without audio.';
+
+  @override
+  String get assistantDescribe => 'Describe the attached content.';
+
+  @override
+  String get assistantEmptyChat => 'No recent chats';
+
+  @override
+  String get assistantTitle => 'AI assistant';
+
+  @override
+  String get assistantWelcome => 'How can I help?';
+
+  @override
+  String get assistantGuide =>
+      'Type @ to include a chat or tap + to attach a photo, video, or file.';
+
+  @override
+  String get assistantMention => 'Mention a chat';
+
+  @override
+  String get assistantPrompt => 'Ask the assistant';
+
+  @override
+  String get assistantNew => 'New conversation';
+
+  @override
+  String get assistantUnavailable =>
+      'The assistant is unavailable. Try again later.';
+
+  @override
+  String get assistantLoadError => 'Couldn’t load chats.';
+
+  @override
+  String get assistantNoChats => 'No matching chats';
+
+  @override
+  String get assistantThinking => 'Thinking…';
+
+  @override
+  String get assistantSummary => 'Summarize recent messages';
+
+  @override
+  String get assistantActions => 'List the action items';
+
+  @override
   String get appTitle => 'Nexus';
 
   @override

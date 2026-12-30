@@ -9,6 +9,92 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
+  String get chatInterrupted => 'انقطع الرد. حاول مجددًا.';
+
+  @override
+  String get qwenKey => 'رمز الهاتف';
+
+  @override
+  String get qwenNotice =>
+      'يُحفظ رمز هاتفك في التخزين الآمن. يتلقى ملتقى سؤالك وملفاتك وما يصل إلى 20 رسالة مع تواريخها لكل محادثة تختارها عبر HTTPS.';
+
+  @override
+  String get qwenDenied => 'تعذّر الاتصال. تحقّق من رمز الهاتف.';
+
+  @override
+  String get qwenContext =>
+      'تعذّر التحقّق من صلاحية الوصول أو العثور على رسائل نصية حديثة في إحدى المحادثات. افتح المحادثة وحاول مجددًا.';
+
+  @override
+  String get qwenLimit => 'اختصر السؤال أو اختر محادثات أقل.';
+
+  @override
+  String get qwenUse => 'حفظ الرمز';
+
+  @override
+  String get assistantSending => 'جارٍ الإرسال…';
+
+  @override
+  String get assistantReading => 'جارٍ قراءة السياق…';
+
+  @override
+  String get assistantPreparing => 'جارٍ إعداد الرد…';
+
+  @override
+  String get assistantVision =>
+      'تحليل الصور معطّل على الخادم. أزِل المرفقات المرئية أو فعّل تحليل الصور على خادم النموذج.';
+
+  @override
+  String get assistantFileError =>
+      'اختر صور JPEG أو PNG أو WebP أو فيديو أو PDF أو نصًا. الحد الأقصى 8 ملفات أو لقطات و8 ميبيبايت.';
+
+  @override
+  String get assistantFrames => 'تُرسَل ثلاث لقطات من الفيديو دون صوت.';
+
+  @override
+  String get assistantDescribe => 'صِف المحتوى المرفق.';
+
+  @override
+  String get assistantEmptyChat => 'لا توجد محادثات حديثة';
+
+  @override
+  String get assistantTitle => 'مساعد الذكاء الاصطناعي';
+
+  @override
+  String get assistantWelcome => 'كيف يمكنني مساعدتك؟';
+
+  @override
+  String get assistantGuide =>
+      'اكتب @ لإضافة محادثة أو اضغط على + لإرفاق صورة أو فيديو أو ملف.';
+
+  @override
+  String get assistantMention => 'أشِر إلى محادثة';
+
+  @override
+  String get assistantPrompt => 'اسأل المساعد';
+
+  @override
+  String get assistantNew => 'محادثة جديدة';
+
+  @override
+  String get assistantUnavailable => 'المساعد غير متاح. حاول مرة أخرى لاحقًا.';
+
+  @override
+  String get assistantLoadError => 'تعذّر تحميل المحادثات.';
+
+  @override
+  String get assistantNoChats => 'لا توجد محادثات مطابقة';
+
+  @override
+  String get assistantThinking => 'أفكّر…';
+
+  @override
+  String get assistantSummary => 'لخّص الرسائل الأخيرة';
+
+  @override
+  String get assistantActions => 'اعرض المهام المطلوبة';
+
+  @override
   String get appTitle => 'نكسس';
 
   @override

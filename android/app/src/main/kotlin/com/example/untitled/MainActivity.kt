@@ -72,7 +72,7 @@ class MainActivity : FlutterActivity() {
             messenger.makeBackgroundTaskQueue()
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
-                if (call.method != "waveform" && call.method != "videoThumbnail") {
+                if (call.method !in setOf("waveform", "videoThumbnail", "assistantFrames")) {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
@@ -83,6 +83,8 @@ class MainActivity : FlutterActivity() {
                         !file.isFile
                     ) {
                         null
+                    } else if (call.method == "assistantFrames") {
+                        assistantFrames(file)
                     } else if (call.method == "waveform") {
                         voiceEnvelope(file)
                     } else {
@@ -156,6 +158,31 @@ class MainActivity : FlutterActivity() {
         val clip = manager.primaryClip ?: return null
         if (clip.itemCount != 1 || clip.description.timestamp != description.timestamp) return null
         return clip.getItemAt(0).text?.toString()?.trim()?.takeIf(otpPattern::matches)
+    }
+}
+
+private fun assistantFrames(file: File): List<ByteArray> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return emptyList()
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(file.path)
+        val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toLongOrNull() ?: return emptyList()
+        return listOf(100L, 500L, 900L).map { position ->
+            val frame = retriever.getScaledFrameAtTime(
+                duration * position, MediaMetadataRetriever.OPTION_CLOSEST, 768, 768
+            ) ?: return emptyList()
+            try {
+                ByteArrayOutputStream().use { output ->
+                    frame.compress(Bitmap.CompressFormat.JPEG, 85, output)
+                    output.toByteArray()
+                }
+            } finally {
+                frame.recycle()
+            }
+        }
+    } finally {
+        retriever.release()
     }
 }
 

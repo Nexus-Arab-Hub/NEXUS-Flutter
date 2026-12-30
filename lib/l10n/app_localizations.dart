@@ -98,6 +98,168 @@ abstract class AppLocalizations {
     Locale('en'),
   ];
 
+  /// No description provided for @chatInterrupted.
+  ///
+  /// In en, this message translates to:
+  /// **'The reply was interrupted. Try again.'**
+  String get chatInterrupted;
+
+  /// No description provided for @qwenKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone token'**
+  String get qwenKey;
+
+  /// No description provided for @qwenNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Your phone token is saved in secure storage. Moltaqa receives your prompt, files, and up to 20 dated messages per selected chat over HTTPS.'**
+  String get qwenNotice;
+
+  /// No description provided for @qwenDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Access denied. Check your phone token.'**
+  String get qwenDenied;
+
+  /// No description provided for @qwenContext.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t verify access or find recent text in a selected chat. Open the chat and try again.'**
+  String get qwenContext;
+
+  /// No description provided for @qwenLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Shorten the prompt or select fewer chats.'**
+  String get qwenLimit;
+
+  /// No description provided for @qwenUse.
+  ///
+  /// In en, this message translates to:
+  /// **'Save token'**
+  String get qwenUse;
+
+  /// No description provided for @assistantSending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending…'**
+  String get assistantSending;
+
+  /// No description provided for @assistantReading.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading context…'**
+  String get assistantReading;
+
+  /// No description provided for @assistantPreparing.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing a reply…'**
+  String get assistantPreparing;
+
+  /// No description provided for @assistantVision.
+  ///
+  /// In en, this message translates to:
+  /// **'This server has image input disabled. Remove visual attachments or enable vision on the model server.'**
+  String get assistantVision;
+
+  /// No description provided for @assistantFileError.
+  ///
+  /// In en, this message translates to:
+  /// **'Use JPEG, PNG, WebP, video, PDF, or text. Limit uploads to 8 files or frames and 8 MiB.'**
+  String get assistantFileError;
+
+  /// No description provided for @assistantFrames.
+  ///
+  /// In en, this message translates to:
+  /// **'Videos share three frames without audio.'**
+  String get assistantFrames;
+
+  /// No description provided for @assistantDescribe.
+  ///
+  /// In en, this message translates to:
+  /// **'Describe the attached content.'**
+  String get assistantDescribe;
+
+  /// No description provided for @assistantEmptyChat.
+  ///
+  /// In en, this message translates to:
+  /// **'No recent chats'**
+  String get assistantEmptyChat;
+
+  /// No description provided for @assistantTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'AI assistant'**
+  String get assistantTitle;
+
+  /// No description provided for @assistantWelcome.
+  ///
+  /// In en, this message translates to:
+  /// **'How can I help?'**
+  String get assistantWelcome;
+
+  /// No description provided for @assistantGuide.
+  ///
+  /// In en, this message translates to:
+  /// **'Type @ to include a chat or tap + to attach a photo, video, or file.'**
+  String get assistantGuide;
+
+  /// No description provided for @assistantMention.
+  ///
+  /// In en, this message translates to:
+  /// **'Mention a chat'**
+  String get assistantMention;
+
+  /// No description provided for @assistantPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask the assistant'**
+  String get assistantPrompt;
+
+  /// No description provided for @assistantNew.
+  ///
+  /// In en, this message translates to:
+  /// **'New conversation'**
+  String get assistantNew;
+
+  /// No description provided for @assistantUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The assistant is unavailable. Try again later.'**
+  String get assistantUnavailable;
+
+  /// No description provided for @assistantLoadError.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t load chats.'**
+  String get assistantLoadError;
+
+  /// No description provided for @assistantNoChats.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching chats'**
+  String get assistantNoChats;
+
+  /// No description provided for @assistantThinking.
+  ///
+  /// In en, this message translates to:
+  /// **'Thinking…'**
+  String get assistantThinking;
+
+  /// No description provided for @assistantSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarize recent messages'**
+  String get assistantSummary;
+
+  /// No description provided for @assistantActions.
+  ///
+  /// In en, this message translates to:
+  /// **'List the action items'**
+  String get assistantActions;
+
   /// No description provided for @appTitle.
   ///
   /// In en, this message translates to:
