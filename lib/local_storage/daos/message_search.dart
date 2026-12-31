@@ -81,9 +81,10 @@ class MessageSearch {
     return db;
   }
 
-  static const _select = '''
+  static String _select(String body) =>
+      '''
     SELECT messages.local_id, conversation_id, sender_id, seq_id,
-           messages.created_at, text, messages.asset_id, a.file_name
+           messages.created_at, $body AS text, messages.asset_id, a.file_name
     FROM messages JOIN conversations c ON c.id = messages.conversation_id
     LEFT JOIN asset_cache a ON a.asset_id = messages.asset_id
     WHERE messages.status != 'DELETED' AND text IS NOT NULL AND text != ''
@@ -92,16 +93,20 @@ class MessageSearch {
   MessageHit? _match(Map<String, Object?> row, String query, bool preview) {
     final id = row['local_id'] as String;
     if (excluded(id)) return null;
-    final asset = row['asset_id'] as String?;
-    final raw = row['text'] as String;
-    final written = asset == null
-        ? raw
-        : attachmentCaption(raw, asset, row['file_name'] as String? ?? '');
-    if (written == null) return null;
-    final body = MessageFormat.of(written).text;
-    final matches = findSearchMatches(body, query);
-    if (matches.isEmpty) return null;
-    final snippet = preview ? searchSnippet(body, matches) : null;
+    final raw = row['text'] as String?;
+    ({String text, List<SearchRange> ranges})? snippet;
+    // A null projection means SQLite already confirmed a plain scoped hit.
+    if (raw != null) {
+      final asset = row['asset_id'] as String?;
+      final written = asset == null
+          ? raw
+          : attachmentCaption(raw, asset, row['file_name'] as String? ?? '');
+      if (written == null) return null;
+      final body = MessageFormat.of(written).text;
+      final matches = findSearchMatches(body, query);
+      if (matches.isEmpty) return null;
+      if (preview) snippet = searchSnippet(body, matches);
+    }
     return MessageHit._(
       account,
       row['conversation_id'] as String,
@@ -114,7 +119,27 @@ class MessageSearch {
     );
   }
 
-  /// A scoped scan returns only ordered identities, without message bodies.
+  // Arabic queries need Dart's letter and digit folding. SQLite's literal
+  // comparison can only confirm matches for the supported query characters.
+  static final _unsupported = RegExp(
+    r'[^\x01-\x7f\u{1F300}-\u{1FAFF}]',
+    unicode: true,
+  );
+  static final _letters = RegExp('[a-z]');
+  static final _digits = RegExp('[0-9]');
+
+  // Keep these candidates even when the raw text fails the SQL comparison.
+  // Dart removes formatting, folds Arabic text for digit queries, and handles
+  // the two non-ASCII characters whose lowercase forms can match ASCII.
+  static String _needsDart(String query) =>
+      '''
+    messages.text GLOB '*[*_~`>-]*'
+    ${_digits.hasMatch(query) ? "OR messages.text GLOB '*[\u0600-\u06ff]*'" : ''}
+    ${query.contains('k') ? "OR instr(messages.text, 'K') > 0" : ''}
+    ${query.contains('i') ? "OR instr(messages.text, 'İ') > 0" : ''}
+  ''';
+
+  /// A scoped scan projects message bodies only when Dart needs to check them.
   Future<SearchPage> search(
     String input, {
     String? conversationId,
@@ -134,16 +159,34 @@ class MessageSearch {
     final db = await _database();
     final hits = <MessageHit>[];
     var time = after?._time, id = after?._id;
-    const batch = 192;
+    final folded = query.toLowerCase();
+    final needsDart = _needsDart(folded);
+    final sqlBody = _letters.hasMatch(folded)
+        ? 'lower(messages.text)'
+        : 'messages.text';
+    final filter = _unsupported.hasMatch(folded)
+        ? ''
+        : 'AND (instr($sqlBody, ?) > 0 OR $needsDart)';
+    final batch = global && filter.isNotEmpty ? 64 : 192;
+    // Scoped results need no snippets. Return the body for each candidate that
+    // SQLite could not confirm and for attachments that need caption extraction.
+    final select = _select(
+      global || filter.isEmpty
+          ? 'messages.text'
+          : 'CASE WHEN messages.asset_id IS NOT NULL OR $needsDart '
+                'THEN messages.text END',
+    );
     while (current?.call() ?? true) {
       final rows = await db.rawQuery(
         '''
-        $_select
+        $select
+        $filter
         ${global ? '' : 'AND conversation_id = ?'}
         ${time == null ? '' : 'AND (messages.created_at, local_id) < (?, ?)'}
         ORDER BY messages.created_at DESC, local_id DESC LIMIT ?
       ''',
         [
+          if (filter.isNotEmpty) folded,
           if (!global) conversationId,
           if (time != null) ...[time, id],
           batch,
@@ -177,7 +220,7 @@ class MessageSearch {
     if (hit.account != account) return null;
     final db = await _database();
     final rows = await db.rawQuery(
-      '$_select AND conversation_id = ? AND local_id = ?',
+      '${_select('messages.text')} AND conversation_id = ? AND local_id = ?',
       [hit.conversationId, hit.localId],
     );
     await _database();
