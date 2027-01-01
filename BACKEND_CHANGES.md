@@ -1,252 +1,392 @@
-# NEXUS: Backend Changes Needed
-
-| | |
-| --- | --- |
-| **For** | Backend team (`moltaqa-backend`) |
-| **From** | Flutter team |
-| **Date** | 25 December 2026 |
-| **Checked against** | Backend commit `5aa895d` (14 December 2026) |
-| **How it was checked** | By reading the code. Nothing was changed, and the problems were not reproduced on a running server. |
-
-> **Internal document.** Part 1 describes security problems that are still open. Please do not share it outside the team.
-
-## Overview
-
-Do Part 1 first. Inside each part, items are in the order we suggest.
-
-| # | Change | Type | Priority |
-| --- | --- | --- | --- |
-| 1.1 | Stop printing sign-in codes in the logs | Security | Critical |
-| 1.2 | Count wrong sign-in codes | Security | Critical |
-| 1.3 | Protect the group owner role | Security | High |
-| 1.4 | Apply email and phone visibility | Privacy | High |
-| 1.5 | Hide old group messages from new members | Privacy | High, needs a decision |
-| 1.6 | Block late and already reviewed submissions | Rules | High |
-| 1.7 | Hide draft tasks when opened by ID | Rules | Medium |
-| 2.1 | Send Android pushes with high priority | Bug | High |
-| 2.2 | Count characters, not bytes | Bug | High for Arabic |
-| 2.3 | Enforce private tasks, or remove the option | Unfinished | Medium |
-| 2.4 | Prevent duplicate direct chats | Bug | Medium |
-| 2.5 | Photo visibility: Friends and Contacts | Unfinished | Low |
-| 3.1 | Push for tasks, announcements and scores | Feature | High |
-| 3.2 | Mute a conversation | Feature | High |
-| 3.3 | Leave a group | Feature | High |
-| 3.4 | Return a submission for changes | Feature | Medium |
-| 3.5 | Real delivered and read times | Feature | Medium |
-| 3.6 | Deadline reminders | Feature | Medium |
-| 3.7 | Data-only chat pushes | Improvement | Optional |
-| 3.8 | Smaller features | Feature | Low |
-| 4 | API fields that would save requests | Performance | Medium |
-
----
-
-## Part 1: Security, privacy and rules
-
-### 1.1 Stop printing sign-in codes in the logs
-
-- **Where:** `services/auth-service/internal/service/helper_functions.go:46`
-- **Problem:** every generated code is printed together with the email or phone number: `[TESTING] Generated OTP for ...`. Anyone who can read the logs can sign in as any user, or confirm the deletion of an account.
-- **Change:** remove the line. If it is needed for local work, print it only behind a development setting that is off by default. Remove the nearby `[DEBUG]` lines too.
-- **Done when:** a sign-in on the deployed server leaves no code in any log.
+# NEXUS backend review
 
-### 1.2 Count wrong sign-in codes
+**Internal only · 1 January 2027 · Flutter and backend teams**
 
-- **Where:** `auth_service.go:73` (`VerifyOTP`) and `infrastructure/cache/redis/otp_transactions.go` (`cacheKey`)
-- **Problem:** the code is stored under a key made from **the code itself**. A wrong code finds no record, so it returns "not found" and no attempt is counted. The limit of 3 attempts does not work for ordinary wrong guesses. Only the per-IP rate limit slows guessing down. Also, if two users receive the same code at the same time, the second overwrites the first.
-- **Change:** store the record under the recipient and the action, load it by the email or phone in the request, compare the hashes, and increase the attempts on every mismatch. Keep the remaining lifetime when saving a failed attempt, because `Save` currently restarts the five minutes.
-- **Watch out:** `verify-otp` does not carry the action, and the same endpoint serves sign-in, delete and restore. Either keep one active code per recipient, or add the action to the request and agree on it with us.
-- **Done when:** the third wrong code for one email locks that code, and two users with the same code can both sign in.
+All seven security, privacy and rules items in Part 1 remain open. Android preview preferences are implemented in production source. Verify the deployed version before enabling the Flutter control.
 
-### 1.3 Protect the group owner role
+**First priority** · [#111](https://github.com/TheAmgadX/moltaqa-backend/issues/111) covers removing OTPs from logs and counting incorrect attempts. Group ownership, contact privacy and submission rules are tracked in [#113](https://github.com/TheAmgadX/moltaqa-backend/issues/113), [#112](https://github.com/TheAmgadX/moltaqa-backend/issues/112) and [#116](https://github.com/TheAmgadX/moltaqa-backend/issues/116).
 
-- **Where:** `services/messaging-service/internal/service/validation.go:32` and `service.go:459` (`UpdateMemberRole`)
-- **Problem:**
-  1. When removing members, the code protects admins but does not check for the owner. An admin can remove the owner.
-  2. The new role is used without checking its value. An admin can send `owner` and make a member an owner.
-- **Change:** never let an admin remove the owner. Accept only `admin` and `member` in `UpdateMemberRole`. If ownership transfer is wanted, make it a separate action for the owner.
-- **Note:** the app does not offer these actions, but a direct API call can do them.
-- **Done when:** both requests return a permission or validation error.
+## Release evidence
 
-### 1.4 Apply email and phone visibility
+The 25 December 2026 report used main at `5aa895d`. Main still points there. This review compares it with production at `1d899e2`. The running API Gateway, Assets, Messaging and WebSocket Gateway deployments showed release `8eb93a6`. Other services use different tags. Source findings do not establish the behavior of every running image.
 
-- **Where:** `services/api-gateway/internal/handlers/user_handlers.go:107` and `:375` (both are TODO comments)
-- **Problem:** users can choose who sees their email and phone, and the choice is saved. `GetUser` still returns both to any signed-in user, and `GetUserSummary` returns the phone number. The batch summaries and people search use the same `UserSummary` message, which also has a phone field.
-- **Change:** when the caller is not the owner, clear the fields their settings hide. Apply the same rule everywhere another person's data is returned, including the batch summaries and people search. Until friends and contacts exist, treat those two levels as hidden.
-- **Done when:** a second account gets an empty email or phone for a user who chose Nobody, on every user endpoint.
+| Part 5 | Confirmed | Remaining check |
+|---|---|---|
+| 5.1 Media | PR #108 head `4ea85b6` is in the deployed release. The December rollout verified image dimensions, aspect ratio and an HTTPS byte comparison. | Video duration and voice waveform |
+| 5.2 Firebase | One ready notification replica and the startup message `FCM delivery enabled` | Receipt on a physical device |
+| 5.3 Files | Previous HTTPS upload and download succeeded | Independent external networks |
+| 5.4 TLS | LAN ingress exposes HTTP on port 80. An upstream proxy may terminate TLS. | Public API, WebSocket and storage |
 
-### 1.5 Hide old group messages from new members
+Evidence comes from source inspection, read-only Kubernetes checks and the [December rollout record](https://github.com/TheAmgadX/moltaqa-backend/blob/1d899e2/compass/repair.md). No live defect reproduction, test pushes or new file transfers were performed.
 
-- **Where:** `services/messaging-service/internal/service/service.go:1056` (`SyncConversation`)
-- **Problem:** a person added to a group receives every message from its first day. `joined_at` is saved but never used.
-- **Decision needed:** should new members see the old messages? We recommend hiding them, because people wrote them before the new member was there.
-- **Change, if hidden:** save the conversation's last `seq_id` when a member is added, and never return messages, edits, deletions or reactions before it. Give existing members `0`, so they lose nothing. Apply the same limit to files.
-- **Done when:** a new member sees only messages sent after they joined, and older members still see everything.
+## GitHub issue tracker
 
-### 1.6 Block late and already reviewed submissions
+All 36 report items are tracked in 11 open GitHub issues. Ten grouped issues cover 35 items. Existing issue [#98](https://github.com/TheAmgadX/moltaqa-backend/issues/98) covers bringing previews to main and verifying the rollout. GitHub status checked on 1 January 2027.
 
-- **Where:** `services/workspace-service/internal/service/submission_ops.go` (`SubmitTask`, `UpdateSubmission`)
-- **Problem:**
-  1. The deadline is not checked. Only the app blocks late work.
-  2. A reviewed submission can still be replaced. Its status goes back to `SUBMITTED`.
-- **Change:** reject both cases in both functions, with an error code we can recognize, such as `deadline_passed` and `submission_locked`. If a returned submission may be sent after the deadline (item 3.4), please tell us the rule.
-- **Done when:** a direct API call after the deadline, or after review, is refused and the files do not change.
+| Issue | Backend area | Report items | Status |
+|---|---|---|---|
+| [#111](https://github.com/TheAmgadX/moltaqa-backend/issues/111) | Authentication and OTP delivery | 1.1, 1.2, 3.8h | Open |
+| [#112](https://github.com/TheAmgadX/moltaqa-backend/issues/112) | Profile privacy and presence | 1.4, 2.5, 3.8b | Open |
+| [#113](https://github.com/TheAmgadX/moltaqa-backend/issues/113) | Group membership and history | 1.3, 1.5, 3.3, 3.8c | Open |
+| [#114](https://github.com/TheAmgadX/moltaqa-backend/issues/114) | Direct chats and receipts | 2.4, 3.5, 3.8e | Open |
+| [#115](https://github.com/TheAmgadX/moltaqa-backend/issues/115) | Chat notifications and Android delivery | 2.1, 3.2, 3.7, 3.8d, 5.2 | Open |
+| [#116](https://github.com/TheAmgadX/moltaqa-backend/issues/116) | Task access, assignments and submissions | 1.6, 1.7, 2.3, 3.4, 3.8g | Open |
+| [#117](https://github.com/TheAmgadX/moltaqa-backend/issues/117) | Workspace alerts and announcements | 3.1, 3.6, 3.8f | Open |
+| [#118](https://github.com/TheAmgadX/moltaqa-backend/issues/118) | Workspace lists and Home | 4.1, 4.2, 4.3, 4.4, 4.5 | Open |
+| [#119](https://github.com/TheAmgadX/moltaqa-backend/issues/119) | Arabic and Unicode text limits | 2.2 | Open |
+| [#120](https://github.com/TheAmgadX/moltaqa-backend/issues/120) | Media and external connectivity | 5.1, 5.3, 5.4 | Open |
+| [#98](https://github.com/TheAmgadX/moltaqa-backend/issues/98) | Android preview preferences and rollout | 3.8a | Open |
 
-### 1.7 Hide draft tasks when opened by ID
+The original Part 3.8 rows are lettered in order. Parts 4 and 5 use the original row order. The checks below describe what remains to be verified.
+ 
+## Decisions and release coordination
 
-- **Where:** `services/workspace-service/internal/service/task_ops.go:48` (`GetTask`)
-- **Problem:** `ListTasks` hides unpublished tasks from members, but `GetTask` checks only that the caller is a member. A member who has the ID can open a draft. Task comments have the same gap.
-- **Change:** return "not found" to members when `IsDelivered` is false.
-- **Done when:** a member gets "not found" for a draft, and managers can still open it.
+- Decide how OTP actions are identified in verification requests (1.2).
+- Agree on group history for new and returning members (1.5) and owner succession (3.3).
+- Define the private-task audience (2.3), late revisions (3.4) and supported photo settings (2.5).
+- Keep fields additive and optional. Agree on stable error codes for Arabic and English clients. Coordinate notification payloads, new controls and response changes with Flutter before release.
+- Keep data-only delivery optional until a compatible Flutter build handles notifications and sound. Keep the existing payload for older or unknown versions.
 
----
+## Authentication and OTP delivery
 
-## Part 2: Bugs and unfinished behavior
+### 1.1 · Remove sign-in codes from logs · [#111](https://github.com/TheAmgadX/moltaqa-backend/issues/111)
 
-### 2.1 Send Android pushes with high priority
+**Open · Critical**
 
-- **Where:** `services/notification-service/internal/delivery/fcm.go:53`
-- **Problem:** the payload does not set `android.priority`. On an idle phone, the app's background work can be delayed. The recipient's phone then confirms delivery late, and the sender keeps seeing one tick.
-- **Change:** add this to the message. Keep everything else as it is.
+Auth still prints the recipient and generated code in helper_functions.go. Remove that output and the surrounding debug prints.
 
-```json
-"android": { "priority": "HIGH" }
-```
+**Acceptance check**  
+Check sign-in, deletion and restore with synthetic recipients. Confirm no code appears in application or collected logs.
 
-- **Done when:** the FCM request contains the field and existing app versions still show notifications.
+### 1.2 · Count wrong OTP attempts · [#111](https://github.com/TheAmgadX/moltaqa-backend/issues/111)
 
-### 2.2 Count characters, not bytes
+**Open · Critical**
 
-- **Where:**
-  - `services/user-service/internal/service/validation.go:85-104` (bio, bio status, display name, username)
-  - `services/workspace-service/internal/service/validation.go:36-102` (names, descriptions, titles, comments)
-  - `services/messaging-service/internal/service/service.go:237` (group description)
-- **Problem:** Go's `len` counts bytes, and an Arabic letter takes 2. Arabic users get about half of each limit. The app allows a 150-character bio, but the server refuses Arabic text after about 125 letters. The group description is also cut at byte 250, which can split a letter and produce invalid text.
-- **Change:** use `utf8.RuneCountInString(value)` for limits, and cut text by runes.
-- **Done when:** 150 Arabic letters are accepted as a bio, and a long Arabic group description is saved correctly.
+VerifyOTP looks up a hash of the submitted code before counting failures. Use recipient-based lookup, atomic failure counting and the original expiry. Agree on one active code per recipient or add action context with Flutter.
 
-### 2.3 Enforce private tasks, or remove the option
+**Acceptance check**  
+Three wrong guesses invalidate the code without extending its lifetime. Test concurrent failures, equal codes for different recipients and separation of actions.
 
-- **Where:** `services/workspace-service/internal/service/task_ops.go` (`ListTasks`, `GetTask`)
-- **Problem:** a task can be saved as `PRIVATE`, but nothing uses the value when returning tasks. Once published, every member can see it.
-- **Decision needed:** what does "private" mean: managers only, or chosen members? For chosen members, tasks also need a list of assigned people.
-- **Change:** enforce the agreed meaning in every task endpoint. If it is not needed, tell us and we will remove the option from the app.
+### 3.8h · Deliver SMS codes · [#111](https://github.com/TheAmgadX/moltaqa-backend/issues/111)
 
-### 2.4 Prevent duplicate direct chats
+**Open · Low**
 
-- **Where:** `services/messaging-service/internal/service/service.go:228` (`CreateConversation`)
-- **Problem:** the server creates a new direct chat even when the same two people already have one. The app looks for an existing chat first, but two people starting at the same moment, or a phone that has not synced yet, can still create a second one.
-- **Change:** for direct chats, return the existing conversation if there is one. Add a unique rule for the pair in the database, so two simultaneous requests cannot both succeed.
-- **Done when:** two simultaneous requests return the same `conversation_id`.
+SendSMS currently records a skipped delivery. Integrate an SMS provider and handle failures without logging codes.
 
-### 2.5 Photo visibility: Friends and Contacts
+**Acceptance check**  
+Verify delivery to an approved test number, provider failures and retries. Confirm skipped sends are never reported as delivered.
 
-- **Where:** `services/api-gateway/internal/handlers/user_handlers.go:210`
-- **Problem:** the photo is shared only when the level is Everyone. Friends and Contacts act like Nobody, because the system has no friends or contacts.
-- **Change:** build that relationship, or agree with us to offer only Everyone and Nobody for now. The second choice is much smaller.
+## Profile privacy and presence
 
----
+### 1.4 · Apply email and phone visibility · [#112](https://github.com/TheAmgadX/moltaqa-backend/issues/112)
 
-## Part 3: Features that need the backend
+**Open · High**
 
-### 3.1 Push for tasks, announcements and scores
+The gateway still has privacy TODOs. Filter profile, summary, batch and search responses by viewer. Hide relationship-only fields until the relationship is known.
 
-- **Today:** `workspace-service` already publishes `workspace.task.published`, `workspace.announcement.created` and `workspace.submission.graded`. `email-service` receives task and score events but only logs them, and the notification service does not listen to any of the three, so nobody is alerted.
-- **Needed:** consume these events and push to the right people. Suggested data, all as strings:
+**Acceptance check**  
+Compare self and second-account results for each visibility setting. Nobody must hide the field on every other-user response.
 
-```json
-{
-  "notification_id": "...",
-  "type": "workspace.task.published",
-  "workspace_id": "...",
-  "task_id": "..."
-}
-```
+### 2.5 · Resolve Friends and Contacts photo settings · [#112](https://github.com/TheAmgadX/moltaqa-backend/issues/112)
 
-- Use `announcement_id` for announcements, and both `task_id` and `submission_id` for scores. Do not notify the person who made the change.
-- **App work after:** show the notification and open the right page. Please agree on the types and fields with us before release.
+**Decision needed · Low**
 
-### 3.2 Mute a conversation
+The avatar path permits Everyone for other viewers. Decide whether to implement relationship checks or limit the available choices with Flutter.
 
-- **Today:** there is no mute setting anywhere. Muting only in the app would be incomplete, because the server would keep sending pushes.
-- **Needed:** save `muted_until` per member and conversation, with a value for "always". Add an endpoint to set and clear it, return it with the conversation list, and skip pushes while it is active. Messages and unread counts continue as normal.
-- **App work after:** the mute option and its icon.
+**Acceptance check**  
+Verify self, unrelated and eligible viewer access, including existing saved settings. Unsupported levels must remain private.
 
-### 3.3 Leave a group
+### 3.8b · Expose privacy-aware online and last-seen status · [#112](https://github.com/TheAmgadX/moltaqa-backend/issues/112)
 
-- **Today:** only owners and admins can remove people (`validation.go:22`), so an ordinary member cannot leave.
-- **Needed:** let any member remove **only themselves**, for example with `POST /api/v1/conversations/{id}/leave`. An owner must hand over the group first, or the server picks the next admin. Please tell us which.
-- **App work after:** the Leave button and its confirmation.
+**Open · Low**
 
-### 3.4 Return a submission for changes
+WebSocket presence is local to the process. Add viewer-aware status and last-seen reporting consistent with last_seen_visibility.
 
-- **Today:** the status `RETURNED` exists and the app can display it, but nothing sets it. Review always sets `GRADED`.
-- **Needed:** an action for managers to return a submission with a comment, and a rule that lets the member submit again.
-- **App work after:** the "Return" button.
+**Acceptance check**  
+Test allowed and hidden viewers, multiple devices, disconnect and reconnect without disclosing hidden timestamps.
 
-### 3.5 Real delivered and read times
+## Group membership and history
 
-- **Today:** `MESSAGE_DELIVERED` and `MESSAGE_READ` contain a position (`seq_id`) but no time. If the sender was offline, the app cannot know when it really happened.
-- **Needed:** save the server time when a position moves forward, and send `delivered_at` and `read_at` in the live frames and in the sync response (`messages_delivered`, `messages_reads`).
-- **Note:** a position covers several messages. One time per position is acceptable if the history of positions is not kept.
+### 1.3 · Protect group ownership · [#113](https://github.com/TheAmgadX/moltaqa-backend/issues/113)
 
-### 3.6 Deadline reminders
+**Open · High**
 
-- **Today:** `checkAndSendDeadlineReminders` in `scheduler.go` only writes a log line, and no call that starts the scheduler was found. The event type exists, but `email-service` only logs it.
-- **Needed:** start the scheduler, find tasks due in the next 24 hours, skip members who already submitted, and remember what was sent so nobody is reminded twice. Send it through the push from item 3.1.
+Member removal protects admins but misses owners. Role updates accept owner as a target role. Restrict ordinary role changes to admin and member and preserve ownership.
 
-### 3.7 Data-only chat pushes (optional)
+**Acceptance check**  
+Reject admin removal of an owner, including mixed batches, and unauthorized promotion to owner. Verify membership is unchanged and permitted updates still work.
 
-- **Today:** every push has the fixed English text "New message". Android draws it first, then the app replaces it with the sender's name and the message. The user may briefly see the generic text.
-- **Needed:** for Android chat messages, leave out the `notification` block completely (not `null`) and keep high priority and the same `data` fields.
-- **Do not release this before the app update.** Current versions rely on Android's notification for sound, and would become silent or show nothing.
-  1. We release a version that alerts by itself and reports a new `app_version`.
-  2. You send the new payload only to that version or newer. `app_version` is already stored, but `Devices.ForUser` does not return it.
-- **Trade-off:** some phones block closed apps, and those users could miss notifications. The current behavior is safer if that matters more.
+### 1.5 · Decide new-member history access · [#113](https://github.com/TheAmgadX/moltaqa-backend/issues/113)
 
-This replaces our earlier proposal that used a `supports_data_push` field.
+**Decision needed · High**
 
-### 3.8 Smaller features
+SyncConversation uses the requested sequence without a join boundary. Decide whether to hide prior history. If hidden, record the last sequence on join and preserve existing members’ access.
 
-| Feature | What the backend needs |
-| --- | --- |
-| **Message preview setting** | Accept and save `show_message_previews` in `PUT /api/v1/notifications/devices`, and use it when writing the push text. The app part is ready but switched off, because the field is not in the current backend. |
-| **Online and last seen** | Save and share the status, and respect `last_seen_visibility`, which already exists |
-| **Group photo** | An image field on the conversation, an upload and an update |
-| **Mentions** | Mentioned user IDs in the message, and a push that ignores mute |
-| **Blocking** | A block list that stops messages, new chats and pushes |
-| **Unpin an announcement** | An unpin action. Today a pin is removed only by pinning another announcement. |
-| **Assign a task to people** | A list of assigned members on the task |
-| **SMS codes** | An SMS provider. Requests are recorded today, but nothing is sent. |
+**Acceptance check**  
+Document rejoin behavior. Check sync, edits, deletions, reactions and files on both sides of the boundary for old and new members.
 
----
+### 3.3 · Allow members to leave a group · [#113](https://github.com/TheAmgadX/moltaqa-backend/issues/113)
 
-## Part 4: API fields that would save requests
+**Decision needed · High**
 
-These are not bugs. Without these fields the app must send extra requests for each item, which makes Home and lists slower as a workspace grows.
+Add a self-only leave action. Decide whether owners must transfer ownership first or an eligible successor is selected.
 
-| Endpoint | Please add | What the app does today |
-| --- | --- | --- |
-| `GET /workspaces` | The caller's `role` for each workspace | One `/role` request per workspace |
-| `GET /workspaces/{id}/tasks` | The caller's submission status for each task, and `comment_count` | Extra requests per task |
-| `GET /workspaces/{id}/announcements` | `comment_count` | Loads the comments only to count them |
-| `GET /workspaces/{id}/members` | Name, username and photo ID, and paging for large workspaces | Asks for the names separately |
-| Home | One endpoint with deadlines, announcements and workspaces | Builds Home from many requests |
+**Acceptance check**  
+An ordinary member can leave without removing anyone else. Verify owner handling, revoked access and no subsequent group pushes.
 
----
+### 3.8c · Support group photos · [#113](https://github.com/TheAmgadX/moltaqa-backend/issues/113)
 
-## Part 5: Please confirm on the deployed server
+**Open · Low**
 
-These depend on the running server, so the code cannot answer them.
+Add a conversation image reference and authorized upload and update operations.
 
-- [ ] Is the media metadata change (pull request 108) deployed? The app already sends image size, video length and voice waveform.
-- [ ] Is the notification service running with its Firebase credentials? Without them, devices register but no push is sent.
-- [ ] Do file upload and download links work from any network, not only the internal one?
-- [ ] Is TLS on for the API, the WebSocket and file storage? We can then block unencrypted connections in the app.
+**Acceptance check**  
+Check upload, replacement, removal and retrieval. Unauthorized updates fail and older clients still read conversations.
 
----
+## Direct chats and receipts
 
-## Working agreements
+### 2.4 · Prevent duplicate direct conversations · [#114](https://github.com/TheAmgadX/moltaqa-backend/issues/114)
 
-- **Add, do not rename.** New fields should be optional, so older app versions keep working.
-- **Use stable error codes.** The app is in Arabic and English, so it translates codes and does not show the server's text.
-- **Tell us before release** when an item says "App work after" or changes an existing response.
+**Open · Medium**
+
+Creation lacks a unique rule for an unordered user pair. Return the existing conversation on retries and races. Plan for existing duplicates without losing messages.
+
+**Acceptance check**  
+Concurrent requests in both user orders return one conversation ID and one stored pair. Group creation stays independent.
+
+### 3.5 · Record delivery and read times · [#114](https://github.com/TheAmgadX/moltaqa-backend/issues/114)
+
+**Open · Medium**
+
+Delivery and read positions already sync. Persist server times when positions advance and add delivered_at and read_at to live and sync receipts. Message insertion time serves a different purpose.
+
+**Acceptance check**  
+An offline sender sees the same times on reconnect. Duplicate or older acknowledgments never move a time forward. Legacy clients still parse the frames.
+
+### 3.8e · Block unwanted direct contact · [#114](https://github.com/TheAmgadX/moltaqa-backend/issues/114)
+
+**Open · Low**
+
+Add block and unblock controls. Enforce blocks on direct chat creation, messages and push delivery.
+
+**Acceptance check**  
+Check new and existing conversations, queued alerts and unblock behavior. Document the shared-group policy.
+
+## Chat notifications and Android delivery
+
+### 2.1 · Set Android push priority · [#115](https://github.com/TheAmgadX/moltaqa-backend/issues/115)
+
+**Open · High**
+
+FCM sets Android notification visibility to PRIVATE but omits android.priority. Set HIGH while preserving the existing payload.
+
+**Acceptance check**  
+Inspect serialized FCM requests and confirm an existing Android client still displays a notification when idle.
+
+### 3.2 · Mute conversations per member · [#115](https://github.com/TheAmgadX/moltaqa-backend/issues/115)
+
+**Open · High**
+
+Store muted_until per conversation member, support indefinite mute and clearing, and return the setting in conversation lists.
+
+**Acceptance check**  
+Verify push suppression while muted, expiry and unmute. Messages, unread counts and other members’ notifications continue normally.
+
+### 3.7 · Gate data-only Android chat pushes · [#115](https://github.com/TheAmgadX/moltaqa-backend/issues/115)
+
+**Optional, release gated · Optional**
+
+Android previews can already include sender and content. FCM still sends a notification block. Wait for Flutter to provide sound and display handling and agree on a minimum app_version. Return the version in device lookup.
+
+**Acceptance check**  
+For supported versions omit notification entirely, retain HIGH priority and data, and check sound and display on a closed app. Older and unknown versions retain visible notifications.
+
+### 3.8a · Verify Android message preview rollout · [#98](https://github.com/TheAmgadX/moltaqa-backend/issues/98)
+
+**Verification pending · Low**
+
+Production source accepts show_message_previews on PUT /api/v1/notifications/devices, stores it per device and defaults to true. The running notification image tag does not establish its source revision.
+
+**Acceptance check**  
+Verify the deployed image and migration, then compare opted-in and opted-out devices. Confirm generic fallback, preference persistence and behavior when the field is omitted.
+
+### 3.8d · Support mentions in group messages · [#115](https://github.com/TheAmgadX/moltaqa-backend/issues/115)
+
+**Open · Low**
+
+Include validated mentioned member IDs in messages and define the mute exception for mentions.
+
+**Acceptance check**  
+A muted mentioned member gets one alert. Other muted members and nonmembers get none. Blocking and access restrictions still apply.
+
+### 5.2 · Confirm physical-device push receipt · [#115](https://github.com/TheAmgadX/moltaqa-backend/issues/115)
+
+**Verification pending**
+
+The service is ready and logged FCM delivery enabled. Issue #98 records earlier generic Android alerts. Verify receipt on the current build.
+
+**Acceptance check**  
+Trace an approved test notification through provider acceptance and physical-device receipt. Record app version, device state and result without tokens.
+
+## Task access, assignments and submissions
+
+### 1.6 · Enforce deadlines and reviewed submission locks · [#116](https://github.com/TheAmgadX/moltaqa-backend/issues/116)
+
+**Open · High**
+
+SubmitTask and UpdateSubmission can replace attachments after grading or expiry. Enforce both checks atomically and agree on stable errors such as deadline_passed and submission_locked.
+
+**Acceptance check**  
+Test both paths before, at and after the deadline, after grading and during concurrent grading. Rejections must preserve status, grade and attachments.
+
+### 1.7 · Hide draft tasks and comments · [#116](https://github.com/TheAmgadX/moltaqa-backend/issues/116)
+
+**Open · Medium**
+
+ListTasks filters drafts for members. GetTask and task comment paths lack equivalent checks. Apply the same access rule throughout.
+
+**Acceptance check**  
+Members see not found for draft IDs and cannot read or write comments. Managers retain draft access and publication restores normal access.
+
+### 2.3 · Define and enforce private tasks · [#116](https://github.com/TheAmgadX/moltaqa-backend/issues/116)
+
+**Decision needed · Medium**
+
+Published PRIVATE tasks lack audience filtering. Choose managers only, assigned members or retirement of the option with Flutter.
+
+**Acceptance check**  
+Verify the approved policy across lists, ID lookup, materials, comments and submissions, including previously saved private tasks.
+
+### 3.4 · Return work for revision · [#116](https://github.com/TheAmgadX/moltaqa-backend/issues/116)
+
+**Decision needed · Medium**
+
+RETURNED exists but grading sets GRADED. Add a manager action with feedback and define whether a return permits resubmission after the deadline.
+
+**Acceptance check**  
+Only managers can return work. Verify feedback, allowed resubmission, the deadline exception policy and continued protection of graded work.
+
+### 3.8g · Assign tasks to selected members · [#116](https://github.com/TheAmgadX/moltaqa-backend/issues/116)
+
+**Open · Low**
+
+Add an assignee list and validate workspace membership. Coordinate the visibility decision in 2.3.
+
+**Acceptance check**  
+Verify assignment changes, removal of a member and rejection of outsiders. Confirm list, detail and notification audiences agree.
+
+## Workspace alerts and announcements
+
+### 3.1 · Send workspace notifications · [#117](https://github.com/TheAmgadX/moltaqa-backend/issues/117)
+
+**Open · High**
+
+Route workspace.task.published, workspace.announcement.created and workspace.submission.graded to authorized recipients. Exclude the actor. Agree on string data fields notification_id, type, workspace_id and relevant task_id, announcement_id or submission_id with Flutter.
+
+**Acceptance check**  
+Check all three event types, retry deduplication and deep links. Only the intended student receives a grade notification with both task and submission IDs.
+
+### 3.6 · Send deadline reminders · [#117](https://github.com/TheAmgadX/moltaqa-backend/issues/117)
+
+**Open · Medium**
+
+The scheduler check only logs and no startup call was found. Start it, select eligible members with work due within 24 hours and persist deduplication across restarts.
+
+**Acceptance check**  
+Verify one push per eligible member and task across retries. Exclude submitted work, drafts, expired tasks and unauthorized members.
+
+### 3.8f · Unpin an announcement · [#117](https://github.com/TheAmgadX/moltaqa-backend/issues/117)
+
+**Open · Low**
+
+Allow authorized managers to clear the pinned announcement without pinning another one.
+
+**Acceptance check**  
+Verify an empty pinned state after refresh, repeated unpin behavior and refusal for ordinary members.
+
+## Workspace lists and Home
+
+### 4.1 · Include caller role in workspace lists · [#118](https://github.com/TheAmgadX/moltaqa-backend/issues/118)
+
+**Open · Medium**
+
+GET /workspaces lacks the caller role already available on individual workspace detail.
+
+**Acceptance check**  
+For a caller with different roles across workspaces, verify every page matches the individual role lookup without per-item client requests.
+
+### 4.2 · Include submission status and comment count on tasks · [#118](https://github.com/TheAmgadX/moltaqa-backend/issues/118)
+
+**Open · Medium**
+
+GET /workspaces/{id}/tasks needs the caller’s submission status and comment_count per task.
+
+**Acceptance check**  
+Compare list and detail results for two members, including no submission and private comments. Count only visible comments.
+
+### 4.3 · Include announcement comment counts · [#118](https://github.com/TheAmgadX/moltaqa-backend/issues/118)
+
+**Open · Medium**
+
+GET /workspaces/{id}/announcements needs comment_count per announcement.
+
+**Acceptance check**  
+Compare with authorized comment totals across pages, after additions and deletions, including zero comments.
+
+### 4.4 · Page and enrich workspace members · [#118](https://github.com/TheAmgadX/moltaqa-backend/issues/118)
+
+**Open · Medium**
+
+GET /workspaces/{id}/members lacks paging, display name, username and photo ID. Respect photo visibility and preserve older clients.
+
+**Acceptance check**  
+Check stable paging across a large workspace, hidden photos and missing profiles. Verify existing clients still receive the expected member list.
+
+### 4.5 · Aggregate Home data · [#118](https://github.com/TheAmgadX/moltaqa-backend/issues/118)
+
+**Open · Medium**
+
+Provide one authorized Home request for deadlines, announcements and workspaces. Agree on limits and ordering with Flutter.
+
+**Acceptance check**  
+Compare against the existing endpoints for empty and multi-workspace accounts. Exclude inaccessible workspaces, drafts and restricted tasks.
+
+## Arabic and Unicode text limits
+
+### 2.2 · Count Unicode characters consistently · [#119](https://github.com/TheAmgadX/moltaqa-backend/issues/119)
+
+**Open · High**
+
+Profile and workspace validators count bytes. Conversation creation slices descriptions at byte 250. Use rune counts and rune-safe truncation.
+
+**Acceptance check**  
+Accept a 150-letter Arabic bio. Check exact limits and one over for profile and workspace fields. Confirm mixed Arabic and emoji descriptions remain valid UTF-8.
+
+## Media and external connectivity
+
+### 5.1 · Verify video and voice metadata · [#120](https://github.com/TheAmgadX/moltaqa-backend/issues/120)
+
+**Verification pending**
+
+PR #108 is deployed and image dimensions were verified. Video duration and voice waveform round trips still lack live evidence in this review.
+
+**Acceptance check**  
+Use approved fixtures to compare submitted and retrieved duration and waveform. Record release and results without signed links.
+
+### 5.3 · Verify file links outside the LAN · [#120](https://github.com/TheAmgadX/moltaqa-backend/issues/120)
+
+**Verification pending**
+
+The previous HTTPS round trip succeeded. Reachability from other networks remains unverified.
+
+**Acceptance check**  
+Check upload and download on mobile data and independent Wi-Fi. Compare bytes, validate expiry and redact signed URLs from evidence.
+
+### 5.4 · Verify public HTTPS and WSS · [#120](https://github.com/TheAmgadX/moltaqa-backend/issues/120)
+
+**Verification pending**
+
+The LAN ingress exposes port 80. Public TLS may terminate upstream. Verify client-facing API, WebSocket and storage endpoints before Flutter disables cleartext.
+
+**Acceptance check**  
+Record trusted certificate and hostname checks, HTTPS calls, WSS connection and signed storage URL schemes from outside the LAN. Flag any required cleartext connection.

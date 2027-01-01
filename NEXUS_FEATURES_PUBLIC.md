@@ -547,3 +547,7 @@ NEXUS combines **team workspaces** and **messaging** in one bilingual mobile app
 - **For members:** one place to see what is due, hand in work, read feedback and talk to the team.
 - **For managers:** tools to organize people, publish updates, assign tasks and follow submissions.
 - **For everyone:** a full chat experience with voice, media, stickers, reactions, search and offline support.
+
+### Planned AI assistant tools
+
+Your phone will be required to search personal Gmail or schedule Calendar meetings. In **Profile > Agent permissions**, you'll choose which actions to allow, confirm each time, or turn off. The assistant will be able to work with company chats and workspaces without your phone.

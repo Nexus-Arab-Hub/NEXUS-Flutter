@@ -4,6 +4,12 @@ A Flutter mobile application developed as a team project.
 
 NEXUS communicates with the backend through REST APIs and provides a mobile interface for interacting with the system.
 
+## Planned AI assistant tools
+
+The assistant will use your phone for personal Gmail and Calendar tasks. You'll control each action in **Profile > Agent permissions**. Company chat and workspace tools will work without your phone.
+
+Flutter will exchange JSON directly with the AI agent first. The Go backend will relay those messages later.
+
 ---
 
 ## 📱 About the Project

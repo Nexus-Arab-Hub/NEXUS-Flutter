@@ -693,6 +693,8 @@ These items are **not available today**. They are listed only because the source
 
 | Item | Evidence in the project | Current state |
 | --- | --- | --- |
+| Personal Gmail and Calendar tools | README assistant plan | Planned. The phone keeps Google tokens and enforces **Allow**, **Ask**, or **Off** per action under **Profile > Agent permissions**. Personal actions wait if the phone is unavailable. |
+| Company chat and workspace tools | README assistant plan | Planned. The backend checks user permissions without requiring a phone. |
 | Applying visibility settings to profile data | Marked as remaining work in the backend | Not written |
 | Friends or social connections | Mentioned in the backend; counters hidden in the app | Not written |
 | SMS codes | The backend records the request so a provider can be added later | No provider |
